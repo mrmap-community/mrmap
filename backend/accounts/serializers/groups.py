@@ -6,8 +6,7 @@ from extras.serializers import (StringRepresentationSerializer,
                                 SystemInfoSerializerMixin)
 from rest_framework.relations import HyperlinkedIdentityField
 from rest_framework_json_api.serializers import ModelSerializer
-from rest_framework_json_api.relations import \
-    SerializerMethodResourceRelatedField
+from rest_framework_json_api.relations import ResourceRelatedField
 from django.utils.translation import gettext_lazy as _
 
 
@@ -32,11 +31,10 @@ class GroupSerializer(
     # which this route used to answer to every session (#1807). The answer is
     # therefore the one those two answer, and the row itself - the name a
     # picker renders - stays reachable.
-    users = SerializerMethodResourceRelatedField(
+    users = ResourceRelatedField(
+        source="user_set",
         label=_("users"),
         help_text=_("users who are members of this group"),
-        model=Group.user_set.field.related_model,
-        method_name="get_users",
         many=True,
         read_only=True,
     )
@@ -45,17 +43,24 @@ class GroupSerializer(
         model = Group
         fields = "__all__"
 
-    def get_users(self, group):
+    def to_representation(self, group):
+        """Answer the members of a group only to whoever may read them.
+
+        The field surface stays the one of #1448 - the relation is declared,
+        not replaced, so the sort the ordering filter accepts and the contract
+        of ``tests_list_sort_schema`` are unchanged - and only its *answer*
+        depends on the caller: an empty relation for a group whose membership
+        rows the caller may not read (#1807).
+        """
+        answered = super().to_representation(group)
         request = self.context.get("request")
         if request is None:
-            return group.user_set.all()
-        # the scope of a whole answer is asked once per request: the renderer
-        # builds a serializer per included row, and one statement per row of a
-        # page is the read plan of #1448 giving that answer back
+            # no caller to judge; see UserSerializer.to_representation
+            return answered
         readable_ids = member_readable_group_ids(request.user, request)
-        if may_read_members_of(request.user, group, readable_ids):
-            return group.user_set.all()
-        return group.user_set.none()
+        if not may_read_members_of(request.user, group, readable_ids):
+            answered["users"] = []
+        return answered
 
 
 class OrganizationSerializer(

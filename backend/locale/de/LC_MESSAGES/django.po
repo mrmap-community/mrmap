@@ -736,6 +736,14 @@ msgstr "Dieser Servicetyp wird von Mr. Map nicht unterstützt."
 msgid "The given {} version {} is not supported from Mr. Map."
 msgstr "Die {} Version {} wird von Mr. Map nicht unterstützt."
 
+#: accounts/views/groups.py:42 accounts/views/groups.py:46
+msgid ""
+"The groups of another user are only visible to a colleague of an "
+"organization they belong to."
+msgstr ""
+"Die Gruppen eines anderen Nutzers sind nur für Kollegen einer Organisation "
+"sichtbar, der sie angehören."
+
 #: extras/validators.py:86
 msgid "The given uri is not valid cause there is no service parameter."
 msgstr "Die URI ist ungültig, da kein 'service' Parameter enthalten ist."

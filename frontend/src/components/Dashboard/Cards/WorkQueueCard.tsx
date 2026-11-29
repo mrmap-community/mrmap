@@ -6,6 +6,7 @@ import {
   useTranslate,
 } from "react-admin";
 
+import DnsOutlinedIcon from "@mui/icons-material/DnsOutlined";
 import ErrorIcon from "@mui/icons-material/Error";
 import HourglassEmptyIcon from "@mui/icons-material/HourglassEmpty";
 import LockIcon from "@mui/icons-material/Lock";
@@ -18,15 +19,14 @@ import {
   Chip,
   List,
   ListItem,
-  ListItemText,
   Typography,
   type SvgIconProps,
 } from "@mui/material";
 
 import { useSystemStatus } from "../../../context/SystemStatusContext";
 import { Count, type CountState } from "../../../jsonapi/components/Count";
-import SimpleCard from "../../MUI/SimpleCard";
 import { ACTIVE_STATUSES } from "../../Resource/BackgroundProcess/ListBackgroundProcess";
+import { ChartCard } from "./ChartParts";
 
 /** what a queue counts, which decides the word and the color of its answer:
  *  `running` counts work the deployment is doing right now, `attention` counts
@@ -293,13 +293,14 @@ const WorkQueueCard = () => {
   );
 
   return (
-    <SimpleCard
+    <ChartCard
+      icon={<DnsOutlinedIcon fontSize="small" color="primary" />}
       title={translate("systemStatus.title")}
       subheader={translate(
         `dashboard.workQueue.scope.${cardScope(answers, queues, health)}`,
       )}
-      cardProps={{ sx: { boxShadow: 4, height: "auto", width: "100%" } }}
-      contentProps={{ sx: { pt: 0.5, pb: 0.5 } }}
+      fill
+      contentPaddingX={1.5}
     >
       <List disablePadding>
         {queues.map((queue) => {
@@ -314,39 +315,34 @@ const WorkQueueCard = () => {
               key={queue.key}
               disableGutters
               divider
-              sx={{ py: 0.75, alignItems: "center" }}
+              sx={{ py: 0.25, minHeight: 28, alignItems: "center", gap: 0.75 }}
             >
               <queue.icon fontSize="small" color={iconColor} />
-              <ListItemText
-                sx={{ ml: 1, minWidth: 0 }}
-                primary={
-                  <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                    <Link
-                      to={{
-                        pathname: createPath({
-                          resource: queue.resource,
-                          type: "list",
-                        }),
-                        search: queue.filter
-                          ? `filter=${JSON.stringify(queue.filter)}`
-                          : undefined,
-                      }}
-                    >
-                      {translate(`dashboard.workQueue.${queue.key}`)}
-                    </Link>
-                  </Typography>
-                }
-                secondary={
-                  <Count
-                    resource={queue.resource}
-                    filter={queue.filter}
-                    sort={queue.sort}
-                    link
-                    variant="inherit"
-                    refetchInterval={60000}
-                    onStateChange={report(queue.key)}
-                  />
-                }
+              <Typography variant="caption" noWrap sx={{ flex: 1, minWidth: 0 }}
+                title={translate(`dashboard.workQueue.${queue.key}`)}>
+                <Link
+                  to={{
+                    pathname: createPath({
+                      resource: queue.resource,
+                      type: "list",
+                    }),
+                    search: queue.filter
+                      ? `filter=${JSON.stringify(queue.filter)}`
+                      : undefined,
+                  }}
+                >
+                  {translate(`dashboard.workQueue.${queue.key}`)}
+                </Link>
+              </Typography>
+              <Count
+                resource={queue.resource}
+                filter={queue.filter}
+                sort={queue.sort}
+                link
+                variant="caption"
+                component="span"
+                refetchInterval={60000}
+                onStateChange={report(queue.key)}
               />
               <Box sx={{ pl: 1, flexShrink: 0 }}>
                 {rowChip(queue, answer ?? { state: "loading" }, translate)}
@@ -355,7 +351,7 @@ const WorkQueueCard = () => {
           );
         })}
       </List>
-    </SimpleCard>
+    </ChartCard>
   );
 };
 

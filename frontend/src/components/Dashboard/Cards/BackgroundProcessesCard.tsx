@@ -37,7 +37,7 @@ import ProcessStatusField from "../../Resource/BackgroundProcess/ProcessStatusFi
 /** the rows the table answers at most: a compact panel of the bottom row of the
  *  mockup is read by its exceptions, the complete history answers on the list
  *  screen of the resource, which the card links to (#1815) */
-export const MAX_ROWS = 6;
+export const MAX_ROWS = 3;
 
 /** the wording of the answer of the whole card: one sentence which says what the
  *  table below it can and cannot tell */
@@ -187,38 +187,43 @@ const ProcessRow = ({
   return (
     <RecordContext value={{ ...record, state: jobStateOf(record) }}>
       <TableRow>
-        <TableCell sx={{ py: 0.5 }} title={record.errorSummary ?? undefined}>
-          <Typography
-            variant="body2"
-            component={Link}
-            to={createPath({
-              resource: "BackgroundProcess",
-              type: "show",
-              id: record.id,
-            })}
-            sx={{ display: "block", overflowWrap: "anywhere" }}
-          >
-            {record.description ||
-              translate("backgroundActivity.process", {
-                id: String(record.id),
+        <TableCell sx={{ py: 0.5, width: "45%" }} title={record.errorSummary ?? undefined}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
+            <Typography
+              variant="caption"
+              component={Link}
+              to={createPath({
+                resource: "BackgroundProcess",
+                type: "show",
+                id: record.id,
               })}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {kind}
-          </Typography>
+              noWrap
+              title={record.description || undefined}
+              sx={{ minWidth: 0, flex: 1 }}
+            >
+              {record.description ||
+                translate("backgroundActivity.process", {
+                  id: String(record.id),
+                })}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" component="span" sx={{ flexShrink: 0 }}>
+              ({kind})
+            </Typography>
+          </Box>
         </TableCell>
         <TableCell sx={{ py: 0.5 }} align="center">
           <Box
             sx={{
               display: "flex",
-              flexDirection: "column",
+              flexWrap: "wrap",
               alignItems: "center",
-              gap: 0.25,
+              justifyContent: "center",
+              gap: 0.5,
             }}
           >
             <ProcessStatusField source="state" />
             {isHistory && (
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }}>
                 {translate(
                   isFailed
                     ? "dashboard.backgroundProcesses.failedBefore"
@@ -296,8 +301,8 @@ const CardBody = ({
     );
   }
   return (
-    <TableContainer sx={{ maxHeight: 216 }}>
-      <Table size="small">
+    <TableContainer>
+      <Table size="small" sx={{ tableLayout: "fixed", "& th:first-of-type": { width: "45%" } }}>
         <TableHead>
           <TableRow>
             {COLUMNS.map((column) => (
@@ -386,10 +391,13 @@ const BackgroundProcessesCard = (): ReactNode => {
           {translate("dashboard.backgroundProcesses.title")}
         </Typography>
       }
-      subheader={translate(SCOPE_KEYS[answer])}
+      subheader={<Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.3 }}>
+        {translate(SCOPE_KEYS[answer])}
+      </Typography>}
       cardProps={{
-        variant: "outlined",
-        sx: { minWidth: 0, boxShadow: "none", borderRadius: 2 },
+        variant: "elevation",
+        elevation: 1,
+        sx: { minWidth: 0 },
       }}
       headerProps={{
         sx: { alignItems: "center", minHeight: 40, px: 1.5, py: 0.25 },
@@ -451,7 +459,7 @@ const BackgroundProcessesCard = (): ReactNode => {
           </Typography>
         </Box>
       }
-      footerProps={{ sx: { px: 0, py: 0.75, minHeight: 40 } }}
+      footerProps={{ sx: { px: 0, py: 0.25, minHeight: 28 } }}
     >
       <CardBody answer={answer} rows={rows} decidedIds={decidedIds} />
     </SimpleCard>

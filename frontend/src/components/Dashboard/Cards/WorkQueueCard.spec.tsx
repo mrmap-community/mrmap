@@ -95,7 +95,7 @@ vi.mock("../../MUI/SimpleCard", () => ({
     children?: ReactNode;
   }) => (
     <section>
-      <h2>{title}</h2>
+      <div>{title}</div>
       <p>{subheader}</p>
       {children}
     </section>

@@ -130,10 +130,12 @@ What each gate decides
     metadata is ignored for precedence (section 10), so a new build of the
     baseline version is not a bump, and a prerelease sorts *below* the release
     it precedes (section 11), so an rc candidate carries the version it will
-    become (``0.2.0-rc.1``, the convention of ``scripts/image_release.py``)
+    become (``0.2.0-rc.1``, the convention the release image build of
+    ``.github/workflows/release-images.yml`` refuses to tag)
     and not the baseline's own. The baseline itself must be a **stable**
-    release: an rc announces a release instead of being one (``image_release.py``
-    refuses the stable aliases for a prerelease), and the rc of 0.2.0 already
+    release: an rc announces a release instead of being one (the release image
+    build of ``.github/workflows/release-images.yml`` refuses a prerelease as a
+    stable version tag), and the rc of 0.2.0 already
     carries the movement that 0.2.0 releases - so a prerelease in the manifest
     is a *cannot run*, not a reading of the bump. A version the pattern cannot
     read is a *cannot run* (exit 2) too, never a traceback: exit 1 means the

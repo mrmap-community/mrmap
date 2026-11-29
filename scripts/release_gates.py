@@ -74,7 +74,7 @@ version   Decide what the candidate's version must be from the classified
            metadata never moves a version ahead (section 10), and a prerelease
            sorts BELOW the release it precedes (section 11), so an rc candidate
            must carry the version it will become (`0.2.0-rc.1`, the convention
-           of `image_release.py`) and not the baseline's own - while the
+           of the release image build) and not the baseline's own - while the
            baseline itself must be a STABLE release, because the rc of 0.2.0
            already carries the movement that 0.2.0 releases. A version the
            regex cannot read is a cannot-run (exit 2), never a traceback
@@ -190,7 +190,7 @@ def semver_parse(version, what="version"):
 
     Read from SEMVER_RE's own groups, never by splitting on '.': this project
     allows the prerelease and build-metadata suffixes on purpose (#1579 -
-    `0.2.0-rc.1`, `0.2.0+9f8e7d6`, and `scripts/image_release.py` tags rc
+    `0.2.0-rc.1`, `0.2.0+9f8e7d6`, and the release image build tags rc
     candidates that way), so a split yields `int("0-rc")` and raises. A
     traceback would exit 1, which this tool reserves for a decision the gate
     made AGAINST a candidate; a version the gate cannot read is not a
@@ -298,7 +298,7 @@ def read_baseline(root, path, document_required=True):
                 f"{path}: released mode needs a strict SemVer 'version'")
         if semver_parse(version, f"{path} 'version'")[3]:
             # The baseline is the previous SUPPORTED stable release, and a
-            # prerelease is not one: scripts/image_release.py refuses the
+            # prerelease is not one: the release image build refuses the
             # stable aliases for a prerelease precisely because an rc promises
             # a release instead of being one. Letting an rc in here would also
             # make the bump question undecidable, since the rc of 0.2.0 already
@@ -306,7 +306,7 @@ def read_baseline(root, path, document_required=True):
             raise GateCannotRun(
                 f"{path}: the contract baseline must be a stable release, not "
                 f"the prerelease {version} (an rc announces a release, it is "
-                "not a supported one - image_release.py refuses the stable "
+                "not a supported one - the release image build refuses the stable "
                 "aliases for a prerelease)")
         if document_required and not document:
             raise GateCannotRun(
@@ -839,7 +839,7 @@ def cmd_version(args):
                 f"{baseline_version}: a released version never moves "
                 "backwards, and a prerelease sorts below the release it "
                 "precedes - an rc candidate carries the version it will "
-                "become (`0.2.0-rc.1`, scripts/image_release.py), not the "
+                "become (`0.2.0-rc.1`, the release image build), not the "
                 "baseline's")
         elif order == 0 and required:
             problems.append(

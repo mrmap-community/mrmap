@@ -55,16 +55,19 @@ Lifecycle
    human approves and merges it. The merge produces the ``vX.Y.Z`` tag and
    advances master; release notes and ``CHANGELOG.md`` are maintained by that
    PR, never by hand.
-3. **Build and promote.** The tagged commit's images are built and their
-   digests attested; the compatibility gates
+3. **Build and promote.** ``.github/workflows/release-images.yml`` builds both
+   first-party images once from the exact reviewed commit with the official
+   Docker actions, smoke-tests each published image **by digest**, keeps the
+   build provenance and verifies it with ``gh attestation verify``; the
+   compatibility gates
    (:ref:`release gates <release-compatibility-gates>`) judge the candidate.
-   Promotion itself runs by digest through ``scripts/image_release.py
-   --promote`` - the tested bytes get the stable tag, never a rebuild - and is
-   dispatched manually - see
+   The version tag is written by the workflow's own ``publish-images`` job -
+   behind the protected ``release-stable`` environment and only with
+   ``publish=true`` - and it tags **by digest** with ``docker buildx imagetools
+   create``, so the tested bytes get the stable name and never a rebuild. The
+   two digests are handed to the promotion as job outputs; see
    :ref:`release promotion <release-promotion>` for the gate's evidence
-   requirements. Until a publisher workflow is wired (deliberately open,
-   #1581), no tag has attestable digests, so no promotion can pass its gate;
-   the first candidate is the ``0.2.0`` cut.
+   requirements. The first candidate is the ``0.2.0`` cut.
 4. **Verify on master.** The promotion step re-runs the version upgrade gate
    against master with the candidate's migrations before anything is called
    stable, and records a machine- and human-readable report as a run

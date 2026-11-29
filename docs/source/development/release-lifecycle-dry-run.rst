@@ -191,7 +191,8 @@ journal proves the refused run cost no tag and no release.
 A prerelease is refused: the walk dispatches ``0.2.0-rc.1`` at the promotion and
 ``verify`` stops it, because a stable identity is what this mechanism writes and
 #1579's prerelease grammar belongs to the planner and to
-``scripts/image_release.py``, not to a stable tag; what it never gets is the
+the candidate channel of ``.github/workflows/release-images.yml``, not to a
+stable tag; what it never gets is the
 stable identity of its line, which the walk proves by finding no tag and no
 release at all. The three places that decide a published identity agree on that
 without talking to each other: the top-level ``tag_pattern`` of the lifecycle, which the stable channel

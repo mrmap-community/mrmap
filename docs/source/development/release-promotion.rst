@@ -173,8 +173,9 @@ Deliberate limits, named
   tested upgrade baseline, which #1800 has to verify first — so the stable path
   is complete and prerelease semantics stay unopened rather than invented here.
 * **No rolling aliases.** Q1 of #1578 answered the tag shape and approved no
-  alias, so no stable version tag moves once written and ``image_release.py``
-  keeps refusing image aliases until a reviewed alias ledger is on record.
+  alias, so no stable version tag moves once written and neither the
+  promotion workflow nor the image build of ``release-images.yml`` can name one
+  until a reviewed alias ledger is on record.
 * **The tag is the anchor.** The planner re-anchors ``last-release-sha`` from
   the tag itself (see :ref:`release-planning`); promotion emits the tag and the
   release in one run rather than reacting to events.

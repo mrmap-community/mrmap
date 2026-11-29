@@ -64,9 +64,9 @@ class Command(BaseCommand):
                  "family (repeatable); see the report's dataset ids")
         parser.add_argument(
             "--wal", action="store_true",
-            help="also read pg_wal_bytes(); it needs superuser or "
-                 "pg_read_all_stats and reports the reason rather than zero "
-                 "when the role has neither")
+            help="also read the cluster's WAL counter from pg_stat_wal; it "
+                 "needs superuser or pg_read_all_stats and reports the reason "
+                 "rather than zero when the role has neither")
         parser.add_argument(
             "--no-media", action="store_true",
             help="skip the walk of the media storage and the log directory; "

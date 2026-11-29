@@ -121,6 +121,10 @@ STACK_LOADER_HOST = "localhost"
 #: readiness is a minute-scale question here, and every probe of a Django which is
 #: still importing is a connection the web tier pays for while it should boot.
 BOOT_POLL_INTERVAL_SECONDS = 5
+#: the socket timeout of one readiness request, and the guard around its process:
+#: a probe is meant to answer or fail quickly, and it is the waiting which is
+#: allowed to be patient
+PROBE_REQUEST_TIMEOUT_SECONDS = 30
 
 #: how a generated override takes a mapping away again: compose's own
 #: ``!reset`` tag, which has to be the tag of the empty sequence itself - as a
@@ -747,13 +751,15 @@ def plan_lines(data, arm, cell, profile):
         lines.append("docker compose %s -p %s up -d %s"
                      % (files, project, " ".join(cell["services"])))
         # the boot budget travels with the probe here too, so the printed plan
-        # stays the command run actually executes rather than a weaker copy of it
+        # stays the command run actually executes rather than a weaker copy of
+        # it: one short request per attempt, retried until the budget is spent
         lines.append("python3 scripts/http_process_bench.py wait-ready --arm %s"
-                     " --base-url %s --timeout %s --interval %s"
+                     " --base-url %s --once --boot-seconds <elapsed>"
                      " --out <out>/http-%s-%s.jsonl"
-                     % (arm["name"], cell["base_url"],
-                        protocol["boot_timeout_seconds"],
-                        BOOT_POLL_INTERVAL_SECONDS, arm["name"], cell["name"]))
+                     "   # retried every %ss until it answers, for up to %ss"
+                     % (arm["name"], cell["base_url"], arm["name"], cell["name"],
+                        BOOT_POLL_INTERVAL_SECONDS,
+                        protocol["boot_timeout_seconds"]))
         lines.append("python3 scripts/http_process_bench.py load --arm %s --phase"
                      " warmup --base-url %s %s --requests %s --concurrency %s"
                      " --out <out>/http-%s-%s.jsonl"
@@ -1057,18 +1063,12 @@ def run_http_cell(args, arm, cell, stack, out, protocol):
                                                         cell["name"])))
     else:
         records = out_path
-    # the boot budget is a protocol figure, and it has to reach the probe: the
-    # driver defaults to 180s of polling, which a cold dev boot - migrate on a
-    # fresh volume plus gunicorn preload - overruns, and the probe would report
-    # "never answered" for a web tier which answers a minute later. The
-    # subprocess guard waits past the probe on purpose, so a cell which gives up
-    # says so in its own record instead of being killed mid-poll.
+    # the boot budget is a protocol figure, and it has to reach the probe: a
+    # cold dev boot - migrate on a fresh volume plus preload - overruns the
+    # driver's 180s default, and the probe would report "never answered" for a
+    # web tier which answers a minute later
     boot_timeout = protocol["boot_timeout_seconds"]
-    result = run(stack.load_argv(bench, "wait-ready", "--arm", arm["name"],
-                                 "--base-url", base, "--out", records,
-                                 "--timeout", str(boot_timeout),
-                                 "--interval", str(BOOT_POLL_INTERVAL_SECONDS)),
-                 cwd=stack.tree, check=False, timeout=boot_timeout + 120)
+    result = wait_for_web_tier(stack, bench, arm, base, records, boot_timeout)
     if result is None or result.returncode != 0:
         # what the probe said is the whole diagnosis - its stdout carries the
         # elapsed boot and the status it saw, its stderr carries a compose
@@ -1164,6 +1164,40 @@ def refuse_empty_load(out_path, arm_name, cell_name):
                          " may be drawn from it (check the address of the cell"
                          " against the Host validation of the web tier, #949)"
                          % (answered, arm_name, cell_name))
+
+
+def wait_for_web_tier(stack, bench, arm, base, records, boot_timeout):
+    """Poll the readiness path from this process until it answers.
+
+    Each attempt is one short request in its own process; the waiting and the
+    clock which measures the boot live here. A single ``wait-ready`` for the
+    whole budget cannot work in stack mode: the probe then runs as one
+    ``compose exec`` session inside the container it waits for, exactly while
+    that container is at its busiest booting, and the exec propagates the
+    container's exit code - a prober the cgroup's out-of-memory killer chose
+    came back as 137 and the cell said "never answered within 900s" about a web
+    tier which had been reachable for a minute. A probe which has to survive its
+    own request cannot be a process which lives through the boot.
+
+    The last attempt is what a failure reports, so the caller still gets the
+    probe's own words; the record of the boot is written by the driver, which
+    owns the record schema.
+    """
+    def probe(when):
+        return run(stack.load_argv(
+            bench, "wait-ready", "--arm", arm["name"], "--base-url", base,
+            "--out", records, "--once", "--boot-seconds", "%.2f" % when),
+            cwd=stack.tree, check=False, timeout=PROBE_REQUEST_TIMEOUT_SECONDS)
+
+    deadline = time.monotonic() + boot_timeout
+    started = time.monotonic()
+    result = None
+    while time.monotonic() < deadline:
+        result = probe(time.monotonic() - started)
+        if result is not None and result.returncode == 0:
+            return result
+        time.sleep(BOOT_POLL_INTERVAL_SECONDS)
+    return result
 
 
 def storage_delta(before, after):

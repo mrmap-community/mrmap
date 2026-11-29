@@ -567,6 +567,8 @@ def cmd_load(args):
 
 def cmd_wait_ready(args):
     parsed = _base(args.base_url)
+    if args.once:
+        return _probe_once(args, parsed)
     started = time.monotonic()
     status = None
     while time.monotonic() - started < args.timeout:
@@ -582,16 +584,56 @@ def cmd_wait_ready(args):
         except Exception:
             time.sleep(args.interval)
     elapsed = time.monotonic() - started
-    _append_record(args.out, {
+    _append_record(args.out, _boot_record(args, status, elapsed))
+    print("arm=%s boot=%ss status=%s" % (args.arm, round(elapsed, 2), status))
+    return 0 if status else 1
+
+
+def _probe_once(args, parsed):
+    """One request, one record, no waiting - the loop belongs to the caller.
+
+    A stack-mode readiness wait runs inside the container it is waiting for, and
+    that container is busy booting: during ``migrate`` it is the process most
+    likely to be chosen by the cgroup's out-of-memory killer, and ``compose
+    exec`` propagates the container's exit code, so a killed prober came back as
+    137 and the caller read it as "the web tier never answered within the boot
+    budget". One short request per invocation keeps every exec session out of
+    that window and leaves the waiting - and the clock which measures the boot -
+    with whoever owns the boot budget.
+    """
+    status = None
+    started = time.monotonic()
+    try:
+        conn = _http_conn(parsed, args.timeout or 5)
+        conn.request("GET", args.ready_path, headers={"Connection": "close"})
+        resp = conn.getresponse()
+        resp.read()
+        status = resp.status
+        conn.close()
+    except Exception:
+        pass
+    elapsed = time.monotonic() - started
+    _append_record(args.out, _boot_record(args, status, elapsed))
+    print("arm=%s boot=%ss status=%s" % (args.arm, round(elapsed, 2), status))
+    return 0 if status else 1
+
+
+def _boot_record(args, status, elapsed):
+    """The boot record, timed by whoever owns the boot budget.
+
+    ``--boot-seconds`` is what a caller which drives the poll itself passes, so
+    that the figure in the record is the time until the first answer and not the
+    duration of the single request which happened to observe it.
+    """
+    return {
         "kind": "boot",
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "arm": args.arm, "phase": args.phase, "notes": args.notes,
         "base_url": args.base_url, "ready_path": args.ready_path,
-        "first_response_s": round(elapsed, 2),
+        "first_response_s": round(
+            args.boot_seconds if args.boot_seconds is not None else elapsed, 2),
         "ready_status": status,
-    })
-    print("arm=%s boot=%ss status=%s" % (args.arm, round(elapsed, 2), status))
-    return 0 if status else 1
+    }
 
 
 def cmd_report(args):
@@ -684,6 +726,11 @@ def build_parser():
     ready.add_argument("--ready-path", default="/api/auth/session")
     ready.add_argument("--timeout", type=float, default=180.0)
     ready.add_argument("--interval", type=float, default=0.5)
+    ready.add_argument("--once", action="store_true",
+                       help="probe exactly once and report, without waiting")
+    ready.add_argument("--boot-seconds", type=float, default=None,
+                       help="record this as the time until the first answer, "
+                            "for a caller which drives the poll itself")
 
     token = sub.add_parser("token", help="print a knox token")
     token.add_argument("--base-url", required=True)

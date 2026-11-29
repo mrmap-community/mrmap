@@ -419,6 +419,56 @@ def test_refuse_empty_load():
     shutil.rmtree(directory, ignore_errors=True)
 
 
+@check("a readiness probe which is killed does not end the boot wait")
+def test_wait_for_web_tier_survives_a_killed_probe():
+    # the shape of the first real stack run: the probe process lived inside the
+    # booting container, the cgroup's out-of-memory killer chose it, compose exec
+    # propagated 137 - and the cell called that "never answered within 900s"
+    stack = OB.Stack(str(ROOT), "mrmap-issue-1777-boot", ["docker-compose.yml"],
+                     {"name": "diagnostics-off"}, None, "stack")
+    stack.loader_mode = "stack"
+    stack.loader_staging = os.path.join(str(ROOT), "backend", "observability-bench",
+                                        "loader")
+    arm = {"name": "diagnostics-off"}
+    seen = []
+    outcomes = [
+        subprocess.CompletedProcess([], 137, "", ""),
+        subprocess.CompletedProcess([], 1, "", 'service "backend" is not running'),
+        subprocess.CompletedProcess([], 0, "arm=diagnostics-off boot=8s status=200",
+                                    ""),
+    ]
+
+    def fake_run(command, check=True, cwd=None, env=None, timeout=3600):
+        seen.append((list(map(str, command)), timeout))
+        return outcomes.pop(0) if outcomes else subprocess.CompletedProcess([], 1, "", "")
+
+    real_run, real_sleep = OB.run, OB.time.sleep
+    OB.run = fake_run
+    OB.time.sleep = lambda _seconds: None
+    try:
+        result = OB.wait_for_web_tier(stack, str(ROOT / "scripts" / "http_process_bench.py"),
+                                      arm, "http://localhost:8001", "/tmp/rec.jsonl", 900)
+        assert result.returncode == 0, result
+        assert len(seen) == 3, "the wait gave up on the first killed probe"
+        # every attempt is one short request with its own guard, not a session
+        # which lives through the boot it is waiting for
+        for _command, timeout in seen:
+            assert timeout == OB.PROBE_REQUEST_TIMEOUT_SECONDS, timeout
+        joined = " ".join(seen[0][0])
+        assert "--once" in joined and "--boot-seconds" in joined, joined
+        assert "--timeout" not in joined, "a single probe must not own the budget"
+        # and the failure path still reports the probe's own words
+        seen2 = []
+        OB.run = lambda command, check=True, cwd=None, env=None, timeout=3600: (
+            seen2.append(1) or subprocess.CompletedProcess([], 137, "", "killed"))
+        failed = OB.wait_for_web_tier(stack, "bench", arm, "http://localhost:8001",
+                                      "/tmp/rec.jsonl", 20)
+        assert failed.returncode == 137 and failed.stderr == "killed", failed
+        assert len(seen2) > 1, "a budget of 20s must still have retried"
+    finally:
+        OB.run, OB.time.sleep = real_run, real_sleep
+
+
 @check("the stack loader runs the same script below the bind mount")
 def test_stack_loader_argv():
     stack = OB.Stack(str(ROOT), "mrmap-issue-1777-x", ["docker-compose.yml"],
@@ -698,10 +748,15 @@ def test_plan_commands():
             # the boot budget is a protocol figure too, and a plan which omits it
             # is a plan which hands the probe the driver's 180s default - long
             # enough for no cold dev boot, and short enough to fail a web tier
-            # which answers a minute later
-            assert "--timeout %s" % data["protocol"]["boot_timeout_seconds"] \
+            # which answers a minute later. It is a budget on the *waiting*, not
+            # on a request: the readiness wait is one short request per attempt
+            # ("--once"), because a probe which lived through the boot would live
+            # inside the booting container and be the first thing its cgroup
+            # evicts under memory pressure.
+            assert "--once" in text, text
+            assert "for up to %ss" % data["protocol"]["boot_timeout_seconds"] \
                 in text, text
-            assert "--interval %s" % OB.BOOT_POLL_INTERVAL_SECONDS in text, text
+            assert "every %ss" % OB.BOOT_POLL_INTERVAL_SECONDS in text, text
             assert "du -sk" in text, "a cell with media paths must be inventoried"
         # the protocol's numbers have to be the protocol's, not a copy
         assert str(data["protocol"]["requests"] * data["protocol"]["repeats"]) in text \
@@ -992,6 +1047,7 @@ def main():
     test_occupied_address_refused()
     test_occupied_address_loads_in_stack()
     test_refuse_empty_load()
+    test_wait_for_web_tier_survives_a_killed_probe()
     test_stack_loader_argv()
     test_partial_run_keeps_other_cells()
     test_manifest_unions_partial_runs()

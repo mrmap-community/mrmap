@@ -1605,16 +1605,28 @@ def cmd_report(args, data):
                 if row["evidence"]:
                     print("    %-39s evidence=%s" % ("", ",".join(row["evidence"])))
             for phase, row in sorted((entry.get("http") or {}).items()):
+                # a boot row has no throughput at all - it is the readiness
+                # probe's record - and printing every phase of a cell through the
+                # load columns crashed report() on the first real run, because it
+                # reached for "answered" which only a load row ever has. report()
+                # is the readable half of the artifact and no test had ever
+                # called it.
+                if "answered" not in row and "requests" not in row:
+                    print("    http      %-30s first_answer=%-11s status=%s"
+                          % (phase, row.get("ready_seconds"),
+                             row.get("ready_status")))
+                    continue
                 print("    http      %-30s n=%-5s rps=%-7s p50=%-7s p95=%-7s p99=%-7s"
                       " errors=%-4s peer_p95=%-7s ws=%s"
                       % (phase,
-                         row["answered"] if row["answered"] is not None
-                         else row["requests"], row["rps"], row["p50_ms"],
-                         row["p95_ms"], row["p99_ms"], row["errors"],
-                         row["peer_p95_ms"],
-                         "-" if row["websocket_open"] is None
+                         row.get("answered") if row.get("answered") is not None
+                         else row.get("requests"), row.get("rps"),
+                         row.get("p50_ms"), row.get("p95_ms"), row.get("p99_ms"),
+                         row.get("errors"), row.get("peer_p95_ms"),
+                         "-" if row.get("websocket_open") is None
                          else "%s open, %s closed early"
-                         % (row["websocket_open"], row["websocket_closed_early"])))
+                         % (row.get("websocket_open"),
+                            row.get("websocket_closed_early"))))
             for phase, row in sorted((entry.get("memory") or {}).items()):
                 print("    memory    %-30s samples=%-4s stack_peak=%-12s"
                       " committed=%-12s pss=%-12s cpu_usec=%-11s oom=%s"

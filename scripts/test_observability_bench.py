@@ -14,8 +14,10 @@ Exit 0 when every check passes, 1 with the failed ones listed.
 """
 
 import argparse
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -872,6 +874,28 @@ def test_unknown_knob_refused():
         shutil.rmtree(out, ignore_errors=True)
 
 
+@check("report prints every phase of a real run, boot row included")
+def test_report_prints_a_real_run():
+    # report() is the readable half of the artifact and had never been called by
+    # a test, so it survived printing a boot row - which has no throughput at
+    # all - through the load columns and KeyError-ing on "answered". The first
+    # stack run reached it with a real boot record and crashed there.
+    with tempfile.TemporaryDirectory() as directory:
+        write_synthetic_run(directory)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            assert OB.cmd_report(args(out=directory), OB.load_arms(str(ARMS))) == 0
+        printed = buffer.getvalue()
+    assert "arm diagnostics-off" in printed, printed
+    assert "cell harvesting-import" in printed, printed
+    # the boot row reports the boot, the load row reports the load, and neither
+    # reaches for a column the other owns
+    assert "first_answer=" in printed and "3.0" in printed, printed
+    assert "status=200" in printed, printed
+    assert "rps=" in printed and "errors=" in printed, printed
+    assert "storage" in printed, printed
+
+
 @check("verify refuses a manifest which does not match the arms file")
 def test_verify_digest_mismatch():
     with tempfile.TemporaryDirectory() as directory:
@@ -1009,7 +1033,11 @@ def write_synthetic_run(directory):
                              (arm.get("celery_env") or {}).items()}}))
             else:
                 rows = [
-                    {"kind": "boot", "arm": name, "seconds": 3.0},
+                    # the field names the driver really writes - a fixture with
+                    # a "seconds" key of its own is how a boot row came to be
+                    # read as empty for runs which had recorded both figures
+                    {"kind": "boot", "arm": name, "first_response_s": 3.0,
+                     "ready_status": 200},
                     {"kind": "load", "arm": name, "phase": "warmup",
                      "requests": 50, "http": {"overall": {"n": 50, "rps": 90.0,
                                                           "errors": 0,
@@ -1090,6 +1118,7 @@ def main():
     test_refuse_empty_load()
     test_wait_for_web_tier_survives_a_killed_probe()
     test_sample_surfaces_the_wrapped_exit_code()
+    test_report_prints_a_real_run()
     test_stack_loader_argv()
     test_partial_run_keeps_other_cells()
     test_manifest_unions_partial_runs()

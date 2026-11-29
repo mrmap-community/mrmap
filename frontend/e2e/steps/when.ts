@@ -50,12 +50,12 @@ When("I expand the results of {word}", async ({ world }, group) => {
 When("I sort by {word} {word}", async ({ world }, field, direction) => {
   await world.ui.clickButton(`sort by ${field}`);
   const flip = direction.toLowerCase() === "descending" ? `${field} descending` : `${field} ascending`;
-  await world.page.getByRole("menuitem", { name: new RegExp(flip, "i") }).first().click();
+  await world.ui.clickMenuItem(new RegExp(flip, "i"));
 });
 
 When("I add the filter {string}", async ({ world }, filter) => {
   await world.ui.clickButton("ADD FILTER");
-  await world.page.getByRole("option", { name: filter, exact: false }).first().click();
+  await world.ui.clickOption(filter);
 });
 
 When("I export the current view", async ({ world }) => {

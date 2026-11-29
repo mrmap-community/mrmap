@@ -240,11 +240,142 @@ Three rules keep the grammar small:
 - Step text is English a reviewer who never saw the DOM can verify
   against a screenshot of the run. A sentence naming a widget class or a
   URL fragment sits in the wrong layer.
-- Duplication guard (#1691): the step registry lists every defined step.
-  A new step whose wording differs from an existing one by a synonym
-  needs its commit message to name the considered step and why it does
-  not fit - the gate ``frontend/src/components/AGENTS.md`` enforces for
-  components, applied to steps.
+- Duplication guard (#1691): the step catalog lists every defined step
+  with the examples that use it, and ``scripts/bdd_steps.py`` refuses a
+  near-duplicate, a duplicate definition and a resource-specific CRUD or
+  navigation step. The section below documents the catalog, the rules and
+  the exception policy.
+
+The step catalog and the reuse guard (#1691)
+============================================
+
+The grammar above is only reusable while somebody can answer "does a step
+for this already exist?" without reading ``steps/*.ts``. Two artifacts
+carry that answer, and both are produced rather than maintained:
+
+``frontend/e2e/step-catalog.json``
+   The machine-readable catalog: every definition with its keyword,
+   signature, parameter types, file and line, whether a feature uses it,
+   and up to three of the feature lines that do. Plus the feature list -
+   title, tags, step count, scenario count - and the rule table the guard
+   applies. Regenerate and commit it in the same PR that touches a step:
+
+   .. code-block:: bash
+
+      python3 scripts/bdd_steps.py --write
+      python3 scripts/bdd_steps.py --format markdown   # the same data, readable
+
+   It is generated content: ``scripts/test_bdd_steps.py`` rebuilds it and
+   fails the PR when the committed file no longer describes the vocabulary,
+   ignoring only its ``generatedAt`` stamp. #1695's parity check and #1701's
+   catalog-to-scenario mapping read this file rather than grepping.
+
+``scripts/bdd_steps.py``
+   The gate. Standard library only, so the ``repo-tooling`` job of
+   ``.github/workflows/script-tests.yml`` runs it through
+   ``scripts/check_repo_tooling.sh`` on a bare runner - no node, no docker,
+   no network. Exit 1 on a blocking finding, 2 when it could not read its
+   subject at all.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 62 20
+
+   * - Rule
+     - What it refuses
+     - Gate
+   * - ``BDD-STEP-001``
+     - a step definition no feature calls. Advisory: #1689 landed the
+       grammar before its consumers (#1692, #1693, #1695), so the catalog's
+       ``used: false`` is where the debt is visible while the vocabulary is
+       still being built.
+     - advisory
+   * - ``BDD-STEP-002``
+     - the same signature defined twice, whether or not a scenario uses it
+     - blocking
+   * - ``BDD-STEP-003``
+     - a near-duplicate: same category, same parameter shape, wording that
+       differs only by a synonym or a filler word. This is the gate the
+       ``frontend/src/components/AGENTS.md`` reuse rule is for components.
+     - blocking
+   * - ``BDD-STEP-004``
+     - a resource-specific CRUD/navigation step, and a step text carrying a
+       selector, a wait or a URL
+     - blocking
+   * - ``BDD-STEP-005``
+     - a feature step that matches no definition, matches several, or uses a
+       parameter type nobody registered with ``defineParameterType``
+     - blocking
+   * - ``BDD-STEP-006``
+     - a step text that is not a sentence of the grammar - it does not read
+       as ``<keyword> <sentence>``, or repeats a keyword inside itself
+     - blocking
+   * - ``BDD-STEP-007``
+     - an entry of the exceptions register which matches nothing any more, so
+       the exemption it grants has silently stopped existing
+     - blocking
+
+Why ``bddgen`` is not the gate
+------------------------------
+
+``npm run bdd:gen`` already exits 1 for a missing or ambiguous step, and
+``npm run bdd:steps`` prints the grammar. It cannot be the reuse gate, for
+two reasons. It needs node plus an ``npm ci`` of the harness, and the
+tooling job has neither - a check that skipped its whole subject there would
+report a pass it had not measured. And its catalog is text on a terminal:
+no usage counts, no categories, no provenance.
+
+What it cannot see at all is the duplication that has no scenario yet.
+``bddgen`` validates the steps a feature *uses*; two definitions of a
+sentence no scenario calls load happily and stay forever. That is exactly
+the parallel implementation the reuse rule exists to prevent, so
+``BDD-STEP-002`` and ``BDD-STEP-003`` do not ask whether either copy is
+used. ``--bddgen`` adds the upstream verdict where node exists, and says so
+out loud where it does not.
+
+Exceptions, and how to evolve the vocabulary
+--------------------------------------------
+
+Two ways to say "this one is deliberate", and both require a reason:
+
+- ``scripts/bdd_steps_exceptions.json`` - reviewed content, in the sense
+  that the pull request editing it *is* the review, the way
+  ``scripts/orm_lint_baseline.json`` is. An entry names a rule, a match
+  against ``<location> <message>``, and a reason; an entry without a reason
+  exempts nothing, and an entry that stops matching anything is itself
+  reported, so an exemption cannot outlive the step it excused.
+- ``// bdd-steps: ignore BDD-STEP-003 -- <reason>`` on the line of the
+  definition. Same hygiene rule ``scripts/orm_lint.py`` applies to
+  ``orm-lint: ignore``: no justification, no suppression.
+
+Evolving the vocabulary without breaking a scenario is a naming question,
+not a migration:
+
+1. **Widen, do not fork.** ``When I open the list of {word}`` already reads
+   a new resource; a new screen goes in the screens table of
+   ``support/paths.ts`` or a #1690 adapter, not in a new step. A step whose
+   text names a resource is ``BDD-STEP-004`` for that reason.
+2. **A new parameter value is never a breaking change.** Adding a row to an
+   ``Examples`` table, or a screen to the table behind ``{screen}``, cannot
+   break an existing scenario. That is the cheap direction of growth.
+3. **Renaming or re-typing a signature is breaking**, because feature files
+   reference steps by their sentence. Land the new wording, switch every
+   feature off the old one in the same PR, and delete the old definition in
+   that PR too - ``BDD-STEP-001`` is what shows the leftover.
+4. **Never overload a step to avoid a new one.** A step that changes
+   behaviour on the content of its argument is the opaque all-purpose
+   scripting step #1687 rules out; two honest steps are cheaper than one
+   conditional step, and the guard will not stop you from adding the second.
+5. **Steps are additive across tiers.** A step is used by the ``@smoke``
+   tier the moment a feature names it; nothing about adding one changes what
+   an existing tier runs.
+
+The reuse evidence #1691 asks for is ``features/shared-vocabulary.feature``:
+a ``DatasetMetadataRecord`` (the explorer result list beside a coverage map,
+no table at all) and a ``WebMapService`` (the react-admin datagrid with its
+loading skeleton) read through the same five sentences. The shape difference
+is resolved by the adapter from the route, so a third resource costs an
+``Examples`` row and not a step.
 
 Scenario-state lifetimes
 ========================

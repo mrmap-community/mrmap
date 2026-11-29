@@ -1,0 +1,21 @@
+{
+  "_comment": [
+    "Reviewed exemptions of scripts/bdd_steps.py, the step reuse guard (#1691).",
+    "This file is reviewed content the way scripts/orm_lint_baseline.json is:",
+    "the pull request that edits it is the review.",
+    "",
+    "An entry names one rule, a `match` tested against '<location> <message>'",
+    "of a finding (a substring, or a * glob), and a `reason`. An entry without",
+    "a reason exempts nothing, and an entry that stops matching anything is",
+    "reported as stale - an exemption must not outlive the step it excused.",
+    "",
+    "The alternative, for one definition only, is a comment on its own line:",
+    "    // bdd-steps: ignore BDD-STEP-003 -- <reason>",
+    "",
+    "There are no exemptions today: the vocabulary #1688 and #1689 shipped",
+    "the guard without one, which is the baseline: a new entry has to argue",
+    "for itself against the step it duplicates, exactly as a new component has",
+    "to argue against the one frontend/src/components/AGENTS.md inventories."
+  ],
+  "rules": []
+}

@@ -1,0 +1,850 @@
+{
+  "schemaVersion": "mrmap.bdd-steps.v1",
+  "generator": "scripts/bdd_steps.py",
+  "generatedAt": "2026-11-29T22:51:26+00:00",
+  "engine": "mrmap-bdd-steps",
+  "harness": "frontend/e2e",
+  "grammar": {
+    "keywords": [
+      "Given",
+      "When",
+      "Then"
+    ],
+    "parameterTypes": [
+      "float",
+      "int",
+      "screen",
+      "string",
+      "word"
+    ],
+    "categories": {
+      "Given": 6,
+      "When": 15,
+      "Then": 14
+    }
+  },
+  "summary": {
+    "definitions": 35,
+    "used": 10,
+    "unused": 25,
+    "features": 4,
+    "featureSteps": 19,
+    "blockingFindings": 0
+  },
+  "steps": [
+    {
+      "id": "76e450773e92",
+      "keyword": "Given",
+      "signature": "the acceptance stack answers",
+      "category": "Given",
+      "types": [],
+      "file": "frontend/e2e/steps/given.ts",
+      "line": 21,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "Given",
+          "text": "the acceptance stack answers",
+          "file": "frontend/e2e/features/failure-demonstration.feature",
+          "line": 14
+        },
+        {
+          "keyword": "Given",
+          "text": "the acceptance stack answers",
+          "file": "frontend/e2e/features/portal-search.feature",
+          "line": 12
+        },
+        {
+          "keyword": "Given",
+          "text": "the acceptance stack answers",
+          "file": "frontend/e2e/features/record-lists.feature",
+          "line": 18
+        }
+      ],
+      "exampleCount": 4
+    },
+    {
+      "id": "3c83410eb141",
+      "keyword": "Given",
+      "signature": "I am authenticated as {word} through the API",
+      "category": "Given",
+      "types": [
+        "word"
+      ],
+      "file": "frontend/e2e/steps/given.ts",
+      "line": 26,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "0b038247ec2b",
+      "keyword": "Given",
+      "signature": "the {word} role has a token",
+      "category": "Given",
+      "types": [
+        "word"
+      ],
+      "file": "frontend/e2e/steps/given.ts",
+      "line": 40,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "7a1eb9f78370",
+      "keyword": "Given",
+      "signature": "I am an anonymous user",
+      "category": "Given",
+      "types": [],
+      "file": "frontend/e2e/steps/given.ts",
+      "line": 51,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "3240ce0e90cf",
+      "keyword": "Given",
+      "signature": "the seed data is visible to me",
+      "category": "Given",
+      "types": [],
+      "file": "frontend/e2e/steps/given.ts",
+      "line": 55,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "05817dedbc64",
+      "keyword": "Given",
+      "signature": "the title of the seeded {word} is known to me",
+      "category": "Given",
+      "types": [
+        "word"
+      ],
+      "file": "frontend/e2e/steps/given.ts",
+      "line": 62,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "7298cd9ea8ca",
+      "keyword": "Then",
+      "signature": "I should see {string}",
+      "category": "Then",
+      "types": [
+        "string"
+      ],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 27,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "Then",
+          "text": "I should see \"this text is never rendered by the acceptance stack\"",
+          "file": "frontend/e2e/features/failure-demonstration.feature",
+          "line": 16
+        },
+        {
+          "keyword": "Then",
+          "text": "I should see \"{seed.dataset.title}\"",
+          "file": "frontend/e2e/features/portal-search.feature",
+          "line": 16
+        }
+      ],
+      "exampleCount": 2
+    },
+    {
+      "id": "ac5e16b365fb",
+      "keyword": "Then",
+      "signature": "I should not see {string}",
+      "category": "Then",
+      "types": [
+        "string"
+      ],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 31,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "739699cb0e3d",
+      "keyword": "Then",
+      "signature": "the list answers with rows",
+      "category": "Then",
+      "types": [],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 35,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "Then",
+          "text": "the list answers with rows",
+          "file": "frontend/e2e/features/record-lists.feature",
+          "line": 20
+        },
+        {
+          "keyword": "Then",
+          "text": "the list answers with rows",
+          "file": "frontend/e2e/features/shared-vocabulary.feature",
+          "line": 25
+        }
+      ],
+      "exampleCount": 2
+    },
+    {
+      "id": "31048c098998",
+      "keyword": "Then",
+      "signature": "the list shows the record named {string}",
+      "category": "Then",
+      "types": [
+        "string"
+      ],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 44,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "Then",
+          "text": "the list shows the record named \"<record>\"",
+          "file": "frontend/e2e/features/record-lists.feature",
+          "line": 21
+        },
+        {
+          "keyword": "Then",
+          "text": "the list shows the record named \"<record>\"",
+          "file": "frontend/e2e/features/shared-vocabulary.feature",
+          "line": 26
+        }
+      ],
+      "exampleCount": 2
+    },
+    {
+      "id": "9fa12873c451",
+      "keyword": "Then",
+      "signature": "the page title contains {string}",
+      "category": "Then",
+      "types": [
+        "string"
+      ],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 59,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "cfc86f4e87d2",
+      "keyword": "Then",
+      "signature": "every API call of the scenario is answered below 400",
+      "category": "Then",
+      "types": [],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 63,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "Then",
+          "text": "every API call of the scenario is answered below 400",
+          "file": "frontend/e2e/features/portal-search.feature",
+          "line": 17
+        }
+      ],
+      "exampleCount": 1
+    },
+    {
+      "id": "e2f07077fb3d",
+      "keyword": "Then",
+      "signature": "no error alert appears",
+      "category": "Then",
+      "types": [],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 67,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "Then",
+          "text": "no error alert appears",
+          "file": "frontend/e2e/features/record-lists.feature",
+          "line": 22
+        },
+        {
+          "keyword": "Then",
+          "text": "no error alert appears",
+          "file": "frontend/e2e/features/shared-vocabulary.feature",
+          "line": 27
+        }
+      ],
+      "exampleCount": 2
+    },
+    {
+      "id": "f0d012d1381d",
+      "keyword": "Then",
+      "signature": "the error alert names {string}",
+      "category": "Then",
+      "types": [
+        "string"
+      ],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 71,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "5bee838f5aa5",
+      "keyword": "Then",
+      "signature": "a file is offered for download",
+      "category": "Then",
+      "types": [],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 75,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "5931b0ab9162",
+      "keyword": "Then",
+      "signature": "the write is refused",
+      "category": "Then",
+      "types": [],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 79,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "c9aa558568f1",
+      "keyword": "Then",
+      "signature": "the {word} background process reaches {word}",
+      "category": "Then",
+      "types": [
+        "word",
+        "word"
+      ],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 86,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "2e301eee1cd0",
+      "keyword": "Then",
+      "signature": "the record still exists",
+      "category": "Then",
+      "types": [],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 90,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "f1ff7c0aeb7f",
+      "keyword": "Then",
+      "signature": "the record is gone",
+      "category": "Then",
+      "types": [],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 94,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "9cc5048f165a",
+      "keyword": "Then",
+      "signature": "a {word} request matching {string} is answered below 400",
+      "category": "Then",
+      "types": [
+        "word",
+        "string"
+      ],
+      "file": "frontend/e2e/steps/then.ts",
+      "line": 98,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "9113ad8b26ba",
+      "keyword": "When",
+      "signature": "I open the {screen} screen",
+      "category": "When",
+      "types": [
+        "screen"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 27,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "When",
+          "text": "I open the search screen",
+          "file": "frontend/e2e/features/failure-demonstration.feature",
+          "line": 15
+        },
+        {
+          "keyword": "When",
+          "text": "I open the search screen",
+          "file": "frontend/e2e/features/portal-search.feature",
+          "line": 13
+        },
+        {
+          "keyword": "When",
+          "text": "I open the <screen> screen",
+          "file": "frontend/e2e/features/record-lists.feature",
+          "line": 19
+        }
+      ],
+      "exampleCount": 3
+    },
+    {
+      "id": "409554293e57",
+      "keyword": "When",
+      "signature": "I open the list of {word}",
+      "category": "When",
+      "types": [
+        "word"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 32,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "When",
+          "text": "I open the list of <resource>",
+          "file": "frontend/e2e/features/shared-vocabulary.feature",
+          "line": 24
+        }
+      ],
+      "exampleCount": 1
+    },
+    {
+      "id": "abf67f7545a5",
+      "keyword": "When",
+      "signature": "I open the path {string}",
+      "category": "When",
+      "types": [
+        "string"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 37,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "bd9e0d185222",
+      "keyword": "When",
+      "signature": "I search for {string}",
+      "category": "When",
+      "types": [
+        "string"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 42,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "When",
+          "text": "I search for \"{seed.dataset.searchterm}\"",
+          "file": "frontend/e2e/features/portal-search.feature",
+          "line": 14
+        }
+      ],
+      "exampleCount": 1
+    },
+    {
+      "id": "027187da37c3",
+      "keyword": "When",
+      "signature": "I expand the results of {word}",
+      "category": "When",
+      "types": [
+        "word"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 46,
+      "used": true,
+      "examples": [
+        {
+          "keyword": "When",
+          "text": "I expand the results of DatasetMetadataRecord",
+          "file": "frontend/e2e/features/portal-search.feature",
+          "line": 15
+        }
+      ],
+      "exampleCount": 1
+    },
+    {
+      "id": "d429ee4a135c",
+      "keyword": "When",
+      "signature": "I sort by {word} {word}",
+      "category": "When",
+      "types": [
+        "word",
+        "word"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 50,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "498ef40b9a97",
+      "keyword": "When",
+      "signature": "I add the filter {string}",
+      "category": "When",
+      "types": [
+        "string"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 56,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "010bdb032afb",
+      "keyword": "When",
+      "signature": "I export the current view",
+      "category": "When",
+      "types": [],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 61,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "5f091da6c973",
+      "keyword": "When",
+      "signature": "I refresh the page",
+      "category": "When",
+      "types": [],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 70,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "dcef1166b5a1",
+      "keyword": "When",
+      "signature": "I open the create form of {word}",
+      "category": "When",
+      "types": [
+        "word"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 75,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "4df0f709e1b2",
+      "keyword": "When",
+      "signature": "I fill the form field {string} with {string}",
+      "category": "When",
+      "types": [
+        "string",
+        "string"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 80,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "5a681da256a0",
+      "keyword": "When",
+      "signature": "I choose {string} for the form field {string}",
+      "category": "When",
+      "types": [
+        "string",
+        "string"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 84,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "e16a224dff1d",
+      "keyword": "When",
+      "signature": "I submit the form",
+      "category": "When",
+      "types": [],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 88,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "c9ce4be1a04a",
+      "keyword": "When",
+      "signature": "I call the endpoint {string} with {word}",
+      "category": "When",
+      "types": [
+        "string",
+        "word"
+      ],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 93,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    },
+    {
+      "id": "486f98b76e5d",
+      "keyword": "When",
+      "signature": "I log out",
+      "category": "When",
+      "types": [],
+      "file": "frontend/e2e/steps/when.ts",
+      "line": 99,
+      "used": false,
+      "examples": [],
+      "exampleCount": 0
+    }
+  ],
+  "features": [
+    {
+      "file": "frontend/e2e/features/failure-demonstration.feature",
+      "title": "A red scenario reports itself red",
+      "tags": [
+        "@intentional-failure",
+        "@negative"
+      ],
+      "stepCount": 3,
+      "scenarios": 1
+    },
+    {
+      "file": "frontend/e2e/features/portal-search.feature",
+      "title": "Portal search over the seeded catalogue",
+      "tags": [
+        "@smoke"
+      ],
+      "stepCount": 6,
+      "scenarios": 1
+    },
+    {
+      "file": "frontend/e2e/features/record-lists.feature",
+      "title": "Record lists of the built SPA",
+      "tags": [
+        "@smoke"
+      ],
+      "stepCount": 5,
+      "scenarios": 7
+    },
+    {
+      "file": "frontend/e2e/features/shared-vocabulary.feature",
+      "title": "One vocabulary reads two different resource families",
+      "tags": [
+        "@smoke"
+      ],
+      "stepCount": 5,
+      "scenarios": 2
+    }
+  ],
+  "rules": {
+    "BDD-STEP-001": {
+      "name": "step definition no feature ever calls",
+      "blocking": false,
+      "description": "A step definition no scenario uses is a second way to say something the vocabulary may already say. Delete it, or name the feature that needs it."
+    },
+    "BDD-STEP-002": {
+      "name": "two definitions of the same step signature",
+      "blocking": true,
+      "description": "The same signature defined twice means one of the two is dead code the moment a scenario uses it. Keep exactly one."
+    },
+    "BDD-STEP-003": {
+      "name": "near-duplicate step wording",
+      "blocking": true,
+      "description": "A step whose wording differs from an existing one only by a synonym or a filler word is the duplication the reuse gate exists for (#1688 'Duplication guard'). Reuse the existing step, or justify the new one in scripts/bdd_steps_exceptions.json."
+    },
+    "BDD-STEP-004": {
+      "name": "resource-specific CRUD/navigation step",
+      "blocking": true,
+      "description": "The step text names a resource. Resource nouns travel as a parameter of a generic step; the resource name belongs in the screens table of support/paths.ts or a #1690 adapter, never in the grammar (#1687 invariant 1)."
+    },
+    "BDD-STEP-005": {
+      "name": "feature step is missing or ambiguous",
+      "blocking": true,
+      "description": "A feature step that matches no definition, or several, does not compile. This is the question bddgen answers too; run `npm run bdd:gen` in frontend/e2e to see the upstream verdict."
+    },
+    "BDD-STEP-007": {
+      "name": "exceptions register entry which matches nothing",
+      "blocking": true,
+      "description": "An exemption whose step is gone is a policy that stopped applying. Delete the entry, or fix its match."
+    },
+    "BDD-STEP-006": {
+      "name": "step outside the grammar",
+      "blocking": true,
+      "description": "Every step text starts with Given, When or Then, so its category is readable before its content is (#1688 'Generic step grammar')."
+    }
+  },
+  "findings": [
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/given.ts:26",
+      "message": "\"Given I am authenticated as {word} through the API\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/given.ts:40",
+      "message": "\"Given the {word} role has a token\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/given.ts:51",
+      "message": "\"Given I am an anonymous user\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/given.ts:55",
+      "message": "\"Given the seed data is visible to me\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/given.ts:62",
+      "message": "\"Given the title of the seeded {word} is known to me\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:31",
+      "message": "\"Then I should not see {string}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:59",
+      "message": "\"Then the page title contains {string}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:71",
+      "message": "\"Then the error alert names {string}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:75",
+      "message": "\"Then a file is offered for download\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:79",
+      "message": "\"Then the write is refused\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:86",
+      "message": "\"Then the {word} background process reaches {word}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:90",
+      "message": "\"Then the record still exists\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:94",
+      "message": "\"Then the record is gone\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/then.ts:98",
+      "message": "\"Then a {word} request matching {string} is answered below 400\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:37",
+      "message": "\"When I open the path {string}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:50",
+      "message": "\"When I sort by {word} {word}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:56",
+      "message": "\"When I add the filter {string}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:61",
+      "message": "\"When I export the current view\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:70",
+      "message": "\"When I refresh the page\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:75",
+      "message": "\"When I open the create form of {word}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:80",
+      "message": "\"When I fill the form field {string} with {string}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:84",
+      "message": "\"When I choose {string} for the form field {string}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:88",
+      "message": "\"When I submit the form\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:93",
+      "message": "\"When I call the endpoint {string} with {word}\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    },
+    {
+      "ruleId": "BDD-STEP-001",
+      "location": "frontend/e2e/steps/when.ts:99",
+      "message": "\"When I log out\" is used by no feature",
+      "detail": "delete it, or add the scenario that needs it"
+    }
+  ]
+}

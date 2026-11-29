@@ -89,6 +89,17 @@ export class UiAdapter {
     await this.page.getByRole("button", { name, exact: false }).first().click();
   }
 
+  /** A menuitem of an opened MUI menu, e.g. one entry of the sort menu. */
+  async clickMenuItem(name: RegExp | string) {
+    await this.page.getByRole("menuitem", { name, exact: false }).first().click();
+  }
+
+  /** One option of an opened listbox/autocomplete - the option side of the
+   *  two-widget pattern behind `selectOption` and the filter menu. */
+  async clickOption(name: RegExp | string) {
+    await this.page.getByRole("option", { name, exact: false }).first().click();
+  }
+
   /** One result group of the portal search: the groups are accordions, so a
    *  group answers nothing until its summary is activated. */
   async expandGroup(name: string) {
@@ -97,7 +108,7 @@ export class UiAdapter {
 
   async selectOption(label: string, option: string) {
     await this.field(label).click();
-    await this.page.getByRole("option", { name: option, exact: false }).first().click();
+    await this.clickOption(option);
   }
 
   submitForm() {

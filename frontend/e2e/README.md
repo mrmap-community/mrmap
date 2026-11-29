@@ -122,6 +122,27 @@ npm run bdd:demonstrate    # the canary alone: must exit nonzero (#1689 AC)
 npm run bdd:steps          # the step grammar as documentation
 ```
 
+`bddgen` answers the two questions the runner can answer — a step no
+definition matches, and a step more than one matches — and nothing else. The
+reuse side of the vocabulary is gated from the repository root, where it needs
+neither node nor an installed harness:
+
+```bash
+python3 scripts/bdd_steps.py --check            # the reuse gate (#1691)
+python3 scripts/bdd_steps.py --write            # regenerate step-catalog.json
+python3 scripts/bdd_steps.py --format markdown  # the catalog, readable
+```
+
+`step-catalog.json` (committed) is that catalog: every definition with its
+signature, parameter types, file and line, whether a feature uses it and which
+feature lines do, plus the feature list. `scripts/test_bdd_steps.py` rebuilds it
+and fails when the committed file no longer describes the vocabulary. The rules
+it applies, the two ways to exempt a step with a reason, and how to widen the
+vocabulary without breaking a scenario are in
+`docs/source/development/systemtest-bdd-architecture.rst` ("The step catalog and
+the reuse guard"). `features/shared-vocabulary.feature` is the reuse evidence:
+an explorer screen and a datagrid screen read through the same five sentences.
+
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
 gate that stays green when `.features-gen/` is missing would not gate the
 Gherkin layer at all: Playwright finds no `bdd` project and reports success. It

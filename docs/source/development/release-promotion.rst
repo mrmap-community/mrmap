@@ -96,29 +96,18 @@ It writes nothing. Its outputs — merge commit, version, tag — are what
 ``docs`` and ``publish`` receive through ``needs``.
 
 ``docs`` is the required documentation build of the release (#1609, epic #1589):
-it calls `.github/workflows/docs-release-gate.yml` with the commit ``verify``
-proved, which checks that revision out in its own job and builds the portal
-strictly — ``-m sphinx -b html -E -W --keep-going``, the one pin file
-``backend/.requirements/docs.txt``, offline and without a credential — so the
-build's native exit status is the gate. It is a ``uses:`` of the workflow an
-operator can dispatch by hand, not a copy of its steps: one build to fix when
-the portal breaks. It publishes nothing; the public documentation of a release
-is the managed service's own build of the approved tag
+it calls `.github/workflows/docs.yml` — the workflow an ordinary change already
+runs, not a copy of its steps — with the commit ``verify`` proved. That job
+checks the revision out and builds the portal strictly, ``-m sphinx -b html -E
+-W --keep-going`` from the one pin file ``backend/.requirements/docs.txt``,
+offline and without a credential, so the build's native exit status is the gate
+and a warning is a red build. It publishes nothing; the public documentation of
+a release is the managed service's own build of the approved tag
 (:ref:`docs-hosting-release-gate`).
 
-``publish`` runs behind the protected environment and re-reads ``master``, the
-tag and the documentation gate rather than trusting what they looked like
-minutes or hours earlier:
+``publish`` runs behind the protected environment and re-reads ``master`` and
+the tag rather than trusting what ``verify`` saw minutes or hours earlier:
 
-* it requires the gate's answer for the commit it is about to tag — a
-  ``documented_commit`` that is missing, malformed, or names another revision
-  than the verified merge, or a portal built for another version, is a refusal.
-  ``needs`` already proves the build was green; this is the half that proves it
-  was green *for this tree*, and it cannot be delegated to the edge because an
-  approved run may have queued behind anything. A release whose documentation
-  was not built from the tested tree is not a release, and the refusal is
-  enforced for a rehearsal too — a rehearsal that green-lights a broken release
-  teaches an operator to trust one;
 * with ``publish`` false, the default, it is a **rehearsal**: it builds the
   release body, prints it, and writes no ref;
 * with ``publish`` true it requires one ``sha256:<64 hex>`` digest per
@@ -169,11 +158,11 @@ release pull request, ``master`` moved after the merge, the version the commit
 does not carry, the tag on a foreign commit, the malformed or missing digest,
 the unfolded changelog section — seen REFUSED with nothing written, then the
 same worlds promoted to green, with the re-run proving that "already published"
-is a skip. The steps of the documentation gate are read and executed the same
-way, so a gate that stopped checking the revision it documented fails here
-rather than in a release. `scripts/test_release_lifecycle_dry_run.py` drives the
-same scripts through the whole lifecycle, including a portal that is not the
-candidate's. Both run in `scripts/check_repo_tooling.sh`.
+is a skip. `scripts/test_release_lifecycle_dry_run.py` drives the
+same scripts through the whole lifecycle. Both run in
+`scripts/check_repo_tooling.sh`, and the wiring of the documentation job — the
+exact SHA it is handed, and that nothing runs without it — is read out of the
+workflow by `scripts/test_release_promotion.py`.
 
 Deliberate limits, named
 ========================

@@ -694,6 +694,36 @@ def test_ordinary_checks_stay_targeted_and_publish_nothing() -> None:
           "the exit-status demonstration would skip in CI")
 
 
+def test_the_release_build_names_the_revision_it_builds() -> None:
+    """The same workflow builds a release candidate's portal (#1609).
+
+    A called workflow inherits the caller's revision, and actions/checkout
+    defaults an empty ``ref`` to it, so a release build whose SHA went missing
+    would silently document the promotion's dispatch commit. The input is
+    required, the checkout takes no fallback, and the job compares the tree it
+    actually holds against the revision it was handed - which is why the
+    promotion can gate on the native exit status of this one job.
+    """
+    workflow = read(WORKFLOW)
+    check("the workflow is callable with one required revision",
+          "workflow_call:" in workflow
+          and re.search(r"^\s{6}sha:$", workflow, re.MULTILINE) is not None
+          and re.search(r"^\s{8}required: true$", workflow, re.MULTILINE) is not None,
+          "a release build has to be told which revision to document")
+    check("the checkout takes no fallback revision",
+          "ref: ${{ inputs.sha }}" in workflow
+          and "inputs.sha ||" not in workflow,
+          "an empty input must not silently become the caller's revision")
+    check("a release build asserts the tree it holds before building",
+          "github.event_name == 'workflow_call'" in workflow
+          and "git rev-parse HEAD" in workflow
+          and re.search(r"grep -Eq '\^\[0-9a-f\]\{40\}\$'", workflow) is not None,
+          "the gate has to know it built the reviewed candidate")
+    check("no release build overrides a runner default variable",
+          "GITHUB_SHA:" not in workflow,
+          "the runner's own revision is not ours to rewrite")
+
+
 def main() -> int:
     test_generated_pages_match_the_generator()
     test_every_authored_note_is_rendered_exactly_once()
@@ -711,6 +741,7 @@ def main() -> int:
     test_requirements_are_pinned_and_isolated()
     test_the_strict_build_is_the_gate()
     test_ordinary_checks_stay_targeted_and_publish_nothing()
+    test_the_release_build_names_the_revision_it_builds()
     print(f"\n{len(failures)} failed of the checks above" if failures
           else "\nall checks passed")
     return 1 if failures else 0

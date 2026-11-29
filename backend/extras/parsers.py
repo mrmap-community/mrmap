@@ -37,7 +37,7 @@ class JSONParser(BaseJSONParser):
     def parse_relationships(data):
         # the same normalization the inherited method applies, so a falsy
         # member stays the "no relationships" document it always was
-        relationships = data.get("relationships") or dict()
+        relationships = data.get("relationships") or {}
         if not isinstance(relationships, dict):
             raise ParseError(
                 "Received relationships is not a valid JSON:API Relationships Object"

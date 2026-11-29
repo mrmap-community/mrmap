@@ -1,0 +1,654 @@
+# Release images (#1799, epic #1577)
+#
+# The release build: the two first-party images built ONCE from one exact
+# reviewed commit, smoke-tested as the published bytes, and their digests handed
+# onward as Actions job outputs that the promotion consumes.
+#
+# Official Docker actions only — `docker/setup-buildx-action`,
+# `docker/metadata-action`, `docker/build-push-action`, `docker/login-action` —
+# plus `gh attestation verify` to read the result back. There is no custom
+# registry client here: the tool this file replaces re-implemented the login, the
+# tag policy, the OCI labels, `buildx imagetools inspect/create` and its own
+# evidence format, and every one of those is an official action or a plain
+# docker CLI subcommand. So that tool and its suite go away with this file rather
+# than staying behind as a second way to talk to the same registry.
+#
+# PROVENANCE IS ON, AND THAT IS A DESIGN CHOICE WITH A HISTORY
+#
+# `provenance: mode=max` on the build is what records WHO built these bytes from
+# WHICH commit, which is the question a release has to answer. An earlier draft
+# pushed `--provenance=false` so that two independent rebuilds would come out
+# byte-identical; that traded the property a release needs in order to
+# demonstrate one nobody asked for. `sbom: false` stays, because the SBOM is a
+# different question and nothing in the release path reads one yet.
+#
+# WHAT THIS WORKFLOW MAY WRITE
+#
+# A build pushes candidate tags: `candidate-<12 hex of the commit>`, in the
+# release repositories (`mrmap-backend`, `mrmap-frontend`) and never the `-dev`
+# dependency repositories of #959, whose prebuilt cache every agent stack
+# resolves through. A version tag is written by exactly one job, `publish-images`
+# below, and only BY DIGEST of the bytes this run built, smoke-tested and had
+# attested — never by a rebuild. It sits behind the same protected
+# `release-stable` environment that guards the git tag and the GitHub release in
+# `.github/workflows/release-promotion.yml` (#1798), and behind `publish`, which
+# defaults to false, so the path is a rehearsal until #1800's gate jobs sit in
+# front of it. The two writes stay separate on purpose: the promotion owns the
+# tag and the release, and consumes these digests through its `artifacts` input.
+# No input here can name a rolling alias, because ADR-0002 approved none and
+# nothing may push `latest`.
+#
+# WHY TWO BUILD JOBS AND NOT ONE MATRIX
+#
+# The digests leave this workflow as trusted job outputs, and Actions does not
+# aggregate a matrix's outputs — one job id, last writer wins. Publishing a
+# release from whichever matrix leg finished last is exactly the artifact swap
+# this file exists to prevent, so the images are two named jobs with two named
+# outputs, mirrored the way dev-images.yml already mirrors its pair.
+#
+# WHY NO SINGLE-IMAGE MODE
+#
+# A release is both images or it is not a release: release-promotion.yml refuses
+# a publication whose body lacks a digest for each. A one-image debug mode would
+# therefore only ever produce an artifact the promotion must reject, so it is
+# omitted rather than built and then explained away.
+name: Release images
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "the exact reviewed commit to build (40 hex; the master merge commit for a real release)"
+        required: true
+        type: string
+      version:
+        description: "the reviewed version these bytes are a candidate for, e.g. 0.2.0 (labels only — never a tag written here)"
+        required: true
+        type: string
+      registry_base:
+        description: "registry and namespace to publish candidates into (an isolated one rehearses the whole path with no production push)"
+        required: false
+        type: string
+        default: ghcr.io/mrmap-community
+      publish:
+        description: >-
+          tag the tested digests with the version. false (the default) rehearses:
+          publish-images prints what it would tag and tags nothing. Flip this only
+          once the required gate jobs of #1800 sit in front of it and are green
+          for this exact commit.
+        required: false
+        type: boolean
+        default: false
+  # The same jobs as an ordinary callable workflow, so the gate wiring of #1800
+  # consumes one mechanism and never a second copy of it.
+  workflow_call:
+    inputs:
+      sha:
+        description: "the exact reviewed commit to build (40 hex)"
+        required: true
+        type: string
+      version:
+        description: "the reviewed version these bytes are a candidate for"
+        required: true
+        type: string
+      registry_base:
+        description: "registry and namespace to publish candidates into"
+        required: false
+        type: string
+        default: ghcr.io/mrmap-community
+      publish:
+        description: "tag the tested digests with the version; false rehearses"
+        required: false
+        type: boolean
+        default: false
+
+# One build per commit, and a re-dispatch queues behind the run that may already
+# have pushed this candidate rather than racing it. Re-running one commit writes
+# the same content-addressed tag again; two commits can never share one.
+concurrency:
+  group: release-images-${{ inputs.sha }}
+  cancel-in-progress: false
+
+# The dispatch itself gets nothing; each job asks for what it writes.
+permissions:
+  contents: read
+
+jobs:
+  # One job per first-party image. Both are built from the same commit with the
+  # same identity labels, so comparing the two jobs should turn up only the
+  # context, the Dockerfile, the build args and the smoke probe as different.
+  build-backend:
+    name: build the backend image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # The push of the candidate tag.
+      packages: write
+      # buildx mints the SLSA provenance of the build it just ran, and signing
+      # it is an OIDC call. This is the upstream-recommended pairing
+      # (docker/build-push-action documents provenance together with this
+      # permission): the statement is about this build, by the builder.
+      id-token: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      candidate_tag: ${{ steps.plan.outputs.candidate_tag }}
+      repository: ${{ steps.plan.outputs.repository }}
+      registry_host: ${{ steps.plan.outputs.registry_host }}
+    steps:
+      - name: check out the exact reviewed commit
+        uses: actions/checkout@v7
+        with:
+          # The build is ABOUT this commit, so this is the commit checked out —
+          # not the ref the dispatch happened to run from. A branch name that
+          # moved between the review and this run would otherwise be built,
+          # attested and published although nobody reviewed it.
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: plan the references of this build
+        id: plan
+        env:
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          REPOSITORY_NAME: mrmap-backend
+          REGISTRY_BASE: ${{ inputs.registry_base }}
+        run: |
+          set -euo pipefail
+          # Every reference is decided once, here, and consumed by every later
+          # step: a tag policy restated in three places is a policy that drifts.
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::sha '$SHA' is not a full 40-hex commit sha"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::version '$VERSION' is not MAJOR.MINOR.PATCH — a prerelease is cut behind its own identity (ADR-0002) and is never a release candidate"; exit 1; }
+          registry="${REGISTRY_BASE%/}"
+          # The host of the namespace, so a rehearsal against an isolated
+          # registry logs into that registry instead of silently into ghcr.io.
+          host="${registry%%/*}"
+          # 12 hex of the commit: content-addressed, so a re-run of this commit
+          # writes the same tag — a retry, never a move of a published ref.
+          {
+            echo "repository=${registry}/${REPOSITORY_NAME}"
+            echo "registry_host=${host}"
+            echo "candidate_tag=candidate-${SHA:0:12}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Backend candidate"
+            echo
+            echo "* built from \`$SHA\` for the reviewed version \`$VERSION\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: set up buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: log in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ steps.plan.outputs.registry_host }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: docker metadata (tags and OCI labels)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.plan.outputs.repository }}
+          tags: type=raw,value=${{ steps.plan.outputs.candidate_tag }}
+          labels: |
+            org.opencontainers.image.title=MrMap backend (Django and Celery)
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.documentation=https://mrmap.readthedocs.io
+
+      - name: build and push the candidate
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./backend
+          file: docker/backend/alpine.Dockerfile
+          # What docker-compose.yml builds this service with, so the released
+          # image is the deployment image and not a lookalike.
+          build-args: |
+            MRMAP_PRODUCTION=True
+          provenance: mode=max
+          sbom: false
+          # Re-running one commit rewrites the same content-addressed tag, which
+          # is a retry and never a move of a ref that stands elsewhere.
+          retry: true
+          retry-delay: 5s
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=release-backend
+          cache-to: type=gha,scope=release-backend,mode=min
+
+      - name: report the digest
+        env:
+          REPOSITORY: ${{ steps.plan.outputs.repository }}
+          CANDIDATE_TAG: ${{ steps.plan.outputs.candidate_tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # build-push-action answers a digest only for a push it completed. An
+          # empty answer is a failed publish, and forwarding it as though it were
+          # a digest is how a release gets published against nothing.
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::no manifest digest came back from pushing $REPOSITORY:$CANDIDATE_TAG"; exit 1; }
+          echo "$REPOSITORY@$DIGEST"
+          echo "* \`$REPOSITORY:$CANDIDATE_TAG\` = \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+  build-frontend:
+    name: build the frontend image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      candidate_tag: ${{ steps.plan.outputs.candidate_tag }}
+      repository: ${{ steps.plan.outputs.repository }}
+      registry_host: ${{ steps.plan.outputs.registry_host }}
+    steps:
+      - name: check out the exact reviewed commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: plan the references of this build
+        id: plan
+        env:
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          REPOSITORY_NAME: mrmap-frontend
+          REGISTRY_BASE: ${{ inputs.registry_base }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::sha '$SHA' is not a full 40-hex commit sha"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::version '$VERSION' is not MAJOR.MINOR.PATCH — a prerelease is cut behind its own identity (ADR-0002) and is never a release candidate"; exit 1; }
+          registry="${REGISTRY_BASE%/}"
+          host="${registry%%/*}"
+          {
+            echo "repository=${registry}/${REPOSITORY_NAME}"
+            echo "registry_host=${host}"
+            echo "candidate_tag=candidate-${SHA:0:12}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Frontend candidate"
+            echo
+            echo "* built from \`$SHA\` for the reviewed version \`$VERSION\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: set up buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: log in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ steps.plan.outputs.registry_host }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: docker metadata (tags and OCI labels)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.plan.outputs.repository }}
+          tags: type=raw,value=${{ steps.plan.outputs.candidate_tag }}
+          labels: |
+            org.opencontainers.image.title=MrMap frontend (SPA and nginx)
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.documentation=https://mrmap.readthedocs.io
+
+      - name: build and push the candidate
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/nginx/nginx.Dockerfile
+          # The SPA bakes its API address in at build time, which is why
+          # docker-compose.yml demands these three with `:?` — #1027 measured
+          # what a stale address costs (no rebuild ever reached the browser).
+          # The values are the ones quality-assurance.yml and release-gates.yml
+          # already build the CI images with; an operator deploying a release
+          # rebuilds nothing and takes these, so the address an instance is
+          # reachable at stays an overlay decision, not a build secret.
+          build-args: |
+            VITE_API_BASE_URL=localhost
+            VITE_API_PORT=80
+            VITE_API_SCHEMA=http
+            MRMAP_BUILD_REVISION=${{ inputs.sha }}
+          provenance: mode=max
+          sbom: false
+          retry: true
+          retry-delay: 5s
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=release-frontend
+          cache-to: type=gha,scope=release-frontend,mode=min
+
+      - name: report the digest
+        env:
+          REPOSITORY: ${{ steps.plan.outputs.repository }}
+          CANDIDATE_TAG: ${{ steps.plan.outputs.candidate_tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::no manifest digest came back from pushing $REPOSITORY:$CANDIDATE_TAG"; exit 1; }
+          echo "$REPOSITORY@$DIGEST"
+          echo "* \`$REPOSITORY:$CANDIDATE_TAG\` = \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # The smoke test asks the ARTIFACT what it is, then runs it. Neither answer
+  # comes from this workflow's own log.
+  smoke:
+    name: smoke-test ${{ matrix.image }} by digest
+    needs:
+      - build-backend
+      - build-frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend]
+    env:
+      IMAGE: ${{ matrix.image }}
+      BACKEND_DIGEST: ${{ needs.build-backend.outputs.digest }}
+      FRONTEND_DIGEST: ${{ needs.build-frontend.outputs.digest }}
+      BACKEND_REPOSITORY: ${{ needs.build-backend.outputs.repository }}
+      FRONTEND_REPOSITORY: ${{ needs.build-frontend.outputs.repository }}
+      BACKEND_REGISTRY_HOST: ${{ needs.build-backend.outputs.registry_host }}
+      CANDIDATE_SHA: ${{ inputs.sha }}
+      # The disposable CI values quality-assurance.yml and release-gates.yml
+      # already document; compose interpolates every service, so these also
+      # cover the services this job never starts. No deployment secret.
+      COMPOSE_PROJECT_NAME: mrmap-ci-release-images
+      EXTERNAL_BASE_URL: localhost
+      EXTERNAL_PORT: 80
+      EXTERNAL_SCHEME: http
+      DB_USER: mrmap
+      DB_PASSWORD: mrmap-ci-password
+      DJANGO_ADMIN_USER: mrmap
+      DJANGO_ADMIN_PASSWORD: mrmap
+      DJANGO_SECRET_KEY: mrmap-ci-secret-key-for-disposable-test-containers
+      REDIS_PASSWORD: mrmap-ci-redis-password
+      GRAFANA_ADMIN_USER: admin
+      GRAFANA_ADMIN_PASSWORD: mrmap-ci-password
+      PGADMIN_USER: admin@example.com
+      PGADMIN_PASSWORD: mrmap-ci-password
+    steps:
+      - name: check out the compose files
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: log in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ needs.build-backend.outputs.registry_host }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: ask the registry what the digest really is
+        run: |
+          set -euo pipefail
+          case "$IMAGE" in
+            backend)  repository="$BACKEND_REPOSITORY";  digest="$BACKEND_DIGEST";;
+            frontend) repository="$FRONTEND_REPOSITORY"; digest="$FRONTEND_DIGEST";;
+            *) echo "::error::unknown image '$IMAGE'"; exit 1;;
+          esac
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::no digest was handed to the smoke test for $IMAGE"; exit 1; }
+          # Nothing is pulled: the image config is what a registry answers for a
+          # reference, and its labels are where the build recorded which commit
+          # and version the bytes CLAIM to be. Asking the artifact instead of
+          # trusting this run's log is the point of the step. The revision label
+          # is written by build-push-action from the commit it checked out, so a
+          # mismatch means these are not the reviewed bytes.
+          json=$(docker buildx imagetools inspect --format '{{ json .Image }}' \
+                   "${repository}@${digest}")
+          revision=$(printf '%s' "$json" | python3 -c '
+          import json, sys
+          doc = json.load(sys.stdin)
+          docs = [doc] if "config" in doc else [v for v in doc.values() if isinstance(v, dict)]
+          for d in docs:
+              labels = (d.get("config") or {}).get("Labels") or {}
+              if "org.opencontainers.image.revision" in labels:
+                  print(labels["org.opencontainers.image.revision"])
+                  break
+          ')
+          if [ "$revision" != "$CANDIDATE_SHA" ]; then
+            echo "::error::${repository}@${digest} carries revision '${revision:-<none>}', not the reviewed ${CANDIDATE_SHA} — these are not the bytes that were reviewed."
+            exit 1
+          fi
+          echo "$IMAGE@$digest carries org.opencontainers.image.revision=$CANDIDATE_SHA"
+
+      - name: run the published image, not the checkout
+        run: |
+          set -euo pipefail
+          case "$IMAGE" in
+            backend)
+              repository="$BACKEND_REPOSITORY";  digest="$BACKEND_DIGEST"
+              service=backend
+              # The application's own system check: settings import, GDAL
+              # resolves where the image put it, every app and URLconf loads.
+              # It reaches no database and migrates nothing, so it says "these
+              # bytes are a loadable MrMap" without pretending to be an
+              # integration test — the stack itself is QA's job.
+              probe="python manage.py check"
+              ;;
+            frontend)
+              repository="$FRONTEND_REPOSITORY"; digest="$FRONTEND_DIGEST"
+              service=frontend
+              # The shipped nginx must accept its own shipped config, and the
+              # built SPA, its error beacon and the collectstatic output must be
+              # inside the bytes that were pushed.
+              probe="nginx -t"
+              probe="$probe && test -f /var/www/mrmap/frontend/index.html"
+              probe="$probe && grep -q error-beacon.js /var/www/mrmap/frontend/index.html"
+              probe="$probe && test -d /var/www/mrmap/backend"
+              ;;
+          esac
+          override=$(mktemp /tmp/release-smoke-XXXXXX.yml)
+          # Registered before the file is ever used, so no exit path leaks it.
+          trap 'rm -f "$override"' EXIT INT TERM
+          {
+            printf 'services:\n'
+            printf '  %s:\n' "$service"
+            # By DIGEST, never by tag: a tag a later run moved must not be what
+            # this job quietly tested instead.
+            printf '    image: %s@%s\n' "$repository" "$digest"
+            # Compose MERGES sequences, so only `!reset` clears the inherited
+            # ones. These resets are what make "the published image, not the
+            # checkout" literally true: docker-compose.yml bind-mounts ./backend
+            # over /opt/mrmap and ./docker/nginx/mrmap.conf over the image's own
+            # config, so an unreset mount would have the probe read the runner's
+            # checkout and report it as the artifact. That is the class of trap
+            # #922 removed for the static roots.
+            printf '    build: !reset null\n'
+            printf '    volumes: !reset []\n'
+            printf '    ports: !reset []\n'
+            # The syslog driver points at a victoria-logs this job never starts;
+            # a UDP sink nobody listens on must not become the verdict.
+            printf '    logging: !reset null\n'
+          } > "$override"
+          # --entrypoint replaces the image's own: the backend entrypoint is
+          # wait_db.sh + migrate, which probes a database for two minutes before
+          # it will exec anything, and a readiness gate is not what is under
+          # test here. Both runtimes are alpine, so /bin/sh is in each.
+          # --no-deps: the artifact is under test, not the stack.
+          # --pull always: the digest resolves from the registry, never from a
+          # runner-local cache that might still hold an older build.
+          docker compose -f docker-compose.yml -f "$override" \
+            run --rm --no-deps --pull always --entrypoint /bin/sh \
+            "$service" -c "$probe"
+
+  # The version tag, written FROM the digest. Gated twice over: behind the same
+  # protected `release-stable` environment that guards the tag and the GitHub
+  # release in release-promotion.yml, and behind `publish`, which defaults to
+  # false so that this path is a rehearsal until #1800's gate jobs sit in front
+  # of it. It is here rather than in release-promotion.yml because this workflow
+  # owns the images end to end: the promotion writes the git tag and the release
+  # (#1798), and consumes these digests through its own `artifacts` input.
+  publish-images:
+    name: publish the version tag from the digest
+    needs:
+      - build-backend
+      - build-frontend
+      - smoke
+      - verify-provenance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release-stable
+    permissions:
+      contents: read
+      # The only job that writes a version tag, and it writes it by copying
+      # bytes already in the registry. It builds nothing and holds no signing
+      # token: it cannot introduce a byte this run did not build and test.
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend]
+    env:
+      IMAGE: ${{ matrix.image }}
+      VERSION: ${{ inputs.version }}
+      CANDIDATE_SHA: ${{ inputs.sha }}
+      PUBLISH: ${{ inputs.publish }}
+      BACKEND_DIGEST: ${{ needs.build-backend.outputs.digest }}
+      FRONTEND_DIGEST: ${{ needs.build-frontend.outputs.digest }}
+      BACKEND_REPOSITORY: ${{ needs.build-backend.outputs.repository }}
+      FRONTEND_REPOSITORY: ${{ needs.build-frontend.outputs.repository }}
+      BACKEND_REGISTRY_HOST: ${{ needs.build-backend.outputs.registry_host }}
+    steps:
+      - name: log in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ needs.build-backend.outputs.registry_host }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: publish the immutable version tag by digest
+        run: |
+          set -euo pipefail
+          case "$IMAGE" in
+            backend)  repository="$BACKEND_REPOSITORY";  digest="$BACKEND_DIGEST";;
+            frontend) repository="$FRONTEND_REPOSITORY"; digest="$FRONTEND_DIGEST";;
+          esac
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::version '$VERSION' is not MAJOR.MINOR.PATCH"; exit 1; }
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::no verified digest for $IMAGE; nothing is tagged"; exit 1; }
+          version_tag="$VERSION"
+
+          # Reject a conflict before writing, and never resolve it by force. A
+          # tag that already stands elsewhere is somebody else's release; the
+          # only safe answer to it is to stop. #1798 states the same rule for
+          # the git tag.
+          standing=$(docker buildx imagetools inspect "${repository}:${version_tag}" \
+                       --format '{{ .Manifest.Digest }}' 2>/dev/null || true)
+          if [ -n "$standing" ]; then
+            if [ "$standing" = "$digest" ]; then
+              echo "$repository:$version_tag already carries $digest — nothing to write, and a re-run stays a re-run."
+              exit 0
+            fi
+            echo "::error::$repository:$version_tag already carries ${standing} and not the tested ${digest}. A published version tag never moves; investigate the tag rather than re-running this."
+            exit 1
+          fi
+
+          if [ "$PUBLISH" != "true" ]; then
+            echo "rehearsal: would tag $repository:$version_tag at $digest (publish=false)"
+            echo "* \`$repository:$version_tag\` <- \`$digest\` (rehearsal)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # The publication itself: no compiler runs again, the registry copies
+          # the bytes it already holds. Source is the DIGEST and never the
+          # candidate tag, so what gets the version name is the exact manifest
+          # the smoke test and the attestation above spoke about — a tag could
+          # have been moved by a later run, a digest cannot.
+          docker buildx imagetools create \
+            --tag "${repository}:${version_tag}" \
+            "${repository}@${digest}"
+
+          # "Verify digest behavior" is not decoration, and the answer is not
+          # the naive one. Measured for #1582 against an isolated registry:
+          # `docker buildx build` pushes a bare image manifest, while
+          # `imagetools create` copies those same bytes into a NEW
+          # image index and therefore writes a DIFFERENT digest for identical
+          # content. Comparing the two digests would call a correct publication
+          # a conflicting release. So what has to survive is the identity of the
+          # image — its config and its child manifests — and that is what is
+          # compared here.
+          identity() {
+            docker buildx imagetools inspect "$1" --format '{{ json .Manifest }}' \
+              | python3 -c '
+          import json, sys
+          manifest = json.load(sys.stdin)
+          children = sorted(e.get("digest", "")
+                            for e in manifest.get("manifests") or [] if e.get("digest"))
+          print(" ".join(children or [manifest.get("config", {}).get("digest", "")]))
+          '
+          }
+          from_digest=$(identity "${repository}@${digest}")
+          from_tag=$(identity "${repository}:${version_tag}")
+          if [ "$from_digest" != "$from_tag" ] || [ -z "$from_tag" ]; then
+            echo "::error::$repository:$version_tag does not carry the tested bytes: identity '$from_tag' for the digest '$from_digest'."
+            exit 1
+          fi
+          echo "published $repository:$version_tag = identity of $digest (the index digest may differ by design; the child manifests are the identity)"
+          echo "* \`$repository:$version_tag\` = \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Provenance is only evidence if someone can read it. This job holds no
+  # packages: write and no id-token: write — it is the reader, not the writer,
+  # and its exit status is what says so. #1800 binds a release to exactly this
+  # statement later: which workflow, which commit, which bytes.
+  verify-provenance:
+    name: verify the provenance of ${{ matrix.image }}
+    needs:
+      - build-backend
+      - build-frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend]
+    env:
+      IMAGE: ${{ matrix.image }}
+      BACKEND_DIGEST: ${{ needs.build-backend.outputs.digest }}
+      FRONTEND_DIGEST: ${{ needs.build-frontend.outputs.digest }}
+      BACKEND_REPOSITORY: ${{ needs.build-backend.outputs.repository }}
+      FRONTEND_REPOSITORY: ${{ needs.build-frontend.outputs.repository }}
+      CANDIDATE_SHA: ${{ inputs.sha }}
+    steps:
+      - name: verify the attestation the build published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$IMAGE" in
+            backend)  repository="$BACKEND_REPOSITORY";  digest="$BACKEND_DIGEST";;
+            frontend) repository="$FRONTEND_REPOSITORY"; digest="$FRONTEND_DIGEST";;
+          esac
+          # `gh attestation verify` is the same command an operator and #1800
+          # will use, so this proves the statement is ANSWERABLE rather than
+          # proving it was written: it validates the signature against GitHub's
+          # certificate authority and checks the statement names this
+          # repository and this commit. Provenance nobody can verify is a claim.
+          gh attestation verify "${repository}@${digest}" \
+            --owner "$GITHUB_REPOSITORY_OWNER" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-images.yml"
+          echo "verified: provable provenance for $IMAGE@$digest"

@@ -112,6 +112,11 @@ REQUIRED_ENV = (
     "GRAFANA_ADMIN_USER", "GRAFANA_ADMIN_PASSWORD", "PGADMIN_USER",
     "PGADMIN_PASSWORD")
 
+#: how often the readiness wait re-probes, and why it is not the driver's 0.5s:
+#: readiness is a minute-scale question here, and every probe of a Django which is
+#: still importing is a connection the web tier pays for while it should boot.
+BOOT_POLL_INTERVAL_SECONDS = 5
+
 #: how a generated override takes a mapping away again: compose's own
 #: ``!reset`` tag, which has to be the tag of the empty sequence itself - as a
 #: sequence *item* it is not a reset and compose keeps the shipped mapping.
@@ -179,7 +184,7 @@ def load_arms(path):
     protocol = data["protocol"]
     for key in ("compose_project", "repeats", "requests", "concurrency",
                 "warmup_requests", "seed", "idle_sample_seconds", "peer_endpoint",
-                "compose_files"):
+                "boot_timeout_seconds", "compose_files"):
         if key not in protocol:
             raise BenchError("arms file %s: protocol carries no %r" % (path, key))
     for profile in ("production", "dev"):
@@ -728,9 +733,14 @@ def plan_lines(data, arm, cell, profile):
                              in cell["endpoints"])
         lines.append("docker compose %s -p %s up -d %s"
                      % (files, project, " ".join(cell["services"])))
+        # the boot budget travels with the probe here too, so the printed plan
+        # stays the command run actually executes rather than a weaker copy of it
         lines.append("python3 scripts/http_process_bench.py wait-ready --arm %s"
-                     " --base-url %s --out <out>/http-%s-%s.jsonl"
-                     % (arm["name"], cell["base_url"], arm["name"], cell["name"]))
+                     " --base-url %s --timeout %s --interval %s"
+                     " --out <out>/http-%s-%s.jsonl"
+                     % (arm["name"], cell["base_url"],
+                        protocol["boot_timeout_seconds"],
+                        BOOT_POLL_INTERVAL_SECONDS, arm["name"], cell["name"]))
         lines.append("python3 scripts/http_process_bench.py load --arm %s --phase"
                      " warmup --base-url %s %s --requests %s --concurrency %s"
                      " --out <out>/http-%s-%s.jsonl"
@@ -1034,13 +1044,22 @@ def run_http_cell(args, arm, cell, stack, out, protocol):
                                                         cell["name"])))
     else:
         records = out_path
+    # the boot budget is a protocol figure, and it has to reach the probe: the
+    # driver defaults to 180s of polling, which a cold dev boot - migrate on a
+    # fresh volume plus gunicorn preload - overruns, and the probe would report
+    # "never answered" for a web tier which answers a minute later. The
+    # subprocess guard waits past the probe on purpose, so a cell which gives up
+    # says so in its own record instead of being killed mid-poll.
+    boot_timeout = protocol["boot_timeout_seconds"]
     result = run(stack.load_argv(bench, "wait-ready", "--arm", arm["name"],
-                                 "--base-url", base, "--out", records),
-                 cwd=stack.tree, check=False, timeout=900)
+                                 "--base-url", base, "--out", records,
+                                 "--timeout", str(boot_timeout),
+                                 "--interval", str(BOOT_POLL_INTERVAL_SECONDS)),
+                 cwd=stack.tree, check=False, timeout=boot_timeout + 120)
     if result is None or result.returncode != 0:
         log_write((result.stderr if result else "wait-ready unavailable") or "")
         raise BenchError("the web tier of %s never answered on %s (%s loader)"
-                         % (cell["name"], base, mode))
+                         " within %ss" % (cell["name"], base, mode, boot_timeout))
 
     endpoints = []
     for endpoint in cell["endpoints"]:

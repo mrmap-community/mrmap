@@ -642,6 +642,13 @@ def test_plan_commands():
         if cell["kind"] == "http":
             assert "--phase warmup" in text and "--phase load" in text, \
                 "warmup is part of the protocol, not an option"
+            # the boot budget is a protocol figure too, and a plan which omits it
+            # is a plan which hands the probe the driver's 180s default - long
+            # enough for no cold dev boot, and short enough to fail a web tier
+            # which answers a minute later
+            assert "--timeout %s" % data["protocol"]["boot_timeout_seconds"] \
+                in text, text
+            assert "--interval %s" % OB.BOOT_POLL_INTERVAL_SECONDS in text, text
             assert "du -sk" in text, "a cell with media paths must be inventoried"
         # the protocol's numbers have to be the protocol's, not a copy
         assert str(data["protocol"]["requests"] * data["protocol"]["repeats"]) in text \

@@ -315,8 +315,8 @@ def cell_base(args, cell, mode="host"):
     ``--host-port`` moves both the published port and the address the load
     goes to, so the two cannot disagree - a run which published on a free
     pair but kept loading 8001 would measure whatever else owns it. In stack
-    mode the load does not use a host port at all and goes to the service
-    name the compose network resolves for the arm's own backend container.
+    mode the load does not use a host port at all: it runs inside the backend
+    container and addresses that container's own loopback.
     """
     if mode == "stack":
         # the container's own loopback, not http://backend:8001: Django validates
@@ -1070,9 +1070,19 @@ def run_http_cell(args, arm, cell, stack, out, protocol):
                                  "--interval", str(BOOT_POLL_INTERVAL_SECONDS)),
                  cwd=stack.tree, check=False, timeout=boot_timeout + 120)
     if result is None or result.returncode != 0:
-        log_write((result.stderr if result else "wait-ready unavailable") or "")
+        # what the probe said is the whole diagnosis - its stdout carries the
+        # elapsed boot and the status it saw, its stderr carries a compose
+        # "service is not running" - and discarding it turned every readiness
+        # failure of this tool into a guess about the web tier
+        output = " ".join(part for part in (
+            (result.stdout or "").strip() if result else "",
+            (result.stderr or "").strip() if result else
+            "the readiness probe could not be started") if part)
+        log_write(output)
         raise BenchError("the web tier of %s never answered on %s (%s loader)"
-                         " within %ss" % (cell["name"], base, mode, boot_timeout))
+                         " within %ss: %s"
+                         % (cell["name"], base, mode, boot_timeout,
+                            output[-300:] or "the probe gave no output"))
 
     endpoints = []
     for endpoint in cell["endpoints"]:

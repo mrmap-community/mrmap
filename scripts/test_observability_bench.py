@@ -381,7 +381,18 @@ def test_occupied_address_loads_in_stack():
     for command in loads:
         joined = " ".join(command)
         if "--phase load" in joined or "--phase warmup" in joined:
-            assert "--out" in command, "a measuring phase records nothing: %s" % joined
+            # the load was built apart from the warmup and lost all three of the
+            # warmup's tail arguments: --endpoint, which the driver requires, so
+            # it died in argparse with exit 2 inside the sampler; --base-url,
+            # which would have loaded the driver's own default of
+            # 127.0.0.1:18001; and --concurrency, which would have used 4
+            # threads rather than the protocol's.
+            for argument, why in (("--out", "records nothing"),
+                                  ("--endpoint", "loads nothing"),
+                                  ("--base-url", "loads the driver's default"),
+                                  ("--concurrency", "ignores the protocol")):
+                assert argument in command, \
+                    "%s %s: %s" % (joined[:60], why, argument)
 
 
 @check("a load which answered only errors is refused, a partial one is not")
@@ -475,6 +486,28 @@ def test_wait_for_web_tier_survives_a_killed_probe():
         assert len(seen2) > 1, "a budget of 20s must still have retried"
     finally:
         OB.run, OB.time.sleep = real_run, real_sleep
+
+
+@check("a sampler whose wrapped phase died is not a pass")
+def test_sample_surfaces_the_wrapped_exit_code():
+    # the sampler exits 0 whatever its child did - sampling is its own job - so
+    # the exit code of the work lives in the record. The measured load of the
+    # first real run died in argparse (exit 2, a missing --endpoint) and the
+    # cell still reported a memory table and a pass.
+    import tempfile
+    directory = tempfile.mkdtemp()
+    out = os.path.join(directory, "memory-x.jsonl")
+    real_run = OB.run
+    for rc, expected in ((0, True), ("duration-cap", True), (2, False),
+                         (137, False), (None, True)):
+        with open(out, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"phase": "load", "during_rc": rc}) + "\n")
+        OB.run = lambda *a, **k: subprocess.CompletedProcess([], 0, "", "")
+        try:
+            got = OB.sample("proj", out, "load", str(ROOT), during="true")
+        finally:
+            OB.run = real_run
+        assert got is expected, "during_rc=%r gave %r" % (rc, got)
 
 
 @check("the stack loader runs the same script below the bind mount")
@@ -1056,6 +1089,7 @@ def main():
     test_occupied_address_loads_in_stack()
     test_refuse_empty_load()
     test_wait_for_web_tier_survives_a_killed_probe()
+    test_sample_surfaces_the_wrapped_exit_code()
     test_stack_loader_argv()
     test_partial_run_keeps_other_cells()
     test_manifest_unions_partial_runs()

@@ -142,7 +142,7 @@ def test_legacy_knobs_exist():
     reference = OB.arm_of(data, "diagnostics-off")
     assert not reference.get("celery_env"), \
         "the reference arm is defined by what it does NOT enable"
-    assert reference.get("needs_legacy_off_module"), \
+    assert reference.get("drops_slow_request_logging"), \
         "the reference must boot the web tier without the legacy detector"
     # the detector is removed by the same kind of knob as its task-side
     # siblings, on the backend service of the arm - not by a forked settings
@@ -169,7 +169,7 @@ def test_reference_arm_without_knob_is_refused():
     verdicts and a comparison.
     """
     arm = OB.arm_of(OB.load_arms(str(ARMS)), "diagnostics-off")
-    assert arm.get("needs_legacy_off_module"), "the arm must still claim the removal"
+    assert arm.get("drops_slow_request_logging"), "the arm must still claim the removal"
     OB.check_reference_arm_knobs(arm)
     for services in ({}, {"backend": {}},
                      {"backend": {"environment": {

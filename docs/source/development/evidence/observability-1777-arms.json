@@ -5,7 +5,7 @@
   "adr": "docs/architecture/decisions/ADR-0003-low-overhead-observability.md",
   "inspected_on": "2026-11-27",
   "baseline_develop_sha": "f9caba88063db48cb2ec4fc7ab374070c7973d13",
-  "purpose": "The arms, workload cells and repetition protocol of the legacy observability baseline. Every number in observability-1777-baseline.json was produced by `scripts/observability_bench.py run` against THIS file, and the run manifest carries its digest; `verify` refuses a run whose file differs. The two arms differ ONLY in celery_env (and, for the reference arm, in the settings module it boots the web tier with), which is what makes their difference the overhead answer rather than a difference in work.",
+  "purpose": "The arms, workload cells and repetition protocol of the legacy observability baseline. Every number in observability-1777-baseline.json was produced by `scripts/observability_bench.py run` against THIS file, and the run manifest carries its digest; `verify` refuses a run whose file differs. The two arms differ ONLY in celery_env (and, for the reference arm, in the one middleware its knob takes out of the web tier), which is what makes their difference the overhead answer rather than a difference in work.",
   "protocol": {
     "compose_project": "mrmap-issue-1777-bench",
     "compose_files": {
@@ -33,7 +33,7 @@
       "role": "reference",
       "definition": "Nothing of the technical observability is enabled: no task profiler (#1389), no performance recorder (#1391), no exporter (#1392), no capacity telemetry (#1401). For the web-tier cells the arm additionally turns MRMAP_OBSERVABILITY_SLOW_REQUEST_LOGGING off on the backend, which drops system.logging.middleware.LogSlowRequestsMiddleware out of the chain - that middleware is the legacy HTTP detector, and an honest 'diagnostics off' reading of the HTTP tier has to remove it rather than claim it is idle.",
       "celery_env": {},
-      "needs_legacy_off_module": true,
+      "drops_slow_request_logging": true,
       "services": {
         "backend": {
           "environment": {

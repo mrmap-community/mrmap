@@ -785,7 +785,7 @@ def check_reference_arm_knobs(arm):
     forked settings module would measure a different application than the arm
     it is compared with.
     """
-    if not arm.get("needs_legacy_off_module"):
+    if not arm.get("drops_slow_request_logging"):
         return
     environment = ((arm.get("services") or {}).get("backend") or {}).get(
         "environment") or {}

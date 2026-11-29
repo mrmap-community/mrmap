@@ -37,6 +37,17 @@ name: Documentation build
 # committed pin file, which is what makes the artifact reproducible.
 
 on:
+  # #1609: a release build of the exact reviewed revision. The SHA is required
+  # rather than defaulted, because a called workflow inherits the caller's
+  # revision and would otherwise document the promotion's dispatch commit.
+  workflow_call:
+    inputs:
+      sha:
+        description: >-
+          the 40-hex revision to build the portal from, normally the merge
+          commit a release candidate was verified at
+        required: true
+        type: string
   workflow_dispatch:
   push:
     branches: [master, develop]
@@ -61,6 +72,28 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary build keeps the event's own revision and a
+          # release build can never fall back to the caller's.
+          ref: ${{ inputs.sha }}
+
+      # A called workflow inherits the caller's revision and actions/checkout
+      # defaults an empty ref to it, so a release build that arrives without its
+      # revision would silently document the wrong tree. Assert the input and the
+      # tree the runner actually holds, rather than what a build claims about it
+      # afterwards: this is the one release-only fact the gate needs, and the
+      # native exit status of the steps below is the gate itself (#1609).
+      - name: Assert the build is of the reviewed revision
+        if: github.event_name == 'workflow_call'
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release build requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - uses: actions/setup-python@v7
         with:

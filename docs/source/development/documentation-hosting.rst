@@ -183,6 +183,20 @@ integration**, which is the connection the issue asks to validate; a webhook
 from a legacy OAuth integration delivers no file list, so the filter would
 silently never match and no rule would ever fire.
 
+.. _docs-hosting-release-gate:
+
+The gate that runs before any of this
+-------------------------------------
+
+Nothing here publishes a release documentation set from an untested tree: the
+promotion runs the strict portal build of the reviewed commit first, as a job
+``publish`` depends on. `.github/workflows/docs.yml` is called with that commit
+and builds it with ``-m sphinx -b html -E -W --keep-going`` from the one pin
+file, offline and without a credential, so the build's exit status is the gate
+(:ref:`docs-portal-identity`). It publishes nothing; rule 1 above activates and
+builds the approved tag natively, in the service. The seam between the two is
+the tag (#1609).
+
 Manual setup an administrator has to do
 =======================================
 

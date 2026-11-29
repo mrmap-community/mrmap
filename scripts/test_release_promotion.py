@@ -344,6 +344,30 @@ def step_script(text, job, step_name):
     return workflow_steps.step_script(text, job, step_name)
 
 
+def needs_of(block):
+    """The `needs:` of a job block, written as one job name or as a list.
+
+    Actions accepts both shapes, and the wiring check has to read both: a `needs`
+    nobody parses reads as "nothing is required".
+    """
+    lines = block.splitlines() if isinstance(block, str) else list(block)
+    for index, line in enumerate(lines):
+        if line.strip().startswith("needs:") \
+                and (len(line) - len(line.lstrip(" "))) == 4:
+            inline = line.split(":", 1)[1].strip().strip("'\"")
+            if inline:
+                return [inline]
+            out = []
+            for follow in lines[index + 1:]:
+                if not follow.strip():
+                    continue
+                if (len(follow) - len(follow.lstrip(" "))) <= 4:
+                    break
+                out.append(follow.strip().lstrip("- ").strip())
+            return out
+    return []
+
+
 # ------------------------------------------------------------------- checks
 def shape_checks(text):
     """The wiring the criteria depend on, read out of the file CI runs.
@@ -387,13 +411,23 @@ def shape_checks(text):
 
     jobs = workflow_steps.keys(workflow_steps.region(text, "jobs", 0), 2)
     blocks = {job: workflow_steps.job_block(text, job) for job in jobs}
-    check("exactly two jobs, and the publisher needs the verifier",
-          set(jobs) == {"verify", "publish"}
-          and reads(blocks["publish"], "needs", 4) == "verify",
-          str(sorted(jobs)))
+    check("verify, the documentation gate and publish, each needing what it needs",
+          set(jobs) == {"verify", "docs", "publish"}
+          and reads(blocks["docs"], "needs", 4) == "verify"
+          and sorted(needs_of(blocks["publish"])) == ["docs", "verify"],
+          str({job: needs_of(block) for job, block in blocks.items()}))
+    # The gate of #1609 is a `uses:` of the one documentation workflow, not a
+    # second copy of its steps, and the revision it builds is the one `verify`
+    # proved. A red portal has no path to publish: Actions will not schedule it.
+    check("the documentation job calls the one docs workflow with the verified commit",
+          "uses: ./.github/workflows/docs.yml" in blocks["docs"]
+          and "sha: ${{ needs.verify.outputs.merge_commit }}" in blocks["docs"]
+          and "runs-on" not in blocks["docs"] and "steps:" not in blocks["docs"],
+          blocks["docs"][:200])
     check("only the publishing job sits behind the protected environment",
           reads(blocks["publish"], "environment", 4) == "release-stable"
-          and "environment" not in blocks["verify"],
+          and "environment" not in blocks["verify"]
+          and "environment" not in blocks["docs"],
           str({job: ("release-stable" if "environment" in block else None)
                for job, block in blocks.items()}))
     check("least privilege: read at the top, write only where the tag and release are written",

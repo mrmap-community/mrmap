@@ -107,7 +107,11 @@ the official GitHub Pages artifact/deploy actions as a fallback already requires
 the stop rule above: a demonstrated upstream gap and an explicit maintainer
 decision. The rules an administrator sets are listed in
 `docs/source/development/documentation-hosting.rst`; building the portal stays
-`docs/source/development/documentation-portal.rst`.
+`docs/source/development/documentation-portal.rst`. The release documentation
+gate (#1609) is not a publisher either: the promotion calls
+`.github/workflows/docs.yml` with the reviewed commit and gates on the job's
+exit status. Extending any docs job into a publisher, a version matrix or a
+hosted-build trigger would cross the line above.
 
 ## Project structure
 

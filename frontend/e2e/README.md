@@ -141,3 +141,34 @@ Where to put a scenario, and what a step may say, is specified by #1688 (step
 grammar) and #1687 (waiting and assertion invariants): a step is one of
 `Given/When/Then` of the grammar, all UI knowledge lives in
 `support/adapters/`, and no step waits on a timeout or a CSS selector.
+
+## 5. The selector layer (issue #1690)
+
+Three modules decide how a step reaches a control, so that no feature file ever
+names a route, a class or an index:
+
+| Module | Owns | Verified by |
+| --- | --- | --- |
+| `support/registry.ts` | the resource: its React-Admin route, its JSON:API collection, the shape of its list, the names its records carry, its seeded records | `support/registry.spec.ts` (resolution + drift guards against `Definition.tsx`, the URL confs and `i18n/de.ts`) |
+| `support/labels.ts` | the accessible names of the screen chrome, per locale | `support/labels.spec.ts` (the German answers against the app's catalog) |
+| `support/selectors.ts` | the resolution: scoped `page`/`dialog`/`list`/`show` lookup, one element or a loud failure | `support/selectors.spec.ts` (success, absent, duplicate-label, nested dialogs) |
+
+`support/adapters/resource.ts` is the only thing a step talks to for one resource;
+`E2EWorld.resource(name)` hands it out, resolving the business name of the step
+through the registry. Row selectors stay in `adapters/ui.ts` (#1689).
+
+The OpenAPI document is consulted at exactly one point — `ResourceAdapter.operations()`
+asks whether the deployment has the operations whose presence `components/MrMapFrontend.tsx`
+derives `hasList` / `hasCreate` / `hasEdit` / `hasDelete` from (`list_`, `create_`,
+`partial_update_`, `destroy_` of the resource, matched here by path and method so a
+renamed `operationId` cannot blind the harness) — and only to fail early when the
+deployment has no such screen. No form control is ever guessed from the schema: a field is found by
+the label the screen renders, and a control which is missing or present twice
+raises a `SelectorError` naming the resource, the control, the scope and the
+candidates that were tried, with a screenshot under `.output/evidence/`.
+
+The unit project needs no stack and no browser:
+
+```bash
+npm run unit               # playwright test --project=unit
+```

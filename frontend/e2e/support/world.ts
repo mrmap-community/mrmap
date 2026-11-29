@@ -1,7 +1,9 @@
 import { expect, request as pwRequest, type APIRequestContext, type Page } from "@playwright/test";
 
+import { ResourceAdapter } from "./adapters/resource";
 import { UiAdapter } from "./adapters/ui";
 import { routeShape, type ListShape } from "./paths";
+import { resourceDefinition } from "./registry";
 
 // The world of one scenario (#1688, "Scenario-state lifetimes" scope 3): the
 // adapters a step may talk to, the response log the API assertions read, and the
@@ -30,6 +32,7 @@ export class E2EWorld {
   lastExport?: string;
   private readonly tokens = new Map<string, string>();
   readonly ui: UiAdapter;
+  private readonly resources = new Map<string, ResourceAdapter>();
 
   constructor(
     readonly page: Page,
@@ -46,6 +49,23 @@ export class E2EWorld {
         headers: sanitizeHeaders(response.headers()),
       });
     });
+  }
+
+  /**
+   * The adapter of one resource (#1690), created on first use.
+   *
+   * The registry resolves the name the step spoke — "WMS", "the dataset list",
+   * "DatasetMetadataRecord" — and the adapter owns everything the screen needs
+   * afterwards. A step that names an unknown resource fails here, with the known
+   * set, rather than navigating to a guessed route.
+   */
+  resource(name: string): ResourceAdapter {
+    const key = resourceDefinition(name).route;
+    const existing = this.resources.get(key);
+    if (existing) return existing;
+    const adapter = new ResourceAdapter(this.page, name);
+    this.resources.set(key, adapter);
+    return adapter;
   }
 
   resetResponses() {

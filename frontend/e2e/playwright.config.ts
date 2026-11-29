@@ -71,6 +71,17 @@ export default defineConfig({
       dependencies: ['setup']
     },
     {
+      // The unit tests of the support layer (#1690). Pure TypeScript against
+      // in-process fakes — no page, no stack, no browser. The project asks for no
+      // storage state and its specs request no fixture, so Playwright's own
+      // transpilation and reporter serve them and no second runner enters the
+      // harness (#1687: one execution stack).
+      name: 'unit',
+      testDir: './support',
+      testMatch: /.*\.spec\.ts/,
+      use: {},
+    },
+    {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'], storageState: '.output/state.json' },
       dependencies: ['setup']

@@ -81,10 +81,6 @@ vi.mock("./Cards/RecentNoticesCard", () => ({
   default: ({ resources }: { resources: string[] }) => <div data-testid="notices">{resources.join(",")}</div>,
 }));
 
-vi.mock("./Cards/ServiceAttentionCard", () => ({
-  default: () => <div>attention</div>,
-}));
-
 vi.mock("./Cards/InventoryChart", () => ({
   default: ({ sources }: { sources: { resource: string }[] }) => (
     <div data-testid="inventory-chart">{sources.map(source => source.resource).join(",")}</div>
@@ -148,7 +144,7 @@ describe("Dashboard", () => {
     answerEverything();
     const { container } = render(<Dashboard />);
     const asked = screen
-      .getAllByText(/critical|workQueue|attention|inventory/)
+      .getAllByText(/critical|workQueue|inventory/)
       .map(element => element.textContent);
     // what is broken is read before the counts of the registry
     expect(asked[0]).toBe("critical");
@@ -159,24 +155,14 @@ describe("Dashboard", () => {
     // one which decides over which window they all answer (#1820)
     expect(screen.getByRole("heading", { name: "dashboard.header.title" })).toBeInTheDocument();
 
-    // the queue and the alerts of the services are one column of the row the
-    // changes and the distribution answer in, so the exceptions are read beside
-    // the answers of the inventory instead of pushing them down the page (#1816)
+    // the queue shares the middle row with the changes and distribution,
+    // keeping the work beside the inventory instead of pushing it down the page
     const queue = screen.getByText("workQueue");
-    expect(queue.parentElement).toBe(screen.getByText("attention").parentElement);
-    const column = queue.parentElement?.parentElement;
+    const column = queue.parentElement;
     const grid = container.querySelectorAll(".MuiGrid-container")[2];
     expect(column?.parentElement).toBe(grid);
     expect(grid).toContainElement(screen.getByTestId("daily-changes"));
     expect(grid).toContainElement(screen.getByTestId("distribution"));
-  });
-
-  it("answers which work waits and which services carry a problem", () => {
-    answerEverything();
-    render(<Dashboard />);
-    expect(screen.getByText("critical")).toBeInTheDocument();
-    expect(screen.getByText("workQueue")).toBeInTheDocument();
-    expect(screen.getByText("attention")).toBeInTheDocument();
   });
 
   it("answers the whole permitted inventory in its known order", () => {

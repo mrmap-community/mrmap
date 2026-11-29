@@ -151,7 +151,13 @@ else:
 VERSION = "0.2.0"
 BACKEND_DIGEST = "sha256:" + "a" * 64
 FRONTEND_DIGEST = "sha256:" + "b" * 64
-ARTIFACTS = f"mrmap-backend={BACKEND_DIGEST}\nmrmap-frontend={FRONTEND_DIGEST}"
+# The required jobs of the promotion, and the step that judges them. Read from
+# the workflow in shape_checks() and pinned here, because the scenario below has
+# to try every one of them red: a job renamed in the workflow that stayed on
+# this list would silently stop being tested, which is the direction a suite
+# must never be able to take.
+EVIDENCE_STEP = "Require every required job, for the verified commit"
+REQUIRED_JOBS = ["qa", "codeql", "gates", "images", "docs"]
 
 CHANGELOG = """# Changelog
 
@@ -259,11 +265,13 @@ class World:
                    GH_TOKEN="",
                    GITHUB_REPOSITORY="mrmap-community/mrmap",
                    GITHUB_OUTPUT=str(self.dir / "gh-output"),
+                   GITHUB_STEP_SUMMARY=str(self.dir / "gh-step-summary"),
                    RUNNER_TEMP=str(self.dir),
                    PATH=f"{self.dir}" + os.pathsep + os.environ.get("PATH", ""))
         env.update(GH_STATE=str(self.state_path), GH_JOURNAL=str(self.journal_path))
         env.update(env_extra)
         (self.dir / "gh-output").write_text("", encoding="utf-8")
+        (self.dir / "gh-step-summary").write_text("", encoding="utf-8")
         proc = subprocess.run(["bash", str(path)], cwd=str(self.repo), env=env,
                               capture_output=True, text=True, timeout=180)
         outputs = {}
@@ -279,7 +287,12 @@ class World:
                              {"VERSION": version})
 
     def publish(self, text, outputs=None, version=VERSION, publish=True,
-                artifacts=ARTIFACTS):
+                digests=None):
+        # The digests arrive as the build job's outputs, which is what #1800
+        # made them: two named values from `needs`, not a text a caller types.
+        digests = {"mrmap-backend": BACKEND_DIGEST,
+                   "mrmap-frontend": FRONTEND_DIGEST} if digests is None \
+            else dict(digests)
         outputs = outputs or {}
         return self.run_step(text, "publish",
                              "Publish the tag and the GitHub release",
@@ -288,7 +301,30 @@ class World:
                                                           self.merge_commit or ""),
                               "TAG": outputs.get("tag", f"v{version}"),
                               "PUBLISH": "true" if publish else "false",
-                              "ARTIFACTS": artifacts})
+                              "BACKEND_DIGEST": digests.get("mrmap-backend", ""),
+                              "FRONTEND_DIGEST": digests.get("mrmap-frontend", "")})
+
+    def evidence(self, text, outputs=None, results=None, digests=None):
+        """Drive the evidence step with what `needs` would hand it.
+
+        Actions answers for EVERY required job - a job that never scheduled
+        yields an empty string rather than an unset variable - so a conclusion of
+        None is how this suite asks for the missing case.
+        """
+        outputs = outputs or {}
+        conclusions = {job: "success" for job in REQUIRED_JOBS}
+        conclusions.update({} if results is None else results)
+        digests = {"mrmap-backend": BACKEND_DIGEST,
+                   "mrmap-frontend": FRONTEND_DIGEST} if digests is None \
+            else dict(digests)
+        env = {"VERSION": outputs.get("version", VERSION),
+               "MERGE_COMMIT": outputs.get("merge_commit",
+                                           self.merge_commit or "")}
+        for job, conclusion in conclusions.items():
+            env[f"{job.upper()}_RESULT"] = "" if conclusion is None else conclusion
+        env["BACKEND_DIGEST"] = digests.get("mrmap-backend", "")
+        env["FRONTEND_DIGEST"] = digests.get("mrmap-frontend", "")
+        return self.run_step(text, "evidence", EVIDENCE_STEP, env)
 
     # -- reading the world back --------------------------------------------
     def journal(self):
@@ -411,24 +447,99 @@ def shape_checks(text):
 
     jobs = workflow_steps.keys(workflow_steps.region(text, "jobs", 0), 2)
     blocks = {job: workflow_steps.job_block(text, job) for job in jobs}
-    check("verify, the documentation gate and publish, each needing what it needs",
-          set(jobs) == {"verify", "docs", "publish"}
-          and reads(blocks["docs"], "needs", 4) == "verify"
-          and sorted(needs_of(blocks["publish"])) == ["docs", "verify"],
+    # #1800: the release runs the checks that exist. Each required job is a
+    # `uses:` of the workflow an ordinary change already runs, called with the
+    # commit `verify` proved, so a release cannot pass a check the change did not
+    # have to pass and vice versa. Deriving the pairs here rather than naming the
+    # workflows twice means a call renamed in the workflow goes red in the check
+    # below instead of quietly narrowing what is tested.
+    required = {"qa": "quality-assurance.yml", "codeql": "codeql.yml",
+                "gates": "release-gates.yml", "images": "release-images.yml",
+                "docs": "docs.yml"}
+    check("every required job calls an existing workflow for the verified commit",
+          all(f"uses: ./.github/workflows/{workflow}" in blocks[job]
+              and "sha: ${{ needs.verify.outputs.merge_commit }}" in blocks[job]
+              and "runs-on" not in blocks[job] and "steps:" not in blocks[job]
+              for job, workflow in required.items()),
+          {job: blocks.get(job, "")[:120] for job in required})
+    check("the required jobs are the ones this suite drives red, and only they",
+          sorted(required) == sorted(REQUIRED_JOBS),
+          f"workflow {sorted(required)} suite {sorted(REQUIRED_JOBS)}")
+    # The interface between the two files. A called workflow inherits its
+    # caller's revision unless it is told otherwise, so the `sha:` in the `with:`
+    # above is only worth what the called workflow makes of it: it must DECLARE a
+    # required sha input, check THAT revision out, and prove the thing it judges
+    # really is that revision before it can report itself green. Asserted from the
+    # called file rather than from memory of it, because a gate that stopped
+    # honouring the input would otherwise keep the promotion green while judging
+    # somebody else's commit - which is the failure #1800 exists to prevent.
+    for job, workflow in required.items():
+        called = (REPO / ".github" / "workflows" / workflow).read_text(
+            encoding="utf-8")
+        try:
+            sha_input = workflow_steps.region(
+                workflow_steps.region(
+                    workflow_steps.region(called, "workflow_call", 2),
+                    "inputs", 4), "sha", 6)
+        except workflow_steps.WorkflowReadingError as exc:
+            sha_input = [str(exc)]
+        check(f"the {job} job's workflow declares the revision as a required input",
+              any("required: true" in line for line in sha_input)
+              and any("type: string" in line for line in sha_input),
+              f"{workflow}: {sha_input[:3]}")
+        # Two ways to prove the reviewed revision is what is being judged, and
+        # both are accepted because they belong to different kinds of job: a test
+        # or gate job compares the tree the runner holds, the image build compares
+        # the revision label of the bytes it built (#1799), which is the stronger
+        # statement where a checkout says nothing about the image.
+        check(f"and the {job} workflow checks that revision out and proves it holds it",
+              "ref: ${{ inputs.sha }}" in called
+              and any("^[0-9a-f]{40}$" in line or "^sha256:" in line
+                      or "[[ \"$SHA\" =~ ^[0-9a-f]{40}$" in line
+                      for line in called.splitlines())
+              and ("git rev-parse HEAD" in called
+                   or "org.opencontainers.image.revision" in called),
+              f"{workflow} could judge the promotion's dispatch commit")
+
+    check("verify, every required job and publish, each needing what it needs",
+          set(jobs) == {"verify", "evidence", "publish"} | set(required)
+          and all(reads(blocks[job], "needs", 4) == "verify" for job in required)
+          and sorted(needs_of(blocks["evidence"]))
+              == sorted(["verify"] + list(required))
+          and sorted(needs_of(blocks["publish"]))
+              == sorted(["verify", "evidence"] + list(required)),
           str({job: needs_of(block) for job, block in blocks.items()}))
-    # The gate of #1609 is a `uses:` of the one documentation workflow, not a
-    # second copy of its steps, and the revision it builds is the one `verify`
-    # proved. A red portal has no path to publish: Actions will not schedule it.
-    check("the documentation job calls the one docs workflow with the verified commit",
-          "uses: ./.github/workflows/docs.yml" in blocks["docs"]
-          and "sha: ${{ needs.verify.outputs.merge_commit }}" in blocks["docs"]
-          and "runs-on" not in blocks["docs"] and "steps:" not in blocks["docs"],
-          blocks["docs"][:200])
+    # #1800: publication is decided by GitHub's record of the jobs that just ran,
+    # not by a file somebody wrote. Anything but the literal word `success` -
+    # including the empty answer of a job that never scheduled - must be refused,
+    # and the digest of each built image must be the build's own output.
+    evidence_script = commands("evidence", EVIDENCE_STEP, text)
+    check("the evidence step accepts only the word success, so red, skipped, "
+          "cancelled and missing all read as not-green",
+          'if [ "$result" != "success" ]' in evidence_script
+          and "${result:-<missing>}" in evidence_script
+          and "exit 1" in evidence_script,
+          evidence_script[:200])
+    check("the evidence step reads each conclusion from this run's needs context",
+          all(f"{job.upper()}_RESULT: ${{{{ needs.{job}.result }}}}"
+              in blocks["evidence"] for job in required)
+          and "needs.images.outputs.backend_digest" in blocks["evidence"]
+          and "needs.images.outputs.frontend_digest" in blocks["evidence"],
+          blocks["evidence"][:200])
+    check("the evidence step refuses a build that handed out no real digest",
+          all(part in evidence_script for part in
+              ("sha256:[0-9a-f]{64}", "mrmap-backend", "mrmap-frontend")),
+          evidence_script[:200])
+    check("the evidence job writes nothing and holds no write permission",
+          "git push" not in evidence_script and "gh release" not in evidence_script
+          and "contents: write" not in blocks["evidence"]
+          and "environment:" not in blocks["evidence"],
+          blocks["evidence"][:160])
     check("only the publishing job sits behind the protected environment",
           reads(blocks["publish"], "environment", 4) == "release-stable"
-          and "environment" not in blocks["verify"]
-          and "environment" not in blocks["docs"],
-          str({job: ("release-stable" if "environment" in block else None)
+          and all("environment:" not in block
+                  for job, block in blocks.items() if job != "publish"),
+          str({job: ("release-stable" if "environment:" in block else None)
                for job, block in blocks.items()}))
     check("least privilege: read at the top, write only where the tag and release are written",
           reads(workflow_steps.region(text, "permissions", 0), "contents", 2) == "read"
@@ -459,7 +570,16 @@ def shape_checks(text):
     check("a stable release is never published without one digest per first-party image",
           "mrmap-backend mrmap-frontend" in publish_script
           and all(part in publish_script
-                  for part in ('for image in', 'exit 1', '"$PUBLISH" = "true"')))
+                  for part in ('for image in', 'exit 1', '"$PUBLISH" = "true"',
+                               'sha256:[0-9a-f]{64}')))
+    # #1800: the digests a release quotes are the build job's outputs of this run,
+    # never text a dispatcher typed into an input - the channel an artifact could
+    # once be swapped through.
+    check("the digests come from the build's outputs, not from an input",
+          "needs.images.outputs.backend_digest" in blocks["publish"]
+          and "needs.images.outputs.frontend_digest" in blocks["publish"]
+          and "inputs.artifacts" not in text,
+          [line for line in text.splitlines() if "artifacts" in line.lower()][:3])
     check("publish pushes an annotated tag, never a forced one, and creates the release",
           "git tag -a" in publish_script and "gh release create" in publish_script
           and "--force" not in publish_script)
@@ -651,6 +771,71 @@ def green_publish(text):
         shutil.rmtree(w.dir, ignore_errors=True)
 
 
+def evidence_refuses(text):
+    """The evidence step is what publication now stands on (#1800), so every
+    conclusion a required job can answer with - and the absence of an answer -
+    is driven here, against the same reviewed world that publishes green.
+
+    The point is fail-closed-ness, not parsing: a job that failed, was skipped,
+    was cancelled, or never scheduled at all must each stop the release on its
+    own, because a run that reached no verdict is exactly what a hand-written
+    evidence file could hide.
+    """
+    w = World(tempfile.mkdtemp(prefix="mrmap-1800-evidence-"))
+    try:
+        w.prepare_release_pr()
+        merge = w.merge_to_master()
+        _, out = w.verify(text)
+        proc, _ = w.evidence(text, out)
+        check("the evidence step accepts a run whose required jobs are green",
+              proc.returncode == 0 and "evidence complete" in proc.stdout,
+              f"{proc.stdout[-200:]} {proc.stderr[-200:]}")
+        check("and names every required job, so a reviewer can read the verdict",
+              all(job in proc.stdout for job in REQUIRED_JOBS), proc.stdout[:300])
+        check("and binds both image digests to the verified commit",
+              BACKEND_DIGEST in proc.stdout and FRONTEND_DIGEST in proc.stdout
+              and merge[:12] in proc.stdout, proc.stdout[:300])
+
+        for job in REQUIRED_JOBS:
+            for conclusion in ("failure", "skipped", "cancelled"):
+                proc, _ = w.evidence(text, out, results={job: conclusion})
+                check(f"a required job concluding {conclusion} stops the release "
+                      f"({job})",
+                      proc.returncode == 1
+                      and f"required job {job} concluded {conclusion}"
+                      in proc.stdout + proc.stderr,
+                      (proc.stdout + proc.stderr)[-200:])
+            # A job that never scheduled leaves the needs context silent, which
+            # Actions renders as an empty string. "Nobody ran it" must never be
+            # readable as "nobody needed it".
+            proc, _ = w.evidence(text, out, results={job: None})
+            check(f"a required job that never ran stops the release ({job})",
+                  proc.returncode == 1
+                  and f"required job {job} concluded <missing>"
+                  in proc.stdout + proc.stderr,
+                  (proc.stdout + proc.stderr)[-200:])
+
+        for image, key in (("mrmap-backend", "mrmap-backend"),
+                           ("mrmap-frontend", "mrmap-frontend")):
+            proc, _ = w.evidence(text, out, digests={key: ""})
+            check(f"a build that handed out no {image} digest stops the release",
+                  proc.returncode == 1
+                  and "sha256:<64 hex>" in proc.stdout + proc.stderr,
+                  (proc.stdout + proc.stderr)[-200:])
+        proc, _ = w.evidence(text, out, digests={"mrmap-backend": "sha256:deadbeef",
+                                                 "mrmap-frontend": FRONTEND_DIGEST})
+        check("a digest that is not a digest stops the release",
+              proc.returncode == 1 and "sha256:deadbeef"
+              in proc.stdout + proc.stderr, (proc.stdout + proc.stderr)[-200:])
+
+        # Nothing in a refusal wrote a ref: the step decides, it does not publish.
+        check("none of the refusals published anything",
+              w.tags() == [] and w.gh_state()["releases"] == [],
+              f"{w.tags()} {w.gh_state()['releases']}")
+    finally:
+        shutil.rmtree(w.dir, ignore_errors=True)
+
+
 def measured_and_documented(text):
     """The two measurements that decide this design, pinned so a swap back to
     release-please's own github-release has to be re-measured, not asserted."""
@@ -698,7 +883,8 @@ def main():
                      ("version mismatch", version_mismatch),
                      ("malformed merge commit", malformed_merge_commit),
                      ("immutable tag conflict", immutable_tag),
-                     ("green publish, rehearsal and rerun", green_publish)):
+                     ("green publish, rehearsal and rerun", green_publish),
+                     ("an evidence step that must refuse", evidence_refuses)):
         try:
             fn(text)
         except Exception as exc:

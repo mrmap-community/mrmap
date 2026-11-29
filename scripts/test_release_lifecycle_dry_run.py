@@ -26,36 +26,44 @@ criteria require both:
                                that was skipped or mocked must not be presented
                                as verified;
   what still needs a real stack  every item that cannot be decided offline, each
-                               naming the mechanism that owns it. The runtime
-                               evidence of the promotion gate needs the QA
-                               containers (GDAL plus `manage.py spectacular` for
-                               the candidate document, the real CI job names
-                               behind `unit-tests`, `acceptance-tests` and
-                               `sonarcloud`, the built images whose digests the
-                               attestation binds); the CI upgrade run from the
-                               oldest supported baseline and the rollback drill
-                               need a PostgreSQL that does not exist here; and
-                               the human acts - the cut, the protected-environment
-                               approval, the merge, the sync - are listed as
-                               reserved to people, since an automation that could
-                               perform them would not have tested the constraint
-                               that reserves them.
+                               naming the mechanism that owns it. The required
+                               jobs of a promotion are real CI runs - the QA
+                               containers need GDAL and Docker, the image build
+                               needs a registry - so the walk supplies their
+                               CONCLUSIONS to the promotion's own evidence step
+                               and cannot run the jobs themselves; the CI upgrade
+                               run from the oldest supported baseline and the
+                               rollback drill need a PostgreSQL that does not
+                               exist here; and the human acts - the cut, the
+                               protected-environment approval, the merge, the
+                               sync - are listed as reserved to people, since an
+                               automation that could perform them would not have
+                               tested the constraint that reserves them.
 
 Every item of the second half is derived, not hardcoded: it names the lifecycle's
-own phase evidence strings, `release_gates.REQUIRED_EVIDENCE`, the CI job names
-`release_promotion.CHECK_CLASSES` maps to them, the gate reports the promoter
-demands and the protected environment of the lifecycle's `promote` phase. So a
-phase whose mechanism becomes drivable offline cannot keep sitting in the blocked
-list unnoticed.
+own phase evidence strings, the required jobs and required images the promotion
+workflow's own `evidence` job declares, the gate reports the walk runs and the
+protected environment of the lifecycle's `promote` phase. So a phase whose
+mechanism becomes drivable offline cannot keep sitting in the blocked list
+unnoticed - and a required job renamed in the workflow renames the blocked item
+with it.
+
+There is no evidence FILE in this walk any more (#1800, epic #1577). What used to
+be a hand-written JSON of claimed check statuses is now the conclusion each
+required job hands the promotion through Actions' `needs`; the walk drives the
+promotion's own evidence step with those conclusions as its environment, exactly
+as the runner does, and refuses the candidate when one of them is red, skipped,
+cancelled, missing, or when a build digest does not have the shape a release
+body can quote.
 
 The honest-red rule of `scripts/test_release_gates.py` applies to the walk: a
 phase is only proven when it was also seen to stop a wrong candidate. So
 `build-and-gate` is walked red on a VERSION move without its folded changelog
-section, `promote` red on a missing evidence class and on evidence gathered for
-another sha, `verify-on-master` red on a master whose tree diverged and on a
-missing artifact digest. The walk refuses rolling aliases while no reviewed
-alias ledger exists, and cuts a prerelease without ever letting it take the
-stable identity of its line.
+section, the evidence step red on a failed, skipped and absent required job and
+on a digest that is not a digest, `verify-on-master` red on a master whose tree
+diverged and on a missing artifact digest. The walk refuses rolling aliases while
+no reviewed alias ledger exists, and cuts a prerelease without ever letting it
+take the stable identity of its line.
 
 Run from the repository root:
     python3 scripts/test_release_lifecycle_dry_run.py [--report report.json]
@@ -83,6 +91,7 @@ LIFECYCLE = HERE / "release_lifecycle.json"
 PROMOTION_WORKFLOW = REPO / ".github" / "workflows" / "release-promotion.yml"
 VERIFY_STEP = "Verify the reviewed release pull request"
 PUBLISH_STEP = "Publish the tag and the GitHub release"
+EVIDENCE_STEP = "Require every required job, for the verified commit"
 TIME_BUDGET_S = float(os.environ.get("RELEASE_DRY_RUN_TIMEOUT_S", "600"))
 TOOLS = ["release_gates.py", "canonical_version.py",
          "pr_classify", "migration_graph_smoke.py",
@@ -91,9 +100,8 @@ TOOLS = ["release_gates.py", "canonical_version.py",
 # the runtime facts the promotion gate owes, and which nothing here may fabricate
 BACKEND_DIGEST = "sha256:" + "a" * 64
 FRONTEND_DIGEST = "sha256:" + "b" * 64
-MANUAL = ["--manual=dependencies=https://github.example.test/dependency-audit"]
-ARTIFACTS = ["--artifact=mrmap-backend=" + BACKEND_DIGEST,
-             "--artifact=mrmap-frontend=" + FRONTEND_DIGEST]
+# the two images a release names, as the build job of #1799 hands them out
+IMAGES = {"mrmap-backend": BACKEND_DIGEST, "mrmap-frontend": FRONTEND_DIGEST}
 RESULTS = []
 STARTED = datetime.now(timezone.utc)
 
@@ -350,24 +358,47 @@ def openapi_doc(version):
     }
 
 
-def checks_payload():
-    """What `gh run list --json ...` answers for a candidate whose CI is green:
-    the job names of #1584's CHECK_CLASSES, the artifact job and the dependency
-    audits."""
-    return [
-        {"name": "unit-tests", "conclusion": "success",
-         "html_url": "https://github.example.test/run/unit"},
-        {"name": "acceptance-tests", "conclusion": "success",
-         "html_url": "https://github.example.test/run/accept"},
-        {"name": "sonarcloud", "conclusion": "success",
-         "html_url": "https://github.example.test/run/sonar"},
-        {"name": "dependency-audit", "conclusion": "success",
-         "html_url": "https://github.example.test/run/deps"},
-        {"name": "security-scan", "conclusion": "success",
-         "html_url": "https://github.example.test/run/scan"},
-        {"name": "build-and-push", "conclusion": "success",
-         "html_url": "https://github.example.test/run/build"},
-    ]
+def required_jobs():
+    """The required jobs of the promotion, read out of the workflow that needs them.
+
+    #1800 replaced the claimed-evidence jobs of #1584 with Actions' own: the
+    promotion calls these workflows and reads `needs.<job>.result`. Deriving the
+    list here - from the `needs:` list of the promotion's `evidence` job minus
+    `verify` itself - is what keeps this walk honest when a job is renamed or a
+    new one added: a name that disappears from the workflow disappears from the
+    blocked list and from the scenario below, rather than being asserted twice.
+    """
+    text = PROMOTION_WORKFLOW.read_text(encoding="utf-8")
+    needs = workflow_steps.region(
+        workflow_steps.job_block(text, "evidence"), "needs", 4)
+    jobs = [line.strip().lstrip("- ").strip()
+            for line in needs if line.strip()]
+    return [job for job in jobs if job != "verify"]
+
+
+def evidence_env(verified, results=None, digests=None):
+    """The environment Actions hands the evidence step: one conclusion per job.
+
+    A real run gets these from `needs.<job>.result` and the build's outputs; the
+    walk cannot run the QA containers or push to a registry, so it supplies the
+    conclusions exactly as the runner does and the step judges them. That is the
+    one thing here a real stack still owns - see the blocked list.
+
+    Every job always gets a value, because that is what Actions does: a job that
+    never scheduled yields an EMPTY string, not an unset variable, and the step's
+    fail-closed reading of empty is the "missing" case this suite must be able to
+    express. `None` is therefore the way to ask for absence.
+    """
+    conclusions = {job: "success" for job in required_jobs()}
+    conclusions.update({} if results is None else results)
+    digests = dict(IMAGES) if digests is None else dict(digests)
+    env = {"MERGE_COMMIT": verified.get("merge_commit", ""),
+           "VERSION": verified.get("version", "")}
+    for job, conclusion in conclusions.items():
+        env[f"{job.upper()}_RESULT"] = "" if conclusion is None else conclusion
+    env["BACKEND_DIGEST"] = digests.get("mrmap-backend", "")
+    env["FRONTEND_DIGEST"] = digests.get("mrmap-frontend", "")
+    return env
 
 
 # ------------------------------------------------------------------ the walk
@@ -459,11 +490,13 @@ class DryRun:
         env = dict(GIT_ENV, GH_TOKEN="",
                    GITHUB_REPOSITORY="mrmap-community/mrmap",
                    GITHUB_OUTPUT=str(self.dir / "gh-output"),
+                   GITHUB_STEP_SUMMARY=str(self.dir / "gh-step-summary"),
                    RUNNER_TEMP=str(self.dir),
                    PATH=f"{self.dir}" + os.pathsep + os.environ.get("PATH", ""))
         env.update(GH_STATE=str(self.state), GH_JOURNAL=str(self.journal))
         env.update(env_extra)
         (self.dir / "gh-output").write_text("", encoding="utf-8")
+        (self.dir / "gh-step-summary").write_text("", encoding="utf-8")
         proc = subprocess.run(["bash", str(path)], cwd=str(self.repo), env=env,
                               capture_output=True, text=True)
         outputs = {}
@@ -476,16 +509,22 @@ class DryRun:
     def verify_step(self, version):
         return self._step("verify", VERIFY_STEP, {"VERSION": version})
 
-    def publish_step(self, verified, publish=True, artifacts=None):
-        if artifacts is None:
-            artifacts = "\n".join(
-                line.removeprefix("--artifact=") for line in ARTIFACTS)
+    def publish_step(self, verified, publish=True, digests=None):
+        # The digests are the build job's outputs, so the walk passes them the
+        # way the runner does: two named values, not lines of a typed input.
+        digests = dict(IMAGES) if digests is None else dict(digests)
         return self._step("publish", PUBLISH_STEP, {
             "VERSION": verified.get("version", ""),
             "MERGE_COMMIT": verified.get("merge_commit", ""),
             "TAG": verified.get("tag", ""),
             "PUBLISH": "true" if publish else "false",
-            "ARTIFACTS": artifacts})
+            "BACKEND_DIGEST": digests.get("mrmap-backend", ""),
+            "FRONTEND_DIGEST": digests.get("mrmap-frontend", "")})
+
+    def evidence_step(self, verified, results=None, digests=None):
+        """The promotion's own evidence job, driven with Actions' own inputs."""
+        return self._step("evidence", EVIDENCE_STEP,
+                          evidence_env(verified, results, digests))
 
     # -- repo moves --------------------------------------------------------
 
@@ -616,29 +655,36 @@ class DryRun:
 def blocked_items(lifecycle):
     """What a dry run cannot decide offline, derived from the tools' own names.
 
-    Nothing here is a fixed list: every entry is built from a constant of the
-    tooling (the evidence classes, the CI job names, the required images, the
-    protected environment, the oldest supported baseline), so a mechanism that
-    becomes drivable offline drops out of this list by itself.
+    Nothing here is a fixed list: every entry is built from what the tooling
+    actually declares (the required jobs of the promotion workflow's own
+    `needs`, the images its evidence job demands a digest for, the protected
+    environment of the lifecycle, the oldest supported baseline), so a mechanism
+    that becomes drivable offline drops out of this list by itself.
     """
     items = []
-    jobs = sorted({entry["name"] for entry in checks_payload()})
+    jobs = required_jobs()
     items.append({
-        "item": "runtime evidence of the promotion gate",
+        "item": "the required jobs a promotion needs green",
         "why": "the candidate OpenAPI document needs GDAL and `manage.py "
-               "spectacular`, and the classes "
-               + "/".join(GATES.REQUIRED_EVIDENCE)
-               + " come from real CI runs; here they are a saved payload fed "
-               "through release_gates' own --evidence seam",
-        "owner": ", ".join(jobs),
+               "spectacular`, the suites need Docker and services, and the "
+               "analyses need their own runners; here the walk supplies each "
+               "job's CONCLUSION to the promotion's own evidence step, which "
+               "is what decides, instead of running "
+               + ", ".join(jobs),
+        "owner": ", ".join(
+            ".github/workflows/" + workflow_steps.scalar(
+                workflow_steps.job_block(
+                    PROMOTION_WORKFLOW.read_text(encoding="utf-8"), job),
+                "uses", 4).split("/")[-1]
+            for job in jobs),
     })
     items.append({
-        "item": "the built images the attestation binds",
-        "why": "digests of " + ", ".join(GATES.REQUIRED_IMAGES)
-               + " are published by the build of #1799 and bound by #1800; the "
-               "walk passes well-formed digests through the release body but "
-               "cannot pull them",
-        "owner": "#1799 (build and promote images by digest)",
+        "item": "the built images whose digests the release names",
+        "why": "the digests of " + ", ".join(sorted(IMAGES))
+               + " are the outputs of the build that pushes to a registry; the "
+               "walk passes well-formed digests through the evidence and "
+               "publish steps but cannot build or pull them",
+        "owner": lifecycle["channels"]["stable"]["images"]["published_by"],
     })
     constraints = json.loads(
         (REPO / "scripts" / "release_upgrade_baseline.json")
@@ -694,42 +740,6 @@ def expect(cond, phase, detail):
     if not cond:
         raise PhaseFailed(f"{phase}: {detail}")
 
-
-
-def write_evidence(w, sha, version, checks=None, path=None):
-    """The CI conclusions bound to one sha, in the shape release_gates promotes.
-
-    #1799 builds the images and #1800 binds the jobs; until then the walk feeds
-    the committed aggregation the payload it would receive, and the sha inside it
-    is the point: evidence gathered for another commit must not promote this one.
-    """
-    checks = checks_payload() if checks is None else checks
-    payload = w.dir / "checks.json"
-    payload.write_text(json.dumps(checks), encoding="utf-8")
-    evidence = path or (w.dir / f"evidence-{sha[:12]}.json")
-    # Which class a job answers for is the mapping #1800 will own; here the
-    # job's own name decides it, so dropping a job from the payload really does
-    # drop its class instead of shifting the next job into its place.
-    classes = {"unit-tests": "tests", "acceptance-tests": "tests",
-               "sonarcloud": "sonar", "dependency-audit": "dependencies",
-               "security-scan": "dependencies"}
-    checks_map = {}
-    for entry in checks:
-        klass = classes.get(entry["name"])
-        if klass:
-            checks_map[klass] = {"status": "pass", "sha": sha,
-                                 "url": entry.get("html_url",
-                                                  "https://github.example.test/ci")}
-    images = {}
-    for line in ARTIFACTS:
-        name, _, digest = line.removeprefix("--artifact=").partition("=")
-        images[name] = {"digest": digest, "sha": sha}
-    checks_map["artifacts"] = {"status": "pass", "sha": sha, "images": images}
-    evidence.write_text(json.dumps({
-        "candidate": {"sha": sha, "version": version},
-        "checks": checks_map,
-    }), encoding="utf-8")
-    return evidence
 
 
 def phase_pre_release(w, lifecycle):
@@ -828,7 +838,14 @@ def phase_cut(w, lifecycle):
 
 
 def phase_build_and_gate(w, lifecycle):
-    """The candidate is judged by the three gates and attested."""
+    """The candidate is judged by the three domain gates of #1583.
+
+    The fourth thing this phase used to do - aggregate a written evidence file
+    into an attestation - is gone with #1800: the conclusions belong to the run
+    that executes the promotion, and `phase_promote` drives the step that reads
+    them. The gates here are the genuine domain checks (contract, bump policy,
+    migration surface) and stay a tool because Actions cannot judge them.
+    """
     reports = []
     doc = w.dir / "candidate.openapi.json"
     doc.write_text(json.dumps(openapi_doc(w.candidate_version)), encoding="utf-8")
@@ -850,31 +867,12 @@ def phase_build_and_gate(w, lifecycle):
            "the pre-baseline reading is not in force")
     check("build-and-gate: the committed baseline is read as pre-baseline",
           "pre-baseline" in proc.stdout, proc.stdout[:160])
-    # The candidate's attestation is #1799/#1800's work - digests from the real
-    # build and upstream signed provenance. The walk still exercises the
-    # committed evidence aggregation so the phase is not described as something
-    # nothing enforces, and names whose it becomes.
-    evidence = write_evidence(w, w.candidate, w.candidate_version)
-    attestation = w.dir / "attestation.json"
-    proc = w.gates("promote", "--sha", w.candidate, "--version",
-                   w.candidate_version, "--evidence", str(evidence),
-                   *[f"--gate={spec}" for spec in reports],
-                   "--output", str(attestation))
-    expect(proc.returncode == 0, "build-and-gate",
-           f"the evidence aggregation refused the candidate: {proc.stderr}")
-    attested = json.loads(attestation.read_text(encoding="utf-8"))
-    expect(attested["candidate"]["sha"] == w.candidate
-           and attested["candidate"]["version"] == w.candidate_version,
-           "build-and-gate",
-           f"the attestation is not bound to the candidate: {attested['candidate']}")
-    w.attestation = attestation
     w.reports = reports
     w.record("build-and-gate", "ok",
-             f"attested {attested['candidate']['version']} at "
-             f"{attested['candidate']['sha'][:12]} with "
-             f"{len(attested['digests'])} image digest(s)",
-             "scripts/release_gates.py promote",
-             "the digest and provenance contract belongs to #1799/#1800")
+             f"the three domain gates are green for {w.candidate_version} at "
+             f"{w.candidate[:12]}",
+             "scripts/release_gates.py api|version|upgrade",
+             "the required jobs of #1800 run these as release-gates.yml does")
 
 
 
@@ -903,9 +901,30 @@ def phase_promote(w, lifecycle):
              "the verify step of .github/workflows/release-promotion.yml",
              f"the job would run behind environment {env}")
 
-    # Publication stays disabled until #1799/#1800 wire their gates: the
-    # approved job rehearses and writes no ref, which is what lets the workflow
-    # exist before the gates do.
+    # The evidence step of the same run: the conclusions the required jobs hand
+    # down through `needs`, and the digests the build job built. This is what
+    # #1800 replaced the attestation with, and the walk can only supply them the
+    # way the runner does - see the blocked list for what a real stack owns.
+    proc, _ = w.evidence_step(verified)
+    expect(proc.returncode == 0 and "evidence complete" in proc.stdout,
+           "promote",
+           f"the evidence step refused a run whose jobs are all green: "
+           f"{proc.stdout} {proc.stderr}")
+    expect(all(job in proc.stdout for job in required_jobs()), "promote",
+           f"the evidence step did not name every required job: {proc.stdout}")
+    expect(BACKEND_DIGEST in proc.stdout and FRONTEND_DIGEST in proc.stdout,
+           "promote",
+           f"the evidence step did not bind the build's digests: {proc.stdout}")
+    summary = (w.dir / "gh-step-summary").read_text(encoding="utf-8")
+    expect(all(f"| {job} |" in summary for job in required_jobs()), "promote",
+           f"the job summary omits a required job: {summary[:200]}")
+    w.record("promote", "ok",
+             "the evidence step accepts a run whose required jobs are all green "
+             "and whose build handed out both digests",
+             "the evidence step of .github/workflows/release-promotion.yml")
+
+    # Publication is still a deliberate act: the approved job rehearses and
+    # writes no ref, so a run can be reviewed before anything is published.
     proc, _ = w.publish_step(verified, publish=False)
     expect(proc.returncode == 0 and w.remote_tags() == []
            and w.gh_state()["releases"] == [], "promote",
@@ -915,9 +934,10 @@ def phase_promote(w, lifecycle):
           "rehearsal" in proc.stdout and "nothing was written" in proc.stdout,
           stdout_head(proc.stdout))
     w.record("promote", "ok",
-             "the approved job rehearses while publication is disabled: no tag, "
-             "no release", "the publish step of .github/workflows/release-promotion.yml",
-             "publish=false is the default until #1799/#1800")
+             "the approved job rehearses while publication is switched off: no "
+             "tag, no release",
+             "the publish step of .github/workflows/release-promotion.yml",
+             "publish=false is the default a person flips")
 
 
 def phase_verify_on_master(w, lifecycle):
@@ -1083,38 +1103,70 @@ def scenario_missing_changelog(tmp):
 
 
 def scenario_evidence_red(tmp):
-    """The evidence aggregation stops on an incomplete or foreign payload.
+    """The evidence step refuses anything but a green run, job by job.
 
-    The aggregation itself belongs to #1800; the walk keeps exercising the
-    committed one so the lifecycle does not describe a phase nothing enforces,
-    and the sha binding is the half that matters here: conclusions gathered for
-    another build must not stand in for this candidate's.
+    #1800 replaced the claimed-evidence aggregation with the run's own
+    conclusions, so the failure this scenario has to prove is the fail-closed
+    one: a required job that failed, was skipped, was cancelled or never ran at
+    all must each stop the release on its own, and a build that handed out no
+    digest must stop it too. The walk supplies each conclusion the way Actions
+    hands it to the step - as an environment value - and never a file.
     """
     w = DryRun(tmp, "evidence-red")
     w.advance()
-    doc = w.dir / "candidate.openapi.json"
-    doc.write_text(json.dumps(openapi_doc(CANDIDATE_VERSION)), encoding="utf-8")
-    green = []
-    for name in ("api", "version", "upgrade"):
-        report = w.dir / f"gate-{name}.json"
-        argv = [name, "--report", str(report)]
-        if name == "api":
-            argv += ["--candidate", str(doc)]
-        expect(w.gates(*argv).returncode == 0, "red: evidence",
-               f"the {name} gate refused the candidate")
-        green.append(f"--gate={name}={report}")
-    missing = [c for c in checks_payload() if c["name"] != "sonarcloud"]
-    evidence = write_evidence(w, w.candidate, w.candidate_version, checks=missing)
-    proc = w.gates("promote", "--sha", w.candidate, "--version",
-                   CANDIDATE_VERSION, "--evidence", str(evidence), *green)
-    check("missing evidence class stops the attestation",
-          proc.returncode == 1 and "sonar" in proc.stderr, proc.stderr[:200])
-    foreign = write_evidence(w, w.baseline_commit, w.candidate_version)
-    proc = w.gates("promote", "--sha", w.candidate, "--version",
-                   CANDIDATE_VERSION, "--evidence", str(foreign))
-    check("the aggregation refuses evidence of a foreign sha",
-          proc.returncode == 1 and "gathered for sha" in proc.stderr,
-          proc.stderr[:200])
+    w.merge_release_pr(w.candidate_version)
+    proc, verified = w.verify_step(w.candidate_version)
+    expect(proc.returncode == 0, "red: evidence",
+           f"verify refused the reviewed merge: {proc.stdout}{proc.stderr}")
+
+    jobs = required_jobs()
+    for job in jobs:
+        for conclusion in ("failure", "skipped", "cancelled"):
+            proc, _ = w.evidence_step(verified, results={job: conclusion})
+            check(f"a required job concluding {conclusion} stops the release "
+                  f"({job})",
+                  proc.returncode == 1
+                  and f"required job {job} concluded {conclusion}"
+                  in proc.stdout + proc.stderr
+                  and w.remote_tags() == [] and w.gh_state()["releases"] == [],
+                  f"{proc.returncode} {proc.stderr[:160]}")
+
+    # Absent is what a job that never scheduled looks like: the `needs` context
+    # carries no result at all, so the step sees an empty string. A job nobody
+    # ran must never read as a job nobody needed.
+    proc, _ = w.evidence_step(verified, results={jobs[0]: None})
+    check("a required job that never ran stops the release",
+          proc.returncode == 1
+          and f"required job {jobs[0]} concluded <missing>"
+          in proc.stdout + proc.stderr,
+          proc.stderr[:160])
+
+    # A missing digest is a missing build: provenance a release cannot quote is
+    # an audit trail that dead-ends, so it stops the release rather than being
+    # described in it.
+    for image, key in (("mrmap-backend", "BACKEND_DIGEST"),
+                       ("mrmap-frontend", "FRONTEND_DIGEST")):
+        env = evidence_env(verified)
+        env[key] = ""
+        proc, _ = w._step("evidence", EVIDENCE_STEP, env)
+        check(f"a build that handed out no {image} digest stops the release",
+              proc.returncode == 1 and "sha256:<64 hex>"
+              in proc.stdout + proc.stderr,
+              (proc.stdout + proc.stderr)[:160])
+    env = evidence_env(verified)
+    env["BACKEND_DIGEST"] = "sha256:deadbeef"
+    proc, _ = w._step("evidence", EVIDENCE_STEP, env)
+    check("a digest that is not a digest stops the release",
+          proc.returncode == 1 and "sha256:deadbeef"
+          in proc.stdout + proc.stderr,
+          (proc.stdout + proc.stderr)[:160])
+
+    # and the same world once every job is green: the refusal above is owed to
+    # the conclusion, not to the step always saying no.
+    proc, _ = w.evidence_step(verified)
+    check("the same run is accepted with every required job green",
+          proc.returncode == 0 and "evidence complete" in proc.stdout,
+          proc.stdout[:160])
 
 
 def scenario_publish_red(tmp):
@@ -1141,7 +1193,9 @@ def scenario_publish_red(tmp):
            f"verify refused the reviewed merge: {proc.stdout} {proc.stderr}")
     check("publish refuses a master that moved without a reviewed merge",
           proc.returncode == 0, "")
-    proc, _ = w2.publish_step(verified, artifacts="mrmap-backend=sha256:deadbeef")
+    proc, _ = w2.publish_step(verified,
+                              digests={"mrmap-backend": "sha256:deadbeef",
+                                       "mrmap-frontend": FRONTEND_DIGEST})
     check("a digest that is not a digest stops the release",
           proc.returncode == 1
           and "has no sha256:<64 hex> digest" in proc.stdout
@@ -1171,8 +1225,10 @@ def scenario_missing_migration_notes(tmp):
     check("the red report names the migration it missed",
           json.loads(text)["ok"] is False and "notify.0007_a_new_column" in text,
           stdout_head(text))
-    # the other two gates and the evidence are green: the refusal below is
-    # owed to the version report alone.
+    # The release runs these same gates through the called release-gates
+    # workflow, whose red version report makes the whole `gates` job red; the
+    # refusal below is owed to that report alone, so the two other gates are
+    # proven green here first.
     api = w.dir / "api.json"
     doc = w.dir / "candidate.openapi.json"
     doc.write_text(json.dumps(openapi_doc(CANDIDATE_VERSION)), encoding="utf-8")
@@ -1183,15 +1239,14 @@ def scenario_missing_migration_notes(tmp):
     expect(w.gates("upgrade", "--report", str(upgrade)).returncode == 0,
            "red: missing migration notes",
            "the upgrade gate refused the candidate")
-    sha = git("rev-parse", "HEAD", cwd=w.repo).stdout.strip()
-    evidence = write_evidence(w, sha, CANDIDATE_VERSION)
-    proc = w.gates("promote", "--sha", sha, "--expect-version", CANDIDATE_VERSION,
-                   "--evidence", str(evidence),
-                   f"--gate=version={report}", f"--gate=api={api}",
-                   f"--gate=upgrade={upgrade}")
-    check("and the promotion refuses a candidate whose version gate is red",
-          proc.returncode == 1 and "gate version is red" in proc.stderr,
-          stderr_head(proc))
+    w.merge_release_pr(CANDIDATE_VERSION)
+    proc, verified = w.verify_step(CANDIDATE_VERSION)
+    expect(proc.returncode == 0, "red: missing migration notes",
+           f"verify refused the reviewed merge: {proc.stdout}{proc.stderr}")
+    proc, _ = w.evidence_step(verified, results={"gates": "failure"})
+    check("and the promotion refuses a candidate whose gate job is red",
+          proc.returncode == 1 and "required job gates concluded failure"
+          in proc.stdout + proc.stderr, stderr_head(proc))
     # the green half: the same range with the same migration is accepted once
     # the notes name it, which is what makes the refusal above about the notes.
     w.write(planned_release_files(CANDIDATE_VERSION))
@@ -1462,7 +1517,7 @@ WALK = [("pre-release", phase_pre_release),
 
 SCENARIOS = [("no release from class-less changes", scenario_no_release_changes),
              ("VERSION move without its fold", scenario_missing_changelog),
-             ("incomplete or foreign evidence", scenario_evidence_red),
+             ("a required job that is not green", scenario_evidence_red),
              ("publish's refusals", scenario_publish_red),
              ("a range that owes its migration notes",
               scenario_missing_migration_notes),

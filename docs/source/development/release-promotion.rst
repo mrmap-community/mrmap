@@ -10,12 +10,17 @@ build, the approval and the publication all bound to that pull request's
 **merge commit**, and no orchestrator of our own in between. The planner
 (#1581, :ref:`release-planning`) prepares the version on ``develop``; the
 gates (#1583, :ref:`release-compatibility-gates`) judge a candidate; this is
-what happens once a person has merged, and it is three jobs of one workflow.
+what happens once a person has merged, and it is one workflow of jobs that
+judge, jobs that run, and one job that writes.
 
-The mechanism is `.github/workflows/release-promotion.yml`: ``verify``, the
-required documentation build ``docs`` and ``publish``, wired through ``needs``,
-guarded by one ``concurrency`` group and one protected environment, written with
-nothing but the ``git`` and ``gh`` CLIs that already run on a runner.
+The mechanism is `.github/workflows/release-promotion.yml`: ``verify``; the
+required jobs of #1800 — ``qa``, ``codeql``, ``gates``, ``images`` and the
+documentation build ``docs`` of #1609, each a ``uses:`` of the workflow an
+ordinary change already runs, called with the commit ``verify`` proved; the
+``evidence`` job that names the verdict of all of them; and ``publish``, wired
+behind every one of them through ``needs``, guarded by one ``concurrency``
+group and one protected environment, written with nothing but the ``git`` and
+``gh`` CLIs that already run on a runner.
 ``workflow_dispatch`` is the only trigger that can promote, and
 ``workflow_call`` exposes the same jobs to the consumers of #1609 and #1800 so
 nobody maintains a second copy of them. There is no promotion script, no
@@ -77,8 +82,8 @@ changelog, the release pull request and the merge. Only the tag and the GitHub
 release are written here, with ``git tag`` and ``gh release create``, standing
 on the commit ``verify`` proved.
 
-The three jobs
-==============
+The jobs
+========
 
 ``verify`` answers, in order, and stops on the first no:
 
@@ -92,8 +97,13 @@ The three jobs
 5. if a ``v<version>`` tag already exists, does it stand exactly on that
    commit. Anywhere else is a conflict, and a published tag is never moved.
 
-It writes nothing. Its outputs — merge commit, version, tag — are what
-``docs`` and ``publish`` receive through ``needs``.
+It writes nothing. Its outputs — merge commit, version, tag — are what every
+later job receives through ``needs``, and the commit each required workflow is
+called with. No required job takes a revision from anywhere else: a called
+workflow inherits its caller's revision unless it is told otherwise, so a gate
+that was not given the commit would have judged the promotion's dispatch commit
+instead of the candidate. Each called workflow therefore pins its own checkout
+to the input and asserts the tree it actually holds before it runs anything.
 
 ``docs`` is the required documentation build of the release (#1609, epic #1589):
 it calls `.github/workflows/docs.yml` — the workflow an ordinary change already
@@ -105,6 +115,43 @@ and a warning is a red build. It publishes nothing; the public documentation of
 a release is the managed service's own build of the approved tag
 (:ref:`docs-hosting-release-gate`).
 
+The five required jobs are where #1800 lives, and the rule behind them is that
+a release runs the checks that already exist rather than a second set invented
+for releases. Each is one ``uses:`` line plus the commit; none of them carries a
+copy of a test command, a runner or a credential that its own workflow does not
+already have, so a release cannot pass a check an ordinary change skipped, and a
+change cannot be green on a suite the release never ran. ``publish`` needs all
+five directly — not a summary of them — because a dependency GitHub itself
+enforces cannot be talked out of by anything the run wrote.
+
+``evidence`` names the verdict rather than producing one. It reads each
+conclusion out of this run's ``needs`` context and refuses anything but the
+literal word ``success``: ``failure``, ``skipped``, ``cancelled`` and the EMPTY
+answer of a job that never scheduled are all refused, because a run that reached
+no verdict is precisely what a hand-written evidence file used to be able to
+hide. It then requires one ``sha256:<64 hex>`` digest per first-party image,
+again read from the build job's outputs. The job gates nothing by itself —
+``publish`` needs each required job directly, so ``evidence`` can only make an
+already-blocked publication readable, and it is deliberately off the critical
+path: a summary that could also veto would be a second verdict able to disagree
+with the real one. It holds ``contents: read`` and writes no ref.
+
+.. admonition:: Why there is no evidence file
+   :class: note
+
+   #1583 shipped ``release_gates.py promote``, which consumed a JSON file a
+   promotion workflow wrote by hand — ``tests``, ``sonar``, ``dependencies``,
+   ``artifacts``, each asserting a status and a sha — and attested
+   ``(sha, version, channel)`` to those claims. Every claim was somebody's
+   assertion about a different run, and the parser could only prove the claims
+   were well shaped and mutually consistent. #1800 replaced the whole path with
+   GitHub's record of the jobs that just ran for this commit: the subcommand,
+   its evidence format and its tests were deleted rather than kept beside the
+   native mechanism, because a second attester is a second verdict that can
+   disagree with the only one anyone should read. See
+   :ref:`release-compatibility-gates` for the three gates that remain — those
+   are genuine MrMap domain checks that nothing else performs.
+
 ``publish`` runs behind the protected environment and re-reads ``master`` and
 the tag rather than trusting what ``verify`` saw minutes or hours earlier:
 
@@ -114,7 +161,11 @@ the tag rather than trusting what ``verify`` saw minutes or hours earlier:
   first-party image before writing anything — a release body whose digests are
   missing or malformed is an audit trail that dead-ends — and refuses a
   changelog with no ``## [<version>]`` section, because the notes a person
-  reviewed *are* the release body;
+  reviewed *are* the release body; the digests it quotes are the ``images``
+  job's outputs of this run, so a release can name only bytes this run built,
+  smoke-tested and had attested (#1799). #1800 removed the ``artifacts`` input
+  that used to carry them: text a dispatcher assembles is the one channel
+  through which a digest could name bytes nobody built;
 * then the annotated tag ``v<version>`` on the verified commit, peeled for the
   comparison (a tag object's sha is not its commit's), and the
   ``gh release create`` for it **in the same run**: a ``GITHUB_TOKEN`` push of
@@ -135,12 +186,14 @@ Two facts before the first run, because GitHub cannot know them:
   before the workflow is first used** — GitHub auto-creates a
   referenced-but-missing environment UNPROTECTED on the first run, which is
   exactly the hole this issue exists to close;
-* publication stays rehearsing until the required build and gate jobs of #1799
-  and #1800 sit in front of ``publish`` through ``needs`` and are green for the
-  exact commit — the documentation build of #1609 is wired there already, the
-  image build and its attestation are not. Flipping the input is the deliberate
-  act, and it belongs to that wiring, not to an operator's convenience. Until
-  then a green run here means "the rehearsal passed", never "a release exists".
+* publication stays rehearsing until a person flips the input, which is the
+  deliberate act and belongs to nobody's convenience. The required jobs of #1799
+  and #1800 — including the documentation build of #1609 — are wired in front of
+  ``publish`` through ``needs``, so a green ``publish`` means every one of them
+  was green for the exact commit, and a red or missing one means Actions never
+  scheduled the writing job at all. What still needs a real stack, and what an
+  offline walk can only rehearse, is listed in
+  :ref:`release-lifecycle-dry-run`.
 
 Offline checks
 ==============
@@ -179,10 +232,14 @@ Deliberate limits, named
 * **The tag is the anchor.** The planner re-anchors ``last-release-sha`` from
   the tag itself (see :ref:`release-planning`); promotion emits the tag and the
   release in one run rather than reacting to events.
-* **Digests are passed in by hand** until #1799's build job hands its outputs
-  down automatically; the shape validation (``sha256:<64 hex>``, both
-  first-party images or nothing published) is what a typed-by-hand mistake
-  still cannot survive.
+* **A called workflow runs on its caller's revision unless told otherwise.**
+  Every required job is therefore pinned twice over: the promotion passes
+  ``sha: ${{ needs.verify.outputs.merge_commit }}``, and the called workflow
+  declares the input as required, checks that revision out and asserts the tree
+  or the image it is about to judge really carries it. ``test_release_promotion.py``
+  reads those assertions out of the *called* files, so a gate that quietly
+  stopped honouring the input goes red here instead of staying green for the
+  wrong commit.
 * **No self-merge** — the rule the retired claim board carried, unaffected by
   its removal: an agent opens, a person reviews, merges and approves the
   environment deployment.

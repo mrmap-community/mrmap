@@ -753,14 +753,18 @@ def handover_checks() -> None:
     check("the promotion still demands one digest per first-party image",
           "for image in mrmap-backend mrmap-frontend"
           in "\n".join(s for _, s in workflow_steps.step_scripts(promotion, "publish")))
-    check("the promotion reads the digests from an input, never re-derives them",
-          "ARTIFACTS: ${{ inputs.artifacts }}" in promotion)
+    # #1800 retired the `artifacts` input: text a dispatcher assembles is the one
+    # channel through which a digest could name bytes this run never built. Each
+    # digest is now a named output of THIS workflow's build job, read straight out
+    # of the promotion's `needs` context, so the seam is two keys instead of a
+    # format somebody has to get right.
+    check("the promotion reads each digest from the build job's outputs, never an input",
+          "needs.images.outputs.backend_digest" in promotion
+          and "needs.images.outputs.frontend_digest" in promotion
+          and "inputs.artifacts" not in promotion,
+          [l.strip() for l in promotion.splitlines()
+           if "artifacts" in l.lower()][:3])
 
-    # The seam between the two workflows is a string a caller assembles, so it
-    # is the one place a digest can be lost to a typo. Rather than trusting the
-    # shape by eye, take the loop and the pattern the promotion's own publish
-    # step greps for and prove the lines a caller builds from THESE outputs
-    # satisfy it - the names and the digests from two files, one assertion.
     publish_scripts = "\n".join(s for _, s in
                                  workflow_steps.step_scripts(promotion, "publish"))
     loop = re.search(r"for image in ([^;]+); do", publish_scripts)
@@ -768,34 +772,39 @@ def handover_checks() -> None:
           loop is not None, publish_scripts[:200])
     if loop:
         demanded = loop.group(1).split()
-        pattern = re.search(r'grep -Eq "\^\$\{(\w+)\}=sha256:', publish_scripts)
-        # the demanded names and the repository names of this workflow must agree,
-        # or a caller passes a digest the promotion cannot attribute to an image
-        check("the promotion demands one line per first-party image, keyed by the "
+        # The shape each digest must have, asserted by the promotion itself rather
+        # than by whoever passed the value in.
+        pattern = re.search(r'\[\[ "\$digest" =~ (\^[^$]+\$) \]\]', publish_scripts)
+        check("the promotion demands one digest per first-party image, keyed by the "
               "repository name the build publishes",
               demanded == ["mrmap-backend", "mrmap-frontend"]
               and all(f"images: ${{{{ steps.plan.outputs.repository }}}}" in
-                      W for _, W in
-                      [("", workflow_steps.job_block(read(WORKFLOW), "build-backend")),
-                       ("", workflow_steps.job_block(read(WORKFLOW), "build-frontend"))])
+                      workflow_steps.job_block(read(WORKFLOW), job)
+                      for job in ("build-backend", "build-frontend"))
               and bool(re.search(r"mrmap-backend\b", read(WORKFLOW))),
               str(demanded))
-        # the check is parameterised by the loop variable rather than a literal
-        # per image, so it cannot drift from the list it iterates
-        check("the demand is a name=digest line driven by that same loop variable",
-              pattern is not None and pattern.group(1) == "image",
-              pattern.group(0) if pattern else "no grep pattern found")
-        # what a caller actually passes: the name the promotion greps for, the
-        # digest THIS workflow's job output answers
-        caller_input = "\n".join(f"{name}={DIGEST}" for name in demanded)
-        check("lines assembled from the build's digests satisfy the promotion's check",
-              all(re.search(rf"^{name}=sha256:[0-9a-f]{{64}}$", line)
-                  for name, line in zip(demanded, caller_input.splitlines())),
-              caller_input)
-        check("the build declares one output per image the promotion demands",
-              {f"{name.replace('mrmap-', '')}_digest" for name in demanded}
-              <= set(callable_outputs(workflow)),
-              str(callable_outputs(workflow)))
+        # parameterised by the loop variable rather than a literal per image, so it
+        # cannot drift from the list it iterates
+        check("the demand is one digest variable per image, driven by that same loop",
+              pattern is not None
+              and pattern.group(1) == "^sha256:[0-9a-f]{64}$"
+              and "${BACKEND_DIGEST" in publish_scripts
+              and "${FRONTEND_DIGEST" in publish_scripts
+              and "exit 1" in publish_scripts,
+              pattern.group(0) if pattern else "no digest pattern found")
+        # The seam between the two files, checked rather than eyeballed: the two
+        # variables the promotion reads must be exactly this workflow's two
+        # callable outputs, so a renamed output fails here instead of publishing a
+        # release whose body names nothing.
+        outputs = set(callable_outputs(workflow))
+        check("the build hands out exactly the two digests the promotion reads",
+              outputs >= {"backend_digest", "frontend_digest"},
+              str(sorted(outputs)))
+        check("and names each image the promotion demands, so a digest cannot be "
+              "attributed to the wrong image",
+              all(f"{name.replace('mrmap-', '')}_digest" in outputs
+                  for name in demanded),
+              str(demanded))
     check("the build workflow writes no git tag and creates no release",
           "git tag" not in code_only(workflow)
           and "release create" not in code_only(workflow),

@@ -1,5 +1,18 @@
 name: Quality Assurance
 on:
+  # #1800: the tests a release must pass are these, called with the commit the
+  # promotion verified rather than a second copy of them run under another name.
+  # The SHA is required because a called workflow inherits the caller's revision:
+  # tests of the promotion's dispatch commit would test a tree that is not the
+  # candidate, and every job below therefore asserts the tree it holds.
+  workflow_call:
+    inputs:
+      sha:
+        description: >-
+          the 40-hex revision to test, normally the merge commit a release
+          candidate was verified at
+        required: true
+        type: string
   workflow_dispatch:
   push:
     branches: [master, develop]
@@ -54,7 +67,24 @@ jobs:
       - name: checkout repo
         uses: actions/checkout@v7
         with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. The assertion is
+      # release-only because an ordinary run has no input to compare against.
+      - name: Assert the run is of the reviewed revision
+        if: github.event_name == 'workflow_call'
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: Run pre commit checks
         # Match checkout ownership so translation checks can write to the bind mount.
@@ -69,7 +99,24 @@ jobs:
       - name: checkout repo
         uses: actions/checkout@v7
         with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. The assertion is
+      # release-only because an ordinary run has no input to compare against.
+      - name: Assert the run is of the reviewed revision
+        if: github.event_name == 'workflow_call'
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: Run behave tests
         # Match checkout ownership so coverage can write to the bind mount.
@@ -112,7 +159,24 @@ jobs:
       - name: checkout repo
         uses: actions/checkout@v7
         with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. The assertion is
+      # release-only because an ordinary run has no input to compare against.
+      - name: Assert the run is of the reviewed revision
+        if: github.event_name == 'workflow_call'
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: Run unit tests
         # Match checkout ownership so coverage can write to the bind mount.
@@ -141,6 +205,24 @@ jobs:
     steps:
       - name: checkout repo
         uses: actions/checkout@v7
+        with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. The assertion is
+      # release-only because an ordinary run has no input to compare against.
+      - name: Assert the run is of the reviewed revision
+        if: github.event_name == 'workflow_call'
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: Install frontend dependencies
         run: |
@@ -188,6 +270,24 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. The assertion is
+      # release-only because an ordinary run has no input to compare against.
+      - name: Assert the run is of the reviewed revision
+        if: github.event_name == 'workflow_call'
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
       - uses: actions/setup-python@v7
         with:
           python-version: '3.15'
@@ -222,6 +322,24 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. The assertion is
+      # release-only because an ordinary run has no input to compare against.
+      - name: Assert the run is of the reviewed revision
+        if: github.event_name == 'workflow_call'
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       # The analyzer is a stdlib-only script: no services, no credentials and
       # no Sonar token, so it answers fork PRs too (#1398 rule 4). The gate
@@ -271,7 +389,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. The assertion is
+      # release-only because an ordinary run has no input to compare against.
+      - name: Assert the run is of the reviewed revision
+        if: github.event_name == 'workflow_call'
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
       - uses: actions/download-artifact@v8
         with:
           name: backend-coverage

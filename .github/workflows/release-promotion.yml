@@ -20,9 +20,10 @@
 #     becomes merged is through branch protection, which refuses the merge while
 #     a required check is missing, pending or red. `merged` with a `mergeCommit`
 #     therefore IS the evidence that the candidate was tested, and this workflow
-#     re-implements none of it. Binding the specific job names and the built
-#     image digests to that commit is #1800, and the build that produces them is
-#     #1799;
+#     re-implements none of it. #1800 binds the required jobs and the built image
+#     digests to that commit by CALLING the ordinary workflows with it, so the
+#     binding is the same `needs` edge Actions already enforces rather than a
+#     list of job names this file maintains by hand;
 #   * approval is the environment, and the environment covers the one job that
 #     writes. Splitting the write across jobs would mean either an approval per
 #     job (a person clicking twice for one act) or a job that writes without one.
@@ -60,14 +61,63 @@
 #     its digests are written in the same run that pushes the tag, and the planner
 #     re-anchors on the tag itself (release-planning.rst), not on an event.
 #
-# PUBLISHING STAYS DISABLED UNTIL THE GATES ARE WIRED (#1799, #1800)
+# PUBLISHING STAYS DISABLED UNTIL A PERSON FLIPS IT (#1799, #1800)
 #
 # `publish` defaults to false, which makes the approved job a rehearsal: it prints
 # the tag and the release body it would write and writes nothing. Flipping it is
-# the deliberate act that turns publication on, and it belongs to the run where
-# every required build and gate job of #1799/#1800 sits in front of `publish` via
-# `needs` and is green for this exact commit. Until then a green run here means
-# "the rehearsal passed", never "a release exists".
+# the deliberate act that turns publication on. What was missing was the wiring,
+# not the flip: #1800 put every required build and gate job in front of `publish`
+# through `needs`, each one called with the commit `verify` proved, so a green
+# run here now means every one of them was green for THIS commit.
+#
+# THE REQUIRED JOBS ARE WIRED HERE (#1800, epic #1577)
+#
+# A promotion answers one question: were these exact bytes tested, and by whom.
+# Actions already keeps that record, so the promotion reads it instead of
+# restating it. Each job below is the workflow an ordinary change runs, called
+# with `uses:` and the merge commit `verify` proved, and `needs` is the wiring -
+# no second suite, no second tool, no list of job names to keep in step with the
+# real ones. Every called workflow takes `sha`, checks that revision out and
+# asserts the tree it actually holds, so nothing can run against the commit this
+# workflow happened to be dispatched from:
+#
+#   qa       .github/workflows/quality-assurance.yml - pre-commit checks, the
+#            unit shards, the Behave acceptance scenarios, the frontend suite,
+#            the coverage gate and SonarCloud. These are the tests; a release
+#            gets no suite of its own.
+#   codeql   .github/workflows/codeql.yml - the security analyses.
+#   gates    .github/workflows/release-gates.yml - the OpenAPI/JSON:API contract
+#            diff, the bump policy and migration notes, the migration graph and
+#            the staged #1180 boundaries.
+#   images   .github/workflows/release-images.yml (#1799) - builds both
+#            first-party images from the same commit, smoke-tests them BY DIGEST
+#            and verifies their signed build provenance with `gh attestation
+#            verify`. Its digests are this run's job outputs, which is why no
+#            caller types them any more: the bytes a release names are the bytes
+#            this run built.
+#   docs     .github/workflows/docs.yml (#1609) - the strict Sphinx portal of the
+#            reviewed tree; see below.
+#
+# `evidence` is the summary a reviewer reads before approving and the fail-closed
+# half: it re-reads the conclusion of every required job from this run's own
+# `needs` context and refuses one that is missing, skipped or cancelled. A
+# skipped dependency yields an EMPTY result rather than a failed one, so "no
+# verdict at all" is decided here instead of becoming an absent job nobody
+# noticed. Its exit status gates nothing by itself - `publish` needs each job
+# directly - which is what keeps it a readable statement rather than a second
+# verdict able to disagree with the real one.
+#
+# WHAT #1800 REMOVED
+#
+#   * `release_gates.py promote` and the evidence JSON it parsed. A hand-written
+#     file asserting "tests passed for this sha" was a claim about a run somebody
+#     else had executed, and one a promotion could be talked into. Job results
+#     read from the run's own context are GitHub's assertion about the run
+#     executing the promotion, which is what #1577 asked for instead of a
+#     self-asserted attestation.
+#   * the `artifacts` input: digests are the build job's outputs now, so a
+#     release body cannot quote a digest a caller retyped, mistyped, or took from
+#     a different build.
 #
 # THE DOCUMENTATION GATE IS WIRED HERE (#1609, epic #1589)
 #
@@ -95,17 +145,10 @@ on:
         description: >-
           write the tag and the GitHub release. false (the default) rehearses: the
           approved job prints what it would write and writes nothing. Flip this
-          only once the build and gate jobs of #1799/#1800 are wired in front of
-          publish and green for this exact commit.
+          only for a run whose required jobs are all green for this exact commit.
         required: false
         type: boolean
         default: false
-      artifacts:
-        description: >-
-          for the release body: name=sha256:<64 hex> lines, one per first-party
-          image, as #1799's build job outputs them
-        required: false
-        type: string
   # The same jobs as an ordinary callable workflow, so the documentation
   # automation (#1609) and the gate wiring (#1800) consume one mechanism and
   # never a second copy of it. Job outputs are the interface; nothing is
@@ -121,10 +164,6 @@ on:
         required: false
         type: boolean
         default: false
-      artifacts:
-        description: "name=sha256:<64 hex> lines for the release body"
-        required: false
-        type: string
 
 # One promotion at a time, and a re-dispatch never cancels the run that may
 # already have pushed a tag: cancel-in-progress is off, so a second approval
@@ -250,6 +289,56 @@ jobs:
 
           echo "verified: release PR #$PR merged as ${MERGE_COMMIT:0:12}, master's tip, VERSION $VERSION, tag $TAG"
 
+  # -------------------------------------------------------------------------
+  # The required jobs of the release (#1800, epic #1577)
+  #
+  # Each one is the workflow an ordinary change runs, called with the commit
+  # `verify` proved. A release therefore runs the checks that exist instead of a
+  # copy of them, and the SHA a release stands for is the SHA every check read:
+  # each called workflow takes `sha`, pins its own checkout to it and asserts the
+  # tree it holds, exactly as docs.yml has done since #1609. Red, skipped or
+  # missing is not a release, because `publish` needs every one of them below.
+  #
+  # They sit in parallel and all behind `verify` on purpose: `verify` is what
+  # costs a second, and a candidate that fails it should not occupy a test matrix
+  # while it is being refused.
+  # -------------------------------------------------------------------------
+  qa:
+    name: run the tests the release must pass
+    needs: verify
+    uses: ./.github/workflows/quality-assurance.yml
+    with:
+      sha: ${{ needs.verify.outputs.merge_commit }}
+
+  codeql:
+    name: run the security analyses
+    needs: verify
+    uses: ./.github/workflows/codeql.yml
+    with:
+      sha: ${{ needs.verify.outputs.merge_commit }}
+
+  gates:
+    name: judge the contract, the bump and the migrations
+    needs: verify
+    uses: ./.github/workflows/release-gates.yml
+    with:
+      sha: ${{ needs.verify.outputs.merge_commit }}
+
+  images:
+    name: build, smoke-test and attest the release images
+    needs: verify
+    uses: ./.github/workflows/release-images.yml
+    with:
+      sha: ${{ needs.verify.outputs.merge_commit }}
+      version: ${{ needs.verify.outputs.version }}
+      # One decision publishes one act. The same `publish` input that writes the
+      # git tag and the GitHub release here is what tags the tested digests over
+      # there; two booleans a person must keep in step across two workflows
+      # would be a second source of truth for a single act. Both writing jobs sit
+      # behind the same protected environment, so a reviewer approves twice for
+      # one release and never once for a job that writes.
+      publish: ${{ inputs.publish }}
+
   # The required documentation build of the release (#1609, epic #1589): the
   # portal job of the ordinary documentation workflow, called with the commit
   # `verify` proved, so the portal is built from the exact reviewed tree and its
@@ -264,11 +353,100 @@ jobs:
     with:
       sha: ${{ needs.verify.outputs.merge_commit }}
 
+  # The promotion's own statement about what it is about to publish, and the
+  # fail-closed check behind it. Every conclusion here comes from this run's
+  # `needs` context - GitHub's record of the jobs that just ran for this commit -
+  # which is why there is no evidence file to write, to hand to a dispatcher, or
+  # to parse (the parser #1583 added went away with #1800). It gates nothing by
+  # itself: `publish` needs each required job directly, so this job can only make
+  # an already-blocked publication readable. It is deliberately off the critical
+  # path, because a summary that could also veto would be a second verdict able
+  # to disagree with the real one.
+  evidence:
+    name: name the evidence of the reviewed release
+    needs:
+      - verify
+      - qa
+      - codeql
+      - gates
+      - images
+      - docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require every required job, for the verified commit
+        env:
+          MERGE_COMMIT: ${{ needs.verify.outputs.merge_commit }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          QA_RESULT: ${{ needs.qa.result }}
+          CODEQL_RESULT: ${{ needs.codeql.result }}
+          GATES_RESULT: ${{ needs.gates.result }}
+          IMAGES_RESULT: ${{ needs.images.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+          BACKEND_DIGEST: ${{ needs.images.outputs.backend_digest }}
+          FRONTEND_DIGEST: ${{ needs.images.outputs.frontend_digest }}
+        run: |
+          set -euo pipefail
+
+          # A required job that never ran answers with an EMPTY result, not a
+          # failed one: a skipped or cancelled dependency is indistinguishable
+          # from absence here. Anything but the word `success` is therefore
+          # refused, so "no verdict at all" can never read as "no problem".
+          problems=()
+          printf 'evidence for %s at %s:\n' "$VERSION" "${MERGE_COMMIT:0:12}" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          printf '| job | conclusion |\n|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          for required in qa codeql gates images docs; do
+            case "$required" in
+              qa) result="$QA_RESULT";;
+              codeql) result="$CODEQL_RESULT";;
+              gates) result="$GATES_RESULT";;
+              images) result="$IMAGES_RESULT";;
+              docs) result="$DOCS_RESULT";;
+            esac
+            printf '| %s | %s |\n' "$required" "${result:-<none>}" >> "$GITHUB_STEP_SUMMARY"
+            printf '  %-8s %s\n' "$required" "${result:-<missing>}"
+            if [ "$result" != "success" ]; then
+              problems+=("required job $required concluded ${result:-<missing>}; a release needs it green for ${MERGE_COMMIT:0:12}")
+            fi
+          done
+
+          # The digests are the build job's outputs of THIS run - never a string
+          # a caller typed, never read back from an earlier run. A release whose
+          # audit trail dead-ends is refused rather than published.
+          for image in mrmap-backend mrmap-frontend; do
+            case "$image" in
+              mrmap-backend) digest="$BACKEND_DIGEST";;
+              mrmap-frontend) digest="$FRONTEND_DIGEST";;
+            esac
+            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              problems+=("$image has no sha256:<64 hex> digest from this build, got ${digest:-<empty>}; a release names the bytes this run built and smoke-tested")
+            else
+              printf '  %-18s %s\n' "$image" "$digest"
+            fi
+          done
+
+          if [ "${#problems[@]}" -gt 0 ]; then
+            for problem in "${problems[@]}"; do
+              echo "::error::$problem"
+            done
+            exit 1
+          fi
+          printf '\n### Every required job is green for this commit\n' >> "$GITHUB_STEP_SUMMARY"
+          echo "evidence complete: 5 required jobs green, 2 image digests bound to ${MERGE_COMMIT:0:12}"
+
   publish:
     name: publish the reviewed release
     needs:
       - verify
+      - qa
+      - codeql
+      - gates
+      - images
       - docs
+      - evidence
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release-stable
@@ -289,7 +467,12 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
           MERGE_COMMIT: ${{ needs.verify.outputs.merge_commit }}
           TAG: ${{ needs.verify.outputs.tag }}
-          ARTIFACTS: ${{ inputs.artifacts }}
+          # The digests of the images THIS run built, smoke-tested and had its
+          # provenance verified (#1799) - the `images` job's outputs, the only
+          # trusted channel for them. A release body can therefore name only the
+          # bytes this run tested, never a digest somebody retyped into an input.
+          BACKEND_DIGEST: ${{ needs.images.outputs.backend_digest }}
+          FRONTEND_DIGEST: ${{ needs.images.outputs.frontend_digest }}
           PUBLISH: ${{ inputs.publish }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -322,19 +505,32 @@ jobs:
           # missing portal therefore has no path to publication here, and nothing
           # is published over documentation that did not build.
 
-          # One digest per first-party image, or nothing is published. #1799 is
-          # the job that builds and smoke-tests these images and hands their
-          # digests down as job outputs; a release whose body carries no digest
-          # is an audit trail that dead-ends, so this step refuses it rather
-          # than publishing a release nobody can trace to the bytes it shipped.
-          if [ "$PUBLISH" = "true" ]; then
-            for image in mrmap-backend mrmap-frontend; do
-              if ! grep -Eq "^${image}=sha256:[0-9a-f]{64}$" <<< "${ARTIFACTS:-}"; then
-                echo "::error::$image has no sha256:<64 hex> digest in the artifacts input. Publish the images #1799 built from this commit and pass their digests; a stable release is never published without the digest it stands for."
+          # One digest per first-party image, or nothing is published. The two
+          # values are the `images` job's outputs of THIS run, so they name the
+          # bytes this run built, smoke-tested and had attested (#1799); a release
+          # whose body carries no digest is an audit trail that dead-ends, so this
+          # step refuses it rather than publishing a release nobody can trace to
+          # the bytes it shipped. The `name=sha256:<64 hex>` shape stays because
+          # that is what the release body quotes below.
+          ARTIFACTS=""
+          for image in mrmap-backend mrmap-frontend; do
+            case "$image" in
+              mrmap-backend) digest="${BACKEND_DIGEST:-}";;
+              mrmap-frontend) digest="${FRONTEND_DIGEST:-}";;
+            esac
+            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              if [ "$PUBLISH" = "true" ]; then
+                echo "::error::$image has no sha256:<64 hex> digest from this run's build, got ${digest:-<empty>} - the images job did not hand one out. A stable release is never published without the digest it stands for."
                 exit 1
               fi
-            done
-          fi
+              # A rehearsal still shows the body it would write, so a rehearsal
+              # of a build that handed out nothing says so in the body instead of
+              # quietly printing a body the real run could not have written.
+              echo "::warning::$image handed out no sha256:<64 hex> digest; the rehearsal prints a body without it."
+            else
+              ARTIFACTS="${ARTIFACTS}${image}=${digest}"$'\n'
+            fi
+          done
 
           # The release body is the changelog section of the verified commit
           # plus the image digests — the audit trail an operator reads, written
@@ -347,10 +543,15 @@ jobs:
                   keep && /^## / {exit}
                   keep {print}
                 '
-            if [ -n "${ARTIFACTS:-}" ]; then
+            if [ -n "$ARTIFACTS" ]; then
               printf '\n### Published images\n\n'
               printf '%s\n' "$ARTIFACTS" | while IFS= read -r line; do
-                [ -n "$line" ] && printf -- '- `%s`\n' "$line"
+                # `if` and not `[ -n "$line" ] &&`: under `set -e` the failing
+                # test of the loop's LAST line - the empty one a trailing
+                # newline leaves - would end the step with 1 and no output.
+                if [ -n "$line" ]; then
+                  printf -- '- `%s`\n' "$line"
+                fi
               done
             fi
             printf '\nReleased from %s by .github/workflows/release-promotion.yml (reviewed version %s).\n' \

@@ -1936,8 +1936,13 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
     ],
     "DEFAULT_PAGINATION_CLASS": "drf_spectacular_jsonapi.schemas.pagination.JsonApiPageNumberPagination",
+    # the JSON:API parser of the dependency dereferences a ``null``
+    # relationship member while the body is still being parsed and answers it
+    # with an unhandled ``AttributeError`` -- a 500 where every neighbouring
+    # malformed document shape is a 400. ``extras.parsers.JSONParser`` refuses
+    # that shape as the client input error it is (#1864).
     "DEFAULT_PARSER_CLASSES": (
-        "rest_framework_json_api.parsers.JSONParser",
+        "extras.parsers.JSONParser",
         "rest_framework.parsers.FormParser",
         "rest_framework.parsers.MultiPartParser",
     ),

@@ -101,6 +101,24 @@ on:
         required: false
         type: boolean
         default: false
+    # The digests are the interface. A caller gets them as job outputs of THIS
+    # run — never as a string somebody typed and never read back from an earlier
+    # run, which is how an artifact could once be swapped between the build and
+    # the release. #1800 binds them to the reviewed SHA; release-promotion.yml
+    # can feed them straight into its `artifacts` input.
+    outputs:
+      backend_digest:
+        description: "sha256 manifest digest of the built, smoke-tested backend image"
+        value: ${{ jobs.build-backend.outputs.digest }}
+      frontend_digest:
+        description: "sha256 manifest digest of the built, smoke-tested frontend image"
+        value: ${{ jobs.build-frontend.outputs.digest }}
+      backend_tag:
+        description: "candidate tag the backend digest was pushed under"
+        value: ${{ jobs.build-backend.outputs.candidate_tag }}
+      frontend_tag:
+        description: "candidate tag the frontend digest was pushed under"
+        value: ${{ jobs.build-frontend.outputs.candidate_tag }}
 
 # One build per commit, and a re-dispatch queues behind the run that may already
 # have pushed this candidate rather than racing it. Re-running one commit writes
@@ -646,9 +664,10 @@ jobs:
           # `gh attestation verify` is the same command an operator and #1800
           # will use, so this proves the statement is ANSWERABLE rather than
           # proving it was written: it validates the signature against GitHub's
-          # certificate authority and checks the statement names this
-          # repository and this commit. Provenance nobody can verify is a claim.
-          gh attestation verify "${repository}@${digest}" \
+          # certificate authority and checks the statement names this repository
+          # and this commit. Provenance nobody can verify is a claim.
+          # `oci://` is required — bare `name@sha256:...` is read as a file path.
+          gh attestation verify "oci://${repository}@${digest}" \
             --owner "$GITHUB_REPOSITORY_OWNER" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-images.yml"
           echo "verified: provable provenance for $IMAGE@$digest"

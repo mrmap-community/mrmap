@@ -1834,7 +1834,13 @@ def cmd_verify(args, data):
             if not entry:
                 problems.append("arm %s/%s: the manifest names the cell but no"
                                 " artifact backs it" % (arm, cell))
-            for table in ("runtime", "http"):
+            # runtime and http were guarded; memory was not, so a sampled run
+            # whose sampler never saw a container of the project - every one of
+            # them listed in lost_containers, no cgroup read at all - verified
+            # clean with no PSS and no total-stack figure, which is the memory
+            # dimension the issue asks for. An --no-sample run is unaffected: it
+            # writes no memory artifacts, so the key is absent rather than empty.
+            for table in ("runtime", "http", "memory"):
                 if table in entry and not entry[table]:
                     problems.append("arm %s/%s: the %s table is empty"
                                     % (arm, cell, table))

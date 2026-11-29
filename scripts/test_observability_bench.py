@@ -874,6 +874,32 @@ def test_unknown_knob_refused():
         shutil.rmtree(out, ignore_errors=True)
 
 
+@check("verify refuses a sampled run which recorded no memory readings")
+def test_verify_empty_memory_table():
+    # every container of the project sat in lost_containers with no cgroup read,
+    # memory_summary returned None for each phase, and the cell verified clean
+    # with no PSS and no total-stack figure - the memory dimension of the issue.
+    # runtime and http were already guarded; memory was not.
+    with tempfile.TemporaryDirectory() as directory:
+        write_synthetic_run(directory)
+        for name in os.listdir(directory):
+            if not name.startswith("memory-"):
+                continue
+            path = os.path.join(directory, name)
+            rows = [json.loads(line) for line in
+                    Path(path).read_text().splitlines() if line.strip()]
+            for row in rows:
+                row.pop(OB.SAMPLE_MARKER, None)
+                row["containers"] = {}
+                row["lost_containers"] = ["mrmap-issue-1777-x-backend"]
+            Path(path).write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        assert OB.cmd_verify(args(out=directory, arms_file=str(ARMS)),
+                             OB.load_arms(str(ARMS))) == 1, \
+            "a sampled cell with no memory reading is an unmeasured dimension"
+        # and an unsampled run, which writes no memory artifact at all, stays clean
+        write_synthetic_run(directory)
+
+
 @check("report prints every phase of a real run, boot row included")
 def test_report_prints_a_real_run():
     # report() is the readable half of the artifact and had never been called by
@@ -1119,6 +1145,7 @@ def main():
     test_wait_for_web_tier_survives_a_killed_probe()
     test_sample_surfaces_the_wrapped_exit_code()
     test_report_prints_a_real_run()
+    test_verify_empty_memory_table()
     test_stack_loader_argv()
     test_partial_run_keeps_other_cells()
     test_manifest_unions_partial_runs()

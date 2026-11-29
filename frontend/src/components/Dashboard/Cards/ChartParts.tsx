@@ -7,7 +7,7 @@ import { useId, useState } from "react";
 import { useLocaleState, useTranslate } from "react-admin";
 
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
-import { Alert, Box, IconButton, Popover, Stack, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, IconButton, Popover, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { LineChart } from "@mui/x-charts/LineChart";
 
@@ -18,7 +18,7 @@ import { dashboardResourceColor } from "../dashboardColors";
 const NAMED_DAYS = 10;
 
 /** the height of a time series plot; its card stays within the chart row of the mockup */
-const PLOT_HEIGHT = 168;
+const PLOT_HEIGHT = 144;
 
 /** the four answers which are not an answer yet, in the wording of the history cards */
 export const STATE_MESSAGES = {
@@ -201,6 +201,7 @@ export const LinePlot = ({ title, yAxisLabel, days, lines, resourceName, marks =
 }) => {
   const translate = useTranslate();
   const theme = useTheme();
+  const shortDesktop = useMediaQuery(`${theme.breakpoints.up("lg")} and (max-height: 900px)`);
   const [hidden, setHidden] = useState<VisibilityIdentifierWithType<"line">[]>([]);
   const locales = usePlotLocales();
   const { numbers } = locales;
@@ -221,13 +222,13 @@ export const LinePlot = ({ title, yAxisLabel, days, lines, resourceName, marks =
       && <Typography variant="caption" role="status">{translate("dashboard.activity.noSeries")}</Typography>}
     <LineChart
       aria-label={title}
-      height={PLOT_HEIGHT}
+      height={shortDesktop ? 112 : PLOT_HEIGHT}
       series={series}
       hiddenItems={hidden}
       onHiddenItemsChange={setHidden}
       slotProps={{ legend: plotLegend }}
       xAxis={dayAxis(days, theme, locales)}
-      yAxis={countAxis(maxValue, yAxisLabel, theme, numbers)}
+      yAxis={countAxis(maxValue, yAxisLabel, theme, numbers, shortDesktop ? 3 : 5)}
       margin={{ left: 0, right: 26, top: 8, bottom: 0 }}
       grid={{ horizontal: true, vertical: verticalGrid }}
       sx={{
@@ -269,12 +270,13 @@ export const ChartCard = ({ icon, title, action, subheader, fill = false, conten
       {action}
     </Stack>}
     {...(subheader && {
-      subheader: <Typography variant="caption" color="text.secondary">{subheader}</Typography>,
+      subheader: <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.3 }}>{subheader}</Typography>,
     })}
     headerProps={{ sx: { alignItems: subheader ? "flex-start" : "center", minHeight: 40, px: 1.5, py: 0.25 } }}
     cardProps={{
-      variant: "outlined",
-      sx: { minWidth: 0, boxShadow: "none", borderRadius: 2, ...(fill && { height: "100%" }) },
+      variant: "elevation",
+      elevation: 1,
+      sx: { minWidth: 0, ...(fill && { height: "100%" }) },
     }}
     contentProps={{ sx: { px: contentPaddingX, pt: 0, pb: 0.5, "&:last-child": { pb: 0.5 } } }}
     divider={false}

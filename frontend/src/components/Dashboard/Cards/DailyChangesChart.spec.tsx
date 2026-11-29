@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import de from "../../../i18n/de";
@@ -109,8 +109,9 @@ describe("DailyChangesChart", () => {
     const activity = dashboardDailyChanges(state.sources, 30);
     if (activity.status !== "ready") throw Error("the fixture is not verified");
     expect(stacked).toEqual(activity.series.map(line => line.data));
-    // the subheader says the window it counted over, so the bar of a day is
-    // never read as a stock
+    // the information button keeps the window and the distinction between
+    // events and stock accessible without a permanent explanatory paragraph
+    fireEvent.click(screen.getByRole("button", { name: lookup("dashboard.changes.title") }));
     expect(screen.getByText(lookup("dashboard.changes.scope").replace("%{days}", "30")))
       .toBeInTheDocument();
     expect(screen.getByText(/23 events over 30 days/)).toBeInTheDocument();

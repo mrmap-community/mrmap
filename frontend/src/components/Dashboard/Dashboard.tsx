@@ -11,7 +11,6 @@ import InventoryChart from "./Cards/InventoryChart";
 import InventoryDistributionCard from "./Cards/InventoryDistributionCard";
 import RecentNoticesCard from "./Cards/RecentNoticesCard";
 import ResourceListCard from "./Cards/ResourceListCard";
-import ServiceAttentionCard from "./Cards/ServiceAttentionCard";
 import WorkQueueCard from "./Cards/WorkQueueCard";
 import DashboardHeader from "./DashboardHeader";
 import {
@@ -20,14 +19,6 @@ import {
   useDashboardInventory,
 } from "./useDashboardInventory";
 import { useDashboardPeriod } from "./useDashboardPeriod";
-
-/**
- * The width one of the seven KPI tiles takes at each breakpoint, so the row
- * answers the mockup with all seven of them side by side on a wide desktop and
- * wraps into readable tiles on a tablet and a phone instead of clipping them.
- * `100 / 7` is what the mockup draws at ~1728 CSS px.
- */
-const KPI_SIZE = { xs: 6, sm: 4, md: 3, lg: 2, xl: 100 / 7 } as const;
 
 /** the shape a KPI tile keeps while its permission is still unanswered */
 const KpiSkeleton = () => <Skeleton variant="rounded" sx={{ minHeight: 104 }} />;
@@ -71,8 +62,8 @@ const Dashboard = (): ReactNode => {
   const counts = useDashboardCounts(kpiResources);
 
   return (
-    <Box sx={{ py: 2 }}>
-      <Stack spacing={2} sx={{ mb: 2 }}>
+    <Box sx={{ py: 1 }}>
+      <Stack spacing={1} sx={{ mb: 1 }}>
         <DashboardHeader
           period={period}
           onPeriodChange={setPeriod}
@@ -85,21 +76,21 @@ const Dashboard = (): ReactNode => {
       </Stack>
       {/* the inventory answers the mockup in one row of compact tiles: what a
           deployment holds, before anything is said about it */}
-      <Grid container spacing={1.5}>
+      <Grid container direction="row" wrap="nowrap" spacing={1.5} sx={{ overflowX: "auto" }}>
         {isPending
           ? inventoryKpiResources.map(resource => (
-            <Grid key={resource} size={KPI_SIZE}>
+            <Grid key={resource} size="grow" sx={{ minWidth: 160 }}>
               <KpiSkeleton />
             </Grid>
           ))
           : kpiResources.map(resource => (
-            <Grid key={resource} size={KPI_SIZE}>
+            <Grid key={resource} size="grow" sx={{ minWidth: 160 }}>
               <ResourceListCard resource={resource} withList={false} compact />
             </Grid>
           ))}
       </Grid>
       {!isPending && (
-        <Grid container spacing={2} sx={{ mt: 2 }}>
+        <Grid container spacing={1.5} sx={{ mt: 1.5 }}>
           {/* the two time series of the mockup: the audit events of the window
               (#1818) and the stock it verified (#1817), one half each */}
           <Grid size={{ xs: 12, md: 6 }}>
@@ -111,7 +102,7 @@ const Dashboard = (): ReactNode => {
         </Grid>
       )}
       {!isPending && (
-        <Grid container spacing={2} sx={{ mt: 2 }}>
+        <Grid container spacing={1.5} sx={{ mt: 1.5 }}>
           {/* the three panels of the mockup: how the inventory changed, how it is
               distributed, and whether the deployment does its work */}
           <Grid size={{ xs: 12, md: 4 }}>
@@ -121,15 +112,12 @@ const Dashboard = (): ReactNode => {
             <InventoryDistributionCard sources={counts} />
           </Grid>
           <Grid size={{ xs: 12, md: 4 }}>
-            <Stack spacing={2}>
-              <WorkQueueCard />
-              <ServiceAttentionCard />
-            </Stack>
+            <WorkQueueCard />
           </Grid>
         </Grid>
       )}
       {!isPending && (
-        <Grid container spacing={2} sx={{ mt: 2 }}>
+        <Grid container spacing={1.5} sx={{ mt: 1.5 }}>
           {/* the two bounded tables of the bottom of the mockup: the notices of
               the deployment (#1819) beside the processes which run (#1815) */}
           <Grid size={{ xs: 12, md: 6 }}>

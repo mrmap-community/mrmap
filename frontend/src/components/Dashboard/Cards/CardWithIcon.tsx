@@ -39,7 +39,8 @@ const InventoryChange = ({ delta, percent, numberFormat }: {
 
     if (!deltaLabel && !percentLabel) return null;
     return (
-        <Typography variant="caption" color="text.secondary">
+        <Typography variant="caption" color="text.secondary" component="div" noWrap sx={{ lineHeight: 1.2 }}
+            title={[deltaLabel, percentLabel].filter(Boolean).join(' · ')}>
             {[deltaLabel, percentLabel].filter(Boolean).join(' · ')}
         </Typography>
     );
@@ -55,12 +56,12 @@ const InventoryTrend = ({ stats, title, numberFormat }: {
         ? stats.days.map(day => day.total).filter((value): value is number => value !== null)
         : [];
     return (
-        <Box sx={{ height: 64, mt: 'auto', px: 1, pb: 1 }} role="img"
+        <Box sx={{ height: 32, mt: 'auto', px: 1, pb: 0.5 }} role="img"
             aria-label={translate('dashboard.kpi.sparkline', { resource: title })}>
             {stats.status === 'ready' && values.length > 1
                 ? <SparkLineChart
                     data={values}
-                    height={64}
+                    height={32}
                     area
                     showHighlight
                     showTooltip
@@ -103,14 +104,14 @@ const CompactCardWithIcon = ({ icon, title, to }: Pick<Props, "icon" | "title" |
         <Card
             sx={{
                 height: '100%',
-                minHeight: 180,
+                minHeight: 104,
                 display: 'flex',
                 flexDirection: 'column',
                 '& a': { textDecoration: 'none', color: 'inherit' },
             }}
         >
             <Link to={to} aria-label={translatedTitle}>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, pt: 2 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, pt: 0.75 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
                         <Box sx={{ color: 'secondary.main', display: 'flex' }}>
                             {icon === undefined ? null : createElement(icon, { fontSize: 'medium' })}
@@ -120,10 +121,10 @@ const CompactCardWithIcon = ({ icon, title, to }: Pick<Props, "icon" | "title" |
                         </Typography>
                     </Box>
                 </Box>
-                <Box sx={{ px: 2, pt: 1 }}>
+                <Box sx={{ px: 1, pt: 0.25 }}>
                     {count.isPending
-                        ? <Skeleton variant="text" width={96} height={48} />
-                        : <Typography variant="h4" component="p" sx={{ fontWeight: 600 }}>
+                        ? <Skeleton variant="text" width={96} height={32} />
+                        : <Typography variant="h5" component="p" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
                             {count.error || currentCount === undefined
                                 ? '—'
                                 : numberFormat.format(currentCount)}

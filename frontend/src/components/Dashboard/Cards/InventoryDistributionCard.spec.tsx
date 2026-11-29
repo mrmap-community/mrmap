@@ -124,7 +124,9 @@ describe("InventoryDistributionCard", () => {
     state.sources = [counted("CatalogueService", 70), counted("Layer", 2)];
     render(<InventoryDistributionCard sources={state.sources} />);
     expect(donut()).not.toHaveTextContent("Other");
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", {
+      name: lookup("dashboard.distribution.explain").replace("%{resources}", "1"),
+    })).not.toBeInTheDocument();
   });
 
   it("counts every kind of the inventory, also the ones without any history", () => {

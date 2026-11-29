@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslate } from "react-admin";
 
 import StackedBarChartIcon from "@mui/icons-material/StackedBarChart";
-import { Box, Typography } from "@mui/material";
+import { Box, Typography, useMediaQuery } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { BarChart } from "@mui/x-charts/BarChart";
 
@@ -14,7 +14,7 @@ import {
   type DailyChangesStatistics,
   type InventorySource,
 } from "../dashboardInventory";
-import { ChartCard, countAxis, dayAxis, plotLegend, PlotState, usePlotLocales } from "./ChartParts";
+import { ChartCard, countAxis, Coverage, dayAxis, plotLegend, PlotState, usePlotLocales } from "./ChartParts";
 
 /** the days of the window the axis names, so a 30 day window names eight of them */
 const NAMED_DAYS = 8;
@@ -43,6 +43,7 @@ const DailyChangesChart = ({ sources, period }: {
 }) => {
   const translate = useTranslate();
   const theme = useTheme();
+  const shortDesktop = useMediaQuery(`${theme.breakpoints.up("lg")} and (max-height: 900px)`);
   const [hidden, setHidden] = useState<{ type: "bar"; seriesId: string }[]>([]);
   const statistics: DailyChangesStatistics = dashboardDailyChanges(sources, period);
   const locales = usePlotLocales();
@@ -60,7 +61,7 @@ const DailyChangesChart = ({ sources, period }: {
     return <Box>
       <BarChart
         aria-label={translate("dashboard.changes.title")}
-        height={PLOT_HEIGHT}
+        height={shortDesktop ? 100 : PLOT_HEIGHT}
         series={verified.map(line => ({
           id: line.resource,
           label: resourceName(line.resource),
@@ -73,7 +74,7 @@ const DailyChangesChart = ({ sources, period }: {
         onHiddenItemsChange={setHidden}
         slotProps={{ legend: plotLegend }}
         xAxis={dayAxis(days, theme, locales, { scaleType: "band", height: 22, namedDays: NAMED_DAYS })}
-        yAxis={countAxis(maxValue, translate("dashboard.changes.yAxis"), theme, numbers, VALUE_TICKS)}
+        yAxis={countAxis(maxValue, translate("dashboard.changes.yAxis"), theme, numbers, shortDesktop ? 3 : VALUE_TICKS)}
         margin={{ left: 0, right: 8, top: 8, bottom: 0 }}
         grid={{ horizontal: true }}
         sx={{
@@ -100,7 +101,9 @@ const DailyChangesChart = ({ sources, period }: {
     <ChartCard
       icon={<StackedBarChartIcon fontSize="small" color="primary" />}
       title={translate("dashboard.changes.title")}
-      subheader={translate("dashboard.changes.scope", { days: period })}
+      action={<Coverage label={translate("dashboard.changes.title")}>
+        <Typography variant="body2">{translate("dashboard.changes.scope", { days: period })}</Typography>
+      </Coverage>}
       fill
     >
       {body()}

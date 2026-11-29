@@ -12,7 +12,7 @@ import {
   type InventoryCountSource,
   type InventoryDistribution,
 } from "../dashboardInventory";
-import { ChartCard, PlotState } from "./ChartParts";
+import { ChartCard, Coverage, PlotState } from "./ChartParts";
 
 /** the height of the donut itself; the card stays within the middle row of the mockup */
 const PLOT_HEIGHT = 132;
@@ -74,10 +74,11 @@ const InventoryDistributionCard = ({ sources }: {
         {translate("dashboard.distribution.empty")}
       </Typography>}
       <Stack direction="row" useFlexGap sx={{ alignItems: "center", columnGap: 1 }}>
-        <Box sx={{ minWidth: 0, flex: "0 1 55%" }}>
+        <Box sx={{ minWidth: 0, flex: "0 0 30%" }}>
           <PieChart
             aria-label={translate("dashboard.distribution.title")}
             height={PLOT_HEIGHT}
+            hideLegend
             margin={{ left: 0, right: 0, top: 4, bottom: 4 }}
             series={[{
               id: "inventory",
@@ -98,20 +99,26 @@ const InventoryDistributionCard = ({ sources }: {
             skipAnimation
           />
         </Box>
-        <Box component="ul" sx={{ flex: "1 1 45%", m: 0, p: 0, listStyle: "none", minWidth: 0 }}>
+        <Box component="ul" sx={{ flex: 1, m: 0, p: 0, listStyle: "none", minWidth: 0 }}>
           {slices.map(slice => <Typography
-            component="li" variant="caption" key={slice.resource} sx={{ display: "block", minWidth: 0 }}
+            component="li" variant="caption" key={slice.resource}
+            sx={{ display: "flex", alignItems: "center", minWidth: 0, lineHeight: 1.5 }}
           >
             <Box
               component="span" sx={{
-                display: "inline-block", width: 8, height: 8, mr: 0.5, borderRadius: "2px",
+                display: "inline-block", width: 8, height: 8, mr: 0.5, borderRadius: "2px", flexShrink: 0,
                 bgcolor: slice.resource === OTHER
                   ? "grey.500" : dashboardResourceColor(theme, slice.resource),
               }}
             />
-            {resourceName(slice.resource)}:{" "}
-            <strong>{numbers.format(slice.count)}</strong>{" · "}
-            {percent.format(slice.percent)}%
+            <Box component="span" title={resourceName(slice.resource)}
+              sx={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", mr: 0.5 }}>
+              {resourceName(slice.resource)}:{" "}
+            </Box>
+            <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+              <strong>{numbers.format(slice.count)}</strong>{" · "}
+              {percent.format(slice.percent)}%
+            </Box>
           </Typography>)}
         </Box>
       </Stack>
@@ -130,7 +137,7 @@ const InventoryDistributionCard = ({ sources }: {
         </Typography>
         {small.length > 1 && <Button
           size="small" onClick={() => setGrouped(without => !without)}
-          sx={{ fontSize: "0.75rem" }}
+          sx={{ fontSize: "0.6875rem", textTransform: "none", py: 0.25, lineHeight: 1.3 }}
         >
           {translate(grouped ? "dashboard.distribution.explain" : "dashboard.distribution.group", {
             resources: small.length,
@@ -145,7 +152,9 @@ const InventoryDistributionCard = ({ sources }: {
     <ChartCard
       icon={<DonutLargeIcon fontSize="small" color="primary" />}
       title={translate("dashboard.distribution.title")}
-      subheader={translate("dashboard.distribution.scope")}
+      action={<Coverage label={translate("dashboard.distribution.title")}>
+        <Typography variant="body2">{translate("dashboard.distribution.scope")}</Typography>
+      </Coverage>}
       fill
       contentPaddingX={1}
     >

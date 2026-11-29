@@ -374,6 +374,14 @@ def test_occupied_address_loads_in_stack():
                for c in loads), loads
     assert not any("http://backend:8001" in c for c in loads), \
         "the stack loader addressed the web tier through a name it rejects"
+    # every phase which measures has to record: --out defaults to "" in the
+    # driver and it then prints its numbers and writes nothing, and because the
+    # load runs inside the sampler in the default path its exit code is never
+    # looked at either - the measured phase of a cell went unrecorded unnoticed
+    for command in loads:
+        joined = " ".join(command)
+        if "--phase load" in joined or "--phase warmup" in joined:
+            assert "--out" in command, "a measuring phase records nothing: %s" % joined
 
 
 @check("a load which answered only errors is refused, a partial one is not")

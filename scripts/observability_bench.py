@@ -1096,9 +1096,16 @@ def run_http_cell(args, arm, cell, stack, out, protocol):
 
     media = cell.get("media_paths")
     before = stack.inventory(cell["media_service"], media) if media else None
+    # --out belongs to the load exactly as it does to the warmup: the driver
+    # defaults it to "" and simply does not record, so the measured phase of a
+    # cell printed its numbers and left no artifact - invisible through the
+    # default --sample path, where the load runs as the sampler's child and its
+    # exit code is never looked at. The ratios of every arm are read from this
+    # record and from nothing else.
     load = stack.load_argv(
         bench, "load", "--arm", arm["name"], "--phase", "load",
-        "--requests", str(requests), "--peer-endpoint", protocol["peer_endpoint"])
+        "--requests", str(requests), "--peer-endpoint", protocol["peer_endpoint"],
+        "--out", records)
     if cell.get("websocket_count"):
         ws_base = (args.ws_base_url
                    or (cell.get("ws_base_url", base) if mode != "stack"

@@ -365,8 +365,58 @@ def test_occupied_address_loads_in_stack():
         shutil.rmtree(stack_out, ignore_errors=True)
     loads = [c for c in recorded if "http_process_bench.py" in " ".join(c)]
     assert loads, "no load phase was attempted"
-    assert any("exec" in c and "backend" in c and "http://backend:8001" in c
+    # the driver runs in the backend container, addressed against the name that
+    # container's web tier answers to: the compose service name is NOT in the
+    # shipped ALLOWED_HOSTS preset of #949, so loading through it measured a 400
+    # on every request and still exited 0
+    assert any("exec" in c and "backend" in c
+               and "http://%s:8001" % OB.STACK_LOADER_HOST in c
                for c in loads), loads
+    assert not any("http://backend:8001" in c for c in loads), \
+        "the stack loader addressed the web tier through a name it rejects"
+
+
+@check("a load which answered only errors is refused, a partial one is not")
+def test_refuse_empty_load():
+    def write(name, records):
+        path = os.path.join(tempfile.gettempdir(), "obs1777-emptyload", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            for record in records:
+                handle.write(json.dumps(record) + "\n")
+        return path
+
+    def load_record(n, errors, status):
+        return {"kind": "load", "arm": "a", "phase": "load", "requests": n,
+                "http": {"overall": {"n": n, "rps": 10.0, "errors": errors,
+                                     "p50_ms": 1.0, "p95_ms": 2.0,
+                                     "p99_ms": 3.0},
+                         "status_hist": status}}
+
+    directory = os.path.join(tempfile.gettempdir(), "obs1777-emptyload")
+    shutil.rmtree(directory, ignore_errors=True)
+    # what the first stack run of this protocol actually recorded: 20 of 20
+    # requests answered 400 because the web tier rejects the compose service
+    # name as a Host (#949), while the driver exited 0 on all of them
+    all_errors = write("all.jsonl", [load_record(20, 20, {"400": 20})])
+    try:
+        OB.refuse_empty_load(all_errors, "diagnostics-off", "service-list")
+        raise AssertionError("a load of nothing but 400s was accepted")
+    except OB.BenchError as error:
+        assert "was an error response" in str(error), error
+    # a partial error rate stays a fact for the budgets to judge
+    partial = write("partial.jsonl", [load_record(20, 3, {"200": 17, "500": 3})])
+    OB.refuse_empty_load(partial, "diagnostics-off", "service-list")
+    clean = write("clean.jsonl", [load_record(20, 0, {"200": 20})])
+    OB.refuse_empty_load(clean, "diagnostics-off", "service-list")
+    # and a cell whose load phase never wrote a record at all is not a pass
+    missing = write("missing.jsonl", [{"kind": "boot", "arm": "a"}])
+    try:
+        OB.refuse_empty_load(missing, "diagnostics-off", "service-list")
+        raise AssertionError("a cell without a load record was accepted")
+    except OB.BenchError as error:
+        assert "left no load record" in str(error), error
+    shutil.rmtree(directory, ignore_errors=True)
 
 
 @check("the stack loader runs the same script below the bind mount")
@@ -537,7 +587,8 @@ def test_check_project_refuses_foreign_resolution():
 @check("http rows read the record http_process_bench actually writes")
 def test_http_summary():
     records = [
-        {"kind": "boot", "arm": "a", "seconds": 4.5},
+        {"kind": "boot", "arm": "a", "first_response_s": 4.5,
+         "ready_status": 200},
         {"kind": "load", "arm": "a", "phase": "warmup", "requests": 50,
          "http": {"overall": {"n": 50, "rps": 100.0, "errors": 0, "p50_ms": 5.0,
                               "p95_ms": 9.0, "p99_ms": 11.0}},
@@ -552,6 +603,8 @@ def test_http_summary():
     rows = OB.http_summary(records)
     assert set(rows) == {"boot", "warmup", "load"}, rows
     assert rows["boot"]["ready_seconds"] == 4.5
+    assert rows["boot"]["ready_status"] == 200, \
+        "the readiness status is what distinguishes a 200 boot from a 400 one"
     assert rows["load"]["websocket_open"] == 25
     assert rows["load"]["websocket_closed_early"] == 0
     assert rows["load"]["errors"] == 1 and rows["load"]["peer_p95_ms"] == 3.0
@@ -938,6 +991,7 @@ def main():
     test_celery_summary_excludes_injections()
     test_occupied_address_refused()
     test_occupied_address_loads_in_stack()
+    test_refuse_empty_load()
     test_stack_loader_argv()
     test_partial_run_keeps_other_cells()
     test_manifest_unions_partial_runs()

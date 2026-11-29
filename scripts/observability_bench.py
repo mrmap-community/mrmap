@@ -112,6 +112,11 @@ REQUIRED_ENV = (
     "GRAFANA_ADMIN_USER", "GRAFANA_ADMIN_PASSWORD", "PGADMIN_USER",
     "PGADMIN_PASSWORD")
 
+#: the host a stack-mode load addresses its own web tier through. Loopback,
+#: because that is the name the shipped ALLOWED_HOSTS preset of #949 guarantees
+#: and the compose service name is not in it - see cell_base.
+STACK_LOADER_HOST = "localhost"
+
 #: how often the readiness wait re-probes, and why it is not the driver's 0.5s:
 #: readiness is a minute-scale question here, and every probe of a Django which is
 #: still importing is a connection the web tier pays for while it should boot.
@@ -314,7 +319,15 @@ def cell_base(args, cell, mode="host"):
     name the compose network resolves for the arm's own backend container.
     """
     if mode == "stack":
-        return "http://backend:8001"
+        # the container's own loopback, not http://backend:8001: Django validates
+        # the Host header (#949) and the shipped preset allows the loopback names
+        # but not the compose service name, so every request of a stack-mode run
+        # measured a 400 - both arms compared error responses with error
+        # responses, and the driver exited 0 because it counts answers, not
+        # correctness. Loopback is the address a container always serves and the
+        # one the preset guarantees; the service name would need a knob on the
+        # web tier which no deployment sets and no arm of a baseline should add.
+        return "http://%s:8001" % STACK_LOADER_HOST
     if args.host_port:
         return "http://127.0.0.1:%d" % args.host_port
     return args.base_url or cell["base_url"]
@@ -382,7 +395,7 @@ class Stack:
         """Where the load of an http cell comes from, decided once per run.
 
         ``stack`` - the default - runs the driver inside the backend container
-        against the address that container answers on. It is the default
+        against that container's own loopback. It is the default
         because it is the only mode which always exists: a published port is
         reachable from the host only when this host IS the docker host, and on
         a machine talking to a nested or remote daemon the mapping shows up in
@@ -1079,7 +1092,7 @@ def run_http_cell(args, arm, cell, stack, out, protocol):
     if cell.get("websocket_count"):
         ws_base = (args.ws_base_url
                    or (cell.get("ws_base_url", base) if mode != "stack"
-                       else "http://backend:8002"))
+                       else "http://%s:8002" % STACK_LOADER_HOST))
         load += ["--ws-base-url", ws_base,
                  "--ws-count", str(cell["websocket_count"]),
                  "--ws-hold", str(cell.get("websocket_hold_seconds", 30)),
@@ -1106,6 +1119,7 @@ def run_http_cell(args, arm, cell, stack, out, protocol):
                              % (cell["name"], out_path))
         shutil.rmtree(stack.loader_staging, ignore_errors=True)
         stack.loader_staging = None
+    refuse_empty_load(out_path, arm["name"], cell["name"])
     with open(os.path.join(out, "storage-%s-%s.json" % (arm["name"], cell["name"])),
               "w") as handle:
         json.dump({"arm": arm["name"], "cell": cell["name"],
@@ -1113,6 +1127,33 @@ def run_http_cell(args, arm, cell, stack, out, protocol):
                    "after": after, "delta": storage_delta(before, after)},
                   handle, indent=1, sort_keys=True)
     stack.stop(cell["services"])
+
+
+def refuse_empty_load(out_path, arm_name, cell_name):
+    """Refuse a measured load which produced no successful response.
+
+    The load driver answers with the statistics of what it saw and exits 0 when
+    it received answers at all - an HTTP 400 on every request is an answer. That
+    is right for a driver and wrong for a baseline: the first stack run of this
+    protocol measured 20 of 20 requests as 400 because it addressed the web tier
+    through a name the Host validation of #949 does not allow, and it would have
+    printed two verdicts and a ratio built entirely from error responses. A
+    partial error rate stays a fact for the budgets to judge (#1781 is where a
+    failing stack belongs); a load in which nothing succeeded measured nothing.
+    """
+    rows = http_summary(read_jsonl(out_path))
+    measured = rows.get("load") or {}
+    if not measured:
+        raise BenchError("the load phase of %s left no load record in %s"
+                         % (cell_name, out_path))
+    answered = measured.get("answered") or 0
+    errors = measured.get("errors") or 0
+    if answered and errors >= answered:
+        raise BenchError("every one of the %s measured requests of %s / %s was an"
+                         " error response; the cell measured nothing, so no verdict"
+                         " may be drawn from it (check the address of the cell"
+                         " against the Host validation of the web tier, #949)"
+                         % (answered, arm_name, cell_name))
 
 
 def storage_delta(before, after):
@@ -1374,7 +1415,13 @@ def http_summary(records):
     rows = {}
     for record in records:
         if record.get("kind") == "boot":
-            rows.setdefault("boot", {})["ready_seconds"] = record.get("seconds")
+            # first_response_s and ready_status are what the driver writes; a
+            # "seconds" key only ever existed in this file's own test fixture,
+            # which is how a report came to print an empty boot row for runs
+            # whose probe had recorded both figures
+            rows.setdefault("boot", {})["ready_seconds"] = record.get(
+                "first_response_s")
+            rows["boot"]["ready_status"] = record.get("ready_status")
             continue
         if record.get("kind") != "load":
             continue
@@ -1796,7 +1843,7 @@ def parser():
     runner.add_argument("--loader", choices=["host", "stack"], default="stack",
                         help="where the load of an http cell comes from: stack"
                              " (the default) runs the driver inside the backend"
-                             " container against http://backend:8001, which is"
+                             " container against its own loopback, which is"
                              " the only address that always exists and the only"
                              " one which cannot collide with a neighbour's"
                              " published port; host loads the published port"

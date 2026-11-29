@@ -476,13 +476,20 @@ def test_hosting_is_managed_and_the_force_push_publisher_stays_gone() -> None:
     published = hosted_site_url()
     check("the hosted site is the URL the image metadata publishes",
           bool(published) and published in text,
-          f"image_release.py publishes {published!r}")
+          f"the release workflow publishes {published!r}")
 
 
 def hosted_site_url() -> str:
-    """The documentation URL the image metadata publishes, read from its owner."""
-    match = re.search(r'"documentation":\s*"(https://[^"]+)"',
-                      read(ROOT / "scripts" / "image_release.py"))
+    """The documentation URL the image metadata publishes, read from its owner.
+
+    The image labels are written by docker/metadata-action in
+    .github/workflows/release-images.yml — the repository's own publisher tool
+    was retired with #1799, so the workflow text is the single place that
+    decides what a released image says about where its documentation lives.
+    """
+    match = re.search(r"^\s+org\.opencontainers\.image\.documentation=(\S+)\s*$",
+                      read(ROOT / ".github" / "workflows" / "release-images.yml"),
+                      re.MULTILINE)
     return match.group(1) if match else ""
 
 

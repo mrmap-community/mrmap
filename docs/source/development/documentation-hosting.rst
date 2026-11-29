@@ -229,8 +229,9 @@ and the repository's job is to keep them few and to say what they must be.
    documentation; a redirect is a row in the service rather than a rewrite rule
    in a publisher, which is the whole point of not owning one.
 #. **Confirm the domain** is ``https://mrmap.readthedocs.io``, the URL the image
-   metadata of ``scripts/image_release.py`` already publishes; a rename there and
-   here has to be one change, not two.
+   labels of ``.github/workflows/release-images.yml`` already publish
+   (``org.opencontainers.image.documentation``); a rename there and here has to
+   be one change, not two.
 
 The first approved release tag is then the first real publication, and it needs
 no action from a human beyond the tag itself.

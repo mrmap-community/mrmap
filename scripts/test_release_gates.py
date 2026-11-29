@@ -648,7 +648,7 @@ def test_version_equal_and_backwards():
 
 def test_semver_precedence_not_dot_splitting():
     """canonical_version.py allows `0.2.0-rc.1` and `0.2.0+9f8e7d6` on purpose
-    (#1579) and image_release.py tags rc candidates, so the gate reads versions
+    (#1579) and the release image build tags rc candidates, so the gate reads versions
     by SemVer precedence. Splitting on '.' yields int("0-rc") and a traceback,
     which exits 1 - the code this tool reserves for a decision AGAINST a
     candidate (#1677 review)."""
@@ -712,7 +712,7 @@ def test_version_prerelease_candidate():
 
 def test_version_baseline_must_be_stable():
     """The contract baseline is the previous SUPPORTED stable release; an rc
-    announces a release instead of being one (image_release.py refuses the
+    announces a release instead of being one (the release image build refuses the
     stable aliases for a prerelease). Before, a prerelease here reached the
     version arithmetic and died with a ValueError."""
     with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:

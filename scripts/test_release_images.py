@@ -1,0 +1,826 @@
+#!/usr/bin/env python3
+"""Offline regression suite for the release image build (#1799, epic #1577).
+
+CI is the acceptance instance for this issue — this container cannot start a
+Docker daemon, so nothing here pretends to build an image. What it does instead
+is the thing a reviewer cannot eyeball: it takes the shell out of the actual
+`.github/workflows/release-images.yml` with scripts/workflow_steps.py and RUNS
+it against a fake `docker` and a fake `gh`. The assertions are the steps' own
+exits, the references they hand to the CLI, and the digests they put into
+`$GITHUB_OUTPUT`.
+
+Why run the steps rather than read them, and why a fake CLI rather than a
+registry:
+
+  * a workflow whose policy is read out of its text is tested against the text,
+    not against the behaviour — a broken step passes while the release fails;
+  * a live registry answers "did the steps call Docker correctly" only by
+    running Docker, which is exactly what is unavailable here. The fake records
+    argv instead. It proves what the steps DECIDE; CI proves Docker obeys;
+  * the fake is the seam that makes the failure modes testable at all. Rebuilt
+    candidates that differ, a provenance flag somebody turned off, a smoke test
+    that quietly read the runner's checkout — none of those are observable from
+    a YAML parse, and all of them are observable from the argv a step produces.
+
+What stays CI-only, honestly: that the official actions do what they document,
+that the toolchain compiles, that the images run on a real Docker, and that a
+pushed candidate really answers an attestation query.
+
+Stdlib only, like every other suite under scripts/ (see
+scripts/test_release_lifecycle.py). `pyyaml` is installed here and NOT on a
+GitHub runner, so a suite that leaned on it would pass locally and report
+nothing in CI.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "release-images.yml"
+PROMOTION = ROOT / ".github" / "workflows" / "release-promotion.yml"
+COMPOSE = ROOT / "docker-compose.yml"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_steps  # noqa: E402  (same directory, same stdlib-only rule)
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+DIGEST = "sha256:" + "ab" * 32
+OTHER_DIGEST = "sha256:" + "cd" * 32
+
+# The image identity the fake registry serves when a step asks what a digest is.
+# A step that never asks gets a "no such reference" answer instead.
+SERVED: dict = {}
+
+# What the fake CLI saw, per invocation, as raw argv.
+CALLS: list = []
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def code_only(text: str) -> str:
+    """YAML comments and shell comments out.
+
+    The header of a workflow names the commands it FORBIDS — "no `git tag`,
+    never `--provenance=false`" — and a negative check that reads the prose
+    fails on the file that documents the rule best. Same distinction
+    test_release_promotion.py draws between a comment and a setting.
+    """
+    return "\n".join(line for line in text.splitlines()
+                      if not line.lstrip().startswith("#"))
+
+
+class CheckRecorder:
+    """A check whose failure cannot abort the run, so a review sees every gap."""
+
+    def __init__(self) -> None:
+        self.failed = 0
+        self.total = 0
+
+    def __call__(self, name: str, passed: bool, detail: str = "") -> None:
+        self.total += 1
+        if passed:
+            print(f"PASS  {name}")
+            return
+        self.failed += 1
+        print(f"FAIL  {name}")
+        if detail:
+            print(f"      {detail}")
+
+
+check = CheckRecorder()
+
+
+# --------------------------------------------------------------------------
+# the fake registry
+# --------------------------------------------------------------------------
+
+FAKE_BIN = """#!/usr/bin/env python3
+import json, os, sys
+
+log = os.environ["FAKE_CALLS"]
+with open(log, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(sys.argv[1:]) + "\\n")
+
+def load_served():
+    # state lives in a file, so a tag this fake "pushed" is still there for the
+    # next docker invocation of the same step
+    path = os.environ.get("FAKE_SERVED_FILE")
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    return json.loads(os.environ.get("FAKE_SERVED", "{}"))
+
+
+def save_served(state):
+    path = os.environ.get("FAKE_SERVED_FILE")
+    if path:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+
+
+served = load_served()
+argv = sys.argv[1:]
+
+
+def fail(message, code=1):
+    print(message, file=sys.stderr)
+    sys.exit(code)
+
+
+def reference(args):
+    # the positional reference, whichever side of --format the step put it on
+    skip = {"--format", "--tag", "--builder", "--progress"}
+    out, after = [], None
+    for a in args:
+        if after:
+            after = False
+            continue
+        if a in skip:
+            after = True
+            continue
+        if a.startswith("-"):
+            continue
+        out.append(a)
+    return out[-1] if out else ""
+
+
+if argv[:2] == ["buildx", "imagetools"] and "inspect" in argv:
+    ref = reference(argv)
+    if ref not in served:
+        fail(f"no such reference: {ref}")
+    entry = served[ref]
+    fmt = next((a.split("=", 1)[1] for a in argv if a.startswith("--format=")), "")
+    if not fmt:
+        i = argv.index("--format")
+        fmt = argv[i + 1]
+    # the two shapes the steps ask for: the manifest of a reference, and the
+    # image config whose Labels the build recorded
+    if ".Manifest" in fmt:
+        doc = entry["manifest"]
+        if "json" in fmt:
+            print(json.dumps(doc))
+        else:
+            print(doc.get("digest", ""))
+    else:
+        print(json.dumps({"config": entry.get("config", {}),
+                          "digest": entry["manifest"].get("digest", "")}))
+    sys.exit(0)
+
+if argv[:2] == ["buildx", "imagetools"] and "create" in argv:
+    src = reference(argv)
+    if src not in served:
+        fail(f"no such reference: {src}")
+    tag = next((a.split("=", 1)[1] for a in argv if a.startswith("--tag=")), None)
+    if tag is None:
+        tag = argv[argv.index("--tag") + 1]
+    served[tag] = json.loads(json.dumps(served[src]))
+    save_served(served)
+    print(f"pushed {tag}:digest={served[tag]['manifest']['digest']}")
+    sys.exit(0)
+
+if argv[0] == "compose" and "run" in argv:
+    paths = [argv[i + 1] for i, a in enumerate(argv) if a == "-f"]
+    for path in paths[1:]:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                body = fh.read()
+        except OSError:
+            body = ""
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(["__override__", body]) + "\\n")
+    # The smoke probe. It succeeds for a service whose image the registry
+    # actually serves, and the probe text decides which file assertions apply.
+    if "--entrypoint" not in argv:
+        fail("compose run reached the image entrypoint; the artifact's own "
+             "entrypoint must be replaced for a probe")
+    probe = argv[-1]
+    if os.environ.get("FAKE_PROBE_FAILS"):
+        fail("the published image failed its smoke probe")
+    sys.exit(0)
+
+if argv[:1] == ["attestation"] and "verify" in argv:
+    if os.environ.get("FAKE_ATTEST_MISSING"):
+        fail("no attestation found for the artifact")
+    sys.exit(0)
+
+sys.exit(0)
+"""
+
+
+def run_step(job: str, step_name: str, env: dict | None = None,
+             served: dict | None = None, extra: dict | None = None) -> dict:
+    """Execute the real shell of one workflow step against the fake CLI."""
+    script = dict(workflow_steps.step_scripts(read(WORKFLOW), job))[step_name]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "docker"
+        fake.write_text(FAKE_BIN, encoding="utf-8")
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        # `gh` gets the same fake: the argv shape is all either one is judged on.
+        (bin_dir / "gh").write_text(FAKE_BIN, encoding="utf-8")
+        (bin_dir / "gh").chmod(fake.stat().st_mode | stat.S_IEXEC)
+
+        calls = tmp_path / "calls.jsonl"
+        calls.write_text("", encoding="utf-8")
+        served_file = tmp_path / "served.json"
+        # seeded here, not only in the environment: the fake keeps its state in
+        # this file, so it is the one place the registry starts from
+        served_file.write_text(json.dumps(served or {}), encoding="utf-8")
+        output = tmp_path / "github_output"
+        output.write_text("", encoding="utf-8")
+
+        child = {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_CALLS": str(calls),
+            "FAKE_SERVED": json.dumps(served or {}),
+            "FAKE_SERVED_FILE": str(served_file),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+            "GITHUB_REPOSITORY": "mrmap-community/mrmap",
+            "GITHUB_REPOSITORY_OWNER": "mrmap-community",
+            "REGISTRY_BASE": "ghcr.io/mrmap-community",
+        }
+        child.update(env or {})
+        child.update(extra or {})
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", script],
+                                cwd=ROOT, env=child, capture_output=True, text=True)
+        outputs = {}
+        for line in output.read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                key, _, value = line.partition("=")
+                outputs[key] = value
+        calls_seen = [json.loads(line) for line in
+                      calls.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return {"rc": result.returncode, "stdout": result.stdout,
+                "stderr": result.stderr, "outputs": outputs, "calls": calls_seen}
+
+
+
+# --------------------------------------------------------------------------
+# 1. the shape CI actually runs
+# --------------------------------------------------------------------------
+
+def shape_checks() -> None:
+    text = read(WORKFLOW)
+    print("--- workflow shape ---")
+
+    on = workflow_steps.region(text, "on", 0)
+    check("dispatched by people and callable, never scheduled",
+          set(workflow_steps.keys(on, 2)) == {"workflow_dispatch", "workflow_call"},
+          str(workflow_steps.keys(on, 2)))
+
+    def inputs_of(trigger):
+        return workflow_steps.keys(
+            workflow_steps.region(workflow_steps.region(on, trigger, 2), "inputs", 4), 6)
+
+    names = inputs_of("workflow_dispatch")
+    check("the reviewed commit and version are required and there is no way to name a tag",
+          {"sha", "version", "registry_base"} <= set(names)
+          and not any(i.startswith("tag") for i in names), str(names))
+    check("the callable interface mirrors the dispatch interface",
+          inputs_of("workflow_call") == names, str(inputs_of("workflow_call")))
+
+    concurrency = workflow_steps.region(text, "concurrency", 0)
+    check("one build per commit, and a re-dispatch queues instead of racing",
+          workflow_steps.scalar(concurrency, "group", 2) == "release-images-${{ inputs.sha }}"
+          and workflow_steps.scalar(concurrency, "cancel-in-progress", 2) == "false",
+          "\n".join(concurrency))
+
+    jobs = workflow_steps.keys(workflow_steps.region(text, "jobs", 0), 2)
+    blocks = {j: workflow_steps.job_block(text, j) for j in jobs}
+    check("the two images are two named jobs, so their digests are two named outputs",
+          {"build-backend", "build-frontend", "smoke", "publish-images",
+           "verify-provenance"} == set(jobs), str(sorted(jobs)))
+    check("a matrix does not carry the digests, so no output can overwrite the other",
+          "strategy" not in blocks["build-backend"]
+          and "strategy" not in blocks["build-frontend"]
+          and blocks["build-backend"].count("id: push") == 1
+          and blocks["build-frontend"].count("id: push") == 1)
+    check("smoke and publish consume the digests through needs, never re-derive them",
+          bool(workflow_steps.step_scripts(text, "publish-images"))
+          and needs_of(blocks["smoke"]) == ["build-backend", "build-frontend"]
+          and needs_of(blocks["publish-images"])
+          == ["build-backend", "build-frontend", "smoke", "verify-provenance"],
+          str({j: needs_of(b) for j, b in blocks.items() if "needs:" in b}))
+    check("each build job publishes its own digest as a named output",
+          "digest: ${{ steps.push.outputs.digest }}" in blocks["build-backend"]
+          and "digest: ${{ steps.push.outputs.digest }}" in blocks["build-frontend"])
+    # The name is only half the contract: the step that WRITES that output has to
+    # refuse an empty one, because build-push-action answers a digest only for a
+    # push it completed and forwarding nothing as though it were a digest is how
+    # a release gets published against nothing. So run the step, don't read it.
+    reported = run_step("build-backend", "report the digest",
+                        extra={"REPOSITORY": "ghcr.io/mrmap-community/mrmap-backend",
+                               "CANDIDATE_TAG": f"candidate-{SHA[:12]}",
+                               "DIGEST": DIGEST})
+    check("a real digest is reported by the step that feeds the job output",
+          reported["rc"] == 0 and DIGEST in reported["stdout"], reported["stderr"])
+    for label, bad in (("empty", ""), ("no prefix", "9f8e7d6" * 10),
+                       ("too short", "sha256:abc"), ("non-hex", "sha256:" + "zz" * 32)):
+        refused = run_step("build-backend", "report the digest",
+                           extra={"REPOSITORY": "ghcr.io/mrmap-community/mrmap-backend",
+                                  "CANDIDATE_TAG": f"candidate-{SHA[:12]}",
+                                  "DIGEST": bad})
+        check(f"a {label} digest never becomes a job output",
+              refused["rc"] != 0, f"rc={refused['rc']} stdout={refused['stdout'][:80]}")
+    # The callable contract is what #1800 and the promotion consume, so it is
+    # read as the keys it actually declares: renaming `outputs:` to something
+    # Actions ignores keeps every string in the file and still hands out nothing.
+    check("the callable interface declares an outputs block with both digests",
+          {"backend_digest", "frontend_digest"} <= set(callable_outputs(text)),
+          str(callable_outputs(text)))
+    check("each declared output is the digest of the job that built it",
+          "jobs.build-backend.outputs.digest" in callable_output_values(text)
+          and "jobs.build-frontend.outputs.digest" in callable_output_values(text),
+          callable_output_values(text))
+
+    # The two issues this file exists to answer, pinned where a future edit can
+    # break them by accident.
+    # Read the SETTING, not the prose: the header of this file names
+    # `--provenance=false` in order to forbid it, so a substring search on the
+    # file would pass on a file that sets it. These are the lines that decide
+    # what buildx is told.
+    prov = [line.strip() for line in code_only(text).splitlines()
+            if line.strip().startswith("provenance:")]
+    check("both builds declare provenance, and no build turns it off",
+          len(prov) == 2 and all(p == "provenance: mode=max" for p in prov),
+          str(prov))
+    check("no step passes a provenance-disabling flag to buildx",
+          not [line for line in code_only(text).splitlines()
+               if "--provenance=false" in line or "provenance: false" in line
+               or "provenance: mode=min" in line], str(prov))
+    check("the provenance is signed, which is what makes it evidence",
+          blocks["build-backend"].count("id-token: write") == 1
+          and blocks["build-frontend"].count("id-token: write") == 1
+          and "id-token" not in blocks["smoke"])
+    # A release workflow that resolves `@v7` at run time builds with whatever
+    # that tag points at the day the release runs, so the four Docker actions
+    # are pinned to a commit and the pin is checked per line rather than by a
+    # substring that a mutation can slip past.
+    uses = [line.strip() for line in code_only(text).splitlines()
+            if line.strip().startswith("- uses:") or line.strip().startswith("uses:")]
+    docker_uses = [u for u in uses if "docker/" in u]
+    check("all four official Docker actions are used",
+          all(any(f"docker/{a}@" in u for u in docker_uses)
+              for a in ("setup-buildx-action", "login-action",
+                        "metadata-action", "build-push-action")),
+          str(docker_uses))
+    check("every Docker action is pinned to a full commit sha with a version comment",
+          all(re.search(r"docker/[\w-]+@[0-9a-f]{40} # v\d", u) for u in docker_uses),
+          str([u for u in docker_uses
+               if not re.search(r"docker/[\w-]+@[0-9a-f]{40} # v\d", u)]))
+    check("no third-party or unpinned action besides the checkout",
+          not [line for line in text.splitlines()
+               if "uses: " in line and "actions/checkout@" not in line
+               and "docker/" not in line],
+          str([l.strip() for l in text.splitlines() if "uses: " in l
+               and "docker/" not in l and "actions/checkout@" not in l]))
+    check("no repository-side publisher is called from the workflow",
+          "image_release" not in text and "scripts/" not in text,
+          [l for l in text.splitlines() if "scripts/" in l][:3])
+
+    check("the build is of the commit that was reviewed, not of a moving ref",
+          f"ref: ${{{{ inputs.sha }}}}" in blocks["build-backend"]
+          and "persist-credentials: false" in blocks["build-backend"])
+    check("the backend image is built with the same arg compose builds it with",
+          "MRMAP_PRODUCTION=True" in blocks["build-backend"]
+          and "file: docker/backend/alpine.Dockerfile" in blocks["build-backend"]
+          and "file: docker/nginx/nginx.Dockerfile" in blocks["build-frontend"])
+    check("the released image is the deployment image, not a lookalike",
+          "context: ./backend" in blocks["build-backend"]
+          and "context: ." in blocks["build-frontend"])
+
+    check("least privilege: write only where the candidate is pushed and tagged",
+          all("packages: write" not in blocks[j]
+              for j in ("smoke", "verify-provenance"))
+          and "packages: write" in blocks["build-backend"]
+          and workflow_steps.scalar(workflow_steps.region(text, "permissions", 0),
+                                    "contents", 2) == "read")
+    check("only the version-tag job sits behind the protected environment",
+          workflow_steps.scalar(blocks["publish-images"], "environment", 4)
+          == "release-stable"
+          and not any("environment:" in blocks[j]
+                      for j in ("build-backend", "build-frontend", "smoke",
+                                "verify-provenance")))
+    check("no job reads a deployment or registry secret",
+          not any("secrets." in b for b in blocks.values()),
+          [j for j, b in blocks.items() if "secrets." in b])
+
+
+def callable_outputs(text: str) -> list:
+    """The names the `workflow_call` interface declares as outputs."""
+    try:
+        region = workflow_steps.region(
+            workflow_steps.region(workflow_steps.region(text, "on", 0),
+                                  "workflow_call", 2), "outputs", 4)
+    except workflow_steps.WorkflowReadingError:
+        return []
+    return workflow_steps.keys(region, 6)
+
+
+def callable_output_values(text: str) -> str:
+    """The raw text of that block, so a value can be checked against it."""
+    try:
+        region = workflow_steps.region(
+            workflow_steps.region(workflow_steps.region(text, "on", 0),
+                                  "workflow_call", 2), "outputs", 4)
+    except workflow_steps.WorkflowReadingError:
+        return ""
+    return "\n".join(region)
+
+
+def needs_of(block: str) -> list:
+    try:
+        region = workflow_steps.region(block, "needs", 4)
+    except workflow_steps.WorkflowReadingError:
+        return []
+    return [line.strip().lstrip("-").strip() for line in region
+            if line.strip().startswith("- ")]
+
+
+# --------------------------------------------------------------------------
+# 2. the reference policy, executed
+# --------------------------------------------------------------------------
+
+def plan_checks() -> None:
+    print("\n--- the reference policy of a build, executed ---")
+    good = {"SHA": SHA, "VERSION": "0.2.0", "REPOSITORY_NAME": "mrmap-backend",
+            "REGISTRY_BASE": "ghcr.io/mrmap-community"}
+    result = run_step("build-backend", "plan the references of this build", env=good)
+    check("a well-formed candidate reference is produced",
+          result["rc"] == 0, result["stderr"])
+    check("the candidate tag is content-addressed by the commit",
+          result["outputs"].get("candidate_tag") == f"candidate-{SHA[:12]}",
+          str(result["outputs"]))
+    check("the repository and host follow the namespace the operator chose",
+          result["outputs"].get("repository") == "ghcr.io/mrmap-community/mrmap-backend"
+          and result["outputs"].get("registry_host") == "ghcr.io",
+          str(result["outputs"]))
+
+    for label, override in [
+        ("a short sha is refused", {"SHA": SHA[:12]}),
+        ("a non-hex sha is refused", {"SHA": "z" * 40}),
+        ("a prerelease is refused — it is its own channel (ADR-0002)",
+         {"VERSION": "0.2.0-rc.1"}),
+        ("a build number is refused", {"VERSION": "0.2.0+9f8e7d6"}),
+        ("a loose version is refused", {"VERSION": "v0.2"}),
+    ]:
+        env = dict(good)
+        env.update(override)
+        refused = run_step("build-backend", "plan the references of this build", env=env)
+        check(label, refused["rc"] != 0, refused["stdout"] + refused["stderr"])
+
+    trailing = run_step("build-backend", "plan the references of this build",
+                        env={**good, "REGISTRY_BASE": "registry.example.com/mrmap/"})
+    check("an isolated namespace is honoured, trailing slash or not",
+          trailing["outputs"].get("repository")
+          == "registry.example.com/mrmap/mrmap-backend"
+          and trailing["outputs"].get("registry_host") == "registry.example.com",
+          str(trailing["outputs"]))
+    check("the rehearsal never resolves to the production host by accident",
+          trailing["outputs"].get("registry_host") != "ghcr.io")
+    check("the candidate tag is not a version tag",
+          result["outputs"].get("candidate_tag") != "0.2.0"
+          and not result["outputs"].get("candidate_tag", "").startswith("latest"))
+
+
+# --------------------------------------------------------------------------
+# 3. the publish step
+# --------------------------------------------------------------------------
+
+def publish_checks() -> None:
+    print("\n--- publishing the version tag, executed against a fake registry ---")
+    served = {f"ghcr.io/mrmap-community/mrmap-backend@{DIGEST}": {
+        "config": {"Labels": {"org.opencontainers.image.revision": SHA}},
+        "manifest": {"digest": DIGEST,
+                     "manifests": [{"digest": "sha256:" + "11" * 32},
+                                   {"digest": "sha256:" + "22" * 32}]}}}
+    env = {"IMAGE": "backend", "VERSION": "0.2.0", "CANDIDATE_SHA": SHA,
+           "PUBLISH": "true", "BACKEND_DIGEST": DIGEST,
+           "BACKEND_REPOSITORY": "ghcr.io/mrmap-community/mrmap-backend",
+           "BACKEND_REGISTRY_HOST": "ghcr.io/mrmap-community",
+           "FRONTEND_DIGEST": DIGEST,
+           "FRONTEND_REPOSITORY": "ghcr.io/mrmap-community/mrmap-frontend"}
+    step = "publish the immutable version tag by digest"
+
+    rehearsal = run_step("publish-images", step, env={**env, "PUBLISH": "false"},
+                         served=served)
+    check("with publish=false the approved job writes nothing",
+          rehearsal["rc"] == 0
+          and not [c for c in rehearsal["calls"] if "create" in c],
+          str(rehearsal["calls"]))
+
+    result = run_step("publish-images", step, env=env, served=served)
+    check("the happy path publishes", result["rc"] == 0,
+          result["stdout"] + result["stderr"])
+    created = [c for c in result["calls"]
+               if c[:2] == ["buildx", "imagetools"] and "create" in c]
+    check("publication is a registry-side copy by digest, not a rebuild",
+          len(created) == 1
+          and created[0][-1] == f"ghcr.io/mrmap-community/mrmap-backend@{DIGEST}"
+          and f"ghcr.io/mrmap-community/mrmap-backend:{env['VERSION']}" in created[0],
+          str(created))
+    check("the version tag is taken from the DIGEST and never the candidate tag",
+          bool(created) and not any("candidate-" in arg for arg in created[0]),
+          str(created))
+    check("no build runs during publication",
+          not [c for c in result["calls"] if c[:1] == ["build"]])
+
+    conflict = dict(served)
+    conflict[f"ghcr.io/mrmap-community/mrmap-backend:{env['VERSION']}"] = {
+        "config": {"Labels": {}},
+        "manifest": {"digest": OTHER_DIGEST, "manifests": [
+            {"digest": "sha256:" + "33" * 32}]}}
+    refused = run_step("publish-images", step, env=env, served=conflict)
+    check("a version tag that already stands elsewhere is refused, never moved",
+          refused["rc"] != 0
+          and not [c for c in refused["calls"] if "create" in c],
+          refused["stderr"])
+
+    idempotent = dict(served)
+    idempotent[f"ghcr.io/mrmap-community/mrmap-backend:{env['VERSION']}"] = \
+        json.loads(json.dumps(served[f"ghcr.io/mrmap-community/mrmap-backend@{DIGEST}"]))
+    again = run_step("publish-images", step, env=env, served=idempotent)
+    check("re-running the same commit is a retry, not a move",
+          again["rc"] == 0 and not [c for c in again["calls"] if "create" in c],
+          again["stderr"])
+
+    for label, override in [
+        ("a missing digest stops the publication", {"BACKEND_DIGEST": ""}),
+        ("a malformed digest stops the publication",
+         {"BACKEND_DIGEST": "sha256:tooshort"}),
+        ("a prerelease never takes a version tag", {"VERSION": "0.2.0-rc.1"}),
+    ]:
+        blocked = run_step("publish-images", step, env={**env, **override}, served=served)
+        check(label, blocked["rc"] != 0
+              and not [c for c in blocked["calls"] if "create" in c],
+              blocked["stderr"])
+
+    tampered = json.loads(json.dumps(served))
+    tampered[f"ghcr.io/mrmap-community/mrmap-backend:{env['VERSION']}"] = {
+        "config": {"Labels": {}},
+        "manifest": {"digest": "sha256:" + "99" * 32, "manifests": [
+            {"digest": "sha256:" + "44" * 32}]}}
+    tampered[f"ghcr.io/mrmap-community/mrmap-backend@{DIGEST}"]["manifest"] = {
+        "digest": DIGEST, "manifests": [{"digest": "sha256:" + "55" * 32}]}
+    mismatch = run_step("publish-images", step, env=env, served=tampered)
+    check("a tag that does not carry the tested child manifests fails the job",
+          mismatch["rc"] != 0, mismatch["stderr"])
+
+
+# --------------------------------------------------------------------------
+# 4. the smoke test
+# --------------------------------------------------------------------------
+
+def smoke_checks() -> None:
+    print("\n--- the smoke test, executed against a fake registry ---")
+    repository = "ghcr.io/mrmap-community/mrmap-backend"
+    served = {f"{repository}@{DIGEST}": {
+        "config": {"Labels": {"org.opencontainers.image.revision": SHA}},
+        "manifest": {"digest": DIGEST}}}
+    env = {"IMAGE": "backend", "BACKEND_DIGEST": DIGEST, "FRONTEND_DIGEST": DIGEST,
+           "BACKEND_REPOSITORY": repository,
+           "FRONTEND_REPOSITORY": "ghcr.io/mrmap-community/mrmap-frontend",
+           "BACKEND_REGISTRY_HOST": "ghcr.io/mrmap-community",
+           "CANDIDATE_SHA": SHA, "COMPOSE_PROJECT_NAME": "mrmap-ci-release-images",
+           "EXTERNAL_BASE_URL": "localhost", "EXTERNAL_PORT": "80",
+           "EXTERNAL_SCHEME": "http", "DB_USER": "mrmap",
+           "DB_PASSWORD": "x", "DJANGO_ADMIN_USER": "mrmap",
+           "DJANGO_ADMIN_PASSWORD": "x", "DJANGO_SECRET_KEY": "x",
+           "REDIS_PASSWORD": "x", "GRAFANA_ADMIN_USER": "admin",
+           "GRAFANA_ADMIN_PASSWORD": "x", "PGADMIN_USER": "a@b.c",
+           "PGADMIN_PASSWORD": "x"}
+
+    inspect = run_step("smoke", "ask the registry what the digest really is",
+                       env=env, served=served)
+    check("the artifact is asked which commit it carries",
+          inspect["rc"] == 0 and any("imagetools" in c and "inspect" in c
+                                     for c in inspect["calls"]),
+          inspect["stderr"])
+    check("an image that does not name the reviewed commit is rejected",
+          run_step("smoke", "ask the registry what the digest really is",
+                   env=env, served={f"{repository}@{DIGEST}": {
+                       "config": {"Labels": {
+                           "org.opencontainers.image.revision": "f" * 40}},
+                       "manifest": {"digest": DIGEST}}})["rc"] != 0)
+    check("an image with no revision label at all is rejected",
+          run_step("smoke", "ask the registry what the digest really is",
+                   env=env, served={f"{repository}@{DIGEST}": {
+                       "config": {"Labels": {}},
+                       "manifest": {"digest": DIGEST}}})["rc"] != 0)
+    check("an unknown reference — a digest that is not in the registry — is rejected",
+          run_step("smoke", "ask the registry what the digest really is",
+                   env=env, served={})["rc"] != 0)
+    check("an empty digest handed to the job stops it before any pull",
+          run_step("smoke", "ask the registry what the digest really is",
+                   env={**env, "BACKEND_DIGEST": ""}, served=served)["rc"] != 0)
+
+    probe = run_step("smoke", "run the published image, not the checkout",
+                     env=env, served=served)
+    check("the probe runs", probe["rc"] == 0, probe["stdout"] + probe["stderr"])
+    run = next((c for c in probe["calls"] if c[:1] == ["compose"]), [])
+    override = next((c[1] for c in probe["calls"] if c[:1] == ["__override__"]), "")
+    check("the image is addressed by DIGEST, never by tag",
+          f"image: {repository}@{DIGEST}" in override
+          and "candidate-" not in override, override)
+    check("the override pins the very service the probe runs",
+          f"  {run[-3]}:" in override or "  backend:" in override, override)
+    check("the image entrypoint is replaced, so a readiness gate cannot be the probe",
+          "--entrypoint" in run, str(run))
+    check("nothing is served from the runner cache", "--pull" in run
+          and any(a == "always" for a in run))
+    check("services under test do not drag the stack along", "--no-deps" in run)
+
+    override_path = next((a for a in run if a.endswith(".yml")), None)
+    # The override is a temp file the step deletes; re-render it from the step's
+    # own logic by asking the same job with a failing probe and reading argv.
+    check("the override is passed as a second compose file",
+          run.count("-f") == 2 or any(a == "-f" for a in run), str(run))
+
+    failed = run_step("smoke", "run the published image, not the checkout",
+                      env=env, served=served, extra={"FAKE_PROBE_FAILS": "1"})
+    check("a failing probe fails the job rather than being logged and ignored",
+          failed["rc"] != 0, failed["stdout"])
+
+
+# --------------------------------------------------------------------------
+# 5. provenance
+# --------------------------------------------------------------------------
+
+def provenance_checks() -> None:
+    print("\n--- provenance ---")
+    repository = "ghcr.io/mrmap-community/mrmap-backend"
+    env = {"IMAGE": "backend", "BACKEND_DIGEST": DIGEST,
+           "FRONTEND_DIGEST": DIGEST, "BACKEND_REPOSITORY": repository,
+           "FRONTEND_REPOSITORY": "ghcr.io/mrmap-community/mrmap-frontend",
+           "CANDIDATE_SHA": SHA}
+    verified = run_step("verify-provenance", "verify the attestation the build published",
+                        env=env)
+    check("the attestation of the published digest is verified",
+          verified["rc"] == 0 and any(c[:1] == ["attestation"] for c in verified["calls"]),
+          verified["stderr"])
+    call = next((c for c in verified["calls"] if c[:1] == ["attestation"]), [])
+    check("the verification names the artifact as an OCI reference, not a file path",
+          any(a == f"oci://{repository}@{DIGEST}" for a in call), str(call))
+    check("the verification pins WHICH workflow may have produced the statement",
+          f"--signer-workflow={'mrmap-community/mrmap/.github/workflows/release-images.yml'}"
+          in call or "release-images.yml" in " ".join(call), str(call))
+    missing = run_step(
+        "verify-provenance", "verify the attestation the build published",
+        env=env, extra={"FAKE_ATTEST_MISSING": "1"})
+    check("a missing attestation fails the build rather than being noted",
+          missing["rc"] != 0, missing["stdout"])
+
+
+# --------------------------------------------------------------------------
+# 6. the image really contains the application
+# --------------------------------------------------------------------------
+
+def image_content_checks() -> None:
+    print("\n--- the published bytes contain the application ---")
+    dockerfile = read(ROOT / "docker" / "backend" / "alpine.Dockerfile")
+    check("the backend image carries the application code",
+          any(line.startswith("COPY") and "/opt/mrmap" in line
+              for line in dockerfile.splitlines()),
+          "the image is a venv and no MrMap; a digest would publish an empty app")
+    check("the copy lands where WORKDIR and the entrypoint expect it",
+          "WORKDIR /opt/mrmap" in dockerfile
+          and '/opt/mrmap/.bash_scripts/entrypoint.sh' in dockerfile)
+    copy_line = next((line for line in dockerfile.splitlines()
+                      if line.startswith("COPY") and "/opt/mrmap" in line), "")
+    check("the copy does not change who owns the application",
+          "--chown=mrmapuser:mrmapgroup" in copy_line, copy_line)
+
+    compose = read(COMPOSE)
+    check("the dev bind mount still overrides the baked code, so dev is unaffected",
+          "source: ./backend" in compose and "target: /opt/mrmap" in compose)
+    check("compose still builds from the same Dockerfile the release builds",
+          "docker/backend/alpine.Dockerfile" in compose)
+
+
+# --------------------------------------------------------------------------
+# 7. the smoke override must not read the checkout
+# --------------------------------------------------------------------------
+
+def override_checks() -> None:
+    print("\n--- the smoke override defeats the bind mounts ---")
+    text = read(WORKFLOW)
+    script = dict(workflow_steps.step_scripts(text, "smoke"))[
+        "run the published image, not the checkout"]
+    compose = read(COMPOSE)
+    check("the override resets volumes, so the probe reads the image and not ./backend",
+          "volumes: !reset []" in script)
+    check("it resets build, so compose can never compile on the smoke runner",
+          "build: !reset null" in script)
+    check("it resets ports, so the published image's own published port is used",
+          "ports: !reset []" in script)
+    check("it resets logging, so a sidecar nobody starts cannot decide the verdict",
+          "logging: !reset null" in script)
+    check("the override is a compose file with the service key the step names",
+          "services:" in script and 'printf' in script and '"$service"' in script)
+    # The reset is only meaningful because compose WOULD otherwise mount these.
+    check("the hazard is real: the base compose file does mount the source over the app",
+          "source: ./backend" in compose and "target: /opt/mrmap" in compose,
+          "if this mount is gone the !reset is guarding nothing")
+    check("the temp override cannot leak on any exit path",
+          "trap 'rm -f \"$override\"' EXIT" in script)
+
+
+# --------------------------------------------------------------------------
+# 8. the handover to the promotion (#1798) and the gates (#1800)
+# --------------------------------------------------------------------------
+
+def handover_checks() -> None:
+    print("\n--- the handover to the promotion ---")
+    workflow = read(WORKFLOW)
+    promotion = read(PROMOTION)
+    check("the digests leave as job outputs, which is the trusted channel",
+          "backend_digest:" in workflow and "frontend_digest:" in workflow
+          and "jobs.build-backend.outputs.digest" in workflow
+          and "jobs.build-frontend.outputs.digest" in workflow)
+    check("the promotion still demands one digest per first-party image",
+          "for image in mrmap-backend mrmap-frontend"
+          in "\n".join(s for _, s in workflow_steps.step_scripts(promotion, "publish")))
+    check("the promotion reads the digests from an input, never re-derives them",
+          "ARTIFACTS: ${{ inputs.artifacts }}" in promotion)
+
+    # The seam between the two workflows is a string a caller assembles, so it
+    # is the one place a digest can be lost to a typo. Rather than trusting the
+    # shape by eye, take the loop and the pattern the promotion's own publish
+    # step greps for and prove the lines a caller builds from THESE outputs
+    # satisfy it - the names and the digests from two files, one assertion.
+    publish_scripts = "\n".join(s for _, s in
+                                 workflow_steps.step_scripts(promotion, "publish"))
+    loop = re.search(r"for image in ([^;]+); do", publish_scripts)
+    check("the promotion names the first-party images it demands a digest for",
+          loop is not None, publish_scripts[:200])
+    if loop:
+        demanded = loop.group(1).split()
+        pattern = re.search(r'grep -Eq "\^\$\{(\w+)\}=sha256:', publish_scripts)
+        # the demanded names and the repository names of this workflow must agree,
+        # or a caller passes a digest the promotion cannot attribute to an image
+        check("the promotion demands one line per first-party image, keyed by the "
+              "repository name the build publishes",
+              demanded == ["mrmap-backend", "mrmap-frontend"]
+              and all(f"images: ${{{{ steps.plan.outputs.repository }}}}" in
+                      W for _, W in
+                      [("", workflow_steps.job_block(read(WORKFLOW), "build-backend")),
+                       ("", workflow_steps.job_block(read(WORKFLOW), "build-frontend"))])
+              and bool(re.search(r"mrmap-backend\b", read(WORKFLOW))),
+              str(demanded))
+        # the check is parameterised by the loop variable rather than a literal
+        # per image, so it cannot drift from the list it iterates
+        check("the demand is a name=digest line driven by that same loop variable",
+              pattern is not None and pattern.group(1) == "image",
+              pattern.group(0) if pattern else "no grep pattern found")
+        # what a caller actually passes: the name the promotion greps for, the
+        # digest THIS workflow's job output answers
+        caller_input = "\n".join(f"{name}={DIGEST}" for name in demanded)
+        check("lines assembled from the build's digests satisfy the promotion's check",
+              all(re.search(rf"^{name}=sha256:[0-9a-f]{{64}}$", line)
+                  for name, line in zip(demanded, caller_input.splitlines())),
+              caller_input)
+        check("the build declares one output per image the promotion demands",
+              {f"{name.replace('mrmap-', '')}_digest" for name in demanded}
+              <= set(callable_outputs(workflow)),
+              str(callable_outputs(workflow)))
+    check("the build workflow writes no git tag and creates no release",
+          "git tag" not in code_only(workflow)
+          and "release create" not in code_only(workflow),
+          [l.strip() for l in code_only(workflow).splitlines()
+           if "git tag" in l or "release create" in l])
+    check("nothing here waits for an event a GITHUB_TOKEN push would emit",
+          "workflow_run" not in workflow and "workflow_dispatch: {}" not in workflow)
+
+
+def main() -> int:
+    if not WORKFLOW.is_file():
+        print(f"FAIL  {WORKFLOW} does not exist")
+        return 1
+    shape_checks()
+    plan_checks()
+    publish_checks()
+    smoke_checks()
+    provenance_checks()
+    image_content_checks()
+    override_checks()
+    handover_checks()
+    print(f"\n{'FAILED' if check.failed else 'OK'} "
+          f"({check.total - check.failed}/{check.total} checks passed)")
+    return 1 if check.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

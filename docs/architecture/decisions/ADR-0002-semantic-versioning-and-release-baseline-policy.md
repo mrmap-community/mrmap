@@ -209,9 +209,9 @@ gates of #1798 (promotion reconciled with the develop-first policy), #1799
 verification including the oldest supported baseline, and complete promotion
 evidence), #1801 (end-to-end validation of the first `v0.2.0` candidate) and
 #1610 (the release documentation gate). The tooling keeps its refusals while
-those are open: `scripts/image_release.py` still refuses rolling aliases
-without a reviewed alias ledger (as does the promotion workflow, which writes
-no alias of any kind), and
+those are open: the image build of `.github/workflows/release-images.yml`
+still refuses rolling aliases without a reviewed alias ledger (as does the
+promotion workflow, which writes no alias of any kind), and
 `scripts/release_contract_baseline.json` stays in `pre-baseline` mode until the
 first release's own reviewed pull request replaces it.
 
@@ -231,7 +231,7 @@ rather than disagreeing with a paragraph.
 | V-6 | The classification of a pull request is decidable from its title, and an unknown class is reported unclassifiable. | `.github/workflows/pr-classification.yml`, `scripts/test_pr_classify.py` | strict mode from `STRICT_FROM` |
 | V-7 | No tag and no GitHub release exists on `develop`; the only tag writer is the `publish` job of `.github/workflows/release-promotion.yml`, behind the protected `release-stable` environment, and it tags `master`'s tip and never `develop` (#1798). | `.github/workflows/release-planning.yml` checks (`skip-github-release`, no `environment:`/`secrets.`/`deploy:` there), `scripts/test_release_promotion.py` | **0 tags, 0 releases** |
 | V-8 | A published tag is never moved: `publish` re-reads the tag at the moment of writing and refuses one that stands elsewhere, refuses a `master` that moved after the reviewed merge, and publishes nothing before a human merged the release pull request. | `scripts/test_release_promotion.py`, `scripts/test_release_lifecycle_dry_run.py` | refusals green |
-| V-9 | Rolling aliases are refused while no reviewed alias ledger exists, and no stable version tag moves once written. | `scripts/test_release_promotion.py`, `scripts/test_release_lifecycle_dry_run.py`, `scripts/test_image_release.py` | refused |
+| V-9 | Rolling aliases are refused while no reviewed alias ledger exists, and no stable version tag moves once written. | `scripts/test_release_promotion.py`, `scripts/test_release_lifecycle_dry_run.py`, `scripts/test_release_images.py` | refused |
 | V-10 | The versioned-docs tag selection documents `vMAJOR.MINOR.PATCH` and stays equal to the machine-readable lifecycle. | `scripts/test_release_lifecycle.py` against `docs/source/conf.py` and `scripts/release_lifecycle.json` | `^v\d+(\.\d+){1,2}$` |
 | V-11 | The upgrade ledger keeps the #1180 boundary: protected nodes exist, no retired app is referenced as an application, marker migration named. | `scripts/release_gates.py upgrade`, `scripts/test_release_gates.py` | ledger committed |
 | V-12 | The contract gate refuses to treat an undeclared `pre-baseline` as an anything-goes window: `reviewed_0_x` plus `declared_on` are required, and `version`/`upgrade` still enforce what a breaking change owes. | `scripts/test_release_gates.py` | enforced |

@@ -79,9 +79,13 @@ def main():
         for token in re.findall(r"[\w./-]+\.(?:py|json)", phase.get("mechanism", "")):
             named.add(token)
     named.add(life["operator_runbook"]["page"])
-    named.add("scripts/image_release.py")
-    dev_images = life["channels"]["development"]["images"]["published_by"]
-    named.add(dev_images)
+    # Every channel names the workflow that publishes it, so the file the
+    # lifecycle points an operator at has to exist. The stable channel used to
+    # name a publisher TOOL here; #1799 replaced that tool with a workflow, and
+    # naming `published_by` for both channels is what keeps the pointer honest
+    # if one of the two files is ever renamed away.
+    for channel in life["channels"].values():
+        named.add(channel["images"]["published_by"])
     for rel in sorted(named):
         check(f"named file exists: {rel}", (ROOT / rel).is_file())
 
@@ -138,9 +142,29 @@ def main():
               for token in re.findall(r"[\w./-]+\.(?:py|json)", promote["mechanism"])),
           promote["mechanism"])
 
-    # --- image promotion is by digest through the committed tool ---------------
-    check("image_release.py really carries the --promote path",
-          '--promote' in read(ROOT / "scripts" / "image_release.py"))
+    # --- the image build is by digest, in the workflow, with no tool in between -
+    #
+    # #1799 replaced the repository's own registry client with the official
+    # Docker actions. What has to hold is therefore the wiring inside the
+    # workflow text, and scripts/test_release_images.py is the suite that runs
+    # those steps; this check only pins that the lifecycle's claim about WHO
+    # publishes is still the file CI runs, and that no publisher tool crept back.
+    build = next(p for p in life["phases"] if p["id"] == "build-and-gate")
+    build_wf = read(ROOT / ".github" / "workflows" / "release-images.yml")
+    stable_images = life["channels"]["stable"]["images"]
+    check("the build phase points at the workflow that actually builds",
+          build["evidence"] == stable_images["published_by"]
+          and (ROOT / stable_images["published_by"]).is_file(),
+          build["evidence"])
+    check("the images are published by the official Docker actions and nothing else",
+          all(action in build_wf for action in
+              ("docker/setup-buildx-action@", "docker/metadata-action@",
+               "docker/build-push-action@", "docker/login-action@")),
+          "a build step no longer uses an official Docker action")
+    check("no repository-side registry client exists again",
+          not (ROOT / "scripts" / "image_release.py").exists()
+          and "image_release" not in build_wf,
+          "scripts/image_release.py is back, or the workflow calls it")
 
     # --- the documentation version selection lives in conf.py ------------------
     docs_sel = life["channels"]["stable"]["documentation_versions"]

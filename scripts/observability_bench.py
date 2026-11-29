@@ -715,6 +715,15 @@ def sample(project, out, phase, tree, during=None, duration=None):
         say("  sampler %s: %s"
             % (phase, ((result.stderr.strip() if result else "") or "unavailable")))
         return False
+    # the sampler exits 0 whatever its child did - it sampled the whole phase
+    # and that is its own job - so the exit code of the work has to be read from
+    # the record. Without this a load which died in argparse, on a missing
+    # argument, was a passing cell with a memory table and no measurement.
+    for record in read_jsonl(out):
+        code = record.get("during_rc")
+        if code not in (None, 0, "duration-cap"):
+            say("  sampler %s: the phase it wrapped exited %s" % (phase, code))
+            return False
     return True
 
 
@@ -1087,25 +1096,29 @@ def run_http_cell(args, arm, cell, stack, out, protocol):
     endpoints = []
     for endpoint in cell["endpoints"]:
         endpoints += ["--endpoint", endpoint]
-    common = ["--base-url", base, "--concurrency", str(concurrency)]
-    run(stack.load_argv(
-        bench, "load", "--arm", arm["name"], "--phase", "warmup",
-        "--requests", str(args.warmup or protocol["warmup_requests"]))
-        + endpoints + common + ["--out", records],
+    # one construction path for both phases, because they were built apart and
+    # drifted apart: the load lost --endpoint, which the driver requires, so it
+    # died in argparse with exit 2 inside the sampler and nothing failed; and it
+    # lost --base-url and --concurrency with it, which would have had it load
+    # the driver's own default of 127.0.0.1:18001 with 4 threads - neither the
+    # cell's endpoints nor the protocol's concurrency. --out is in the shared
+    # tail for the same reason: the driver records nothing without it, and a
+    # phase which records nothing is a phase which measured nothing.
+    shared = endpoints + ["--base-url", base, "--concurrency", str(concurrency),
+                          "--out", records]
+
+    def phase(name, *extra):
+        return stack.load_argv(bench, "load", "--arm", arm["name"],
+                               "--phase", name, *extra) + shared
+
+    run(phase("warmup", "--requests",
+              str(args.warmup or protocol["warmup_requests"])),
         cwd=stack.tree, check=False)
 
     media = cell.get("media_paths")
     before = stack.inventory(cell["media_service"], media) if media else None
-    # --out belongs to the load exactly as it does to the warmup: the driver
-    # defaults it to "" and simply does not record, so the measured phase of a
-    # cell printed its numbers and left no artifact - invisible through the
-    # default --sample path, where the load runs as the sampler's child and its
-    # exit code is never looked at. The ratios of every arm are read from this
-    # record and from nothing else.
-    load = stack.load_argv(
-        bench, "load", "--arm", arm["name"], "--phase", "load",
-        "--requests", str(requests), "--peer-endpoint", protocol["peer_endpoint"],
-        "--out", records)
+    load = phase("load", "--requests", str(requests),
+                 "--peer-endpoint", protocol["peer_endpoint"])
     if cell.get("websocket_count"):
         ws_base = (args.ws_base_url
                    or (cell.get("ws_base_url", base) if mode != "stack"

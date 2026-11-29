@@ -317,6 +317,24 @@ def shape_checks() -> None:
     check("each build job publishes its own digest as a named output",
           "digest: ${{ steps.push.outputs.digest }}" in blocks["build-backend"]
           and "digest: ${{ steps.push.outputs.digest }}" in blocks["build-frontend"])
+    # The name is only half the contract: the step that WRITES that output has to
+    # refuse an empty one, because build-push-action answers a digest only for a
+    # push it completed and forwarding nothing as though it were a digest is how
+    # a release gets published against nothing. So run the step, don't read it.
+    reported = run_step("build-backend", "report the digest",
+                        extra={"REPOSITORY": "ghcr.io/mrmap-community/mrmap-backend",
+                               "CANDIDATE_TAG": f"candidate-{SHA[:12]}",
+                               "DIGEST": DIGEST})
+    check("a real digest is reported by the step that feeds the job output",
+          reported["rc"] == 0 and DIGEST in reported["stdout"], reported["stderr"])
+    for label, bad in (("empty", ""), ("no prefix", "9f8e7d6" * 10),
+                       ("too short", "sha256:abc"), ("non-hex", "sha256:" + "zz" * 32)):
+        refused = run_step("build-backend", "report the digest",
+                           extra={"REPOSITORY": "ghcr.io/mrmap-community/mrmap-backend",
+                                  "CANDIDATE_TAG": f"candidate-{SHA[:12]}",
+                                  "DIGEST": bad})
+        check(f"a {label} digest never becomes a job output",
+              refused["rc"] != 0, f"rc={refused['rc']} stdout={refused['stdout'][:80]}")
     # The callable contract is what #1800 and the promotion consume, so it is
     # read as the keys it actually declares: renaming `outputs:` to something
     # Actions ignores keeps every string in the file and still hands out nothing.

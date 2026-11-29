@@ -82,16 +82,23 @@ class NullRelationshipMemberTest(TestCase):
 
     def setUp(self):
         self.client = APIClient()
-        self.login_admin()
-        # without an explicit accept the browsable api renderer answers HTML
-        self.client.credentials(HTTP_ACCEPT=JSONAPI)
-
-    def login_admin(self):
-        """The administrator of the issue: the caller who can reach the parser"""
+        # the administrator is the client these endpoints answer writes for
         self.admin = get_user_model().objects.create_superuser(
             username="parser-probe", password="not-a-secret-pw1")
         get_user_model().objects.get_or_create(username="AnonymousUser")
-        self.client.force_authenticate(self.admin)
+        self.login(self.admin)
+
+    def login(self, user):
+        """Ask as ``user``; ``None`` asks anonymously
+
+        The accept header goes on *after* the authentication:
+        ``APIClient.credentials()`` replaces its header dict and
+        ``force_authenticate(None)`` logs the client out, which clears that dict
+        with it. Asked the other way round the request negotiates the browsable
+        api and is answered with its HTML page.
+        """
+        self.client.force_authenticate(user)
+        self.client.credentials(HTTP_ACCEPT=JSONAPI)
 
     def settings_url(self, resource_type, **kwargs):
         route = "registry:%smonitoringsetting" % (
@@ -236,7 +243,7 @@ class NullRelationshipMemberTest(TestCase):
         This is the scope of the issue: whoever may not write is refused by the
         permission and never learns anything about the document's shape.
         """
-        self.client.force_authenticate(None)
+        self.login(None)
 
         response = self.post(CSW, {"service": None})
 

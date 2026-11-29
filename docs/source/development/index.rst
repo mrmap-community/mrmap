@@ -64,6 +64,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    release-compatibility-gates
    release-promotion
    release-lifecycle-dry-run
+   release-rehearsal-0.2.0
    schedule-optimization-v3
    code-quality
    keyword-triggers

@@ -30,7 +30,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from unittest import mock
+from unittest import mock, skipUnless
 
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -275,6 +275,26 @@ class UnknownSizeTest(TestCase):
             datasets=[DatasetSpec("attempt", "system", "CeleryTaskAttempt")],
             media=False, include_counts=True))["datasets"][0]["rows"]
         self.assertEqual(measured["state"], STATE_MEASURED)
+
+    @skipUnless(connection.vendor == "postgresql",
+                "the statement timeout is a PostgreSQL setting")
+    def test_the_statement_timeout_costs_the_report_nothing(self):
+        """Bounding this report must not be the reason it answers nothing.
+
+        A ``SET`` value is not a bind parameter in PostgreSQL, so the obvious
+        ``SET LOCAL statement_timeout = %s`` reaches the server as
+        ``SET … = $1`` and raises. Caught as a failed read, that would leave
+        every size reading in the report unavailable and a baseline exit at
+        ``2`` — while an engine which skips the statement entirely stays
+        green, so only a PostgreSQL run can see it.
+        """
+        report = report_dict(inspect_storage(
+            datasets=[DatasetSpec("attempt", "system", "CeleryTaskAttempt")],
+            media=False))
+        self.assertEqual(report["unknowns"], [],
+                         "the report bounded itself and lost its catalog read")
+        self.assertEqual(
+            report["datasets"][0]["total_bytes"]["state"], STATE_MEASURED)
 
 
 class MediaScanTest(TestCase):

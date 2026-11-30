@@ -222,9 +222,18 @@ def _quoted(identifier):
 
 
 def _set_statement_timeout(cursor):
-    """Bound this report's own reads; see :data:`STATEMENT_TIMEOUT_MS`."""
+    """Bound this report's own reads; see :data:`STATEMENT_TIMEOUT_MS`.
+
+    Through ``set_config`` rather than ``SET LOCAL statement_timeout = %s``:
+    a ``SET`` value is not a bind parameter in PostgreSQL, so the statement
+    form reaches the server as ``SET … = $1`` and answers a syntax error —
+    which, caught as a failed read, would silently cost every size reading in
+    the report. ``set_config(…, true)`` is the same transaction-local setting
+    and does take its value as a parameter.
+    """
     cursor.execute(
-        "SET LOCAL statement_timeout = %s", (int(STATEMENT_TIMEOUT_MS),))
+        "select pg_catalog.set_config('statement_timeout', %s, true)",
+        (str(int(STATEMENT_TIMEOUT_MS)),))
 
 
 def table_exists(cursor, table_name):

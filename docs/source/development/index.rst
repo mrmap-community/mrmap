@@ -50,6 +50,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    db-pool-memory
    task-memory-shapes
    compose-profiles
+   retention-storage-inspection
    decision-requests
    github-flow
    github-flow-transition

@@ -267,8 +267,9 @@ class _Fire:
 
     def run(self):
         """The whole fire, as the report an operator and a log store read."""
-        while self.budget.can_run_another_batch() and self._step():
-            pass
+        while self.budget.can_run_another_batch():
+            if not self._step():
+                break
         return _summary(
             self.policy, self.cutoff,
             mode="execute" if self.execute else "preview",

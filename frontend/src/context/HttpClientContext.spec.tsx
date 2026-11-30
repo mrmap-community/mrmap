@@ -104,6 +104,10 @@ describe('apiBaseUrlFrom', () => {
       .toBe('http://localhost:8001');
     expect(apiBaseUrlFrom(undefined, undefined, undefined, 'http://localhost:18081/'))
       .toBe('http://localhost:18081');
+    // a run of them too: the strip is a loop rather than /\/+$/, which
+    // backtracks over exactly this input (Sonar S5996 on an operator value)
+    expect(apiBaseUrlFrom(undefined, undefined, undefined, `http://localhost:18081${'/'.repeat(64)}`))
+      .toBe('http://localhost:18081');
   });
 });
 

@@ -60,7 +60,13 @@ export const apiBaseUrlFrom = (
   const origin = schema && base && port
     ? `${schema}://${base}:${port}`
     : (pageOrigin ?? '')
-  return origin.replace(/\/+$/, '')
+  // loop, not /\/+$/, which backtracks over a long slash run of an
+  // operator-supplied VITE_API_PORT for every start position
+  let stripped = origin;
+  while (stripped.endsWith('/')) {
+    stripped = stripped.slice(0, -1);
+  }
+  return stripped;
 }
 
 export const API_BASE_URL = apiBaseUrlFrom(

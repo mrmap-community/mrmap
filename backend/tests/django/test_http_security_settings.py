@@ -210,12 +210,12 @@ class ContentSecurityPolicyTests(SimpleTestCase):
     def test_production_connect_src_names_no_socket_but_the_own_origin(self):
         """The socket of the shipped SPA is same-origin, so it needs no source.
 
-        ``RealtimeBus.tsx`` builds it from ``VITE_API_BASE_URL``/``VITE_API_PORT``,
-        which ``docker-compose.yml`` feeds from ``EXTERNAL_BASE_URL``/
-        ``EXTERNAL_PORT`` - the host and port the SPA was loaded from, which the
-        edge also serves ``/ws/`` on. CSP normalizes ``wss`` to ``https`` when it
+        ``RealtimeBus.tsx`` builds it from the origin the page was loaded from
+        (#1873), which is the origin the edge of ``docker/nginx/mrmap.conf``
+        serves ``/ws/`` on too. CSP normalizes ``wss`` to ``https`` when it
         matches a source, so ``'self'`` covers it and a source of its own would
-        only be breadth.
+        only be breadth - and would break the socket for every hostname but the
+        one named at build time, which is what #1873 was.
         """
         policy = _content_security_policy_from_env({}, True)
         connect = [d for d in _directives(policy) if d.startswith("connect-src")]

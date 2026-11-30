@@ -27,9 +27,44 @@ export interface HttpClientContextType {
 }
 
 
+// The api lives on the origin the browser used to open this page (#1873). The
+// bundle used to carry the deployment's address compiled in from
+// ``VITE_API_BASE_URL`` / ``VITE_API_PORT`` / ``VITE_API_SCHEMA``, which made
+// the app reachable under exactly the one hostname ``EXTERNAL_BASE_URL``
+// happened to have while the image was built: opened as ``localhost`` on a
+// stack baked for ``127.0.0.1``, every first-party request became cross-origin
+// and CSP ``connect-src 'self'`` of the edge (docker/nginx/mrmap.conf) killed
+// the schema fetch before it left the browser - a healthy api reported as
+// "Connection failed / Network Error", with nothing in any server log. The
+// shipped topology makes the absoluteness unnecessary: the same edge serves
+// the SPA and proxies ``/api``, ``/ws`` and ``/mrmap-proxy``, so which name a
+// deployment answers is a routing question of the edge, never a build input.
+//
+// The three values stay as the override for a topology where the api really
+// does live on another origin: the vite dev server of ``npm run dev`` proxies
+// nothing, so ``frontend/.env.development`` names the backend on ``:8001``
+// there. Nothing of the shipped stack passes them any more, which is what makes every
+// first-party fetch same-origin and ``connect-src 'self'`` satisfiable under
+// any hostname. A trailing slash would turn axios' ``baseURL + url`` join into
+// ``//api/...``, hence the strip.
 const { VITE_API_SCHEMA, VITE_API_BASE_URL, VITE_API_PORT } = import.meta.env;
 
-export const API_BASE_URL = `${VITE_API_SCHEMA}://${VITE_API_BASE_URL}:${VITE_API_PORT}`
+// The three values of one topology only, so they are checked as a set: a half
+// configured base would hand axios something like "undefined://undefined:8001".
+export const apiBaseUrlFrom = (
+  schema?: string,
+  base?: string,
+  port?: string,
+  pageOrigin?: string,
+) => {
+  const origin = schema && base && port
+    ? `${schema}://${base}:${port}`
+    : (pageOrigin ?? '')
+  return origin.replace(/\/+$/, '')
+}
+
+export const API_BASE_URL = apiBaseUrlFrom(
+  VITE_API_SCHEMA, VITE_API_BASE_URL, VITE_API_PORT, window.location.origin)
 
 
 const AXIOS_DEFAULTS = {

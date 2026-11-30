@@ -329,17 +329,16 @@ jobs:
         with:
           context: .
           file: docker/nginx/nginx.Dockerfile
-          # The SPA bakes its API address in at build time, which is why
-          # docker-compose.yml demands these three with `:?` — #1027 measured
-          # what a stale address costs (no rebuild ever reached the browser).
-          # The values are the ones quality-assurance.yml and release-gates.yml
-          # already build the CI images with; an operator deploying a release
-          # rebuilds nothing and takes these, so the address an instance is
-          # reachable at stays an overlay decision, not a build secret.
+          # The SPA asks the origin it was loaded from for /api, /ws and
+          # /mrmap-proxy (#1873), so no address is compiled in: an operator
+          # opens the published image under whatever name their edge answers,
+          # and CSP connect-src 'self' of that edge (docker/nginx/mrmap.conf)
+          # covers it. Baking one in here is what made the shipped frontend
+          # boot - "Downloading OpenAPI schema…" forever - under every other
+          # hostname. The image still accepts the three VITE_API_* args as the
+          # explicit override for an api on another origin; the released
+          # artifact deliberately uses none of them.
           build-args: |
-            VITE_API_BASE_URL=localhost
-            VITE_API_PORT=80
-            VITE_API_SCHEMA=http
             MRMAP_BUILD_REVISION=${{ inputs.sha }}
           provenance: mode=max
           sbom: false

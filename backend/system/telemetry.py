@@ -77,6 +77,10 @@ SAFE_ATTRIBUTES = (
 #: attributes nor its name — which is content too — reach the store.
 UNVERIFIED_SPAN_NAME = "telemetry.unverified"
 
+#: The resource attribute the role name below is a default for, and the name the
+#: initialization reports back.
+SERVICE_NAME_ATTRIBUTE = "service.name"
+
 #: The stable HTTP semantic convention metric of the request duration, which the
 #: Django instrumentor records for every request, sampled or not. It is the stream
 #: the comparison against the slow request dumps (#1781) reads, which is why its
@@ -84,7 +88,10 @@ UNVERIFIED_SPAN_NAME = "telemetry.unverified"
 HTTP_SERVER_DURATION = "http.server.request.duration"
 
 #: The duration buckets of ADR-0003, in seconds; the implicit final bucket is
-#: +Inf. The 0.4 s entry is the boundary that comparison needs.
+#: +Inf. Written out rather than derived because they are a specification: the
+#: 0.4 s entry is the boundary the slow-request comparison of #1781 needs, and the
+#: tests assert the legacy twin below is exactly these values scaled to
+#: milliseconds.
 HTTP_DURATION_BOUNDARIES = (
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.4, 0.5, 0.75, 1, 2.5, 5, 7.5,
     10)
@@ -239,7 +246,7 @@ def setup_telemetry(process: str):
     _installed_process = process
     applied = {
         "process": process,
-        "service_name": resource.attributes.get("service.name"),
+        "service_name": resource.attributes.get(SERVICE_NAME_ATTRIBUTE),
         "sampler": type(provider.sampler).__name__,
         "instrumentors": list(PROCESS_INSTRUMENTORS[process]),
         "dropped_metrics": list(DROPPED_METRICS),
@@ -331,8 +338,8 @@ class PrivacyFilteredSpanExporter:
                       for event in (span.events or ())]
             status = Status(span.status.status_code)
         except Exception:  # noqa: BLE001 - telemetry never breaks an export
-            logger.error("telemetry dropped the content of a span which could "
-                         "not be checked", exc_info=True)
+            logger.exception("telemetry dropped the content of a span which "
+                             "could not be checked")
             return ReadableSpan(
                 name=UNVERIFIED_SPAN_NAME, context=span.context,
                 parent=span.parent, resource=span.resource, kind=span.kind,
@@ -370,9 +377,9 @@ def _role_attributes(process: str) -> dict:
         return {}
     keys = (attribute.split("=", 1)[0].strip() for attribute in
             (os.environ.get(RESOURCE_ATTRIBUTES_ENV_VAR) or "").split(","))
-    if "service.name" in keys:
+    if SERVICE_NAME_ATTRIBUTE in keys:
         return {}
-    return {"service.name": "mrmap-%s" % process}
+    return {SERVICE_NAME_ATTRIBUTE: "mrmap-%s" % process}
 
 
 def _native_exporters():

@@ -37,7 +37,7 @@ no route, and no existing setting is read or rewritten.
 A deployment enables it with the values ADR-0003 proposes as a *starting
 hypothesis* - they are a starting point, not measured tuning:
 
-.. code-block:: dotenv
+.. code-block:: ini
 
    # .env of the deployment
    MRMAP_OTEL_ENABLED=true
@@ -123,7 +123,7 @@ own default. Defaults below are those of the pinned release, not of MrMap.
    * - ``MRMAP_OTEL_ENABLED``
      - The only MrMap-specific name. Off unless one of ``1/true/yes/on``.
    * - ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT``,
-     ``OTEL_EXPORTER_OTLP_METRICS_ENDPOINT``
+       ``OTEL_EXPORTER_OTLP_METRICS_ENDPOINT``
      - The complete URLs of the two stores. A signal without one of them is not
        exported at all: if either is missing, the process logs an error and
        telemetry stays off, rather than exporting half a picture. There is no
@@ -143,7 +143,7 @@ own default. Defaults below are those of the pinned release, not of MrMap.
        apart at the store (#1778 reads it). No host, cloud, container or process
        detector is enabled.
    * - ``OTEL_BSP_MAX_QUEUE_SIZE``, ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE``,
-     ``OTEL_BSP_SCHEDULE_DELAY``
+       ``OTEL_BSP_SCHEDULE_DELAY``
      - The bounds of the batch span processor: 2048, 512 and 5000 ms by default,
        of which the ADR proposes 512 / 128 / 5000 as a starting point.
    * - ``OTEL_METRIC_EXPORT_INTERVAL``
@@ -163,8 +163,8 @@ own default. Defaults below are those of the pinned release, not of MrMap.
      - ``CUMULATIVE``, which is also the SDK default, so that the restart of one
        worker does not read as a counter reset of the whole fleet.
    * - ``OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT``,
-     ``OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT``,
-     ``OTEL_SPAN_EVENT_COUNT_LIMIT``, ``OTEL_SPAN_LINK_COUNT_LIMIT``
+       ``OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT``,
+       ``OTEL_SPAN_EVENT_COUNT_LIMIT``, ``OTEL_SPAN_LINK_COUNT_LIMIT``
      - The span budget of the ADR, 128 / unlimited / 128 / 128 by default. The SDK
        applies these while the request or task records, i.e. *before* the privacy
        adapter of the exporter filters; they bound the work the instrumentors do,
@@ -260,15 +260,16 @@ the integration.
        (``http.method``, ``http.status_code``, ``http.scheme``) and the same
        buckets scaled to milliseconds, so a deployment which leaves that variable
        unset neither loses its request durations nor exports a host name.
-     - ``flower.task.runtime.seconds`` of the Celery instrumentor and
-       ``http.server.active_requests`` of the Django one are dropped by native
-       ``DropAggregation`` Views. The first labels every observation with the task
-       name and the **worker hostname**; the second is a concurrency gauge whose
-       legacy dimensions include the caller's ``Host``, and no question of this
-       deployment is answered by an active-request series. Neither is replaced -
-       ``system.capacity_telemetry`` already owns attempt, wait, retry and quality
-       evidence authoritatively, and a second collector measuring the same thing
-       differently is what a review is there to prevent.
+
+       - ``flower.task.runtime.seconds`` of the Celery instrumentor and
+         ``http.server.active_requests`` of the Django one are dropped by native
+         ``DropAggregation`` Views. The first labels every observation with the task
+         name and the **worker hostname**; the second is a concurrency gauge whose
+         legacy dimensions include the caller's ``Host``, and no question of this
+         deployment is answered by an active-request series. Neither is replaced -
+         ``system.capacity_telemetry`` already owns attempt, wait, retry and quality
+         evidence authoritatively, and a second collector measuring the same thing
+         differently is what a review is there to prevent.
 
 A caller cannot decide any of this either. ``docker/nginx/mrmap.conf`` answers
 ``Traceparent``, ``Tracestate`` and ``Baggage`` of a public request with the empty

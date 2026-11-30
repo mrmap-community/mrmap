@@ -32,12 +32,18 @@ agent, the task identifiers, and on a failure the exception text with its
 traceback. :class:`PrivacyFilteredSpanExporter` is the one small adapter which
 closes that gap: the exporter decorator of the SDK's own documentation, composing
 the native exporter and rebuilding every span through the public ``ReadableSpan``
-constructor with only what the keep-list allows. It runs on the export thread of
-the batch processor, not on the request thread.
+constructor from what the policy allows. It checks *names* — of the attributes, of
+the producing instrumentation scope, of the span itself — and the *values* which
+could carry a secret, and it rebuilds the resource from the operator's own
+attributes only, so no name the SDK, the instrumentor or an operator's
+``OTEL_RESOURCE_ATTRIBUTES`` puts on a span leaves the process unnamed and unchecked
+by the table in ``docs/source/development/observability-integration.rst``. It runs
+on the export thread of the batch processor, not on the request thread.
 """
 
 import logging
 import os
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -73,13 +79,70 @@ SAFE_ATTRIBUTES = (
     "celery.action", "celery.task_name",
 )
 
-#: The name of a span whose content could not be read at all, so that neither its
-#: attributes nor its name — which is content too — reach the store.
-UNVERIFIED_SPAN_NAME = "telemetry.unverified"
+#: The instrumentation scopes whose spans may leave the process at all, as far as
+#: the prefix of the scope name. A span from a scope this policy cannot name is
+#: dropped rather than exported with its name and links: an upstream instrumentor
+#: which starts producing spans in a later release is not reviewed by that release,
+#: and its span names are content the table below cannot vouch for.
+SAFE_INSTRUMENTATION_SCOPES = (
+    "opentelemetry.instrumentation.django",
+    "opentelemetry.instrumentation.celery",
+)
+
+#: The shapes of the span names the two reviewed instrumentors produce: the Django
+#: middleware names a span ``"<METHOD> <route>"`` (``"HTTP"`` for a method it cannot
+#: sanitize, the resolved path when there is no route), the Celery instrumentor
+#: ``"apply_async/<task.name>"`` for a publish and ``"run/<task.name>"`` for the run
+#: of a task. The task name and the route are *domain* names of this deployment, not
+#: caller input, so they may stay: they are what the correlation and the slow-request
+#: comparison read. Anything whose name is none of these shapes is dropped, so
+#: neither a Django view method name nor a foreign instrumentor can introduce a new
+#: span naming scheme from the outside.
+SAFE_SPAN_NAME_PREFIXES = (
+    "/", "HTTP", "GET ", "POST ", "PATCH ", "PUT ", "DELETE ", "HEAD ",
+    "OPTIONS ", "TRACE ",                               # django middleware spans
+    "apply_async/", "run/",                             # celery producer + run
+)
+
+#: The resource attributes which may leave the process. The resource is *rebuilt*
+#: from these alone rather than forwarded, because it is content too: the SDK's
+#: detectors and an operator's ``OTEL_RESOURCE_ATTRIBUTES`` put ``host.name``,
+#: ``process.*``, ``os.*`` or any other name on every span and every metric point
+#: of the process, and none of them answers a question of this deployment.
+#: ``Resource.create`` adds the ``telemetry.sdk.*`` names and the per-process
+#: ``service.instance.id`` which keeps the cumulative streams apart (#1778).
+SAFE_RESOURCE_ATTRIBUTES = ("service.name", "service.instance.id")
 
 #: The resource attribute the role name below is a default for, and the name the
 #: initialization reports back.
 SERVICE_NAME_ATTRIBUTE = "service.name"
+
+#: A *value* can carry a secret under an allowlisted name, so the surviving values
+#: are read as content too. Anything that looks like an origin, a credential or a
+#: serialized identity drops the whole span rather than being sanitized: the policy
+#: has no safe projection for a URL, and a truncated token is still a token. The
+#: patterns are deliberately wide (and therefore over-eager on a name like
+#: ``error.type``) because an over-dropped span costs a data point and an exported
+#: secret costs a breach.
+SENSITIVE_VALUE_PATTERNS = (
+    re.compile(r"(?:https?|wss?|ftp|file|ldap|redis|amqp|postgresql)://",
+               re.IGNORECASE),
+    re.compile(r"(?:\A|\s|;|,|:)authorization[ \t]*[=:]", re.IGNORECASE),
+    re.compile(r"session(?:id)?[ \t]*[=:][^\s;,]+", re.IGNORECASE),
+    re.compile(r"[?&][^=&\s]{1,64}=(?:[^&\s]{1,128}%[0-9a-fA-F]{2})", ),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}"),               # JWT / JOSE header
+    re.compile(r"\bbearer[ \t]+\S{8,}", re.IGNORECASE),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),                  # AWS access key id
+    re.compile(r"\bx-[a-z0-9-]*(?:token|secret|api-key|apikey|password|"
+               r"authorization)[a-z0-9-]*[ \t]*[=:]", re.IGNORECASE),
+    re.compile(r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|"
+               r"session[_-]?id)[ \t]*[=:][^\s;,]{3,}", re.IGNORECASE),
+    re.compile(r"(?i)\beg(?:ip|sa|ro)?[ \t]*[=:][0-9a-f]{8,}"),
+)
+
+#: The name of a span whose content could not be read at all, so that neither its
+#: attributes nor its name — which is content too — reach the store.
+UNVERIFIED_SPAN_NAME = "telemetry.unverified"
 
 #: The stable HTTP semantic convention metric of the request duration, which the
 #: Django instrumentor records for every request, sampled or not. It is the stream
@@ -130,20 +193,17 @@ LEGACY_HTTP_DURATION_BOUNDARIES = (
     5.0, 10.0, 25.0, 50.0, 75.0, 100.0, 250.0, 400.0, 500.0, 750.0, 1000.0,
     2500.0, 5000.0, 7500.0, 10000.0)
 
-#: Metrics of the two instrumentors which are dropped by a native
-#: ``DropAggregation`` View, with what each would export. Dropped before
-#: aggregation rather than exported and cleaned afterwards, and not replaced:
-#: ``system.capacity_telemetry`` owns the task evidence authoritatively already,
-#: and a second collector measuring it differently is what the review of the first
+#: The metrics which a ``DropAggregation`` View removes *before* aggregation (see
+#: ``_meter_provider``), with what each would export. Not replaced:
+#: ``system.capacity_telemetry`` owns the task evidence authoritatively already, and
+#: a second collector measuring it differently is what the review of the first
 #: attempt at this issue rejected.
 #:
 #: ``flower.task.runtime.seconds`` labels every observation with the task name and
-#: the *worker hostname*, and it is not replaced: the task evidence stays with the
-#: existing collector of ``system.capacity_telemetry``.
-#: ``http.server.active_requests`` is the concurrency gauge of the Django
-#: instrumentor: no question of this deployment is answered by an active-request
-#: series, and with the stable opt-in off its dimensions include ``http.host``,
-#: which is a value the caller sends.
+#: the *worker hostname*. ``http.server.active_requests`` is the concurrency gauge of
+#: the Django instrumentor: no question of this deployment is answered by an
+#: active-request series, and with the stable opt-in off its dimensions include
+#: ``http.host``, which is a value the caller sends.
 DROPPED_METRICS = ("flower.task.runtime.seconds",
                    "http.server.active_requests")
 
@@ -244,7 +304,7 @@ def setup_telemetry(process: str):
     provider.add_span_processor(BatchSpanProcessor(
         PrivacyFilteredSpanExporter(span_exporter)))
     trace.set_tracer_provider(provider)
-    metrics.set_meter_provider(_meter_provider(metric_exporter))
+    metrics.set_meter_provider(_meter_provider(metric_exporter, resource))
 
     _instrument(process)
     _installed_process = process
@@ -314,11 +374,18 @@ class PrivacyFilteredSpanExporter:
     ``logger.error`` saying so.
     """
 
-    def __init__(self, delegate):
+    def __init__(self, delegate, resource):
         self._delegate = delegate
+        self._resource = resource
 
     def export(self, spans):
-        return self._delegate.export([self._filtered(span) for span in spans])
+        from opentelemetry.sdk.trace.export import SpanExportResult
+
+        filtered = [span for span in (self._filtered(s) for s in spans)
+                    if span is not None]
+        if not filtered:
+            return SpanExportResult.SUCCESS
+        return self._delegate.export(filtered)
 
     def shutdown(self):
         return self._delegate.shutdown()
@@ -327,15 +394,29 @@ class PrivacyFilteredSpanExporter:
         return self._delegate.force_flush(timeout_millis)
 
     def _filtered(self, span):
+        """The span as far as the policy can vouch for it, or ``None``.
+
+        A span from a scope which is not one of the two reviewed instrumentors, or
+        whose name is not one of their shapes, is dropped rather than exported with
+        content the table in the documentation cannot describe. Surviving
+        attributes are kept by name *and* by value, and the resource is the
+        process' own rebuilt one rather than whatever the span carries.
+        """
         from opentelemetry.sdk.trace import Event, ReadableSpan, Status
 
         try:
+            scope = getattr(span.instrumentation_scope, "name", None) or ""
+            if not scope.startswith(SAFE_INSTRUMENTATION_SCOPES):
+                return None
+            if not str(span.name).startswith(SAFE_SPAN_NAME_PREFIXES):
+                return None
             attributes = {key: value
                           for key, value in dict(span.attributes or {}).items()
-                          if key in SAFE_ATTRIBUTES}
+                          if key in SAFE_ATTRIBUTES and not _is_sensitive(value)}
             links = [link for link in (span.links or ())
-                     if all(key in SAFE_ATTRIBUTES
-                            for key in dict(link.attributes or {}))]
+                     if not _trace_state(link)
+                     and all(key in SAFE_ATTRIBUTES and not _is_sensitive(value)
+                             for key, value in dict(link.attributes or {}))]
             # the name of the event survives, its attributes never
             events = [Event(name=event.name, attributes={},
                             timestamp=event.timestamp)
@@ -346,15 +427,44 @@ class PrivacyFilteredSpanExporter:
                              "could not be checked")
             return ReadableSpan(
                 name=UNVERIFIED_SPAN_NAME, context=span.context,
-                parent=span.parent, resource=span.resource, kind=span.kind,
+                parent=span.parent, resource=self._resource, kind=span.kind,
                 start_time=span.start_time, end_time=span.end_time,
                 instrumentation_scope=span.instrumentation_scope)
         return ReadableSpan(
             name=span.name, context=span.context, parent=span.parent,
-            resource=span.resource, attributes=attributes, events=events,
+            resource=self._resource, attributes=attributes, events=events,
             links=links, kind=span.kind, status=status,
             start_time=span.start_time, end_time=span.end_time,
             instrumentation_scope=span.instrumentation_scope)
+
+
+def _is_sensitive(value) -> bool:
+    """Whether an attribute *value* reads like content which must not leave.
+
+    Names are allowlisted, which stops an instrumentor from widening the export; this
+    is the other half, because a secret also fits under an allowlisted name — a
+    ``error.type`` of ``"Bearer eyJ..."`` is a token. An over-eager match costs an
+    attribute, an under-eager one a breach, so the patterns are wide and the value is
+    dropped outright rather than sanitized: a truncated token is still a token.
+    """
+    if not isinstance(value, str):
+        if isinstance(value, (list, tuple)):
+            return any(_is_sensitive(item) for item in value)
+        return False
+    return any(pattern.search(value) for pattern in SENSITIVE_VALUE_PATTERNS)
+
+
+def _trace_state(link) -> bool:
+    """Whether a link carries a vendor trace state.
+
+    ``tracestate`` is the one part of a propagated context an outside caller can fill
+    with arbitrary text of its own choosing, and a link keeps the state of the context
+    it came from. The two reviewed instrumentors never produce one — a link only ever
+    joins a Celery run span to the producer span of the same deployment — so a link
+    which carries one is not internal and goes with it.
+    """
+    context = getattr(link, "context", None)
+    return bool(getattr(context, "trace_state", None))
 
 
 def _endpoints_configured() -> bool:
@@ -429,28 +539,47 @@ def _sampler():
     return ParentBasedTraceIdRatio(rate)
 
 
-def _meter_provider(metric_exporter):
-    """One periodic reader, and the Views which bound the dimensions first."""
+def _meter_provider(metric_exporter, resource):
+    """One periodic reader, and the Views which bound the content first.
+
+    The Views are resolved by the SDK most-recently-added-first, so the last entry
+    is the rule and the ones before it are its exceptions: everything the two
+    reviewed instrumentors do not produce is dropped *before* aggregation, which is
+    where the memory a View saves is saved and where an unreviewed instrumentor
+    stops being a data source. A ``View`` matches a meter by its name, which for an
+    instrumentor is its package name. The metric resource is the same rebuilt
+    resource as the spans carry, because a metric point carries a resource too.
+    """
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
     from opentelemetry.sdk.metrics.view import (
         DropAggregation, ExplicitBucketHistogramAggregation, View)
 
-    views = [View(
-        instrument_name=HTTP_SERVER_DURATION,
-        attribute_keys=set(HTTP_DURATION_ATTRIBUTE_KEYS),
-        aggregation=ExplicitBucketHistogramAggregation(
-            boundaries=HTTP_DURATION_BOUNDARIES)),
-        View(
+    def from_scope(scope):
+        return lambda **kwargs: View(meter_name=scope, **kwargs)
+
+    django = from_scope(SAFE_INSTRUMENTATION_SCOPES[0])
+    celery = from_scope(SAFE_INSTRUMENTATION_SCOPES[1])
+    views = [
+        django(
+            instrument_name=HTTP_SERVER_DURATION,
+            attribute_keys=set(HTTP_DURATION_ATTRIBUTE_KEYS),
+            aggregation=ExplicitBucketHistogramAggregation(
+                boundaries=HTTP_DURATION_BOUNDARIES)),
+        django(
             instrument_name=LEGACY_HTTP_SERVER_DURATION,
             attribute_keys=set(LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS),
             aggregation=ExplicitBucketHistogramAggregation(
-                boundaries=LEGACY_HTTP_DURATION_BOUNDARIES))]
-    views += [View(instrument_name=name, aggregation=DropAggregation())
-              for name in DROPPED_METRICS]
+                boundaries=LEGACY_HTTP_DURATION_BOUNDARIES)),
+        django(instrument_name="http.server.active_requests",
+               aggregation=DropAggregation()),
+        celery(instrument_name="flower.task.runtime.seconds",
+               aggregation=DropAggregation()),
+        View(instrument_name="*", aggregation=DropAggregation())]
     return MeterProvider(
         metric_readers=[PeriodicExportingMetricReader(metric_exporter)],
-        views=views)
+        views=views,
+        resource=resource)
 
 
 def _instrument(process: str) -> None:

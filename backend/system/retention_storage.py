@@ -726,7 +726,19 @@ class DatasetSpec:
 
 
 def _media_scope(report, datasets, location, node_budget, extra_media_prefixes):
-    """Scan the media root into the report and name what it could not answer."""
+    """Scan the media root into the report and name what it could not answer.
+
+    A ``None`` location is answered here rather than passed on: a storage
+    without a filesystem location has no bytes to total, and letting
+    :func:`scan_media` fall back to ``MEDIA_ROOT`` would report somebody
+    else's tree as the deployment's media footprint.
+    """
+    if location is None:
+        report["media"] = _serialize_media(
+            _media_unavailable(REASON_UNSUPPORTED_STORAGE))
+        report["unknowns"].append({
+            "what": "media", "reason": REASON_UNSUPPORTED_STORAGE})
+        return
     prefixes = list(_media_prefixes(datasets) or ())
     prefixes += [p for p in (extra_media_prefixes or ()) if p not in prefixes]
     report["media"] = _serialize_media(scan_media(
@@ -734,9 +746,6 @@ def _media_scope(report, datasets, location, node_budget, extra_media_prefixes):
     if report["media"].get("scan_reason"):
         report["unknowns"].append({
             "what": "media", "reason": report["media"]["scan_reason"]})
-    elif location is None:
-        report["unknowns"].append({
-            "what": "media", "reason": REASON_UNSUPPORTED_STORAGE})
 
 
 def _catalog_scope(report, datasets, include_counts, cutoff, index_limit,
@@ -825,7 +834,7 @@ def inspect_storage(datasets=(), include_counts=False, cutoff=None,
         _media_scope(report, datasets, storage_location(), node_budget,
                      extra_media_prefixes)
     else:
-        report["media"] = _media_unavailable("not_requested")
+        report["media"] = _serialize_media(_media_unavailable("not_requested"))
 
     report["lifetime_settings"] = lifetime_settings()
     if is_postgresql():

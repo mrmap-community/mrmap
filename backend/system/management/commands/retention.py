@@ -36,9 +36,9 @@ from datetime import datetime, timezone as dt_timezone
 from django.core.management.base import BaseCommand
 
 from system.retention_storage import (
-    MAX_MEASURED_ROWS, MEDIA_SCAN_NODE_BUDGET, STATE_MEASURED,
-    RetentionStorageError, format_bytes, inspect_storage, policy_preview,
-    storage_location)
+    MAX_MEASURED_ROWS, MEDIA_SCAN_NODE_BUDGET, REASON_UNSUPPORTED_STORAGE,
+    STATE_MEASURED, RetentionStorageError, format_bytes, inspect_storage,
+    policy_preview)
 
 
 #: the datasets the inspection names by default: the tables #1497's provisional
@@ -367,15 +367,15 @@ class Command(BaseCommand):
         self.stdout.write(f"  bytes  "
                           f"{self._format_quantity(media.get('bytes'), size=True)}")
         self.stdout.write(f"  files  {self._format_quantity(media.get('files'))}")
-        if media.get("scan_reason"):
+        if media.get("scan_reason") == REASON_UNSUPPORTED_STORAGE:
+            self.stdout.write(self.style.NOTICE(
+                "  the media storage has no filesystem location; its scope is "
+                "not covered by this inspection"))
+        elif media.get("scan_reason"):
             self.stdout.write(self.style.NOTICE(
                 f"  scan stopped: {media['scan_reason']} "
                 f"(totals cover {media.get('visited_nodes', 0)} of "
                 f"{media.get('node_budget', 0)} nodes)"))
-        if storage_location() is None and not media.get("scan_reason"):
-            self.stdout.write(self.style.NOTICE(
-                "  the media storage has no filesystem location; its scope is "
-                "not covered by this inspection"))
 
     def _render_datasets(self, report):
         self.stdout.write("")

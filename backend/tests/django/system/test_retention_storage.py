@@ -33,7 +33,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.core.management import call_command
-from django.test import TestCase, capture_on_commit, override_settings
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
 
@@ -119,7 +119,7 @@ class ReadOnlyTest(TestCase):
     def test_inspection_writes_nothing_and_dispatches_no_task(self):
         datasets = [DatasetSpec("system.celerytaskattempt", "system",
                                 "CeleryTaskAttempt", "recorded_at")]
-        with capture_on_commit() as callbacks:
+        with self.captureOnCommitCallbacks() as callbacks:
             with CaptureQueriesContext(connection) as captured:
                 report = inspect_storage(datasets=datasets, cutoff=CUTOFF,
                                          include_counts=True)
@@ -291,9 +291,9 @@ class MediaScanTest(TestCase):
              / f"body{index}").write_bytes(b"y" * 100)
         with override_settings(MEDIA_ROOT=media.name):
             report = scan_media(prefixes=["probe_responses"])
-        self.assertEqual(report["bytes"]["state"], STATE_MEASURED)
-        self.assertEqual(report["bytes"]["value"], 300)
-        self.assertEqual(report["files"]["value"], 3)
+        self.assertEqual(report["bytes"].state, STATE_MEASURED)
+        self.assertEqual(report["bytes"].value, 300)
+        self.assertEqual(report["files"].value, 3)
         self.assertTrue(report["complete"])
         self.assertEqual(report["largest"][0]["name"], "probe_responses")
 
@@ -323,8 +323,8 @@ class MediaScanTest(TestCase):
         self.addCleanup(media.cleanup)
         with override_settings(MEDIA_ROOT=media.name):
             report = scan_media()
-        self.assertEqual(report["bytes"]["state"], STATE_MEASURED)
-        self.assertEqual(report["bytes"]["value"], 0)
+        self.assertEqual(report["bytes"].state, STATE_MEASURED)
+        self.assertEqual(report["bytes"].value, 0)
         self.assertEqual(report["files"].value, 0)
         self.assertTrue(report["complete"])
         self.assertNotIn("scan_reason", report)
@@ -334,7 +334,7 @@ class MediaScanTest(TestCase):
         self.addCleanup(media.cleanup)
         with override_settings(MEDIA_ROOT=media.name):
             report = scan_media(prefixes=["probe_responses"])
-        self.assertEqual(report["bytes"]["state"], STATE_UNAVAILABLE)
+        self.assertEqual(report["bytes"].state, STATE_UNAVAILABLE)
         self.assertEqual(report["scan_reason"], REASON_DIRECTORY_ABSENT)
 
     def test_absent_directory_is_not_zero(self):
@@ -343,7 +343,7 @@ class MediaScanTest(TestCase):
         with override_settings(MEDIA_ROOT=str(Path(media.name) / "absent")):
             report = scan_media()
         self.assertEqual(report["scan_reason"], REASON_DIRECTORY_ABSENT)
-        self.assertEqual(report["bytes"]["state"], STATE_UNAVAILABLE)
+        self.assertEqual(report["bytes"].state, STATE_UNAVAILABLE)
 
     def test_no_filesystem_location_is_an_uncovered_scope(self):
         media = TemporaryDirectory()

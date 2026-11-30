@@ -374,6 +374,11 @@ class RetentionPolicy:
                else _stricter_of(max_age_days, self.max_age_days))
         cap = (self.max_per_scope if max_per_scope is None
                else _stricter_of(max_per_scope, self.max_per_scope))
+        if cap is not None and cap < ABSOLUTE_MIN_PER_SCOPE:
+            raise RetentionPolicyError(
+                f"policy {self.id}: a scope always keeps at least "
+                f"{ABSOLUTE_MIN_PER_SCOPE} row(s), the protected floor decides "
+                f"the rest; got {cap}")
         floor = (self.protected_min if protected_min is None
                  else max(protected_min, self.protected_min))
         return age, cap, floor

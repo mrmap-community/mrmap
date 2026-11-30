@@ -44,6 +44,7 @@ from system.models import CeleryTaskAttempt
 from system.retention_policies import (RetentionPolicyError, get_policy,
                                        policy_ids)
 from system.tasks import run_retention_policies
+from tests.django.system.test_retention_cleanup import raising_selector
 
 ATTEMPTS = "celery_task_attempts"
 LOGS = "harvesting_logs"
@@ -112,11 +113,18 @@ class CommandSurfaceMixin:
         return status, out.getvalue()
 
     def expect_failure(self, *args, **kwargs):
-        out, err = StringIO(), StringIO()
-        with self.assertRaises(CommandError):
+        """The report of a refused run, and the reason it was refused.
+
+        The reason comes off the exception, not off ``stderr``: only
+        ``execute()`` of the CLI prints a command error to the terminal,
+        ``call_command`` hands it to the caller instead. Asserting on the stream
+        here would pass on a stream the library never fills on this path.
+        """
+        out = StringIO()
+        with self.assertRaises(CommandError) as caught:
             call_command("run_retention_policies", *args, stdout=out,
-                         stderr=err, **kwargs)
-        return out.getvalue(), err.getvalue()
+                         stderr=StringIO(), **kwargs)
+        return out.getvalue(), str(caught.exception)
 
 
 class CommandPreviewTests(CommandSurfaceMixin, TestCase):
@@ -181,15 +189,15 @@ class CommandPreviewTests(CommandSurfaceMixin, TestCase):
                          [entry["selected"] for entry in second["policies"]])
 
     def test_an_unknown_policy_is_exit_one(self):
-        _out, err = self.expect_failure("--policy", "nope")
-        self.assertIn("nope", err)
+        _report, reason = self.expect_failure("--policy", "nope")
+        self.assertIn("nope", reason)
 
     def test_a_broken_registry_is_exit_one(self):
         with mock.patch("system.management.commands.run_retention_policies"
                         ".validate_registry",
                         return_value=["policy x: no model a.B"]):
-            _out, err = self.expect_failure()
-        self.assertIn("does not answer", err)
+            _report, reason = self.expect_failure()
+        self.assertIn("does not answer", reason)
 
     def test_a_failing_policy_is_exit_one(self):
         # a scheduled operator run has to notice, so the exit class answers the
@@ -199,12 +207,14 @@ class CommandPreviewTests(CommandSurfaceMixin, TestCase):
         [attempt(age_seconds=100_000 + index) for index in range(3)]
         from django.db import DatabaseError
         with reviewed_registry(ATTEMPTS, max_per_scope=1, protected_min=0), \
-                mock.patch.object(CeleryTaskAttempt, "for_retention",
-                                  side_effect=DatabaseError("connection lost")):
-            output, err = self.expect_failure("--policy", ATTEMPTS,
-                                              "--enable", ATTEMPTS, "--json")
+                mock.patch.object(
+                    CeleryTaskAttempt, "for_retention",
+                    new=raising_selector(DatabaseError("connection lost"))):
+            output, reason = self.expect_failure("--policy", ATTEMPTS,
+                                                 "--enable", ATTEMPTS,
+                                                 "--json")
         self.assertTrue(json.loads(output)["policies"][0]["failures"])
-        self.assertIn(ATTEMPTS, err)
+        self.assertIn(ATTEMPTS, reason)
 
     def test_the_human_view_names_the_bounds_and_the_reasons(self):
         [attempt(age_seconds=100_000 + index) for index in range(4)]
@@ -263,7 +273,10 @@ class CommandGateTests(CommandSurfaceMixin, TestCase):
 
     @override_settings(RETENTION_CLEANUP_ENABLED=True)
     def test_execute_deletes_only_what_the_bounds_allow(self):
-        kept = [attempt(age_seconds=100_000 + index) for index in range(5)]
+        # ages DECREASE with the index, so the list reads oldest first and
+        # ``kept[-2:]`` really are the two newest rows of the queue — the two
+        # the cap of 2 protects. An increasing age asked for the two oldest
+        kept = [attempt(age_seconds=100_000 - index) for index in range(5)]
         out = StringIO()
         with reviewed_registry(ATTEMPTS, max_per_scope=2, protected_min=0):
             status = call_command(
@@ -282,8 +295,9 @@ class CommandGateTests(CommandSurfaceMixin, TestCase):
         # an operator opts a reviewed policy in; they do not answer a normative
         # question of #1497 by typing a flag
         rows = [attempt(age_seconds=100_000 + index) for index in range(6)]
-        _out, err = self.expect_failure("--policy", LOGS, "--enable", LOGS)
-        self.assertIn("unanswered decision", err)
+        _report, reason = self.expect_failure("--policy", LOGS, "--enable",
+                                              LOGS)
+        self.assertIn("unanswered decision", reason)
         self.assertEqual(CeleryTaskAttempt.objects.count(), len(rows))
 
     def test_the_opt_in_does_not_reach_the_registry(self):
@@ -300,9 +314,10 @@ class CommandGateTests(CommandSurfaceMixin, TestCase):
         # ``--max-per-scope 0`` is #1497's floor question, not a licence to
         # empty a scope: answered with an error, never silently rounded up
         [attempt(age_seconds=100_000 + index) for index in range(6)]
-        _out, err = self.expect_failure("--policy", ATTEMPTS, "--enable",
-                                        ATTEMPTS, "--max-per-scope", "0")
-        self.assertIn("at least", err)
+        _report, reason = self.expect_failure("--policy", ATTEMPTS,
+                                              "--enable", ATTEMPTS,
+                                              "--max-per-scope", "0")
+        self.assertIn("at least", reason)
         self.assertEqual(CeleryTaskAttempt.objects.count(), 6)
 
     def test_an_operator_bound_never_loosens_the_reviewed_floor(self):

@@ -260,12 +260,12 @@ class OperatorBoundsTests(SimpleTestCase):
             reviewed.bounds(max_per_scope=0)
         self.assertIn("at least", str(caught.exception))
 
-    def test_a_looser_age_is_clamped_to_the_reviewed_bound(self):
-        # the age meets the reviewed entry at the stricter number, exactly like
-        # the cap: an operator cannot widen what a policy takes back
+    def test_a_much_older_age_is_honoured_and_never_widens_the_take(self):
+        # 9999 days waits longer than the reviewed 14, so it is the stricter
+        # number and is honoured: whatever it takes, it takes a subset of what
+        # the reviewed entry is allowed to take
         reviewed = get_policy("celery_task_attempts")
-        self.assertEqual(
-            reviewed.bounds(max_age_days=9999)[0], reviewed.max_age_days)
+        self.assertEqual(reviewed.bounds(max_age_days=9999)[0], 9999)
 
     def test_a_policy_without_a_reviewed_age_keeps_the_operators_one(self):
         # ``None`` on the entry means "age does not bound", which must not

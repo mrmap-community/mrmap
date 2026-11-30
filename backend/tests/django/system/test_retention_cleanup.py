@@ -86,9 +86,28 @@ def seed(count, *, queue="celery", oldest_seconds=OLD, key=0, **kwargs):
     The fixture ages its rows itself, because ``recorded_at`` is
     ``auto_now_add``; this is the route the aging fixtures of
     ``test_capacity_measures`` take as well.
+
+    The age DECREASES with the index: index 0 is the oldest. Every caller reads
+    the result as a time order — ``rows[:2]`` are the two the bounds reach,
+    ``kept[-2:]`` are the two the cap protects — and a fixture which answered
+    them newest first made those assertions describe the wrong rows while
+    counting the right number of them.
     """
-    return [attempt(queue=queue, age_seconds=oldest_seconds + index,
+    return [attempt(queue=queue, age_seconds=oldest_seconds - index,
                     key=key + index, **kwargs) for index in range(count)]
+
+
+def raising_selector(error):
+    """A domain door which answers only ``error``, and keeps its signature.
+
+    ``side_effect`` on a ``patch.object`` would replace the classmethod with a
+    mock whose signature has no ``cutoff``, and :meth:`RetentionPolicy.validate`
+    refuses exactly that — the fire under test would report a broken contract
+    rather than the database failure the test is about.
+    """
+    def selector(*, cutoff, **_ignored):
+        raise error
+    return staticmethod(selector)
 
 
 class PreviewTests(TestCase):
@@ -170,9 +189,13 @@ class PreviewTests(TestCase):
                     "scopes_visited", "batches", "continuation"):
             self.assertEqual(first[key], second[key], key)
 
+    @override_settings(RETENTION_CLEANUP_ENABLED=True)
     def test_the_preview_predicts_the_run(self):
         # one selection, one argument list, two paths: the numbers an operator
-        # read from the preview are the numbers the fire then reports
+        # read from the preview are the numbers the fire then reports. The
+        # switch is on because half of this test deletes — a declined policy
+        # answers a skip, and comparing a skip against a preview compares two
+        # zeros
         seed(9)
         chosen = policy(max_per_scope=2)
         cutoff = timezone.now()
@@ -354,25 +377,14 @@ class ExecutionTests(TestCase):
                             for failure in summary["failures"]))
         self.assertEqual(CeleryTaskAttempt.objects.count(), len(rows))
 
-    def test_a_bounded_batch_commits_and_the_fire_leaves_no_transaction(self):
-        # one transaction per batch, never one around the whole fire: whatever
-        # the number of batches, the connection is outside an atomic block again
-        # once the fire answered — a long transaction across a sweep is what this
-        # executor exists not to be
-        seed(12)
-        summary = run_policy(policy(max_per_scope=1, batch_size=4,
-                                    max_batches_per_run=3), execute=True)
-        self.assertEqual(summary["batches"], 3)
-        self.assertFalse(connection.in_atomic_block)
-
     def test_a_selection_error_is_a_reported_failure_not_a_crash(self):
         # the domain door may answer "this cannot be answered"; the fire has to
         # report that instead of taking the schedule down with it
         seed(4)
         with mock.patch.object(
                 CeleryTaskAttempt, "for_retention",
-                side_effect=RetentionSelectionError(
-                    "a scope always keeps at least 1 row")):
+                new=raising_selector(RetentionSelectionError(
+                    "a scope always keeps at least 1 row"))):
             summary = run_policy(policy(max_per_scope=1), execute=True)
         self.assertEqual(summary["continuation"], "failed")
         self.assertTrue(any("keeps at least" in failure
@@ -388,7 +400,7 @@ class ExecutionTests(TestCase):
         cutoff = timezone.now()
         with mock.patch.object(
                 HarvestingLog, "for_retention",
-                side_effect=DatabaseError("deadlock detected")):
+                new=raising_selector(DatabaseError("deadlock detected"))):
             report = _fire(cutoff)
         by_id = {entry["policy"]: entry for entry in report["policies"]}
         self.assertIn("deadlock detected", "; ".join(by_id[LOGS]["failures"]))
@@ -405,6 +417,46 @@ class ExecutionTests(TestCase):
             with self.assertRaises(RetentionExecutionError) as caught:
                 preview()
         self.assertIn("no model a.B", str(caught.exception))
+
+
+@override_settings(RETENTION_CLEANUP_ENABLED=True)
+class BatchTransactionTests(TransactionTestCase):
+    """One short transaction per batch, and none left behind.
+
+    ``TransactionTestCase`` rather than ``TestCase`` because that is the whole
+    point: ``TestCase`` wraps the test itself in an atomic block, so
+    ``in_atomic_block`` would read ``True`` before the fire started and the
+    assertion below would prove nothing about the fire.
+    """
+
+    def setUp(self):
+        self.addCleanup(CeleryTaskAttempt.objects.all().delete)
+
+    def test_a_bounded_batch_deletes_inside_a_transaction_and_leaves_none(self):
+        # the pair which makes this load-bearing: the delete of every batch runs
+        # INSIDE a transaction, and once the fire answered the connection is
+        # outside one again. Asserting only the second half would pass for an
+        # executor which deleted with no transaction at all — and a long
+        # transaction across a sweep is what this executor exists not to be
+        from django.db.models.query import QuerySet
+
+        seed(12)
+        seen = []
+        real_delete = QuerySet.delete
+
+        def watch_delete(queryset):
+            seen.append(connection.in_atomic_block)
+            return real_delete(queryset)
+
+        with mock.patch("django.db.models.query.QuerySet.delete",
+                        new=watch_delete):
+            summary = run_policy(policy(max_per_scope=1, batch_size=4,
+                                        max_batches_per_run=3), execute=True)
+        self.assertEqual(summary["batches"], 3)
+        self.assertEqual(len(seen), 3, "a batch deleted without reaching delete")
+        self.assertTrue(all(seen), "a batch deleted outside its transaction")
+        self.assertFalse(connection.in_atomic_block)
+        self.assertEqual(CeleryTaskAttempt.objects.count(), 0)
 
 
 class RegistryFireTests(TestCase):

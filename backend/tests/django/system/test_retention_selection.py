@@ -327,19 +327,23 @@ class GuardPrecedenceTests(TestCase):
 class MonotonicityTests(TestCase):
     """A row's answer does not depend on who else is in its scope today."""
 
-    def test_a_new_row_does_not_make_an_old_row_eligible(self):
-        # the failure mode of counting from the newest without a floor: three
-        # rows appear, and rows which were protected by the cap are suddenly
-        # over it. The cap protects the newest ``cap`` rows, so writing a newer
-        # row only ever hands work to the *new* row
+    def test_a_newer_row_hands_work_to_the_old_rows_never_to_itself(self):
+        # what "monotone in the size of the scope" means for the count trigger:
+        # a scope of exactly ``cap`` rows is untouched, and the three rows which
+        # arrive *after* it push the three existing ones over the cap. Nothing
+        # that was eligible becomes ineligible, and none of the arrivals is
+        # eligible itself — they are the newest ``cap`` of the scope, which is
+        # precisely what the cap protects. A reading which counted from the
+        # newest row of the insertion order instead of the time order would
+        # answer the arrivals here
         rows = seed_rows(3, oldest_seconds=OLD)
         before = select(age_seconds=None, cap=3, floor=0)
         self.assertEqual(before.eligible, ())
-        [attempt(recorded_ago=index) for index in range(3)]
+        arrivals = [attempt(recorded_ago=index) for index in range(3)]
         after = select(age_seconds=None, cap=3, floor=0)
-        for row in rows:
+        self.assertEqual(set(after.eligible), pks(rows))
+        for row in arrivals:
             self.assertNotIn(row.pk, after.eligible)
-        self.assertEqual(len(after.eligible), 3)
 
     def test_two_looks_over_an_unchanged_table_answer_identically(self):
         seed_rows(7)
@@ -522,7 +526,13 @@ class BoundedLookTests(TestCase):
         seed_rows(500)
         chosen = select(age_seconds=None, cap=10, floor=0, limit=5)
         self.assertEqual(len(chosen.eligible), 5)
-        self.assertEqual(chosen.kept_by_bound, 10)
+        # the look stopped INSIDE the scope because it was told to, so the
+        # scope was not covered whole and its counts are answered for the next
+        # look rather than counted into this one — see the bookkeeping rule in
+        # ``select_eligible``; the SQL assertions below are what this test is
+        # about
+        self.assertTrue(chosen.pending)
+        self.assertEqual(chosen.kept_by_bound, 0)
         sql = str(
             CeleryTaskAttempt.objects.filter(queue="celery")
             .exclude(Q(outcome=""))
@@ -553,7 +563,7 @@ class BoundedLookTests(TestCase):
         # the re-check: this is the window the executor closes with its lock
         CeleryTaskAttempt.objects.filter(pk=rows[0].pk).update(outcome="")
         rechecked = select(cutoff=cutoff, age_seconds=None, cap=1, floor=0,
-                           pks=[row.pk for row in chosen.eligible])
+                           pks=list(chosen.eligible))
         self.assertNotIn(rows[0].pk, rechecked.eligible)
         self.assertEqual(rechecked.eligible, chosen.eligible[1:])
         self.assertEqual(rechecked.protected, {"attempt without an end": 1})

@@ -300,19 +300,23 @@ def shape_checks() -> None:
 
     jobs = workflow_steps.keys(workflow_steps.region(text, "jobs", 0), 2)
     blocks = {j: workflow_steps.job_block(text, j) for j in jobs}
+    # #1800: the version-tag job left this file. A build that could tag a release
+    # was a build that could publish one before the tests, gates and docs had run,
+    # because an approval in front of it proved nothing about them — only `needs`
+    # orders anything. What is left is the staging half, so a job that writes a
+    # stable ref must not come back by accident.
     check("the two images are two named jobs, so their digests are two named outputs",
-          {"build-backend", "build-frontend", "smoke", "publish-images",
+          {"build-backend", "build-frontend", "smoke",
            "verify-provenance"} == set(jobs), str(sorted(jobs)))
     check("a matrix does not carry the digests, so no output can overwrite the other",
           "strategy" not in blocks["build-backend"]
           and "strategy" not in blocks["build-frontend"]
           and blocks["build-backend"].count("id: push") == 1
           and blocks["build-frontend"].count("id: push") == 1)
-    check("smoke and publish consume the digests through needs, never re-derive them",
-          bool(workflow_steps.step_scripts(text, "publish-images"))
-          and needs_of(blocks["smoke"]) == ["build-backend", "build-frontend"]
-          and needs_of(blocks["publish-images"])
-          == ["build-backend", "build-frontend", "smoke", "verify-provenance"],
+    check("smoke consumes the digests through needs and never re-derives them",
+          needs_of(blocks["smoke"]) == ["build-backend", "build-frontend"]
+          and needs_of(blocks["verify-provenance"])
+          == ["build-backend", "build-frontend"],
           str({j: needs_of(b) for j, b in blocks.items() if "needs:" in b}))
     check("each build job publishes its own digest as a named output",
           "digest: ${{ steps.push.outputs.digest }}" in blocks["build-backend"]
@@ -402,18 +406,47 @@ def shape_checks() -> None:
           "context: ./backend" in blocks["build-backend"]
           and "context: ." in blocks["build-frontend"])
 
-    check("least privilege: write only where the candidate is pushed and tagged",
+    check("least privilege: write only where the candidate is pushed",
           all("packages: write" not in blocks[j]
               for j in ("smoke", "verify-provenance"))
           and "packages: write" in blocks["build-backend"]
           and workflow_steps.scalar(workflow_steps.region(text, "permissions", 0),
                                     "contents", 2) == "read")
-    check("only the version-tag job sits behind the protected environment",
-          workflow_steps.scalar(blocks["publish-images"], "environment", 4)
-          == "release-stable"
-          and not any("environment:" in blocks[j]
-                      for j in ("build-backend", "build-frontend", "smoke",
-                                "verify-provenance")))
+    # The whole point of the P0 move, pinned from this side: nothing in the build
+    # can name a release. `release-stable`, an `environment`, a `publish` input, a
+    # version tag and `imagetools create` are all absent here and all present in
+    # the promotion, which is downstream of every gate.
+    check("the build has no path to a stable ref: no environment, no publish knob, no tag write",
+          not any("environment:" in blocks[j] for j in jobs)
+          and "release-stable" not in code_only(text)
+          and "publish" not in inputs_of("workflow_dispatch")
+          and "publish" not in inputs_of("workflow_call")
+          and "imagetools create" not in code_only(text)
+          and "candidate_tag" not in code_only(text).split("jobs:")[1]
+              or "candidate_tag" in blocks["build-backend"],
+          str(sorted(inputs_of("workflow_dispatch"))))
+    # Every tag this workflow pushes must be the content-addressed candidate, so
+    # the reviewed version may only appear in the image LABELS. A `type=semver`
+    # rule or `${{ inputs.version }}` in a `tags:` line would be the version tag
+    # creeping back into the build - a release named before any gate had run.
+    tag_lines = [line.strip() for line in code_only(text).splitlines()
+                 if line.strip().startswith("tags:")
+                 or line.strip().startswith("- type=")]
+    check("the candidate tag is the only tag this workflow ever pushes",
+          bool(tag_lines)
+          and all("candidate_tag" in line or "steps.meta.outputs.tags" in line
+                  for line in tag_lines)
+          and not [line for line in tag_lines if "inputs.version" in line
+                   or "semver" in line or "sha=" in line],
+          str(tag_lines))
+    version_lines = [line.strip() for line in code_only(text).splitlines()
+                     if "inputs.version" in line]
+    check("the reviewed version reaches the image only as metadata",
+          version_lines
+          and all("VERSION" in line or "labels" in line.lower()
+                  or "org.opencontainers.image.version" in line
+                  for line in version_lines),
+          str(version_lines))
     check("no job reads a deployment or registry secret",
           not any("secrets." in b for b in blocks.values()),
           [j for j, b in blocks.items() if "secrets." in b])
@@ -497,87 +530,53 @@ def plan_checks() -> None:
 
 
 # --------------------------------------------------------------------------
-# 3. the publish step
+# 3. the build stages candidates and publishes nothing
 # --------------------------------------------------------------------------
 
-def publish_checks() -> None:
-    print("\n--- publishing the version tag, executed against a fake registry ---")
-    served = {f"ghcr.io/mrmap-community/mrmap-backend@{DIGEST}": {
-        "config": {"Labels": {"org.opencontainers.image.revision": SHA}},
-        "manifest": {"digest": DIGEST,
-                     "manifests": [{"digest": "sha256:" + "11" * 32},
-                                   {"digest": "sha256:" + "22" * 32}]}}}
-    env = {"IMAGE": "backend", "VERSION": "0.2.0", "CANDIDATE_SHA": SHA,
-           "PUBLISH": "true", "BACKEND_DIGEST": DIGEST,
-           "BACKEND_REPOSITORY": "ghcr.io/mrmap-community/mrmap-backend",
-           "BACKEND_REGISTRY_HOST": "ghcr.io/mrmap-community",
-           "FRONTEND_DIGEST": DIGEST,
-           "FRONTEND_REPOSITORY": "ghcr.io/mrmap-community/mrmap-frontend"}
-    step = "publish the immutable version tag by digest"
+def staging_checks() -> None:
+    """#1800: the version tag moved out of this workflow, so pin what is left.
 
-    rehearsal = run_step("publish-images", step, env={**env, "PUBLISH": "false"},
-                         served=served)
-    check("with publish=false the approved job writes nothing",
-          rehearsal["rc"] == 0
-          and not [c for c in rehearsal["calls"] if "create" in c],
-          str(rehearsal["calls"]))
+    `test_release_promotion.py` drives the tagging step that replaced this job,
+    against a fake registry, through its happy path and every refusal. What this
+    file has to guarantee instead is that no second publication path exists here:
+    one job that copies bytes onto a stable name, in one workflow, downstream of
+    every gate and behind one approval. A registry-side `imagetools create` and an
+    `environment:` in this file would each be a release the gates never saw.
+    """
+    print("\n--- the build stages candidates and cannot publish ---")
+    text = read(WORKFLOW)
+    code = code_only(text)
+    jobs = workflow_steps.keys(workflow_steps.region(text, "jobs", 0), 2)
+    blocks = {j: workflow_steps.job_block(text, j) for j in jobs}
 
-    result = run_step("publish-images", step, env=env, served=served)
-    check("the happy path publishes", result["rc"] == 0,
-          result["stdout"] + result["stderr"])
-    created = [c for c in result["calls"]
-               if c[:2] == ["buildx", "imagetools"] and "create" in c]
-    check("publication is a registry-side copy by digest, not a rebuild",
-          len(created) == 1
-          and created[0][-1] == f"ghcr.io/mrmap-community/mrmap-backend@{DIGEST}"
-          and f"ghcr.io/mrmap-community/mrmap-backend:{env['VERSION']}" in created[0],
-          str(created))
-    check("the version tag is taken from the DIGEST and never the candidate tag",
-          bool(created) and not any("candidate-" in arg for arg in created[0]),
-          str(created))
-    check("no build runs during publication",
-          not [c for c in result["calls"] if c[:1] == ["build"]])
-
-    conflict = dict(served)
-    conflict[f"ghcr.io/mrmap-community/mrmap-backend:{env['VERSION']}"] = {
-        "config": {"Labels": {}},
-        "manifest": {"digest": OTHER_DIGEST, "manifests": [
-            {"digest": "sha256:" + "33" * 32}]}}
-    refused = run_step("publish-images", step, env=env, served=conflict)
-    check("a version tag that already stands elsewhere is refused, never moved",
-          refused["rc"] != 0
-          and not [c for c in refused["calls"] if "create" in c],
-          refused["stderr"])
-
-    idempotent = dict(served)
-    idempotent[f"ghcr.io/mrmap-community/mrmap-backend:{env['VERSION']}"] = \
-        json.loads(json.dumps(served[f"ghcr.io/mrmap-community/mrmap-backend@{DIGEST}"]))
-    again = run_step("publish-images", step, env=env, served=idempotent)
-    check("re-running the same commit is a retry, not a move",
-          again["rc"] == 0 and not [c for c in again["calls"] if "create" in c],
-          again["stderr"])
-
-    for label, override in [
-        ("a missing digest stops the publication", {"BACKEND_DIGEST": ""}),
-        ("a malformed digest stops the publication",
-         {"BACKEND_DIGEST": "sha256:tooshort"}),
-        ("a prerelease never takes a version tag", {"VERSION": "0.2.0-rc.1"}),
-    ]:
-        blocked = run_step("publish-images", step, env={**env, **override}, served=served)
-        check(label, blocked["rc"] != 0
-              and not [c for c in blocked["calls"] if "create" in c],
-              blocked["stderr"])
-
-    tampered = json.loads(json.dumps(served))
-    tampered[f"ghcr.io/mrmap-community/mrmap-backend:{env['VERSION']}"] = {
-        "config": {"Labels": {}},
-        "manifest": {"digest": "sha256:" + "99" * 32, "manifests": [
-            {"digest": "sha256:" + "44" * 32}]}}
-    tampered[f"ghcr.io/mrmap-community/mrmap-backend@{DIGEST}"]["manifest"] = {
-        "digest": DIGEST, "manifests": [{"digest": "sha256:" + "55" * 32}]}
-    mismatch = run_step("publish-images", step, env=env, served=tampered)
-    check("a tag that does not carry the tested child manifests fails the job",
-          mismatch["rc"] != 0, mismatch["stderr"])
+    check("no job here writes a stable image tag",
+          "imagetools create" not in code
+          and "--tag" not in "\n".join(code_only(b) for b in blocks.values())
+          and all("environment:" not in b for b in blocks.values()),
+          [j for j, b in blocks.items() if "environment:" in b])
+    on = workflow_steps.region(text, "on", 0)
+    trigger_inputs = {trigger: workflow_steps.keys(
+        workflow_steps.region(
+            workflow_steps.region(on, trigger, 2), "inputs", 4), 6)
+        for trigger in ("workflow_dispatch", "workflow_call")}
+    check("no input can turn publication on",
+          all("publish" not in names for names in trigger_inputs.values()),
+          str(trigger_inputs))
+    check("and the only version-shaped thing a build receives is a label",
+          "labels" in blocks["build-backend"]
+          and "org.opencontainers.image.version" in blocks["build-backend"]
+          and "${{ inputs.version }}" in blocks["build-backend"],
+          "the version belongs in the image metadata, not in a tag written here")
+    check("the candidate tag is content-addressed, so a re-run cannot move a name",
+          "candidate-${SHA:0:12}" in blocks["build-backend"]
+          and "candidate-${SHA:0:12}" in blocks["build-frontend"],
+          "a mutable candidate name would let a later run retag tested bytes")
+    # The interface the promotion publishes from, read as the keys Actions sees.
+    check("the callable interface hands the promotion everything it needs to tag",
+          {"backend_digest", "frontend_digest", "backend_tag", "frontend_tag",
+           "backend_repository", "frontend_repository", "registry_host"}
+          == set(callable_outputs(text)),
+          str(sorted(callable_outputs(text))))
 
 
 # --------------------------------------------------------------------------
@@ -820,7 +819,7 @@ def main() -> int:
         return 1
     shape_checks()
     plan_checks()
-    publish_checks()
+    staging_checks()
     smoke_checks()
     provenance_checks()
     image_content_checks()

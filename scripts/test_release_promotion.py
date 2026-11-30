@@ -32,11 +32,25 @@ land while #1799 and #1800 wire their gates. A run whose approval queued behind
 something that moved master is checked as a refusal too, because the environment
 approval is granted before the write, not at it.
 
+The publication itself is driven too, which is where #1800 moved the stable
+image tags: `Tag the tested digests with the version` runs against a fake
+registry that answers what a digest and a version tag carry, so the happy path
+shows a registry-side copy by DIGEST, and the refusals - a version tag that
+already stands elsewhere, a malformed or missing digest, a digest the registry
+does not serve, a repository that is not the image's own, copied bytes whose
+child manifests differ - are each seen to write nothing. #1800 also deleted the
+`evidence` job rather than keeping it: the required-job verdict belongs to the
+`needs` graph, so what is pinned here is the graph (the job names, the
+`uses:`-only shape, one protected environment, one writer) plus the summary step
+that names the same facts for the reviewer without being able to veto.
+
 Shape checks come last and are cheap: the triggers people and #1609/#1800 need,
 the single `needs` edge, the protected environment on the writing job and not on
-the reading one, the permissions each job actually uses, and the two upstream
-facts that make release-please's own `github-release` unusable here - measured
-in docs/source/development/release-promotion.rst, pinned so that swapping those
+the reading one, the permissions each job actually uses, the caller's explicit
+`SONAR_TOKEN` mapping and the guard step in the called workflow that refuses a
+release whose Sonar analysis would have skipped, and the two upstream facts that
+make release-please's own `github-release` unusable here - measured in
+docs/source/development/release-promotion.rst, pinned so that swapping those
 commands back in without re-measuring goes red.
 
 Run from the repository root:  python3 scripts/test_release_promotion.py
@@ -62,6 +76,18 @@ RUNBOOK = REPO / "docs" / "source" / "administration" / "release-operator-runboo
 DESIGN = REPO / "docs" / "source" / "development" / "release-promotion.rst"
 
 RESULTS = []
+
+
+def code_only(text):
+    """YAML and shell comments out.
+
+    The workflows document the commands they FORBID ("never `--provenance=false`",
+    "the candidate tag is never a version tag"), so a negative check that reads the
+    file reads the documentation of the rule and fails on the file that states it
+    best. Same distinction scripts/test_release_images.py draws.
+    """
+    return "\n".join(line for line in text.splitlines()
+                      if not line.lstrip().startswith("#"))
 
 
 def check(name, ok, detail=""):
@@ -148,16 +174,121 @@ else:
     sys.exit(1)
 """
 
+# Stands in for `docker buildx imagetools` so the tagging step can be RUN rather
+# than read. Registry answers come from a JSON table the scenario supplies; the
+# `create` answer mutates that table, because the step reads the tag back after
+# writing it and a fake that forgot its own writes would fail every honest
+# publication. It is a registry, not a mock of the step: it knows references,
+# manifests and child manifests, and nothing about what the step should decide.
+FAKE_DOCKER = """#!/usr/bin/env python3
+import json, os, sys
+
+with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(sys.argv[1:]) + "\\n")
+
+state_path = os.environ["FAKE_SERVED_FILE"]
+try:
+    with open(state_path, encoding="utf-8") as fh:
+        served = json.load(fh)
+except FileNotFoundError:
+    served = {}
+
+
+def save():
+    with open(state_path, "w", encoding="utf-8") as fh:
+        json.dump(served, fh)
+
+
+def fail(message, code=1):
+    print(message, file=sys.stderr)
+    sys.exit(code)
+
+
+argv = sys.argv[1:]
+if argv[:2] != ["buildx", "imagetools"]:
+    fail(f"fake docker: unexpected call {' '.join(argv)}; only imagetools is served")
+
+
+def reference(args):
+    skip = {"--format", "--tag", "--builder", "--progress"}
+    out, after = [], False
+    for a in args:
+        if after:
+            after = False
+            continue
+        if a in skip:
+            after = True
+            continue
+        if a.startswith("-"):
+            continue
+        out.append(a)
+    return out[-1] if out else ""
+
+
+fmt = ""
+for i, a in enumerate(argv):
+    if a == "--format" and i + 1 < len(argv):
+        fmt = argv[i + 1]
+    elif a.startswith("--format="):
+        fmt = a.split("=", 1)[1]
+
+if "inspect" in argv:
+    ref = reference(argv)
+    if ref not in served or ref == "_tamper":
+        fail(f"no such reference: {ref}")
+    doc = served[ref]["manifest"]
+    if "json" in fmt:
+        print(json.dumps(doc))
+    else:
+        print(doc.get("digest", ""))
+    sys.exit(0)
+
+if "create" in argv:
+    src = reference(argv)
+    if src not in served:
+        fail(f"no such reference: {src}")
+    tag = argv[argv.index("--tag") + 1] if "--tag" in argv else None
+    if tag is None:
+        fail("fake docker: create without --tag")
+    # a registry-side copy: the same identity under a new name, and (as measured
+    # for #1582) a NEW index digest, which is why the step compares children.
+    # `_tamper` lets a scenario be a registry that answers a copy with different
+    # bytes than it was handed — the one way to ask whether the step really reads
+    # the tag back instead of trusting its own write.
+    tamper = served.get("_tamper") or {}
+    served[tag] = json.loads(json.dumps(tamper[tag] if tag in tamper
+                                        else served[src]))
+    save()
+    print(f"pushed {tag}")
+    sys.exit(0)
+
+fail(f"fake docker: unhandled imagetools verb in {' '.join(argv)}")
+"""
+
 VERSION = "0.2.0"
 BACKEND_DIGEST = "sha256:" + "a" * 64
 FRONTEND_DIGEST = "sha256:" + "b" * 64
-# The required jobs of the promotion, and the step that judges them. Read from
-# the workflow in shape_checks() and pinned here, because the scenario below has
-# to try every one of them red: a job renamed in the workflow that stayed on
-# this list would silently stop being tested, which is the direction a suite
-# must never be able to take.
-EVIDENCE_STEP = "Require every required job, for the verified commit"
-REQUIRED_JOBS = ["qa", "codeql", "gates", "images", "docs"]
+BACKEND_REPOSITORY = "ghcr.io/mrmap-community/mrmap-backend"
+FRONTEND_REPOSITORY = "ghcr.io/mrmap-community/mrmap-frontend"
+REGISTRY_HOST = "ghcr.io"
+# The required jobs of the promotion. Read from the workflow in shape_checks()
+# and pinned here, because the graph checks below have to name every one of them:
+# a job renamed in the workflow that stayed off this list would silently stop
+# being tested, which is the direction a suite must never be able to take.
+#
+# There is no `evidence` entry and no evidence step any more (#1800 review): the
+# conclusions of these jobs decide publication through `needs`, in GitHub, before
+# any job of this workflow is scheduled. What this suite therefore pins about a
+# non-green job is the wiring that makes it fatal, not a parser that re-reads it.
+# No CodeQL job either - the scanner is disabled by maintainer decision and
+# SonarCloud is the security gate, so a required CodeQL job here would be a
+# release that can never happen.
+REQUIRED_JOBS = ["qa", "gates", "images", "docs"]
+SUMMARY_STEP = "Summarise the evidence this publication stands on"
+TAG_STEP = "Tag the tested digests with the version"
+PUBLISH_STEP = "Publish the tag and the GitHub release"
+QA_WORKFLOW = REPO / ".github" / "workflows" / "quality-assurance.yml"
+SONAR_GUARD_STEP = "Guard a release run against a skipped Sonar analysis"
 
 CHANGELOG = """# Changelog
 
@@ -199,6 +330,17 @@ class World:
         self.gh = self.dir / "gh"
         self.state_path = self.dir / "gh-state.json"
         self.journal_path = self.dir / "gh-journal.jsonl"
+        # The registry the image-tagging step talks to, as a file: a tag this
+        # fake "created" has to still be there for the identity comparison the
+        # same step performs afterwards, exactly like the registry-side copy it
+        # stands in for. `docker` is the only CLI the step under test calls.
+        self.bin = self.dir / "bin"
+        self.bin.mkdir(exist_ok=True)
+        fake = self.bin / "docker"
+        fake.write_text(FAKE_DOCKER, encoding="utf-8")
+        fake.chmod(fake.stat().st_mode | 0o755)
+        self.calls_path = self.dir / "docker-calls.jsonl"
+        self.served_path = self.dir / "served.json"
         self.gh.write_text(GH_SHIM, encoding="utf-8")
         self.gh.chmod(0o755)
         self.state = {"merged_release_prs": [], "releases": []}
@@ -270,6 +412,16 @@ class World:
                    PATH=f"{self.dir}" + os.pathsep + os.environ.get("PATH", ""))
         env.update(GH_STATE=str(self.state_path), GH_JOURNAL=str(self.journal_path))
         env.update(env_extra)
+        # The fake registry only shadows the real `docker` for the steps that ask
+        # for it, so a step that shells out to docker by accident elsewhere still
+        # reaches the real binary rather than being silently satisfied.
+        if env.pop("_FAKE_REGISTRY", None):
+            self.calls_path.write_text("", encoding="utf-8")
+            self.served_path.write_text(env.pop("_FAKE_SERVED", "{}"),
+                                        encoding="utf-8")
+            env["FAKE_CALLS"] = str(self.calls_path)
+            env["FAKE_SERVED_FILE"] = str(self.served_path)
+            env["PATH"] = f"{self.bin}" + os.pathsep + env["PATH"]
         (self.dir / "gh-output").write_text("", encoding="utf-8")
         (self.dir / "gh-step-summary").write_text("", encoding="utf-8")
         proc = subprocess.run(["bash", str(path)], cwd=str(self.repo), env=env,
@@ -280,6 +432,13 @@ class World:
                 key, _, value = line.partition("=")
                 outputs[key] = value
         return proc, outputs
+
+    def docker_calls(self):
+        """What the fake registry saw, as argv per invocation."""
+        if not self.calls_path.exists():
+            return []
+        return [json.loads(line) for line in
+                self.calls_path.read_text(encoding="utf-8").splitlines() if line]
 
     def verify(self, text, version=VERSION):
         return self.run_step(text, "verify",
@@ -304,12 +463,15 @@ class World:
                               "BACKEND_DIGEST": digests.get("mrmap-backend", ""),
                               "FRONTEND_DIGEST": digests.get("mrmap-frontend", "")})
 
-    def evidence(self, text, outputs=None, results=None, digests=None):
-        """Drive the evidence step with what `needs` would hand it.
+    def summary(self, text, outputs=None, results=None, digests=None):
+        """Drive the publish job's summary step with what `needs` hands it.
 
-        Actions answers for EVERY required job - a job that never scheduled
-        yields an empty string rather than an unset variable - so a conclusion of
-        None is how this suite asks for the missing case.
+        The step is a statement for the reviewer, not a gate (#1800), so the
+        scenario below asks what it PRINTS rather than driving every conclusion
+        through it - the graph shape checks are what pin a non-green job out of
+        publication. Still: Actions answers for every required job, and a job
+        that never scheduled yields an empty string, so `results` can express
+        that state here too.
         """
         outputs = outputs or {}
         conclusions = {job: "success" for job in REQUIRED_JOBS}
@@ -324,7 +486,43 @@ class World:
             env[f"{job.upper()}_RESULT"] = "" if conclusion is None else conclusion
         env["BACKEND_DIGEST"] = digests.get("mrmap-backend", "")
         env["FRONTEND_DIGEST"] = digests.get("mrmap-frontend", "")
-        return self.run_step(text, "evidence", EVIDENCE_STEP, env)
+        return self.run_step(text, "publish", SUMMARY_STEP, env)
+
+    def tag_images(self, text, outputs=None, publish=True, digests=None,
+                   repositories=None, served=None):
+        """The stable image tagging step, against the fake registry.
+
+        `served` is the registry's whole answer, so a conflict, an unresolvable
+        digest or a mismatched copy is expressed as data rather than as a mock
+        of the step's own logic. By default both digests resolve, nothing is
+        tagged yet, and each names a manifest with two child manifests.
+        """
+        outputs = outputs or {}
+        digests = {"mrmap-backend": BACKEND_DIGEST,
+                   "mrmap-frontend": FRONTEND_DIGEST} if digests is None \
+            else dict(digests)
+        repositories = {"mrmap-backend": BACKEND_REPOSITORY,
+                        "mrmap-frontend": FRONTEND_REPOSITORY} \
+            if repositories is None else dict(repositories)
+        if served is None:
+            served = {}
+            for repository, digest in zip(repositories.values(), digests.values()):
+                served[f"{repository}@{digest}"] = {
+                    "manifest": {"digest": digest,
+                                 "manifests": [{"digest": "sha256:" + "11" * 32},
+                                               {"digest": "sha256:" + "22" * 32}]}}
+        env = {"VERSION": outputs.get("version", VERSION),
+               "CANDIDATE_SHA": outputs.get("merge_commit",
+                                            self.merge_commit or ""),
+               "PUBLISH": "true" if publish else "false",
+               "BACKEND_DIGEST": digests.get("mrmap-backend", ""),
+               "FRONTEND_DIGEST": digests.get("mrmap-frontend", ""),
+               "BACKEND_REPOSITORY": repositories.get("mrmap-backend", ""),
+               "FRONTEND_REPOSITORY": repositories.get("mrmap-frontend", ""),
+               # the host this run logged into, which every repository must be on
+               "REGISTRY_HOST": REGISTRY_HOST,
+               "_FAKE_REGISTRY": "1", "_FAKE_SERVED": json.dumps(served)}
+        return self.run_step(text, "publish", TAG_STEP, env)
 
     # -- reading the world back --------------------------------------------
     def journal(self):
@@ -453,8 +651,13 @@ def shape_checks(text):
     # have to pass and vice versa. Deriving the pairs here rather than naming the
     # workflows twice means a call renamed in the workflow goes red in the check
     # below instead of quietly narrowing what is tested.
-    required = {"qa": "quality-assurance.yml", "codeql": "codeql.yml",
-                "gates": "release-gates.yml", "images": "release-images.yml",
+    #
+    # No CodeQL entry (#1800 review): CodeQL is disabled by maintainer decision
+    # and SonarCloud is the security gate, so a required CodeQL job would be a
+    # release that can never happen. The check below pins its ABSENCE too.
+    required = {"qa": "quality-assurance.yml",
+                "gates": "release-gates.yml",
+                "images": "release-images.yml",
                 "docs": "docs.yml"}
     check("every required job calls an existing workflow for the verified commit",
           all(f"uses: ./.github/workflows/{workflow}" in blocks[job]
@@ -462,9 +665,15 @@ def shape_checks(text):
               and "runs-on" not in blocks[job] and "steps:" not in blocks[job]
               for job, workflow in required.items()),
           {job: blocks.get(job, "")[:120] for job in required})
-    check("the required jobs are the ones this suite drives red, and only they",
+    check("the required jobs are the ones this suite pins, and only they",
           sorted(required) == sorted(REQUIRED_JOBS),
           f"workflow {sorted(required)} suite {sorted(REQUIRED_JOBS)}")
+    # read out of the CODE, not the prose: the header explains why no scanner
+    # beyond Sonar is required of a release, and that paragraph names the tool.
+    check("no second scanner is required of a release",
+          "codeql" not in [job.lower() for job in jobs]
+          and "codeql" not in code_only(text).lower(),
+          [job for job in jobs if "codeql" in job.lower()])
     # The interface between the two files. A called workflow inherits its
     # caller's revision unless it is told otherwise, so the `sha:` in the `with:`
     # above is only worth what the called workflow makes of it: it must DECLARE a
@@ -502,46 +711,45 @@ def shape_checks(text):
               f"{workflow} could judge the promotion's dispatch commit")
 
     check("verify, every required job and publish, each needing what it needs",
-          set(jobs) == {"verify", "evidence", "publish"} | set(required)
+          set(jobs) == {"verify", "publish"} | set(required)
           and all(reads(blocks[job], "needs", 4) == "verify" for job in required)
-          and sorted(needs_of(blocks["evidence"]))
-              == sorted(["verify"] + list(required))
           and sorted(needs_of(blocks["publish"]))
-              == sorted(["verify", "evidence"] + list(required)),
+              == sorted(["verify"] + list(required)),
           str({job: needs_of(block) for job, block in blocks.items()}))
-    # #1800: publication is decided by GitHub's record of the jobs that just ran,
-    # not by a file somebody wrote. Anything but the literal word `success` -
-    # including the empty answer of a job that never scheduled - must be refused,
-    # and the digest of each built image must be the build's own output.
-    evidence_script = commands("evidence", EVIDENCE_STEP, text)
-    check("the evidence step accepts only the word success, so red, skipped, "
-          "cancelled and missing all read as not-green",
-          'if [ "$result" != "success" ]' in evidence_script
-          and "${result:-<missing>}" in evidence_script
-          and "exit 1" in evidence_script,
-          evidence_script[:200])
-    check("the evidence step reads each conclusion from this run's needs context",
-          all(f"{job.upper()}_RESULT: ${{{{ needs.{job}.result }}}}"
-              in blocks["evidence"] for job in required)
-          and "needs.images.outputs.backend_digest" in blocks["evidence"]
-          and "needs.images.outputs.frontend_digest" in blocks["evidence"],
-          blocks["evidence"][:200])
-    check("the evidence step refuses a build that handed out no real digest",
-          all(part in evidence_script for part in
-              ("sha256:[0-9a-f]{64}", "mrmap-backend", "mrmap-frontend")),
-          evidence_script[:200])
-    check("the evidence job writes nothing and holds no write permission",
-          "git push" not in evidence_script and "gh release" not in evidence_script
-          and "contents: write" not in blocks["evidence"]
-          and "environment:" not in blocks["evidence"],
-          blocks["evidence"][:160])
+    # #1800 review: publication is decided by GitHub's job graph, not by a job
+    # of this workflow re-reading job conclusions. `publish` therefore needs each
+    # required job DIRECTLY, and there is no `evidence` job between them: a
+    # dependency that is failed, cancelled, skipped or never scheduled leaves the
+    # writing job unscheduled, which is a property of `needs` and needs no code.
+    # A second verdict job would be a second answer to that question, and the
+    # checks below pin that it is gone rather than testing what it used to print.
+    check("the writing job needs every required job itself, with no verdict job between",
+          all(job in needs_of(blocks["publish"]) for job in required)
+          and "evidence" not in jobs,
+          str(needs_of(blocks["publish"])))
+    summary_script = commands("publish", SUMMARY_STEP, text)
+    check("the summary names each required job, both digests and the commit for the reviewer",
+          all(f"needs.{job}.result" in blocks["publish"] for job in required)
+          and "needs.images.outputs.backend_digest" in blocks["publish"]
+          and "needs.images.outputs.frontend_digest" in blocks["publish"]
+          and "GITHUB_STEP_SUMMARY" in summary_script
+          and "$MERGE_COMMIT" in summary_script,
+          summary_script[:160])
+    check("the summary states the evidence and decides nothing - no verdict of its own",
+          "exit 1" not in summary_script and "problems" not in summary_script
+          and "if [ \"$result\" != \"success\" ]" not in summary_script,
+          summary_script[:200])
+
+    # #1800: only one job writes, and it is downstream of everything. The images
+    # workflow stages candidates and has no stable ref of its own, so a version
+    # tag cannot exist before the gates have run; one approval covers one release.
     check("only the publishing job sits behind the protected environment",
           reads(blocks["publish"], "environment", 4) == "release-stable"
           and all("environment:" not in block
                   for job, block in blocks.items() if job != "publish"),
           str({job: ("release-stable" if "environment:" in block else None)
                for job, block in blocks.items()}))
-    check("least privilege: read at the top, write only where the tag and release are written",
+    check("least privilege: read at the top, write only where the release is written",
           reads(workflow_steps.region(text, "permissions", 0), "contents", 2) == "read"
           and reads(workflow_steps.region(blocks["publish"], "permissions", 4),
                     "contents", 6) == "write"
@@ -549,12 +757,81 @@ def shape_checks(text):
                       for job, block in blocks.items() if job != "publish"),
           str({job: ("write" if "contents: write" in block else "read")
                for job, block in blocks.items()}))
-    check("no job reads a deployment or registry secret",
-          not any("secrets." in block for block in blocks.values()),
-          [job for job, block in blocks.items() if "secrets." in block])
+    # #1800 review, permissions: a job that calls a reusable workflow cannot
+    # grant it more than it holds, so the build's needs must be named EXACTLY on
+    # the caller. Too little and the release build cannot push or attest; too much
+    # (a blanket `contents: write`, a workflow-wide grant) is a wider credential
+    # than the act requires. Pinned as a set so neither drift is silent.
+    images_perms = workflow_steps.keys(
+        workflow_steps.region(blocks["images"], "permissions", 4), 6)
+    check("the images call grants exactly the build's own permissions",
+          sorted(images_perms) == ["actions", "contents", "id-token", "packages"]
+          and "packages: write" in blocks["images"]
+          and "id-token: write" in blocks["images"]
+          and "actions: read" in blocks["images"]
+          and "contents: read" in blocks["images"]
+          and "attestations:" not in blocks["images"]
+          and "security-events:" not in blocks["images"],
+          str(images_perms))
+    # ...and the workflow it calls still asks per job, so the grant above is a
+    # ceiling and not the thing that actually scopes each step.
+    images_workflow = (REPO / ".github" / "workflows" / "release-images.yml").read_text(
+        encoding="utf-8")
+    images_jobs = workflow_steps.keys(
+        workflow_steps.region(images_workflow, "jobs", 0), 2)
+    check("the build workflow still scopes each of its jobs on its own",
+          all("permissions:" in workflow_steps.job_block(images_workflow, job)
+              for job in images_jobs)
+          and "packages: write" in workflow_steps.job_block(
+              images_workflow, "build-backend")
+          and "packages: read" in workflow_steps.job_block(images_workflow, "smoke")
+          and "id-token" not in workflow_steps.job_block(
+              images_workflow, "verify-provenance"),
+          images_jobs)
+    # #1800 review, secrets: a called workflow receives no secret it has not
+    # declared, and QA reads exactly one. Pinning the mapping here is what makes
+    # "the release's security scan was skipped for a missing credential" a red
+    # test instead of a green release; `secrets: inherit` would be the wrong fix
+    # and is refused by the same check.
+    check("the qa call passes exactly the one secret the QA workflow reads",
+          "SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}" in blocks["qa"]
+          and "secrets: inherit" not in code_only(text)
+          and blocks["qa"].count("secrets.") == 1,
+          [line.strip() for line in blocks["qa"].splitlines()
+           if "secrets" in line])
+    qa_text = QA_WORKFLOW.read_text(encoding="utf-8")
+    qa_callable = workflow_steps.region(qa_text, "workflow_call", 2)
+    qa_secrets = workflow_steps.region(qa_callable, "secrets", 4)
+    check("the QA workflow declares that secret to its callers, as required",
+          any("required: true" in line
+              for line in workflow_steps.region(qa_secrets, "SONAR_TOKEN", 6)),
+          str(workflow_steps.region(qa_secrets, "SONAR_TOKEN", 6)[:4]))
+    check("and it is the only secret a release call can reach",
+          workflow_steps.keys(qa_secrets, 6) == ["SONAR_TOKEN"],
+          str(workflow_steps.keys(qa_secrets, 6)))
+    # The Sonar job's own `if` can only skip a release run on its two variables
+    # (workflow_call is not a pull_request and its actor is not Dependabot), so a
+    # step that replicates those two plus the token refuses every state in which
+    # the analysis would have been silently skipped. Executed in
+    # sonar_guard_refuses(), pinned here so a removed guard cannot pass.
+    check("the QA workflow refuses a release run whose Sonar analysis would skip",
+          SONAR_GUARD_STEP in qa_text
+          and "if: github.event_name == \'workflow_call\'" in qa_text
+          and "vars.SONAR_ORGANIZATION" in qa_text
+          and "vars.SONAR_PROJECT_KEY" in qa_text
+          and "secrets.SONAR_TOKEN" in qa_text,
+          qa_text[qa_text.find(SONAR_GUARD_STEP) - 200:qa_text.find(SONAR_GUARD_STEP)]
+          if SONAR_GUARD_STEP in qa_text else "guard step missing")
+    check("no job reads a deployment secret; the release reads only the Sonar token",
+          not any("secrets." in block
+                  for job, block in blocks.items() if job != "qa"),
+          [job for job, block in blocks.items()
+           if job != "qa" and "secrets." in block])
+
 
     verify_script = commands("verify", "Verify the reviewed release pull request", text)
-    publish_script = commands("publish", "Publish the tag and the GitHub release", text)
+    publish_script = commands("publish", PUBLISH_STEP, text)
+    tag_script = commands("publish", TAG_STEP, text)
     check("verify asks GitHub for the merged develop -> master PR, the only head the policy admits",
           all(part in verify_script for part in
               ("--base master", "--head develop", "--state merged")))
@@ -572,6 +849,32 @@ def shape_checks(text):
           and all(part in publish_script
                   for part in ('for image in', 'exit 1', '"$PUBLISH" = "true"',
                                'sha256:[0-9a-f]{64}')))
+    # #1800 review: the stable image tags moved here, downstream of every gate.
+    # The step under test is the ONLY writer of a version tag anywhere, it copies
+    # by digest rather than rebuilding, and it refuses a conflict instead of
+    # moving a published tag. Executed in image_tagging(); pinned here so a
+    # silent removal of the step (which would leave the build to tag again) or of
+    # one of its refusals goes red.
+    check("the promotion is the only writer of a stable image tag",
+          "docker buildx imagetools create" in tag_script
+          and "--tag \"${repository}:${VERSION}\"" in tag_script
+          and "${repository}@${digest}" in tag_script
+          and "candidate-" not in code_only(tag_script)
+          and "release-stable" not in code_only(images_workflow)
+          and "environment:" not in code_only(images_workflow)
+          and not [j for j in workflow_steps.keys(
+              workflow_steps.region(images_workflow, "jobs", 0), 2)
+              if "publish" in j]
+          and "inputs.publish" not in code_only(images_workflow),
+          tag_script[:180])
+    check("the tagging step reads every value from needs, never from an input",
+          all(f"needs.images.outputs.{name}" in blocks["publish"]
+              for name in ("backend_digest", "frontend_digest",
+                           "backend_repository", "frontend_repository",
+                           "registry_host"))
+          and "needs.verify.outputs" in blocks["publish"],
+          [line.strip() for line in blocks["publish"].splitlines()
+           if "inputs." in line][:4])
     # #1800: the digests a release quotes are the build job's outputs of this run,
     # never text a dispatcher typed into an input - the channel an artifact could
     # once be swapped through.
@@ -584,7 +887,11 @@ def shape_checks(text):
           "git tag -a" in publish_script and "gh release create" in publish_script
           and "--force" not in publish_script)
     check("the rehearsal exits without writing when publish is off",
-          'if [ "$PUBLISH" != "true" ]' in publish_script)
+          'if [ "$PUBLISH" != "true" ]' in publish_script
+          and 'if [ "$PUBLISH" != "true" ]' in tag_script)
+    check("the image tags are written before the tag and the release that quote them",
+          text.index(TAG_STEP) < text.index(PUBLISH_STEP),
+          "a release body would name digests no version tag points at")
     check("the release body quotes the verified commit and the image digests",
           'git show "$MERGE_COMMIT:CHANGELOG.md"' in publish_script
           and "Published images" in publish_script)
@@ -771,67 +1078,260 @@ def green_publish(text):
         shutil.rmtree(w.dir, ignore_errors=True)
 
 
-def evidence_refuses(text):
-    """The evidence step is what publication now stands on (#1800), so every
-    conclusion a required job can answer with - and the absence of an answer -
-    is driven here, against the same reviewed world that publishes green.
+def summary_names_evidence(text):
+    """What the removed evidence job used to print, the publish job prints itself.
 
-    The point is fail-closed-ness, not parsing: a job that failed, was skipped,
-    was cancelled, or never scheduled at all must each stop the release on its
-    own, because a run that reached no verdict is exactly what a hand-written
-    evidence file could hide.
+    #1800 review asked for "a concise native job summary" instead of a second
+    verdict engine, so this drives the summary step with what `needs` hands it and
+    asks only what a reviewer must be able to read off the run: the version, the
+    commit, one line per required job, both digests. It is deliberately NOT a
+    fail-closed scenario — the graph decides that, and a step that could veto
+    here would be the second verdict the review asked to remove.
     """
-    w = World(tempfile.mkdtemp(prefix="mrmap-1800-evidence-"))
+    w = World(tempfile.mkdtemp(prefix="mrmap-1800-summary-"))
     try:
         w.prepare_release_pr()
         merge = w.merge_to_master()
         _, out = w.verify(text)
-        proc, _ = w.evidence(text, out)
-        check("the evidence step accepts a run whose required jobs are green",
-              proc.returncode == 0 and "evidence complete" in proc.stdout,
+        proc, _ = w.summary(text, out)
+        check("the summary accepts a run whose required jobs are green",
+              proc.returncode == 0,
               f"{proc.stdout[-200:]} {proc.stderr[-200:]}")
         check("and names every required job, so a reviewer can read the verdict",
               all(job in proc.stdout for job in REQUIRED_JOBS), proc.stdout[:300])
+        summary_file = Path(w.dir / "gh-step-summary")
+        text_written = summary_file.read_text(encoding="utf-8")
         check("and binds both image digests to the verified commit",
-              BACKEND_DIGEST in proc.stdout and FRONTEND_DIGEST in proc.stdout
-              and merge[:12] in proc.stdout, proc.stdout[:300])
-
-        for job in REQUIRED_JOBS:
-            for conclusion in ("failure", "skipped", "cancelled"):
-                proc, _ = w.evidence(text, out, results={job: conclusion})
-                check(f"a required job concluding {conclusion} stops the release "
-                      f"({job})",
-                      proc.returncode == 1
-                      and f"required job {job} concluded {conclusion}"
-                      in proc.stdout + proc.stderr,
-                      (proc.stdout + proc.stderr)[-200:])
-            # A job that never scheduled leaves the needs context silent, which
-            # Actions renders as an empty string. "Nobody ran it" must never be
-            # readable as "nobody needed it".
-            proc, _ = w.evidence(text, out, results={job: None})
-            check(f"a required job that never ran stops the release ({job})",
-                  proc.returncode == 1
-                  and f"required job {job} concluded <missing>"
-                  in proc.stdout + proc.stderr,
-                  (proc.stdout + proc.stderr)[-200:])
-
-        for image, key in (("mrmap-backend", "mrmap-backend"),
-                           ("mrmap-frontend", "mrmap-frontend")):
-            proc, _ = w.evidence(text, out, digests={key: ""})
-            check(f"a build that handed out no {image} digest stops the release",
-                  proc.returncode == 1
-                  and "sha256:<64 hex>" in proc.stdout + proc.stderr,
-                  (proc.stdout + proc.stderr)[-200:])
-        proc, _ = w.evidence(text, out, digests={"mrmap-backend": "sha256:deadbeef",
-                                                 "mrmap-frontend": FRONTEND_DIGEST})
-        check("a digest that is not a digest stops the release",
-              proc.returncode == 1 and "sha256:deadbeef"
-              in proc.stdout + proc.stderr, (proc.stdout + proc.stderr)[-200:])
-
-        # Nothing in a refusal wrote a ref: the step decides, it does not publish.
-        check("none of the refusals published anything",
+              BACKEND_DIGEST in text_written and FRONTEND_DIGEST in text_written
+              and merge in text_written, text_written[:400])
+        check("into the run summary the reviewer approves against",
+              all(job in text_written for job in REQUIRED_JOBS)
+              and BACKEND_DIGEST in text_written and merge in text_written,
+              text_written[:300])
+        # A conclusion Actions leaves empty (a job that never scheduled) is still
+        # printed, not swallowed: the summary is where "nobody ran that" becomes
+        # visible to the person clicking Approve.
+        proc, _ = w.summary(text, out, results={"docs": None})
+        check("an absent job shows up as an absent conclusion rather than no line",
+              proc.returncode == 0 and "| docs |  |" in
+              summary_file.read_text(encoding="utf-8"),
+              summary_file.read_text(encoding="utf-8")[:400])
+        check("a summary never publishes",
               w.tags() == [] and w.gh_state()["releases"] == [],
               f"{w.tags()} {w.gh_state()['releases']}")
+    finally:
+        shutil.rmtree(w.dir, ignore_errors=True)
+
+
+def image_tagging(text):
+    """The stable image tags, executed against a fake registry.
+
+    This is where #1800 moved the version tags: out of the build, which is green
+    while the tests and gates are still running, and into the one job that already
+    stands behind every gate and the single approval. What has to survive the move
+    is everything the old `publish-images` job guaranteed — a registry-side copy BY
+    DIGEST, a conflict refused rather than moved, a re-run that stays a re-run, and
+    no build running at publication — plus two the new position makes possible:
+    the digest must resolve in the registry the build pushed to, and the repository
+    it names must be that image's own.
+    """
+    w = World(tempfile.mkdtemp(prefix="mrmap-1800-tag-"))
+    try:
+        w.prepare_release_pr()
+        w.merge_to_master()
+        _, out = w.verify(text)
+
+        proc, _ = w.tag_images(text, out, publish=False)
+        check("the rehearsal tags nothing",
+              proc.returncode == 0
+              and not [c for c in w.docker_calls() if "create" in c],
+              str(w.docker_calls()))
+        check("and says what it would have tagged",
+              f"{BACKEND_REPOSITORY}:{VERSION}" in proc.stdout
+              and BACKEND_DIGEST in proc.stdout, proc.stdout[-300:])
+
+        proc, _ = w.tag_images(text, out, publish=True)
+        check("the happy path tags both images",
+              proc.returncode == 0, f"{proc.stdout[-200:]} {proc.stderr[-200:]}")
+        created = [c for c in w.docker_calls()
+                   if c[:2] == ["buildx", "imagetools"] and "create" in c]
+        check("publication of an image tag is a registry-side copy by digest, not a rebuild",
+              len(created) == 2
+              and created[0][-1] == f"{BACKEND_REPOSITORY}@{BACKEND_DIGEST}"
+              and f"{BACKEND_REPOSITORY}:{VERSION}" in created[0]
+              and created[1][-1] == f"{FRONTEND_REPOSITORY}@{FRONTEND_DIGEST}",
+              str(created))
+        check("the version tag comes from the DIGEST and never a candidate tag",
+              bool(created) and not any("candidate-" in arg for c in created
+                                        for arg in c), str(created))
+        check("no build runs during publication",
+              not [c for c in w.docker_calls() if c[:1] == ["build"]],
+              str(w.docker_calls()))
+        calls = w.docker_calls()
+
+        def first_index(predicate):
+            return next((i for i, c in enumerate(calls) if predicate(c)), -1)
+
+        check("each digest is resolved against the registry before that image is tagged",
+              all(0 <= first_index(lambda c, r=repository, d=digest:
+                                   "inspect" in c and c[3] == f"{r}@{d}")
+                  < first_index(lambda c, r=repository:
+                                "create" in c and r in " ".join(c))
+                  for repository, digest in ((BACKEND_REPOSITORY, BACKEND_DIGEST),
+                                             (FRONTEND_REPOSITORY, FRONTEND_DIGEST))),
+              str(calls))
+
+        # A version tag that already stands elsewhere is somebody else's release.
+        conflict = {f"{BACKEND_REPOSITORY}@{BACKEND_DIGEST}": {
+                        "manifest": {"digest": BACKEND_DIGEST,
+                                     "manifests": [{"digest": "sha256:" + "11" * 32}]}},
+                    f"{FRONTEND_REPOSITORY}@{FRONTEND_DIGEST}": {
+                        "manifest": {"digest": FRONTEND_DIGEST,
+                                     "manifests": [{"digest": "sha256:" + "22" * 32}]}},
+                    f"{BACKEND_REPOSITORY}:{VERSION}": {
+                        "manifest": {"digest": "sha256:" + "cd" * 32,
+                                     "manifests": [{"digest": "sha256:" + "33" * 32}]}}}
+        proc, _ = w.tag_images(text, out, publish=True, served=conflict)
+        check("a version tag that already stands elsewhere is refused, never moved",
+              proc.returncode == 1
+              and "already carries" in proc.stdout + proc.stderr
+              and not [c for c in w.docker_calls() if "create" in c],
+              (proc.stdout + proc.stderr)[-250:])
+
+        # Re-running a finished publication is a retry, not a move.
+        done = {f"{BACKEND_REPOSITORY}@{BACKEND_DIGEST}": {
+                    "manifest": {"digest": BACKEND_DIGEST,
+                                 "manifests": [{"digest": "sha256:" + "11" * 32}]}},
+                f"{FRONTEND_REPOSITORY}@{FRONTEND_DIGEST}": {
+                    "manifest": {"digest": FRONTEND_DIGEST,
+                                 "manifests": [{"digest": "sha256:" + "22" * 32}]}},
+                f"{BACKEND_REPOSITORY}:{VERSION}": {
+                    "manifest": {"digest": BACKEND_DIGEST,
+                                 "manifests": [{"digest": "sha256:" + "11" * 32}]}},
+                f"{FRONTEND_REPOSITORY}:{VERSION}": {
+                    "manifest": {"digest": FRONTEND_DIGEST,
+                                 "manifests": [{"digest": "sha256:" + "22" * 32}]}}}
+        proc, _ = w.tag_images(text, out, publish=True, served=done)
+        check("re-running the same release writes nothing and stays a re-run",
+              proc.returncode == 0
+              and not [c for c in w.docker_calls() if "create" in c],
+              (proc.stdout + proc.stderr)[-250:])
+
+        for label, override in [
+            ("a missing digest stops the release",
+             {"digests": {"mrmap-backend": "",
+                          "mrmap-frontend": FRONTEND_DIGEST}}),
+            ("a malformed digest stops the release",
+             {"digests": {"mrmap-backend": "sha256:deadbeef",
+                          "mrmap-frontend": FRONTEND_DIGEST}}),
+            # the registry serves only the digests this run built under the
+            # repositories it pushed to, so a quoted digest or a foreign
+            # repository is a reference it has never heard of
+            ("a digest the build never pushed is refused by the registry",
+             {"digests": {"mrmap-backend": "sha256:" + "e" * 64,
+                          "mrmap-frontend": FRONTEND_DIGEST},
+              "served": {f"{BACKEND_REPOSITORY}@{BACKEND_DIGEST}": {
+                  "manifest": {"digest": BACKEND_DIGEST,
+                               "manifests": [{"digest": "sha256:" + "11" * 32}]}},
+                  f"{FRONTEND_REPOSITORY}@{FRONTEND_DIGEST}": {
+                      "manifest": {"digest": FRONTEND_DIGEST,
+                                   "manifests": [{"digest": "sha256:" + "22" * 32}]}}}}),
+            ("a repository that is not the image's own is refused",
+             {"repositories": {"mrmap-backend": "ghcr.io/other/mrmap-backend",
+                               "mrmap-frontend": FRONTEND_REPOSITORY},
+              "served": {f"{BACKEND_REPOSITORY}@{BACKEND_DIGEST}": {
+                  "manifest": {"digest": BACKEND_DIGEST,
+                               "manifests": [{"digest": "sha256:" + "11" * 32}]}},
+                  f"{FRONTEND_REPOSITORY}@{FRONTEND_DIGEST}": {
+                      "manifest": {"digest": FRONTEND_DIGEST,
+                                   "manifests": [{"digest": "sha256:" + "22" * 32}]}}}}),
+            ("an empty repository is refused",
+             {"repositories": {"mrmap-backend": "",
+                               "mrmap-frontend": FRONTEND_REPOSITORY}}),
+            ("a prerelease never takes a version tag", {"version_pre": True}),
+        ]:
+            kwargs = {k: v for k, v in override.items() if k != "version_pre"}
+            if override.get("version_pre"):
+                kwargs["served"] = {}
+                kwargs["digests"] = {"mrmap-backend": BACKEND_DIGEST,
+                                     "mrmap-frontend": FRONTEND_DIGEST}
+                outputs = dict(out, version="0.2.0-rc.1")
+            else:
+                outputs = out
+            proc, _ = w.tag_images(text, outputs, publish=True, **kwargs)
+            check(label,
+                  proc.returncode == 1
+                  and not [c for c in w.docker_calls() if "create" in c],
+                  (proc.stdout + proc.stderr)[-250:])
+
+        # The copy has to carry the tested bytes. `imagetools create` writes a NEW
+        # index for identical content (measured for #1582), so what the step
+        # compares is the child manifests - and a registry that hands back a tag
+        # whose children differ is a tampering this step has to notice.
+        # No version tag stands, so the step gets to its write — and the registry
+        # answers that write with different child manifests than the source. Only
+        # a step that reads the tag back can notice, which is the point of the
+        # identity comparison (and why it compares children and not the index
+        # digest, which `imagetools create` legitimately changes).
+        tampered = {f"{BACKEND_REPOSITORY}@{BACKEND_DIGEST}": {
+                        "manifest": {"digest": BACKEND_DIGEST,
+                                     "manifests": [{"digest": "sha256:" + "55" * 32}]}},
+                    f"{FRONTEND_REPOSITORY}@{FRONTEND_DIGEST}": {
+                        "manifest": {"digest": FRONTEND_DIGEST,
+                                     "manifests": [{"digest": "sha256:" + "22" * 32}]}},
+                    "_tamper": {f"{BACKEND_REPOSITORY}:{VERSION}": {
+                        "manifest": {"digest": "sha256:" + "99" * 32,
+                                     "manifests": [{"digest": "sha256:" + "44" * 32}]}}}}
+        proc, _ = w.tag_images(text, out, publish=True, served=tampered)
+        check("a version tag that does not carry the tested child manifests fails the job",
+              proc.returncode == 1 and "does not carry the tested bytes"
+              in proc.stdout + proc.stderr, (proc.stdout + proc.stderr)[-250:])
+
+        # Nothing this scenario wrote reached the git side of the release.
+        check("none of the image-tagging paths pushed a git ref or made a release",
+              w.tags() == [] and w.gh_state()["releases"] == [],
+              f"{w.tags()} {w.gh_state()['releases']}")
+    finally:
+        shutil.rmtree(w.dir, ignore_errors=True)
+
+
+def sonar_guard_refuses(text):
+    """The called QA workflow must not be able to go green over a skipped scan.
+
+    A called workflow receives no secret it has not declared, so the promotion
+    passes SONAR_TOKEN explicitly (#1800 review). That makes the missing credential
+    a real failure mode of the release path rather than a theoretical one: without
+    the guard step below, a release run without the token would have run every test,
+    skipped the Sonar analysis on its own `if`, and reported QA green. This drives
+    the guard step from the CALLED file with each precondition missing.
+    """
+    qa = QA_WORKFLOW.read_text(encoding="utf-8")
+    good = {"ORGANIZATION": "mrmap-community", "PROJECT_KEY": "mrmap-community_mrmap",
+            "TOKEN": "a-token-a-release-needs"}
+    w = World(tempfile.mkdtemp(prefix="mrmap-1800-sonar-"))
+    try:
+        proc, _ = w.run_step(qa, "sonarcloud", SONAR_GUARD_STEP, dict(good))
+        check("a release run with the token and both variables analyses as usual",
+              proc.returncode == 0 and "will decide this gate" in proc.stdout,
+              f"{proc.stdout[-200:]} {proc.stderr[-200:]}")
+        for label, missing in [
+            ("a release run without SONAR_TOKEN is refused", "TOKEN"),
+            ("a release run without vars.SONAR_ORGANIZATION is refused",
+             "ORGANIZATION"),
+            ("a release run without vars.SONAR_PROJECT_KEY is refused",
+             "PROJECT_KEY"),
+        ]:
+            env = dict(good)
+            env[missing] = ""
+            proc, _ = w.run_step(qa, "sonarcloud", SONAR_GUARD_STEP, env)
+            check(label,
+                  proc.returncode == 1 and "release run needs"
+                  in proc.stdout + proc.stderr,
+                  (proc.stdout + proc.stderr)[-250:])
+        check("the guard is release-only, so ordinary PRs still skip on missing credentials",
+              "if: github.event_name == 'workflow_call'" in qa
+              and "github.actor != 'dependabot[bot]'" in qa,
+              "a guard that fired on every trigger would break fork PRs")
     finally:
         shutil.rmtree(w.dir, ignore_errors=True)
 
@@ -884,7 +1384,9 @@ def main():
                      ("malformed merge commit", malformed_merge_commit),
                      ("immutable tag conflict", immutable_tag),
                      ("green publish, rehearsal and rerun", green_publish),
-                     ("an evidence step that must refuse", evidence_refuses)):
+                     ("a summary that names the evidence without gating", summary_names_evidence),
+                     ("image tags downstream of every gate", image_tagging),
+                     ("a QA release run that may not skip its scan", sonar_guard_refuses)):
         try:
             fn(text)
         except Exception as exc:

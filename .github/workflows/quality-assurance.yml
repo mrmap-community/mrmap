@@ -5,6 +5,14 @@ on:
   # The SHA is required because a called workflow inherits the caller's revision:
   # tests of the promotion's dispatch commit would test a tree that is not the
   # candidate, and every job below therefore asserts the tree it holds.
+  #
+  # A called workflow receives NO secret it has not declared, so `SONAR_TOKEN`
+  # is declared here — the only one the QA jobs read. Without this line a
+  # release call would run the whole matrix and then have its Sonar job skip for
+  # want of a credential, quietly: `secrets.SONAR_TOKEN` expands to the empty
+  # string in that case and the job's own `if` reads the variables, not the
+  # secret. The `Guard a release run against a skipped Sonar analysis` step below
+  # is what turns that silence into a failed release instead.
   workflow_call:
     inputs:
       sha:
@@ -13,6 +21,12 @@ on:
           candidate was verified at
         required: true
         type: string
+    secrets:
+      SONAR_TOKEN:
+        description: >-
+          the SonarCloud analysis token, required for a release: the quality gate
+          it checks is one of the checks a release is required to pass
+        required: true
   workflow_dispatch:
   push:
     branches: [master, develop]
@@ -379,6 +393,12 @@ jobs:
     needs: [backend-coverage, frontend-tests, orm-static-analysis]
     # Fork PRs and Dependabot do not receive repository secrets. Variables opt in
     # only after the public SonarCloud project and its analysis token are ready.
+    #
+    # A release call can never fall through this condition unnoticed: `workflow_call`
+    # is not `pull_request` and its actor is not Dependabot, so only the two
+    # variables could skip it — and the step below refuses exactly that state for a
+    # release run. Skipping here means a release that skipped its security scan, so
+    # it must cost the release.
     if: >-
       vars.SONAR_ORGANIZATION != '' && vars.SONAR_PROJECT_KEY != '' &&
       github.actor != 'dependabot[bot]' &&
@@ -462,6 +482,40 @@ jobs:
               for line in lines
           ))
           PYTHON
+      # The gate that keeps a release from going green without a security scan.
+      # A skipped job is normally invisible to a caller that only needs the ones
+      # it declared required, and this job is exactly the kind a dispatcher would
+      # not think to require — it is the analysis, not a test. So the release path
+      # checks the preconditions itself: a release run with the variables or the
+      # token missing fails HERE, with a message that says why, rather than
+      # reporting QA green over a skipped analysis. The two variable checks
+      # replicate the job's own `if`, so this step fails whenever the job below
+      # would have skipped, and passes whenever it will run.
+      - name: Guard a release run against a skipped Sonar analysis
+        if: github.event_name == 'workflow_call'
+        env:
+          ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          # Passed through the caller's explicit `secrets:` mapping; empty means
+          # nobody passed it, which for a release is a failure and not a skip.
+          TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$ORGANIZATION" ] \
+            || { echo "::error::a release run needs vars.SONAR_ORGANIZATION: the SonarCloud quality gate is a required check of a release, and this job would skip without it."; exit 1; }
+          [ -n "$PROJECT_KEY" ] \
+            || { echo "::error::a release run needs vars.SONAR_PROJECT_KEY for the same reason."; exit 1; }
+          [ -n "$TOKEN" ] \
+            || { echo "::error::a release run needs the SONAR_TOKEN secret; the caller must pass it explicitly (a called workflow receives no secret it has not declared)."; exit 1; }
+          echo "release run: SonarCloud analysis of $ORGANIZATION/$PROJECT_KEY will decide this gate"
+
+      # The analysis itself runs with the SAME configuration an ordinary push to
+      # master of this commit would use — no branch override, quality gate waited
+      # on — because the candidate of a promotion IS master's tip (#1798's
+      # `verify` refuses any other commit), so this is a re-assertion of the
+      # master analysis for the exact reviewed SHA rather than a mode of its own.
+      # The revision the analysis is about is the one checked out above, and that
+      # checkout was asserted against the caller's `sha` input.
       - name: Analyze code and check the SonarCloud quality gate
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:

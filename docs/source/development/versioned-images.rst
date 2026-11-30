@@ -24,9 +24,11 @@ second place to compute a value that somebody else could compute differently:
 ``docker/setup-buildx-action``, ``docker/metadata-action``,
 ``docker/build-push-action`` and ``docker/login-action`` do the registry work;
 ``docker buildx imagetools`` and ``gh attestation verify`` are the only CLI
-calls. **A build pushes candidate tags only.** The version tag is written by one
-job behind the protected ``release-stable`` environment, so nothing reaches a
-released name without a person approving it.
+calls. **A build pushes candidate tags only.** The version tag is written by the
+one publishing job of ``.github/workflows/release-promotion.yml``, downstream of
+every gate of that run and behind the protected ``release-stable`` environment,
+so nothing reaches a released name without a person approving it - and without
+the tests, the gates and the documentation having finished first (#1800).
 
 The inventory
 =============
@@ -96,9 +98,12 @@ write:
      - content-addressed. Re-running one commit rewrites the same tag with the
        same bytes, so a retry is never a move of a ref that stands elsewhere.
    * - ``mrmap-backend:0.2.0``
-     - ``publish-images``, behind ``release-stable`` and ``publish=true``
+     - ``publish`` of ``release-promotion.yml``, behind ``release-stable`` and
+       ``publish=true``
      - immutable. Once the registry serves this tag for a digest, the job refuses
-       to point it at any other content; there is no force.
+       to point it at any other content; there is no force. It is also the only
+       job anywhere that can write it - the build has no path to a stable ref
+       (#1800).
 
 The tag is refused before a build starts, not after a push: a ``sha`` that is not
 40 hex characters, a ``version`` with build metadata (``0.1.0+9f8e7d6``) and a
@@ -169,24 +174,37 @@ do not block adding it later.
 Build once, publish the tested digest
 =====================================
 
-A release is one dispatch, and the step that writes the version name runs no
-compiler:
+The build and the publication are two workflows, and #1800 is the reason they are
+split: a build that could also write the released name lets an approval in front
+of a build decide what a release is, before the tests, the gates and the
+documentation of the same commit have finished. So the build stages candidates,
+and the one publishing job of the promotion writes the stable name - downstream of
+every gate, because GitHub only guarantees ordering through ``needs``.
 
-#. ``build-backend`` and ``build-frontend`` check out the exact reviewed commit,
-   build it once each and push the content-addressed candidate tag. Each reports
-   its digest as a job output - that output is the interface.
+A release is one promotion dispatch, and the step that writes the version name
+runs no compiler:
+
+#. ``build-backend`` and ``build-frontend`` of ``release-images.yml`` check out
+   the exact reviewed commit, build it once each and push the content-addressed
+   candidate tag. Each reports its digest as a job output - that output is the
+   interface, and the promotion consumes it through ``needs``.
 #. ``smoke`` takes those digests through ``needs``, asks the registry what each
    digest really is, and runs the **published bytes** - ``docker compose run``
    with the image referenced by digest and the image's own entrypoint replaced,
    so a readiness gate cannot be the probe and the runner's checkout cannot be
    what got tested.
 #. ``verify-provenance`` verifies the signed attestation of each digest.
-#. ``publish-images``, behind the protected ``release-stable`` environment and
-   the ``publish`` input, writes the version tag with
+#. ``publish`` of ``release-promotion.yml`` - which needs those jobs and the QA,
+   gate and documentation jobs of its own run before GitHub schedules it - writes
+   the version tag behind the protected ``release-stable`` environment and the
+   ``publish`` input, with
    ``docker buildx imagetools create --tag <repo>:<version> <repo>@<digest>``.
 
 The source of that copy is the **digest and never the candidate tag**: a tag could
-have been moved by a later run, a digest cannot.
+have been moved by a later run, a digest cannot. Before writing, the job also
+requires that the digest resolves in the registry host it logged into and that
+the repository belongs to that image - a digest handed to the wrong repository
+would give a version name to somebody else's bytes.
 
 Publication is idempotent, and aiming it at a tag that already holds other content
 is refused:
@@ -216,7 +234,7 @@ digest for identical content** - measured in an isolated registry: candidate
 publication comparing manifest digests would therefore report its own second run
 as a conflicting release. Identity here is the **set of child manifests**, falling
 back to the config digest for a bare image manifest: the same image, whichever
-wrapper a publisher happened to choose. ``publish-images`` compares that identity
+wrapper a publisher happened to choose. The publishing step compares that identity
 after the copy and fails if the tag does not carry the tested bytes.
 
 Pinning a deployment
@@ -273,10 +291,14 @@ Not wired on purpose
 
 * **No scheduled or push trigger.** The workflow is dispatched by a person or
   called by another workflow. #1582's scope says publishing to the project's own
-  package namespace is a human act, and the approval for it is the protected
-  ``release-stable`` environment.
-* **``publish`` defaults to false**, so even an approved run rehearses until a
-  person sets it. #1800's gate jobs are what will sit in front of it.
+  package namespace is a human act - which since #1800 means the protected
+  ``release-stable`` environment of the *promotion*, because a build holds no
+  approval of its own and pushes nothing but candidates.
+* **No ``publish`` input.** The earlier draft had one, behind its own
+  ``release-stable`` approval, and it let the released name be written as soon as
+  the build was green - beside the tests, gates and documentation rather than
+  after them. It is gone rather than defaulted to false: a knob nobody should
+  reach for is a path, and the path is what #1800 removed.
 * **No rolling aliases**, for the same reason as above.
 * **No deployment-manifest generator.** The version-pinned overlay is an operator
   artifact; the workflow's job ends at the digest it hands out.

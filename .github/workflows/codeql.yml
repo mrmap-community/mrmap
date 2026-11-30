@@ -1,18 +1,6 @@
 name: CodeQL
 
 on:
-  # #1800: the security analysis a release runs is this one, not a second copy of
-  # it. The SHA is required rather than defaulted because a called workflow
-  # inherits the caller's revision, and a release that analysed the promotion's
-  # dispatch commit instead of the reviewed tree would have analysed nothing.
-  workflow_call:
-    inputs:
-      sha:
-        description: >-
-          the 40-hex revision to analyse, normally the merge commit a release
-          candidate was verified at
-        required: true
-        type: string
   workflow_dispatch:
   push:
     branches: [master, develop]
@@ -49,24 +37,6 @@ jobs:
         language: [python, javascript-typescript]
     steps:
       - uses: actions/checkout@v7
-        with:
-          # Empty for every trigger but a release call, where the input is
-          # required, so an ordinary run keeps the event's own revision.
-          ref: ${{ inputs.sha }}
-
-      # The tree the runner holds, not what a later step claims about it: an
-      # analysis of the wrong commit is a green check nobody asked for.
-      - name: Assert the analysis is of the reviewed revision
-        if: github.event_name == 'workflow_call'
-        env:
-          INPUT_SHA: ${{ inputs.sha }}
-        run: |
-          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
-            || { echo "a release analysis requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
-          head="$(git rev-parse HEAD)"
-          [ "$head" = "$INPUT_SHA" ] \
-            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
-
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}

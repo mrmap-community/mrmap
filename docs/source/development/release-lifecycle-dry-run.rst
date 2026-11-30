@@ -116,21 +116,32 @@ The phases and what each one proves
    from both sides - the candidate's own document passes, a document that says
    another version is refused. That second half is the mock documentation gate
    contract the scope boundary of #1586 names. Whether the candidate may be
-   *published* is decided by the promotion's own evidence step, not by anything
-   the gate tool writes (#1800); that step is driven in ``promote`` below.
+   *published* is decided by the ``needs`` graph of the promotion, not by anything
+   the gate tool writes and not by a step of its own (#1800); the graph is read in
+   ``promote`` below.
 
 ``promote`` (actor: human, protected environment ``release-stable``)
    The walk performs the reviewed ``develop`` -> ``master`` merge on behalf of a
    person and checks that master carries the candidate's tree without being the
    candidate. Then the ``verify`` step of the workflow accepts the merge - its
-   merge commit is master's tip and carries the dispatched version - the
-   ``evidence`` step accepts a run whose required jobs are all green and whose
-   build handed out both digests, and the ``publish`` step rehearses: with
-   publication disabled, the default a person flips, it writes no tag and no
-   release. Red half: each required job driven through ``failure``, ``skipped``,
-   ``cancelled`` and the empty answer of a job that never scheduled, a build
-   that handed out no digest, and a digest that is not one - each refuses on its
-   own, and none of them writes anything.
+   merge commit is master's tip and carries the dispatched version - and the walk
+   reads the shape that decides publication: the one writing job needs every
+   required job of the run itself, is the only job holding a git write permission
+   and the only job behind a protected environment, and no verdict job sits
+   between. That is a property of the graph rather than a verdict a walk could
+   supply, so reading it is the honest half; the ``publish`` job's own summary
+   step is what gets executed, driven with the conclusions Actions hands it, and
+   shown to name every required job, both digests and the verified commit. Then
+   the ``publish`` step rehearses: with publication disabled, the default a
+   person flips, it writes no tag and no release. Red half: each required job
+   driven through ``failure``, ``skipped``, ``cancelled`` and the empty answer of
+   a job that never scheduled - each stays readable on the run the approval waits
+   for, and none of them writes anything; a build that handed out no digest, and
+   a digest that is not one, each refuse the write on their own. Each way the
+   graph itself could rot - a needed job dropped from ``needs``, a second writer,
+   a second protected environment, a verdict job reintroduced - is read out of a
+   mutated copy of the workflow, so the reader is shown to answer rather than to
+   agree.
 
 ``verify-on-master`` (actor: CI)
    The ``publish`` step with publication on, in the one run the workflow
@@ -215,7 +226,7 @@ What a dry run cannot decide offline
 The second half of the report, which the acceptance criteria require. Nothing in
 it is a hardcoded list: every entry is derived from the tooling itself - the
 required jobs read out of the promotion workflow's own ``needs``, the images
-whose digests its evidence job demands, the oldest supported baseline of the
+whose digests its publishing step demands, the oldest supported baseline of the
 #1180 constraint file and the protected environment of the lifecycle's own
 ``promote`` phase. A mechanism that becomes drivable offline therefore drops out
 of the blocked list by itself instead of sitting there unnoticed - which is what
@@ -231,14 +242,18 @@ happened to the attestation parser #1800 removed.
    * - The required jobs a promotion needs green
      - The candidate OpenAPI document needs GDAL and ``manage.py spectacular``,
        the suites need Docker and services, and the analyses need their own
-       runners. The walk supplies each job's *conclusion* to the promotion's own
-       evidence step, which is what decides, but it cannot run the jobs.
+       runners. The walk reads the ``needs`` graph that makes a red job fatal and
+       prints each job's *conclusion* for the approval, but it cannot run the
+       jobs - and a graph is a fact about the workflow, not an input the walk
+       could fabricate.
      - the workflows the promotion calls with the verified commit - the
        ``uses:`` of each required job, named by the report itself
    * - The built images whose digests the release names
      - The digests of ``mrmap-backend`` and ``mrmap-frontend`` are outputs of the
-       build that pushes to a registry; well-formed digests pass the evidence and
-       publish steps but cannot be built or pulled here.
+       build that pushes to a registry; well-formed digests pass the summary and
+       publishing steps but cannot be built, pushed or pulled here - which is why
+       the publishing step asks the registry whether a digest resolves instead of
+       trusting the text.
      - #1799 (build and promote images by digest)
    * - The CI upgrade run from the oldest supported baseline
      - The upgrade gate checks the migration graph and the #1180 boundaries

@@ -14,18 +14,19 @@ what happens once a person has merged, and it is one workflow of jobs that
 judge, jobs that run, and one job that writes.
 
 The mechanism is `.github/workflows/release-promotion.yml`: ``verify``; the
-required jobs of #1800 — ``qa``, ``codeql``, ``gates``, ``images`` and the
-documentation build ``docs`` of #1609, each a ``uses:`` of the workflow an
-ordinary change already runs, called with the commit ``verify`` proved; the
-``evidence`` job that names the verdict of all of them; and ``publish``, wired
-behind every one of them through ``needs``, guarded by one ``concurrency``
-group and one protected environment, written with nothing but the ``git`` and
-``gh`` CLIs that already run on a runner.
-``workflow_dispatch`` is the only trigger that can promote, and
-``workflow_call`` exposes the same jobs to the consumers of #1609 and #1800 so
-nobody maintains a second copy of them. There is no promotion script, no
-subcommand to run host-side, no state file and no journal: the run list is the
-record, and re-dispatching is the retry story.
+required jobs of #1800 — ``qa``, ``gates``, ``images`` and the documentation
+build ``docs`` of #1609, each a ``uses:`` of the workflow an ordinary change
+already runs, called with the commit ``verify`` proved; and ``publish``, the one
+job that writes. It needs every required job itself through ``needs``, so GitHub
+never schedules it while any of them is red, is guarded by one ``concurrency``
+group and the one protected environment of the release, and is written with
+nothing but the ``git`` and ``gh`` CLIs that already run on a runner. CodeQL
+is deliberately not a required job, and :ref:`the section below
+<what-is-not-required-and-why>` says so instead of leaving it an oversight.
+promote, and ``workflow_call`` exposes the same jobs to the consumers of #1609
+and #1800 so nobody maintains a second copy of them. There is no promotion
+script, no subcommand to run host-side, no state file and no journal: the run
+list is the record, and re-dispatching is the retry story.
 
 Why there is no orchestrator
 ============================
@@ -115,28 +116,25 @@ and a warning is a red build. It publishes nothing; the public documentation of
 a release is the managed service's own build of the approved tag
 (:ref:`docs-hosting-release-gate`).
 
-The five required jobs are where #1800 lives, and the rule behind them is that
-a release runs the checks that already exist rather than a second set invented
-for releases. Each is one ``uses:`` line plus the commit; none of them carries a
+The required jobs are where #1800 lives, and the rule behind them is that a
+release runs the checks that already exist rather than a second set invented for
+releases. Each is one ``uses:`` line plus the commit; none of them carries a
 copy of a test command, a runner or a credential that its own workflow does not
 already have, so a release cannot pass a check an ordinary change skipped, and a
 change cannot be green on a suite the release never ran. ``publish`` needs all
-five directly — not a summary of them — because a dependency GitHub itself
-enforces cannot be talked out of by anything the run wrote.
+of them directly — not a summary of them — because a dependency GitHub itself
+enforces cannot be talked out of by anything the run wrote, and because a
+verdict job is only ever a second answer to a question already answered: a
+summary that could also veto is a verdict able to disagree with the real one, and
+a summary that could not was a step waiting to be edited out.
 
-``evidence`` names the verdict rather than producing one. It reads each
-conclusion out of this run's ``needs`` context and refuses anything but the
-literal word ``success``: ``failure``, ``skipped``, ``cancelled`` and the EMPTY
-answer of a job that never scheduled are all refused, because a run that reached
-no verdict is precisely what a hand-written evidence file used to be able to
-hide. It then requires one ``sha256:<64 hex>`` digest per first-party image,
-again read from the build job's outputs. The job gates nothing by itself —
-``publish`` needs each required job directly, so ``evidence`` can only make an
-already-blocked publication readable, and it is deliberately off the critical
-path: a summary that could also veto would be a second verdict able to disagree
-with the real one. It holds ``contents: read`` and writes no ref.
+What ``publish`` does before it touches a ref is print what the approval is being
+given for: the required jobs and their conclusions from this run's ``needs``
+context, the two image digests, the verified merge commit and the version. That
+is the reviewer-facing evidence of #1800 — the run's own job results, rendered,
+rather than a document the release wrote about itself.
 
-.. admonition:: Why there is no evidence file
+.. admonition:: Why there is no evidence file, and no evidence job either
    :class: note
 
    #1583 shipped ``release_gates.py promote``, which consumed a JSON file a
@@ -148,9 +146,38 @@ with the real one. It holds ``contents: read`` and writes no ref.
    GitHub's record of the jobs that just ran for this commit: the subcommand,
    its evidence format and its tests were deleted rather than kept beside the
    native mechanism, because a second attester is a second verdict that can
-   disagree with the only one anyone should read. See
-   :ref:`release-compatibility-gates` for the three gates that remain — those
+   disagree with the only one anyone should read.
+
+   The review of #1800 removed the remaining half of the same idea. The
+   ``evidence`` job read those conclusions again and could only be redundant —
+   ``publish`` already needed each job itself — or wrong, since anything able to
+   reach a different answer from the run is one more thing to get right. Its
+   ``publish_evidence`` parser, its evidence format and its tests went with it,
+   and what survived of its purpose is a step that prints, not one that decides.
+   See :ref:`release-compatibility-gates` for the three gates that remain — those
    are genuine MrMap domain checks that nothing else performs.
+
+.. _what-is-not-required-and-why:
+
+What is not required, and why
+=============================
+
+The required set is the four jobs above, and the absence of the others is a
+decision rather than an oversight, so it is named.
+
+* **CodeQL** analyses the *tree*, on push, on pull request, on merge group and
+  weekly (:ref:`github-flow-transition` records it as not a required context on
+  either permanent branch). A release dispatch of a commit that is already
+  ``master``'s tip has been analysed as that exact tree by the push event that
+  landed it, so a second scan inside the promotion re-runs a scan of a tree
+  rather than testing something about the act of publishing. A release must not
+  wait on a scanner it cannot influence, and a scanner must not become the
+  reason a promotion is re-dispatched.
+* **Dependency scans and coverage uploads** belong to the workflows that own
+  them; the promotion calls the QA workflow, which carries them, and does not
+  re-declare them.
+* Anything a person must decide is not a job at all: the merge and the protected
+  environment approval stay human acts.
 
 ``publish`` runs behind the protected environment and re-reads ``master`` and
 the tag rather than trusting what ``verify`` saw minutes or hours earlier:

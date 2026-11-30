@@ -84,8 +84,11 @@
 #   qa       .github/workflows/quality-assurance.yml - pre-commit checks, the
 #            unit shards, the Behave acceptance scenarios, the frontend suite,
 #            the coverage gate and SonarCloud. These are the tests; a release
-#            gets no suite of its own.
-#   codeql   .github/workflows/codeql.yml - the security analyses.
+#            gets no suite of its own. The call passes SONAR_TOKEN explicitly,
+#            because a called workflow only receives secrets its own
+#            `secrets:` schema declares, and a release whose Sonar gate silently
+#            skipped would be a release that skipped its security scan. The job
+#            itself refuses to be green in that state.
 #   gates    .github/workflows/release-gates.yml - the OpenAPI/JSON:API contract
 #            diff, the bump policy and migration notes, the migration graph and
 #            the staged #1180 boundaries.
@@ -94,18 +97,40 @@
 #            and verifies their signed build provenance with `gh attestation
 #            verify`. Its digests are this run's job outputs, which is why no
 #            caller types them any more: the bytes a release names are the bytes
-#            this run built.
+#            this run built. The build pushes CANDIDATE tags only — it writes no
+#            stable ref anywhere, so nothing about a release is published before
+#            the gates below have spoken.
+#
+# No CodeQL job here, deliberately: the scanner was disabled by maintainer
+# decision and SonarCloud is the security gate (#1800 review). Requiring a
+# second scanner on the release path is not what #1800 asked for, and a required
+# job that the project has decided not to run is a release that can never happen.
 #   docs     .github/workflows/docs.yml (#1609) - the strict Sphinx portal of the
 #            reviewed tree; see below.
 #
-# `evidence` is the summary a reviewer reads before approving and the fail-closed
-# half: it re-reads the conclusion of every required job from this run's own
-# `needs` context and refuses one that is missing, skipped or cancelled. A
-# skipped dependency yields an EMPTY result rather than a failed one, so "no
-# verdict at all" is decided here instead of becoming an absent job nobody
-# noticed. Its exit status gates nothing by itself - `publish` needs each job
-# directly - which is what keeps it a readable statement rather than a second
-# verdict able to disagree with the real one.
+# There is no `evidence` JOB. An earlier draft added one to re-read the
+# conclusions of the jobs above and refuse one that was missing, skipped or
+# cancelled — but `needs` already refuses to schedule `publish` in exactly that
+# situation, so the job was a second verdict on a question the graph had already
+# answered, and `publish` then needed it, which is what made it load-bearing.
+# What a reviewer needs of it — the named jobs, their conclusions, the two
+# digests, the commit — is printed by `publish` itself into the run summary, in
+# the same step that is about to write, where the values it prints are the ones
+# it is about to use.
+#
+# WHAT IS CHECKED WHERE
+#
+#   * was each required job green for this commit — the `needs` graph, no code;
+#   * are these two digests well formed and does each name a manifest the
+#     registry really serves under the candidate tag this run pushed, with the
+#     commit recorded in its config — `publish`, because a digest shape can be
+#     checked from the text but the bytes behind it can only be asked of the
+#     registry;
+#   * does the provenance of those bytes verify — the `images` job's
+#     `verify-provenance`, upstream of `publish` through `needs` and therefore
+#     upstream of every write;
+#   * is the tag and the release free of a conflicting standing object — `verify`
+#     and re-answered by `publish` at the moment of writing.
 #
 # WHAT #1800 REMOVED
 #
@@ -303,19 +328,18 @@ jobs:
   # costs a second, and a candidate that fails it should not occupy a test matrix
   # while it is being refused.
   # -------------------------------------------------------------------------
+  # `secrets: inherit` is deliberately NOT used: it would hand the called
+  # workflow every repository secret, and a release needs exactly one of them.
+  # Declaring the mapping here is also what makes it visible which credential a
+  # release run depends on.
   qa:
     name: run the tests the release must pass
     needs: verify
     uses: ./.github/workflows/quality-assurance.yml
     with:
       sha: ${{ needs.verify.outputs.merge_commit }}
-
-  codeql:
-    name: run the security analyses
-    needs: verify
-    uses: ./.github/workflows/codeql.yml
-    with:
-      sha: ${{ needs.verify.outputs.merge_commit }}
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   gates:
     name: judge the contract, the bump and the migrations
@@ -324,20 +348,29 @@ jobs:
     with:
       sha: ${{ needs.verify.outputs.merge_commit }}
 
+  # A job that calls a reusable workflow cannot hand it MORE than the job itself
+  # holds, so the exact set the build needs is named here: `packages: write` for
+  # the candidate push (and for the registry-side tag copy in `publish` below),
+  # `id-token: write` so buildx can sign the SLSA provenance of the build it just
+  # ran, and `actions: read` so `gh attestation verify` can read that statement
+  # back. Nothing above that — no `contents: write`, no `security-events: write`,
+  # no `attestations: write` (nothing here uses actions/attest-build-provenance),
+  # and no workflow-wide grant: the workflow stays `contents: read` and each job
+  # asks for its own.
   images:
     name: build, smoke-test and attest the release images
     needs: verify
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      actions: read
     uses: ./.github/workflows/release-images.yml
     with:
       sha: ${{ needs.verify.outputs.merge_commit }}
       version: ${{ needs.verify.outputs.version }}
-      # One decision publishes one act. The same `publish` input that writes the
-      # git tag and the GitHub release here is what tags the tested digests over
-      # there; two booleans a person must keep in step across two workflows
-      # would be a second source of truth for a single act. Both writing jobs sit
-      # behind the same protected environment, so a reviewer approves twice for
-      # one release and never once for a job that writes.
-      publish: ${{ inputs.publish }}
+      # No `publish` is passed anywhere: the build stages candidates, and the
+      # stable version tags are created by `publish` below from these digests.
 
   # The required documentation build of the release (#1609, epic #1589): the
   # portal job of the ordinary documentation workflow, called with the commit
@@ -353,107 +386,51 @@ jobs:
     with:
       sha: ${{ needs.verify.outputs.merge_commit }}
 
-  # The promotion's own statement about what it is about to publish, and the
-  # fail-closed check behind it. Every conclusion here comes from this run's
-  # `needs` context - GitHub's record of the jobs that just ran for this commit -
-  # which is why there is no evidence file to write, to hand to a dispatcher, or
-  # to parse (the parser #1583 added went away with #1800). It gates nothing by
-  # itself: `publish` needs each required job directly, so this job can only make
-  # an already-blocked publication readable. It is deliberately off the critical
-  # path, because a summary that could also veto would be a second verdict able
-  # to disagree with the real one.
-  evidence:
-    name: name the evidence of the reviewed release
-    needs:
-      - verify
-      - qa
-      - codeql
-      - gates
-      - images
-      - docs
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Require every required job, for the verified commit
-        env:
-          MERGE_COMMIT: ${{ needs.verify.outputs.merge_commit }}
-          VERSION: ${{ needs.verify.outputs.version }}
-          QA_RESULT: ${{ needs.qa.result }}
-          CODEQL_RESULT: ${{ needs.codeql.result }}
-          GATES_RESULT: ${{ needs.gates.result }}
-          IMAGES_RESULT: ${{ needs.images.result }}
-          DOCS_RESULT: ${{ needs.docs.result }}
-          BACKEND_DIGEST: ${{ needs.images.outputs.backend_digest }}
-          FRONTEND_DIGEST: ${{ needs.images.outputs.frontend_digest }}
-        run: |
-          set -euo pipefail
-
-          # A required job that never ran answers with an EMPTY result, not a
-          # failed one: a skipped or cancelled dependency is indistinguishable
-          # from absence here. Anything but the word `success` is therefore
-          # refused, so "no verdict at all" can never read as "no problem".
-          problems=()
-          printf 'evidence for %s at %s:\n' "$VERSION" "${MERGE_COMMIT:0:12}" |
-            tee -a "$GITHUB_STEP_SUMMARY"
-          printf '| job | conclusion |\n|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
-          for required in qa codeql gates images docs; do
-            case "$required" in
-              qa) result="$QA_RESULT";;
-              codeql) result="$CODEQL_RESULT";;
-              gates) result="$GATES_RESULT";;
-              images) result="$IMAGES_RESULT";;
-              docs) result="$DOCS_RESULT";;
-            esac
-            printf '| %s | %s |\n' "$required" "${result:-<none>}" >> "$GITHUB_STEP_SUMMARY"
-            printf '  %-8s %s\n' "$required" "${result:-<missing>}"
-            if [ "$result" != "success" ]; then
-              problems+=("required job $required concluded ${result:-<missing>}; a release needs it green for ${MERGE_COMMIT:0:12}")
-            fi
-          done
-
-          # The digests are the build job's outputs of THIS run - never a string
-          # a caller typed, never read back from an earlier run. A release whose
-          # audit trail dead-ends is refused rather than published.
-          for image in mrmap-backend mrmap-frontend; do
-            case "$image" in
-              mrmap-backend) digest="$BACKEND_DIGEST";;
-              mrmap-frontend) digest="$FRONTEND_DIGEST";;
-            esac
-            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              problems+=("$image has no sha256:<64 hex> digest from this build, got ${digest:-<empty>}; a release names the bytes this run built and smoke-tested")
-            else
-              printf '  %-18s %s\n' "$image" "$digest"
-            fi
-          done
-
-          if [ "${#problems[@]}" -gt 0 ]; then
-            for problem in "${problems[@]}"; do
-              echo "::error::$problem"
-            done
-            exit 1
-          fi
-          printf '\n### Every required job is green for this commit\n' >> "$GITHUB_STEP_SUMMARY"
-          echo "evidence complete: 5 required jobs green, 2 image digests bound to ${MERGE_COMMIT:0:12}"
-
+  # -------------------------------------------------------------------------
+  # The only job that writes anything, anywhere, for a release
+  # -------------------------------------------------------------------------
+  #
+  # Everything upstream of it answers "were these bytes tested and proved"; this
+  # job alone turns a yes into a published release. That is why the three
+  # `needs` edges below are the whole gate: GitHub does not schedule a job while
+  # any dependency is failed, cancelled, skipped or never ran, so a red test, a
+  # red contract gate, an unattested image or a portal that did not build leaves
+  # this job unscheduled and nothing is written. No shell check, evidence file or
+  # second verdict is needed for that, and #1800 removed the draft that added one.
+  #
+  # What it writes, in one approval of the protected `release-stable`
+  # environment:
+  #
+  #   1. the two version tags in the image repositories, created by the registry
+  #      as a COPY of the digests this run built, smoke-tested and had attested —
+  #      never by a rebuild, never from a name somebody typed;
+  #   2. the annotated git tag on the commit `verify` proved;
+  #   3. the GitHub release whose body quotes those two digests.
+  #
+  # The image tags go first on purpose: a release that names digests should not
+  # exist before those digests carry the version name. Every write is idempotent
+  # — a re-run of a finished publication completes a half-finished one and
+  # changes nothing that is already right — and every conflict is refused rather
+  # than resolved, because a published version tag, a published git tag and a
+  # published release never move.
   publish:
     name: publish the reviewed release
     needs:
       - verify
       - qa
-      - codeql
       - gates
       - images
       - docs
-      - evidence
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: release-stable
     permissions:
-      # The only job that writes: the annotated tag and the GitHub release, both
-      # standing on the commit verify proved.
+      # `contents: write` for the annotated tag and the release, `packages:
+      # write` so the registry may copy this run's digests onto a version name.
+      # It builds nothing, holds no `id-token` and no signing credential, so it
+      # cannot introduce a byte this run did not build and test.
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -461,6 +438,150 @@ jobs:
           # changelog of that commit; a depth-1 checkout sees neither the
           # history nor the existing tags.
           fetch-depth: 0
+
+      # The concise native record of what is about to be published, for the
+      # reviewer who approves this job. Conclusions come from this run's own
+      # `needs` context and the digests from the build job's outputs, so the
+      # summary quotes the run it is standing in. It decides nothing — the
+      # `needs` graph above already did — and a summary that could also veto
+      # would be a second verdict able to disagree with the real one.
+      - name: Summarise the evidence this publication stands on
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          MERGE_COMMIT: ${{ needs.verify.outputs.merge_commit }}
+          BACKEND_DIGEST: ${{ needs.images.outputs.backend_digest }}
+          FRONTEND_DIGEST: ${{ needs.images.outputs.frontend_digest }}
+          QA_RESULT: ${{ needs.qa.result }}
+          GATES_RESULT: ${{ needs.gates.result }}
+          IMAGES_RESULT: ${{ needs.images.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+        run: |
+          set -euo pipefail
+          {
+            printf '### Release %s at `%s`\n\n' "$VERSION" "$MERGE_COMMIT"
+            printf '| required job | conclusion | what it decides |\n|---|---|---|\n'
+            printf '| qa | %s | tests, coverage and the Sonar quality gate |\n' "$QA_RESULT"
+            printf '| gates | %s | API contract, bump policy, migration surface |\n' "$GATES_RESULT"
+            printf '| images | %s | build, smoke test by digest, build provenance |\n' "$IMAGES_RESULT"
+            printf '| docs | %s | the strict portal build of #1609 |\n' "$DOCS_RESULT"
+            printf '\n- `mrmap-backend`  `%s`\n- `mrmap-frontend` `%s`\n' \
+              "$BACKEND_DIGEST" "$FRONTEND_DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf 'release %s at %s: qa=%s gates=%s images=%s docs=%s\n' \
+            "$VERSION" "${MERGE_COMMIT:0:12}" \
+            "$QA_RESULT" "$GATES_RESULT" "$IMAGES_RESULT" "$DOCS_RESULT"
+
+      - name: log in to the registry the build pushed to
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ needs.images.outputs.registry_host }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # The stable image tags, downstream of every gate. #1799 built these bytes
+      # and pushed a candidate name; #1800 moved the version name to here,
+      # because the build is green long before the tests, the gates and the
+      # documentation are, and an approval in front of the build job would have
+      # proved nothing about them. An approval is a person; `needs` is the order.
+      - name: Tag the tested digests with the version
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          CANDIDATE_SHA: ${{ needs.verify.outputs.merge_commit }}
+          PUBLISH: ${{ inputs.publish }}
+          BACKEND_DIGEST: ${{ needs.images.outputs.backend_digest }}
+          FRONTEND_DIGEST: ${{ needs.images.outputs.frontend_digest }}
+          BACKEND_REPOSITORY: ${{ needs.images.outputs.backend_repository }}
+          FRONTEND_REPOSITORY: ${{ needs.images.outputs.frontend_repository }}
+          REGISTRY_HOST: ${{ needs.images.outputs.registry_host }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::version '$VERSION' is not MAJOR.MINOR.PATCH"; exit 1; }
+
+          # The identity a published tag has to keep. Measured for #1582 against
+          # an isolated registry: `docker buildx build` pushes a bare image
+          # manifest while `imagetools create` copies those same bytes into a NEW
+          # index and therefore writes a DIFFERENT digest for identical content.
+          # So the index digest is not what a re-tag may be judged by — the
+          # config and the child manifests are, and those are what get compared.
+          identity() {
+            docker buildx imagetools inspect "$1" --format '{{ json .Manifest }}' \
+              | python3 -c '
+          import json, sys
+          manifest = json.load(sys.stdin)
+          children = sorted(e.get("digest", "")
+                            for e in manifest.get("manifests") or [] if e.get("digest"))
+          print(" ".join(children or [manifest.get("config", {}).get("digest", "")]))
+          '
+          }
+
+          for image in mrmap-backend mrmap-frontend; do
+            case "$image" in
+              mrmap-backend)  repository="$BACKEND_REPOSITORY";  digest="$BACKEND_DIGEST";;
+              mrmap-frontend) repository="$FRONTEND_REPOSITORY"; digest="$FRONTEND_DIGEST";;
+            esac
+
+            # One well-formed digest per image, or nothing is published. These
+            # are the build job's outputs of THIS run — the only trusted channel
+            # for them — and a release whose audit trail dead-ends is refused
+            # rather than published. Whether the digest names bytes that really
+            # exist is NOT checked from the text: the registry is asked below,
+            # and `verify-provenance` upstream already refused a digest whose
+            # attestation did not resolve.
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+              || { echo "::error::$image has no sha256:<64 hex> digest from this run's build, got ${digest:-<empty>} - the images job did not hand one out. A stable release is never published against nothing."; exit 1; }
+            # The repository has to be this image's own, on the host this run
+            # logged into: a digest handed to the wrong repository would give a
+            # version name to somebody else's bytes (or to the other image's).
+            [[ -n "$repository" && "$repository" == */"$image" ]] \
+              || { echo "::error::$image names repository '${repository:-<empty>}', which is not a repository ending in /$image; the digest would be tagged onto somebody else's artifact."; exit 1; }
+            [[ "$repository" == "$REGISTRY_HOST"/* ]] \
+              || { echo "::error::$image names repository '$repository', which is not on the registry host '$REGISTRY_HOST' this run logged into and pushed to; the version tag would be created where these bytes were never built."; exit 1; }
+
+            # Reject a conflict before writing, and never resolve it by force. A
+            # tag that already stands elsewhere is somebody else's release; the
+            # only safe answer to it is to stop.
+            standing=$(docker buildx imagetools inspect "${repository}:${VERSION}" \
+                         --format '{{ .Manifest.Digest }}' 2>/dev/null || true)
+            if [ -n "$standing" ]; then
+              if [ "$standing" = "$digest" ]; then
+                echo "$repository:$VERSION already carries $digest — nothing to write, and a re-run stays a re-run."
+                continue
+              fi
+              echo "::error::$repository:$VERSION already carries ${standing} and not the tested ${digest}. A published version tag never moves; investigate the tag rather than re-running this."
+              exit 1
+            fi
+
+            # The digest must resolve in the registry the build pushed to. A
+            # build that handed out a digest it never pushed fails here, before
+            # any stable name exists; `imagetools create` would fail anyway, and
+            # asking first is what makes the message say WHICH image.
+            docker buildx imagetools inspect "${repository}@${digest}" \
+              --format '{{ .Manifest.Digest }}' >/dev/null
+
+            if [ "$PUBLISH" != "true" ]; then
+              echo "rehearsal: would tag $repository:$VERSION at $digest (publish=false)"
+              echo "* \`$repository:$VERSION\` <- \`$digest\` (rehearsal)" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            # Source is the DIGEST and never the candidate tag, so what gets the
+            # version name is the exact manifest the smoke test and the
+            # attestation upstream spoke about — a tag could have been moved by
+            # a later run, a digest cannot.
+            docker buildx imagetools create \
+              --tag "${repository}:${VERSION}" \
+              "${repository}@${digest}"
+
+            from_digest=$(identity "${repository}@${digest}")
+            from_tag=$(identity "${repository}:${VERSION}")
+            if [ "$from_digest" != "$from_tag" ] || [ -z "$from_tag" ]; then
+              echo "::error::$repository:$VERSION does not carry the tested bytes: identity '$from_tag' for the digest '$from_digest'."
+              exit 1
+            fi
+            echo "published $repository:$VERSION = identity of $digest (the index digest may differ by design; the child manifests are the identity)"
+            echo "* \`$repository:$VERSION\` = \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Publish the tag and the GitHub release
         env:
@@ -505,13 +626,11 @@ jobs:
           # missing portal therefore has no path to publication here, and nothing
           # is published over documentation that did not build.
 
-          # One digest per first-party image, or nothing is published. The two
-          # values are the `images` job's outputs of THIS run, so they name the
-          # bytes this run built, smoke-tested and had attested (#1799); a release
-          # whose body carries no digest is an audit trail that dead-ends, so this
-          # step refuses it rather than publishing a release nobody can trace to
-          # the bytes it shipped. The `name=sha256:<64 hex>` shape stays because
-          # that is what the release body quotes below.
+          # One digest per first-party image, or nothing is published. The step
+          # above already refused a malformed one and refused a digest the
+          # registry does not serve, and it ran before any stable name existed —
+          # so what is left to guarantee here is only that the body quotes both,
+          # which is what makes a published release traceable to its bytes.
           ARTIFACTS=""
           for image in mrmap-backend mrmap-frontend; do
             case "$image" in
@@ -519,19 +638,11 @@ jobs:
               mrmap-frontend) digest="${FRONTEND_DIGEST:-}";;
             esac
             if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              if [ "$PUBLISH" = "true" ]; then
-                echo "::error::$image has no sha256:<64 hex> digest from this run's build, got ${digest:-<empty>} - the images job did not hand one out. A stable release is never published without the digest it stands for."
-                exit 1
-              fi
-              # A rehearsal still shows the body it would write, so a rehearsal
-              # of a build that handed out nothing says so in the body instead of
-              # quietly printing a body the real run could not have written.
-              echo "::warning::$image handed out no sha256:<64 hex> digest; the rehearsal prints a body without it."
-            else
-              ARTIFACTS="${ARTIFACTS}${image}=${digest}"$'\n'
+              echo "::error::$image has no sha256:<64 hex> digest from this run's build, got ${digest:-<empty>}. The image tagging should have refused the run before this step."
+              exit 1
             fi
+            ARTIFACTS="${ARTIFACTS}${image}=${digest}"$'\n'
           done
-
           # The release body is the changelog section of the verified commit
           # plus the image digests — the audit trail an operator reads, written
           # in the run that pushes the tag because a GITHUB_TOKEN tag push emits

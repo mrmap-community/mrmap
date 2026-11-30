@@ -245,18 +245,25 @@ class RetentionPolicy:
     def validate(self):
         """Check this policy against the model it names.
 
-        The value rules come first and run without a database, so a typo costs
-        an error message instead of a fire: a negative age, cap or floor is
-        nonsense, a budget of zero would be a fire which never does anything,
-        and a cap below the protected floor is a contradiction an operator has
-        to resolve rather than something the executor guesses at. The schema
-        rules come second: model, selection method and every named field are
-        asked of Django's own metadata. A method which is not callable and a
-        field which does not exist are both a wrong contract, not an empty
-        result, and are refused here.
+        Two halves, in this order: the value rules first and without a database,
+        so a typo costs an error message instead of a fire, then the schema rules
+        against Django's own metadata. A method which is not callable and a field
+        which does not exist are both a wrong contract, not an empty result, and
+        are refused here.
 
         Raises:
             RetentionPolicyError: anything to fix before this policy may run
+        """
+        self._check_values()
+        self._check_schema()
+
+    def _check_values(self):
+        """The bounds of this entry as numbers, without touching the database.
+
+        A negative age, cap or floor is nonsense, a budget of zero would be a
+        fire which never does anything, and a cap below the protected floor is a
+        contradiction an operator has to resolve rather than something the
+        executor guesses at.
         """
         if not self.id or not self.app_label or not self.model_name:
             raise RetentionPolicyError(
@@ -287,6 +294,14 @@ class RetentionPolicy:
                     f"{ABSOLUTE_MIN_PER_SCOPE} row(s), the protected floor "
                     f"decides the rest")
 
+    def _check_schema(self):
+        """The fields and the domain door this entry names, of the model itself.
+
+        The door to the rows is a classmethod of the owning model, next to the
+        fields its guards read — a manager of the model would do too, but neither
+        a plain instance method nor a field, which the signature check below is
+        what separates from a real selector.
+        """
         model = self.model_class()
         for name in (self.time_field, self.order_column, self.scope_field):
             if name is None:
@@ -296,10 +311,6 @@ class RetentionPolicy:
             except FieldDoesNotExist:
                 raise RetentionPolicyError(
                     f"policy {self.id}: {self.label} has no field {name}") from None
-        # the door to the rows is a classmethod of the owning model, next to the
-        # fields its guards read - a manager of the model would do too, but
-        # neither a plain instance method nor a field, which the signature check
-        # below is what separates from a real selector
         selector = getattr(model, self.selection_method, None)
         if not callable(selector):
             raise RetentionPolicyError(

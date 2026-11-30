@@ -213,18 +213,33 @@ def select_eligible(queryset, *, scope_field, time_field, protected=(),
     scopes, total_scopes = _scope_page(
         queryset, scope_field=scope_field, offset=scope_offset,
         page_size=page_size)
+    return _choose(queryset, scope_field=scope_field, time_field=time_field,
+                   guards=guards, held=held, age_bound=age_bound,
+                   scopes=scopes, scope_offset=scope_offset,
+                   total_scopes=total_scopes, cap=cap, floor=floor,
+                   limit=limit)
 
+
+def _choose(queryset, *, scope_field, time_field, guards, held, age_bound,
+            scopes, scope_offset, total_scopes, cap, floor, limit):
+    """The choosing pass over one page of scopes: ids, and what held them back.
+
+    The body of :func:`select_eligible` once its arguments are settled, kept
+    apart because the two answer different questions: that function decides what
+    a look is *allowed* to reach, this walks the scopes it was handed.
+
+    Three answers the fire reads together: ``pending`` says this look stopped
+    before the work was done, ``counted`` says which scopes its numbers
+    describe — so the executor advances past exactly those and no scope is ever
+    counted into one fire twice. One pass per fire is the design: a scope left
+    behind is the next fire's work, and the next fire finding it again is what
+    makes a restart a continuation rather than a repetition.
+    """
     eligible = []
     reasons = OrderedDict()
     kept = 0
     scanned = 0
     counted = 0
-    # three answers the fire reads together: ``pending`` says this look stopped
-    # before the work was done, ``counted`` says which scopes its numbers
-    # describe — so the executor advances past exactly those and no scope is
-    # ever counted into one fire twice. One pass per fire is the design: a
-    # scope left behind is the next fire's work, and the next fire finding it
-    # again is what makes a restart a continuation rather than a repetition.
     pending = total_scopes > scope_offset + len(scopes)
 
     for scope in scopes:

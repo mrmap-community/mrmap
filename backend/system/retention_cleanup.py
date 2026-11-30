@@ -101,14 +101,44 @@ class _Budget:
         self.batches -= 1
 
 
-def _summary(policy, cutoff, *, mode, selected, rows_deleted, protected,
-             kept_by_bound, scanned, scopes_visited, scopes_total, batches,
-             continuation, failures, started, age_days, cap, floor):
+class _Totals:
+    """What one fire has seen, summed over the batches it ran.
+
+    A bag of counters rather than fifteen arguments to the report builder: the
+    same accumulator is what a preview, a run and a declined policy report, so
+    the three cannot hand an operator a different set of keys.
+    """
+
+    def __init__(self):
+        self.selected = 0
+        self.rows_deleted = 0
+        self.protected = OrderedDict()
+        self.kept_by_bound = 0
+        self.scanned = 0
+        self.scopes_visited = 0
+        self.scopes_total = 0
+        self.batches = 0
+
+    def add(self, count, view, *, deleted):
+        """Fold one batch's answer into the totals of the fire."""
+        self.batches += 1
+        self.selected += count
+        self.rows_deleted += count if deleted else 0
+        self.scanned += view.scanned
+        self.scopes_visited += view.scopes_visited
+        self.scopes_total = max(self.scopes_total, view.scopes_total)
+        self.kept_by_bound += view.kept_by_bound
+        for reason, in_count in view.protected.items():
+            self.protected[reason] = self.protected.get(reason, 0) + in_count
+
+
+def _summary(policy, cutoff, *, mode, totals, continuation, failures,
+             age_days, cap, floor, seconds):
     """The structured answer of one policy, as the log line and the CLI print it.
 
-    One builder for both paths on purpose: the counts of a preview and the
-    counts of a run have to mean the same thing, and two builders is where that
-    equivalence would quietly die.
+    One builder for every report of a policy on purpose: the counts of a preview
+    and the counts of a run have to mean the same thing, and two builders is
+    where that equivalence would quietly die.
     """
     return {
         "policy": policy.id,
@@ -121,20 +151,20 @@ def _summary(policy, cutoff, *, mode, selected, rows_deleted, protected,
         "age_days": age_days,
         "max_per_scope": cap,
         "protected_min": floor,
-        "selected": selected,
-        "would_delete": selected,
-        "rows_deleted": rows_deleted,
-        "protected": _reasons(protected),
-        "protected_total": sum(protected.values()),
-        "kept_by_bound": kept_by_bound,
+        "selected": totals.selected,
+        "would_delete": totals.selected,
+        "rows_deleted": totals.rows_deleted,
+        "protected": _reasons(totals.protected),
+        "protected_total": sum(totals.protected.values()),
+        "kept_by_bound": totals.kept_by_bound,
         "kept_reason": KEPT_BY_BOUND,
-        "scanned": scanned,
-        "scopes_visited": scopes_visited,
-        "scopes_total": scopes_total,
-        "batches": batches,
+        "scanned": totals.scanned,
+        "scopes_visited": totals.scopes_visited,
+        "scopes_total": totals.scopes_total,
+        "batches": totals.batches,
         "continuation": continuation,
         "failures": failures,
-        "seconds": round(time.monotonic() - started, 3),
+        "seconds": seconds,
     }
 
 
@@ -207,6 +237,80 @@ def _batch(policy, *, cutoff, age_seconds, cap, floor, limit, scope_offset,
         return None, None
 
 
+class _Fire:
+    """The bounded batches of one policy, and how far they got.
+
+    Apart from :func:`run_policy` because the two answer different questions:
+    this walks the batches against a budget, and the report says what the policy
+    is allowed to take back. The budget is asked before every batch, never
+    assumed — which is also why a fire is safe to interrupt.
+    """
+
+    def __init__(self, policy, cutoff, *, execute, binds):
+        self.policy = policy
+        self.cutoff = cutoff
+        self.execute = execute
+        self.failures = []
+        self.budget = _Budget(policy)
+        self.totals = _Totals()
+        self.started = time.monotonic()
+        self.age_days, self.cap, self.floor = policy.bounds(**(binds or {}))
+        # one subtraction for the whole fire: every batch decides against the
+        # same instant, whatever the batches before it took
+        self.age_seconds = (None if self.age_days is None
+                            else self.age_days * 86400)
+        # the scope page walks forward while the fire is long: a fire which kept
+        # re-looking at the first scopes would never reach the last ones and
+        # would report the same page's protection counts once per batch
+        self.scope_offset = 0
+        self.pending = False
+
+    def run(self):
+        """The whole fire, as the report an operator and a log store read."""
+        while self.budget.can_run_another_batch() and self._step():
+            pass
+        return _summary(
+            self.policy, self.cutoff,
+            mode="execute" if self.execute else "preview",
+            totals=self.totals, continuation=self._continuation(),
+            failures=self.failures, age_days=self.age_days, cap=self.cap,
+            floor=self.floor,
+            seconds=round(time.monotonic() - self.started, 3))
+
+    def _step(self):
+        """One batch; ``False`` ends the walk."""
+        taken, view = _batch(
+            self.policy, cutoff=self.cutoff, age_seconds=self.age_seconds,
+            cap=self.cap, floor=self.floor,
+            limit=min(self.policy.batch_size, self.budget.rows),
+            scope_offset=self.scope_offset, execute=self.execute,
+            failures=self.failures)
+        if view is None:
+            return False
+        count = len(taken.eligible)
+        self.budget.charge(count)
+        self.totals.add(count, view, deleted=self.execute)
+        self.scope_offset += view.scopes_visited
+        self.pending = view.pending
+        # a look which did not report ``pending`` covered every scope there is,
+        # and a preview takes nothing — so looking at the same page again would
+        # answer the same ids a second time. One bounded look is a preview; the
+        # walk only goes on where rows actually go away.
+        return self.pending and self.execute
+
+    def _continuation(self):
+        """How far the walk got — not the question whether the policy may act.
+
+        ``skipped`` on the report answers the opt-in and this answers the walk;
+        one field answering both is how the two would start to disagree.
+        """
+        if self.failures:
+            return "failed"
+        if self.pending or not self.budget.can_run_another_batch():
+            return "continued"
+        return "done"
+
+
 def run_policy(policy, *, cutoff=None, execute=False, binds=None):
     """One fire over one policy, as a bounded and structured summary.
 
@@ -235,70 +339,7 @@ def run_policy(policy, *, cutoff=None, execute=False, binds=None):
         # is not gated: the counts of a policy which is not allowed to delete
         # are exactly what an operator reads before opting it in.
         return _skipped(policy, cutoff)
-    age_days, cap, floor = policy.bounds(**(binds or {}))
-    age_seconds = None if age_days is None else age_days * 86400
-    budget = _Budget(policy)
-    failures = []
-    protected = OrderedDict()
-    kept_by_bound = 0
-    scanned = 0
-    scopes_visited = 0
-    scopes_total = 0
-    selected = 0
-    rows_deleted = 0
-    batches = 0
-    pending = False
-    started = time.monotonic()
-    # the scope page walks forward while the fire is long: a fire which kept
-    # re-looking at the first scopes would never reach the last ones and would
-    # report the same page's protection counts once per batch
-    scope_offset = 0
-
-    while budget.can_run_another_batch():
-        taken, view = _batch(
-            policy, cutoff=cutoff, age_seconds=age_seconds, cap=cap,
-            floor=floor, limit=min(policy.batch_size, budget.rows),
-            scope_offset=scope_offset, execute=execute, failures=failures)
-        if view is None:
-            break
-        batches += 1
-        count = len(taken.eligible)
-        budget.charge(count)
-        selected += count
-        rows_deleted += count if execute else 0
-        # the selection counts a scope only once it has covered it whole, so
-        # these numbers may be added unconditionally and still describe every
-        # scope of the table exactly once — and the walk advances by exactly the
-        # scopes which were covered, never past one whose counts are missing
-        scanned += view.scanned
-        scopes_visited += view.scopes_visited
-        scopes_total = max(scopes_total, view.scopes_total)
-        kept_by_bound += view.kept_by_bound
-        for reason, in_count in view.protected.items():
-            protected[reason] = protected.get(reason, 0) + in_count
-        scope_offset += view.scopes_visited
-        pending = view.pending
-        if not pending or not execute:
-            # a look which did not report ``pending`` covered every scope there
-            # is, and a preview takes nothing — so looking at the same page
-            # again would answer the same ids a second time. One bounded look is
-            # a preview; the walk only goes on where rows actually go away.
-            break
-
-    if failures:
-        continuation = "failed"
-    elif pending or not budget.can_run_another_batch():
-        continuation = "continued"
-    else:
-        continuation = "done"
-    return _summary(
-        policy, cutoff, mode="execute" if execute else "preview",
-        age_days=age_days, cap=cap, floor=floor,
-        selected=selected, rows_deleted=rows_deleted,
-        protected=protected, kept_by_bound=kept_by_bound,
-        scanned=scanned, scopes_visited=scopes_visited,
-        scopes_total=scopes_total, batches=batches,
-        continuation=continuation, failures=failures, started=started)
+    return _Fire(policy, cutoff, execute=execute, binds=binds).run()
 
 
 def _skipped(policy, cutoff, binds=None):
@@ -306,37 +347,15 @@ def _skipped(policy, cutoff, binds=None):
 
     A skipped policy is answered rather than left out: an operator asking "what
     would retention do here?" needs the reason a policy does nothing as much as
-    the counts of the ones which do.
+    the counts of the ones which do. Built by the very ``_summary`` a real fire
+    uses, over an empty accumulator, so the two paths of one report cannot
+    disagree about its keys — and the bounds it names are the ones a fire of
+    this policy would have used.
     """
-    return {
-        "policy": policy.id,
-        "model": policy.label,
-        "mode": "preview",
-        "enabled": False,
-        "skipped": policy.skip_reason(),
-        "destructive": policy.is_destructive,
-        "cutoff": cutoff.isoformat(),
-        # the bounds a fire of this policy would have used: the same effective
-        # numbers ``_summary`` reports, so the two paths of one report never
-        # disagree about what a policy allows
-        "age_days": policy.bounds(**(binds or {}))[0],
-        "max_per_scope": policy.bounds(**(binds or {}))[1],
-        "protected_min": policy.bounds(**(binds or {}))[2],
-        "selected": 0,
-        "would_delete": 0,
-        "rows_deleted": 0,
-        "protected": {},
-        "protected_total": 0,
-        "kept_by_bound": 0,
-        "kept_reason": KEPT_BY_BOUND,
-        "scanned": 0,
-        "scopes_visited": 0,
-        "scopes_total": 0,
-        "batches": 0,
-        "continuation": "skipped",
-        "failures": [],
-        "seconds": 0.0,
-    }
+    age_days, cap, floor = policy.bounds(**(binds or {}))
+    return _summary(policy, cutoff, mode="preview", totals=_Totals(),
+                    continuation="skipped", failures=[], age_days=age_days,
+                    cap=cap, floor=floor, seconds=0.0)
 
 
 def _run(policy_ids, *, cutoff, execute, binds=None):

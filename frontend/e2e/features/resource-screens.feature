@@ -30,7 +30,7 @@ Feature: Resource screens through one generic adapter
       | resource | record                   | opens  |
       | wms      | {seed.wms.title}         | show   |
       | dataset  | {seed.dataset.title}     | select |
-      | keyword  | meteorology              | edit   |
+      | keyword  | {seed.keyword}           | edit   |
 
   Scenario: A service record opens its show screen
     Given the acceptance stack answers
@@ -45,7 +45,7 @@ Feature: Resource screens through one generic adapter
     # target unproven (#1690 review, finding 2).
     Given the acceptance stack answers
     When I open the list of keyword
-    And I open the record "meteorology" of keyword
+    And I open the record "{seed.keyword}" of keyword
     Then the "edit" dialog of keyword is open
     And no error alert appears
 

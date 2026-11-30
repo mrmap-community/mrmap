@@ -23,7 +23,7 @@ Feature: An absent control cannot pass
       | resource | record                   | action |
       | wms      | {seed.wms.title}         | show   |
       | dataset  | {seed.dataset.title}     | select |
-      | keyword  | meteorology              | edit   |
+      | keyword  | {seed.keyword}           | edit   |
 
   Scenario: No dialog of the WMS list is open while it is being listed
     # The positive counterpart is the edit-dialog scenario of

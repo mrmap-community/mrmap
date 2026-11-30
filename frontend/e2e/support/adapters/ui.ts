@@ -124,7 +124,7 @@ export class UiAdapter {
   }
 
   /** A list-level control of the screen's region — strict and auto-waiting. */
-  listControl(kind: "button" | "searchbox", name: RegExp): Locator {
+  listControl(kind: "button", name: RegExp): Locator {
     return this.screenRegion().getByRole(kind, { name });
   }
 
@@ -182,15 +182,6 @@ export class UiAdapter {
   /** A control inside the named dialog — strict, auto-waiting, portal-safe. */
   dialogControl(name: RegExp, kind: "button" | "combobox" | "textbox" | "option", control: RegExp | string) {
     return this.dialog(name).getByRole(kind, { name: control, exact: typeof control === "string" });
-  }
-
-  /**
-   * A field of the named dialog (or of the page, with no dialog) by its label.
-   * `getByLabel` follows the label/`for` contract the app renders, so a form
-   * control is found the way a user finds it.
-   */
-  dialogField(label: string, name?: RegExp): Locator {
-    return (name ? this.dialog(name) : this.page).getByLabel(label, { exact: true });
   }
 
   /** The name the app bar shows for a locale, e.g. `de` → "deutsch". */

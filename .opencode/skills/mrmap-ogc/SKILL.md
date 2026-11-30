@@ -37,7 +37,7 @@ requests, monitoring probes, or `frontend/src/ows-lib` / `react-ows-lib`.
 - External OGC HTTP goes through `registry/ows_lib/client/core.py` `OgcClient`: default timeout
   10 s, redirects followed manually at most `MAX_REDIRECTS` and refused when the chain leaves the
   origin host (#1100). New outbound requests set an explicit timeout and do not follow
-  cross-host redirects (CodeQL runs `security-extended`; SonarCloud flags insecure-looking URLs —
+  cross-host redirects (SonarCloud flags insecure-looking URLs —
   a normative OGC/ISO/INSPIRE identifier is suppressed with `NOSONAR` + reason on the reported
   line, never rewritten, root `AGENTS.md`).
 - XML from upstream is untrusted: parse with hardened lxml settings where the pattern exists

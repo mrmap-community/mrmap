@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { HttpClientBase, useHttpClientContext } from './HttpClientContext';
+import { apiBaseUrlFrom, HttpClientBase, useHttpClientContext } from './HttpClientContext';
 
 const LOCALE_STORAGE_NAME = 'RaStore.locale';
 
@@ -74,6 +74,43 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// The origin the boot asks (#1873). The shipped deployment proxies /api, /ws
+// and /mrmap-proxy from the very origin it serves the SPA from, so the bundle
+// must not name a host of its own: 'self' of the edge is evaluated against the
+// hostname the browser used, not against EXTERNAL_BASE_URL at build time.
+describe('apiBaseUrlFrom', () => {
+  it('asks the origin the page was opened under', () => {
+    for (const page of ['http://localhost:18081', 'http://127.0.0.1:18081',
+                        'https://mrmap.example.com']) {
+      expect(apiBaseUrlFrom(undefined, undefined, undefined, page)).toBe(page);
+    }
+  });
+
+  it('takes the configured origin where the api really is elsewhere', () => {
+    // the vite dev server of npm run dev proxies nothing, so its page on
+    // :5173 names the backend of :8001 (frontend/.env.development)
+    expect(apiBaseUrlFrom('http', 'localhost', '8001', 'http://localhost:5173'))
+      .toBe('http://localhost:8001');
+  });
+
+  it('ignores a half configured base instead of asking an undefined host', () => {
+    const page = 'http://localhost:18081';
+    expect(apiBaseUrlFrom('http', undefined, undefined, page)).toBe(page);
+    expect(apiBaseUrlFrom('http', 'localhost', undefined, page)).toBe(page);
+  });
+
+  it('strips a trailing slash, which would make the axios join //api/...', () => {
+    expect(apiBaseUrlFrom('http', 'localhost', '8001/', 'http://localhost:5173'))
+      .toBe('http://localhost:8001');
+    expect(apiBaseUrlFrom(undefined, undefined, undefined, 'http://localhost:18081/'))
+      .toBe('http://localhost:18081');
+    // a run of them too: the strip is a loop rather than /\/+$/, which
+    // backtracks over exactly this input (Sonar S5996 on an operator value)
+    expect(apiBaseUrlFrom(undefined, undefined, undefined, `http://localhost:18081${'/'.repeat(64)}`))
+      .toBe('http://localhost:18081');
+  });
+});
+
 describe('HttpClientBase', () => {
   it('fetches the document once per locale for the whole application', async () => {
     localStorage.setItem(LOCALE_STORAGE_NAME, 'en');
@@ -89,6 +126,12 @@ describe('HttpClientBase', () => {
 
     const [url, config] = mocks.get.mock.calls[0];
     expect(url).toContain('/api/schema');
+    // same-origin of the page, never the address of a build time (#1873): an
+    // absolute host here is what CSP connect-src 'self' of the edge answers
+    // with a console violation and a boot stuck at "Downloading OpenAPI
+    // schema" - on every hostname but the one the bundle was baked for
+    expect(url.startsWith(window.location.origin), `${url} stays on the page origin`)
+      .toBe(true);
     expect(config.params).toEqual({ lang: 'en' });
     expect(config.headers['Accept-Language']).toBe('en');
     await waitFor(() => screen.getAllByText('ready'));

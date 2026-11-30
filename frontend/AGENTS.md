@@ -35,6 +35,13 @@ and provides reusable hooks and components for schema-driven UI.
 Resource-specific components customize presentation and workflows
 on top of that foundation.
 
+The api has no address of its own in the shipped bundle: `context/HttpClientContext.tsx` takes the
+origin the browser loaded the page from, and the socket of `jsonapi/components/Realtime/RealtimeBus.tsx`
+follows it, which is what makes CSP `connect-src 'self'` of the edge satisfiable under any hostname
+(#1873). `VITE_API_*` is the override for an api on a genuinely foreign origin — only
+`frontend/.env.development`, the vite dev server, may set it; a `frontend/.env` would pin the shipped
+image to one hostname again, and `vite.config.spec.mjs` fails on one.
+
 When implementing frontend changes:
 
 - Inspect existing schema hooks and components in jsonapi/ first.

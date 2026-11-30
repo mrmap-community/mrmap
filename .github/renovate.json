@@ -1,6 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "semanticCommits": "enabled",
   "enabledManagers": ["npm", "pip_requirements", "dockerfile", "docker-compose", "github-actions"],
   "dependencyDashboard": {
     "enabled": true
@@ -21,6 +22,12 @@
     "automerge": false
   },
   "packageRules": [
+    {
+      "description": "Bump override ranges to avoid lockfile-only EOVERRIDE failures (renovatebot/renovate#48298)",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["overrides"],
+      "rangeStrategy": "bump"
+    },
     {
       "description": "Keep TypeScript compatible with typescript-eslint 8.72.0",
       "matchManagers": ["npm"],

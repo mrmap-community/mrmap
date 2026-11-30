@@ -165,14 +165,14 @@ What is not required, and why
 The required set is the four jobs above, and the absence of the others is a
 decision rather than an oversight, so it is named.
 
-* **CodeQL** analyses the *tree*, on push, on pull request, on merge group and
-  weekly (:ref:`github-flow-transition` records it as not a required context on
-  either permanent branch). A release dispatch of a commit that is already
-  ``master``'s tip has been analysed as that exact tree by the push event that
-  landed it, so a second scan inside the promotion re-runs a scan of a tree
-  rather than testing something about the act of publishing. A release must not
-  wait on a scanner it cannot influence, and a scanner must not become the
-  reason a promotion is re-dispatched.
+* **No security scanner beyond Sonar.** CodeQL was removed from this repository
+  by maintainer decision, and ``quality-assurance.yml`` carries SonarCloud - its
+  quality gate and its ``sonarcloud`` analysis - for every run, so the release
+  inherits the security analysis the ordinary change already gets and adds no
+  second scanner of its own. A scanner that a person has to keep healthy is not
+  a dependency of a publication it cannot inform: the thing the promotion tests
+  is the act of publishing, and the tree it publishes is the tree the QA run
+  analysed.
 * **Dependency scans and coverage uploads** belong to the workflows that own
   them; the promotion calls the QA workflow, which carries them, and does not
   re-declare them.

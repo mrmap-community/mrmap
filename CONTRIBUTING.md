@@ -158,13 +158,12 @@ To activate it, merge the configuration and workflow changes into the repository
 default branch, then install the [Renovate GitHub app](https://github.com/apps/renovate)
 and grant it access to this repository. Renovate targets the default branch.
 
-Renovate opens update pull requests immediately. Quality Assurance and CodeQL run
+Renovate opens update pull requests immediately. Quality Assurance runs
 on pull requests, installing and testing the proposed dependency versions; pushes
 to `renovate/**` branches do not start a second set of checks. A new commit cancels
 superseded workflow runs for the same pull request or branch. Automatic merging
 is disabled. Configure branch protection to require `pre-commit-checks`,
-`acceptance-tests`, `unit-tests`, `frontend-tests`, `backend-coverage`,
-`CodeQL (python)` and `CodeQL (javascript-typescript)` before merging.
+`acceptance-tests`, `unit-tests`, `frontend-tests` and `backend-coverage` before merging.
 
 Regular updates are limited to one active branch and three open pull requests,
 with at most two new pull requests per hour. Frontend minor and patch updates are

@@ -91,11 +91,18 @@ HTTP_DURATION_BOUNDARIES = (
 
 #: The dimensions of that histogram which may identify a caller or raise the
 #: cardinality of the store without answering a question are projected away
-#: *before* aggregation, which is where the memory a View saves is saved. A
-#: cardinality cap is therefore not configured on top of this list.
+#: *before* aggregation, which is where the memory a View saves is saved.
 HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
     "http.request.method", "url.scheme", "http.route",
     "http.response.status_code", "error.type"})
+
+#: The cardinality bound of the pinned SDK is *not* configured here on purpose:
+#: ``PeriodicExportingMetricReader`` takes it as a ``cardinality_limits`` argument
+#: with no environment variable behind it, its default already caps every
+#: instrument at 2000 series, and a limit which is too low drops whole routes into
+#: the SDK's ``otel.metric.overflow`` series. Losing a route from the stream #1781
+#: compares is worse than the caller address a View already projects away, so the
+#: projection is the operative bound and the cap stays at the release default.
 
 #: The same instrument records a second, *legacy* duration histogram in
 #: milliseconds when ``OTEL_SEMCONV_STABILITY_OPT_IN`` is not ``http`` - the value

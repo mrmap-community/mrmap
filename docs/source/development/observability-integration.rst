@@ -247,8 +247,13 @@ the integration.
        ``http.response.status_code`` and ``error.type``, with the explicit
        buckets of ``HTTP_DURATION_BOUNDARIES`` including the **0.4 s** boundary the
        slow-request comparison of #1781 reads. The projection happens before
-       aggregation, which is where the memory a View saves is saved, so no
-       cardinality cap is configured on top of it. The legacy millisecond twin
+       aggregation, which is where the memory a View saves is saved. It is also
+       the only cardinality bound this integration configures: the pinned SDK caps
+       each instrument at 2000 series through the ``cardinality_limits`` argument
+       of ``PeriodicExportingMetricReader``, which has no environment variable, and
+       a capped request-duration histogram would drop whole routes rather than one
+       caller's address - so the bound comes from projecting the dimensions away,
+       not from a limit which discards what is left. The legacy millisecond twin
        ``http.server.duration`` - the stream the instrumentor records when
        ``OTEL_SEMCONV_STABILITY_OPT_IN`` is not ``http`` - has a View of its own
        onto the three names of its own convention which identify nothing

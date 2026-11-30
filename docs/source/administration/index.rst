@@ -35,6 +35,7 @@ files and resolvers by ``scripts/test_low_memory_deployment.py``.
    :maxdepth: 2
 
    release-operator-runbook
+   retention-policies
    authentication
    permissions
    fetch-host-policy

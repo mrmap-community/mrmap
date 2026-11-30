@@ -9,6 +9,8 @@ which still holds for the post_migrate receivers of ``system/apps.py``.
 
 from django.db import models
 
+from system.retention_selection import select_eligible
+
 
 class AttemptOutcome(models.TextChoices):
     """How one attempt of a task ended, as the worker signals reported it.
@@ -156,6 +158,52 @@ class CeleryTaskAttempt(models.Model):
         # names the attempt and nothing else: no argument, no url, no
         # identity beyond the task uuid (#1330's privacy boundary)
         return f"{self.task_name}#{self.task_id}/{self.attempt_no}"
+
+    @classmethod
+    def for_retention(cls, *, cutoff, age_seconds=None, cap=None, floor=0,
+                      limit=None, pks=None, scope_offset=0):
+        """The attempt samples one bounded retention batch may consider (#1499).
+
+        The read plan of ``system.retention_cleanup``, on the model it selects
+        (#1397). The selection itself — age OR cap, floor, the stable order,
+        the paging over the queue scopes — is the arithmetic of
+        :func:`system.retention_selection.select_eligible`; what is *this
+        table's* business and lives here is the guard: an attempt which never
+        reported an end is the open question of #1330, not retention material.
+        It is the abandon sweep of ``system.tasks`` which decides what an open
+        row means — it declares the lost worker an uncertain observation, which
+        is the answer the aggregation of #1326 is allowed to give — and a
+        retention policy which took such a row first would replace a labelled
+        uncertainty with silence.
+
+        Stated as a hold rather than as a base filter, so the preview of #1499
+        can tell an operator *why* rows stayed instead of only that they did.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest rows per queue the count protects.
+            floor (int): newest rows per queue the protected floor protects.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead of
+                choosing new ones.
+            scope_offset (int): the first queue scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids and
+            the counts of what the guard held.
+        """
+        return select_eligible(
+            cls.objects.all(),
+            scope_field="queue",
+            time_field="recorded_at",
+            protected=(
+                ("attempt without an end (#1330): the abandon sweep of "
+                 "system.tasks decides it, never a retention policy",
+                 models.Q(outcome="")),
+            ),
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset)
 
     @property
     def is_terminal(self):

@@ -315,3 +315,74 @@ def detect_task_performance(self, *args, **kwargs):
         len(summary["published"]), summary["resolved"],
         summary["worker_inspection"])
     return summary
+
+
+@shared_task(queue=celery_queues.DB_ROUTINES, bind=True, base=SingletonTask)
+def run_retention_policies(self, *args, **kwargs):
+    """Fires the retention policies an operator opted in to (#1499).
+
+    The executor of ``system.retention_cleanup`` does the work; this is the
+    beat seam around it. Three things belong here and nowhere else:
+
+    *   it answers ``disabled`` without touching the database at all when the
+        registry has no enabled policy, so a deployment which never opted in
+        pays no query per fire - ``RETENTION_CLEANUP_ENABLED`` off means every
+        policy is disabled, which means this is the whole body in practice;
+    *   it is a ``SingletonTask`` on ``db-routines``, so beat never stacks two
+        fires of the same schedule onto one another - the correctness of a
+        second worker does not depend on that (the executor re-checks under
+        ``select_for_update(skip_locked=True)``), but a fire which cannot do
+        more work than the first one is pure load;
+    *   one policy which fails does not end the fire: the executor isolates a
+        failing policy into its ``failures``, and the line below reports the
+        policies which still did their bounded work.
+
+    ``policy`` in the keyword arguments restricts the fire to one policy, which
+    is what the management command uses when an operator asks about a single
+    dataset; anything the registry does not deem enabled is reported as skipped
+    rather than run.
+    """
+    from system.retention_cleanup import execute
+    from system.retention_policies import (RetentionPolicyError,
+                                           enabled_policies)
+
+    enabled = enabled_policies()
+    if not enabled:
+        return {"status": "disabled",
+                "reason": "no retention policy is enabled (#1497: new "
+                          "destructive policies are preview-only)"}
+    requested = kwargs.get("policy")
+    if requested:
+        # the fire narrows to what the caller asked for AND the registry allows;
+        # a name which is not enabled is not silently dropped, it is answered
+        wanted = (requested,) if isinstance(requested, str) else tuple(requested)
+        allowed = {policy.id for policy in enabled}
+        fire = tuple(name for name in wanted if name in allowed)
+        if not fire:
+            return {"status": "skipped", "requested": list(wanted),
+                    "reason": "none of the requested policies is enabled"}
+    else:
+        fire = None
+    try:
+        result = execute(fire)
+    except RetentionPolicyError as error:
+        # the registry itself does not answer: nothing may be deleted, and the
+        # beat row stays for the next fire, because this is a code or config
+        # error an operator has to see rather than a state to recover from
+        logger.error("Retention policies (#1499) did not run: %s", error)
+        return {"status": "error", "reason": str(error)}
+
+    for summary in result["policies"]:
+        if summary["rows_deleted"] or summary["failures"]:
+            logger.info(
+                "Retention policy %s on %s (#1499): %s rows deleted in %s "
+                "batches over %s of %s scopes, %s rows protected by %s "
+                "guard(s), %s kept by the cap/floor, continuation %s%s",
+                summary["policy"], summary["model"], summary["rows_deleted"],
+                summary["batches"], summary["scopes_visited"],
+                summary["scopes_total"], summary["protected_total"],
+                len(summary["protected"]), summary["kept_by_bound"],
+                summary["continuation"],
+                "; failures: " + "; ".join(summary["failures"])
+                if summary["failures"] else "")
+    return result

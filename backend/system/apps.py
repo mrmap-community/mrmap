@@ -23,6 +23,10 @@ TASK_PERFORMANCE_EXPORT_TASK_NAME = "publish celery task performance"
 #: tests look the row up by it
 TASK_PERFORMANCE_DETECTION_TASK_NAME = "detect task performance"
 
+#: the name the retention executor of #1499 has in the schedule of beat; the
+#: tests look the row up by it
+RETENTION_CLEANUP_TASK_NAME = "run retention policies"
+
 
 def create_slow_request_dump_cleanup_task(sender, **kwargs):
     """Creates the periodic task which keeps the slow request dumps bounded.
@@ -204,6 +208,47 @@ def create_task_performance_detection_task(sender, **kwargs):
     )
 
 
+def create_retention_cleanup_task(sender, **kwargs):
+    """Creates the periodic task which fires the enabled retention policies.
+
+    Like the exporter of #1391 the row exists only while the feature is on and
+    is removed while it is off: #1497 keeps a new destructive policy
+    preview-only on upgrade, and a deployment which never opted in should not
+    pay a beat fire to discover that. The row is keyed by its own name, so an
+    operator who re-scheduled it over the api keeps the cadence they chose for
+    as long as the switch stays on — the same rule every other beat row of this
+    app follows, and what "schedule registration idempotent and preserve
+    operator edits" of #1499 means in this codebase.
+
+    The switch of the work itself is ``RETENTION_CLEANUP_ENABLED``, read on
+    every migrate, so opting in is an environment change plus a migrate; the
+    task answers ``disabled`` without a query either way, so a row which
+    outlives the switch costs nothing but a fire.
+    """
+    from django.conf import settings
+    from django_celery_beat.models import IntervalSchedule, PeriodicTask
+
+    if not getattr(settings, "RETENTION_CLEANUP_ENABLED", False):
+        # only this function's own row is touched; a row the operator renamed
+        # is theirs and stays
+        PeriodicTask.objects.filter(
+            name=RETENTION_CLEANUP_TASK_NAME).delete()
+        return
+
+    interval = max(1, int(getattr(
+        settings, "RETENTION_CLEANUP_INTERVAL_MINUTES", 60)))
+    schedule, _ = IntervalSchedule.objects.get_or_create(
+        every=interval, period=IntervalSchedule.MINUTES)
+
+    PeriodicTask.objects.get_or_create(
+        name=RETENTION_CLEANUP_TASK_NAME,
+        defaults={
+            "interval": schedule,
+            "task": "system.tasks.run_retention_policies",
+        }
+    )
+
+
 class SystemConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
     name = 'system'
@@ -237,5 +282,9 @@ class SystemConfig(AppConfig):
         )
         post_migrate.connect(
             create_task_performance_export_task,
+            sender=self
+        )
+        post_migrate.connect(
+            create_retention_cleanup_task,
             sender=self
         )

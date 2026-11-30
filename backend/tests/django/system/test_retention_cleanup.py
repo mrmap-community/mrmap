@@ -453,10 +453,13 @@ class BatchTransactionTests(TransactionTestCase):
             summary = run_policy(policy(max_per_scope=1, batch_size=4,
                                         max_batches_per_run=3), execute=True)
         self.assertEqual(summary["batches"], 3)
+        self.assertEqual(summary["rows_deleted"], 11)
         self.assertEqual(len(seen), 3, "a batch deleted without reaching delete")
         self.assertTrue(all(seen), "a batch deleted outside its transaction")
         self.assertFalse(connection.in_atomic_block)
-        self.assertEqual(CeleryTaskAttempt.objects.count(), 0)
+        # the cap of 1 keeps the newest row of the queue, whatever the three
+        # batches added up to
+        self.assertEqual(CeleryTaskAttempt.objects.count(), 1)
 
 
 class RegistryFireTests(TestCase):

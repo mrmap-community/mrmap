@@ -45,12 +45,18 @@ from system.retention_storage import (
 #: proposal puts forward as candidates, so the baseline an operator takes
 #: before opting any of them in is already about those tables. Not a policy and
 #: not an allowlist — ``--dataset`` selects any model the deployment has, and a
-#: name which does not resolve is reported rather than skipped
+#: name which does not resolve is reported rather than skipped. Every entry
+#: names a **concrete** model: an abstract one has no table to size, and a
+#: default which can never answer would exit ``2`` on every run
 DEFAULT_DATASETS = (
     ("system", "CeleryTaskAttempt", "recorded_at", None),
     ("notify", "BackgroundProcess", "date_created", None),
     ("notify", "OperationalIncident", "date_created", None),
-    ("registry", "ProbeResult", "date_created", ("probe_responses",)),
+    # the concrete WMS GetCapabilities result, not ``ProbeResult``: that is the
+    # abstract base of the probe results, and only the concrete ones carry rows
+    # and the response body stored below the prefix
+    ("registry", "GetCapabilitiesProbeResult", "date_created",
+     ("probe_responses",)),
     ("registry", "HarvestingLog", "timestamp", None),
     ("registry", "TemporaryMdMetadataFile", None,
      ("temporary_md_metadata_file",)),

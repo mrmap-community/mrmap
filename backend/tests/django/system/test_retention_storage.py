@@ -296,6 +296,36 @@ class UnknownSizeTest(TestCase):
         self.assertEqual(
             report["datasets"][0]["total_bytes"]["state"], STATE_MEASURED)
 
+    def test_default_datasets_name_a_table_the_deployment_has(self):
+        """Every entry of the default baseline resolves to a table.
+
+        An abstract model is never registered with the app registry and has no
+        table, so naming one makes the baseline an operator is told to keep
+        answer ``table_absent`` for that dataset and exit ``2`` on every run —
+        a reading which can never be clean is not a baseline. The lookup
+        failing is exactly that case, so it is reported rather than allowed to
+        raise. Independent of the engine, because the answer is model metadata
+        and not catalog state.
+        """
+        from django.apps import apps as django_apps
+
+        from system.management.commands.retention import DEFAULT_DATASETS
+
+        self.assertEqual(len(DEFAULT_DATASETS), 6)
+        for app_label, model_name, _time_field, _prefixes in DEFAULT_DATASETS:
+            name = "%s.%s" % (app_label, model_name)
+            try:
+                model = django_apps.get_model(app_label, model_name)
+            except LookupError as exc:
+                self.fail("%s names no model of this deployment, so it has no "
+                          "table to size: %s" % (name, exc))
+            self.assertFalse(
+                model._meta.swapped,
+                "%s is swapped out and has no table of its own" % name)
+            self.assertTrue(
+                model._meta.fields,
+                "%s has no fields at all" % name)
+
     @skipUnless(connection.vendor == "postgresql",
                 "the size catalog is a PostgreSQL catalog")
     def test_every_default_dataset_answers_its_bytes(self):

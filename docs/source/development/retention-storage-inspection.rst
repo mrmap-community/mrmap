@@ -56,7 +56,7 @@ Three subcommands, one promise: nothing here deletes.
 
    # a human reading the terminal
    python manage.py retention inspect
-   python manage.py retention inspect --dataset registry.ProbeResult \
+   python manage.py retention inspect --dataset registry.GetCapabilitiesProbeResult \
        --cutoff 2026-01-01T00:00:00+00:00
    python manage.py retention policies --enabled-only --format json
    python manage.py retention cleanup --policy monitoring-probe-response \

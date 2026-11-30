@@ -127,16 +127,21 @@ class PreviewTests(TestCase):
 
     @override_settings(RETENTION_CLEANUP_ENABLED=True)
     def test_a_disabled_policy_is_answered_rather_than_left_out(self):
-        # an operator asking "what would retention do here?" needs the reason a
-        # policy does nothing as much as the counts of the ones which do. The
-        # switch is on so the reason under test is the ENTRY being disabled:
-        # with it off, the deployment-wide reason would answer instead and the
-        # test would pass while proving nothing about the registry's own state
+        # an operator asking "what would retention do here?" needs the numbers
+        # of a policy which may not act *and* the reason it may not: the counts
+        # are what they weigh before opting it in, so a declined entry is
+        # counted and explained, never left out of the report. The switch is on
+        # so the reason under test is the ENTRY being disabled — with it off,
+        # the deployment-wide reason would answer and this would prove nothing
+        # about the registry's own state.
+        # ``continuation`` stays out of the assertion on purpose: it says how
+        # far the look got, ``skipped`` says whether the policy may act, and one
+        # field answering both is how the two would start to disagree
+        seed(6)
         summary = run_policy(get_policy(ATTEMPTS), execute=False)
-        self.assertEqual(summary["continuation"], "skipped")
         self.assertEqual(summary["selected"], 0)
         self.assertEqual(summary["rows_deleted"], 0)
-        self.assertTrue(summary["skipped"])
+        self.assertIn("disabled", summary["skipped"])
 
     def test_a_fire_reports_the_cutoff_and_the_effective_bounds(self):
         # the numbers a preview prints are the bounds the fire would have used,

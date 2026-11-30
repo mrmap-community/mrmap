@@ -122,9 +122,6 @@ class CommandSurfaceMixin:
 class CommandPreviewTests(CommandSurfaceMixin, TestCase):
     """The default path: the numbers of a fire, and none of its effects."""
 
-    def setUp(self):
-        self.out, self.err = StringIO(), StringIO()
-
     def test_the_default_run_is_a_preview(self):
         rows = [attempt(age_seconds=100_000 + index) for index in range(6)]
         with reviewed_registry(ATTEMPTS, max_per_scope=1, protected_min=0):
@@ -138,13 +135,16 @@ class CommandPreviewTests(CommandSurfaceMixin, TestCase):
         self.assertEqual(CeleryTaskAttempt.objects.count(), len(rows))
 
     def test_a_policy_which_is_not_enabled_is_answered_rather_than_left_out(self):
-        # the operator asked "what would retention do", and the answer of a
-        # policy which may not act is the reason it may not
+        # the operator asked "what would retention do", and a policy which may
+        # not act is still answered: its numbers to weigh and the reason it
+        # takes nothing, in the same entry. ``continuation`` answers how far the
+        # look got and is deliberately not the opt-in field
+        [attempt(age_seconds=100_000 + index) for index in range(3)]
         status, output = self.run_command("--policy", ATTEMPTS, "--json")
         self.assertEqual(status, 0)
         entry = json.loads(output)["policies"][0]
-        self.assertEqual(entry["continuation"], "skipped")
-        self.assertTrue(entry["skipped"])
+        self.assertEqual(entry["continuation"], "done")
+        self.assertIn("RETENTION_CLEANUP_ENABLED is off", entry["skipped"])
 
     def test_the_registry_answers_for_every_declared_policy(self):
         _, output = self.run_command("--json")
@@ -218,8 +218,13 @@ class CommandPreviewTests(CommandSurfaceMixin, TestCase):
         self.assertIn("continuation", output)
 
     def test_a_skipped_policy_prints_its_reason(self):
+        # the human view of a policy which may not act names the policy and the
+        # reason, next to the numbers it would have used
+        [attempt(age_seconds=100_000 + index) for index in range(3)]
         _, output = self.run_command("--policy", LOGS)
-        self.assertIn("skipped", output)
+        self.assertIn(LOGS, output)
+        self.assertIn("may not act", output)
+        self.assertIn("RETENTION_CLEANUP_ENABLED is off", output)
 
 
 class CommandRegistryListTests(TestCase):
@@ -476,8 +481,14 @@ class HarvestingLogGuardTests(TestCase):
         return HarvestingLog.for_retention(**kwargs)
 
     def test_the_routine_line_of_a_closed_run_is_eligible(self):
-        row = self.log(self.job())
-        self.assertEqual(self.select().eligible, (row.pk,))
+        # the baseline the four guards below are measured against: with nothing
+        # guarding it, the oldest line of a closed run is what the bounds reach.
+        # Both lines of ONE run — the scope is the run, and the newest row of a
+        # scope always stays, so a second run would answer nothing at all
+        job = self.job()
+        oldest = self.log(job)
+        self.log(job)
+        self.assertEqual(self.select().eligible, (oldest.pk,))
 
     def test_a_line_of_a_run_which_has_not_closed_stays(self):
         # ABORT is the request to stop, not a closed phase: a run carrying it is

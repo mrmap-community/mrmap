@@ -211,7 +211,7 @@ def select_eligible(queryset, *, scope_field, time_field, protected=(),
                         cap=cap, floor=floor)
 
     scopes, total_scopes = _scope_page(
-        queryset, scope_field=scope_field, held=held, offset=scope_offset,
+        queryset, scope_field=scope_field, offset=scope_offset,
         page_size=page_size)
 
     eligible = []
@@ -343,20 +343,18 @@ def _recheck(queryset, *, scope_field, time_field, guards, held, pks,
         scanned=scanned)
 
 
-def _scope_page(queryset, *, scope_field, held, offset, page_size):
+def _scope_page(queryset, *, scope_field, offset, page_size):
     """The scopes one look covers, in scope order, and how many there are.
 
-    Ordering by the scope column rather than by arrival is what makes two
-    workers walk the same scopes in the same sequence, so a second worker meets
-    the page the first one is locking instead of choosing a different one and
-    both deleting into each other's work.
+    Ordered by the scope column rather than by arrival, so two workers walk the
+    same scopes in the same sequence and a second one meets the page the first
+    is locking instead of choosing a different one and both deleting into each
+    other's work. Enumerated over **all** rows rather than the free ones: a
+    scope whose every row a guard holds is still a scope, and leaving it out
+    would hide exactly the protection counts the preview exists to report.
     """
     if scope_field is None:
         return [None], 1
-    # over ALL rows, not over the free ones: a run whose every line is held by
-    # a guard is a real scope, and excluding held rows here would drop it out of
-    # the enumeration so that its protection is never counted and a fire over a
-    # table of nothing but protected rows answers an empty report
     total = (queryset.values_list(scope_field, flat=True)
              .distinct().count())
     page = list(queryset.order_by(scope_field)

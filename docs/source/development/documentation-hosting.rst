@@ -89,7 +89,7 @@ created. Read the Docs is responsible for building and serving those versions.
 Automation rules
 ----------------
 
-Configure these two rules in **Settings → Automation rules**, in this order.
+Configure these two rules in **Settings → Automation Rules**, in this order.
 Use the custom regular expression ``^v[0-9]+\.[0-9]+\.[0-9]+$`` for both
 rules, matching the release policy's stable tag names (not prereleases).
 

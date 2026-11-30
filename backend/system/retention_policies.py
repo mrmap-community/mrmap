@@ -35,7 +35,7 @@ this module may become:
 
 import inspect
 from dataclasses import dataclass, fields, replace
-from datetime import datetime
+from datetime import datetime, timezone as dt_timezone
 from typing import Optional
 
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
@@ -104,10 +104,12 @@ def resolve_cutoff(moment=None):
 
     from django.utils import timezone
 
+    # ``dt_timezone``, not ``django.utils.timezone.utc``: Django 6 removed the
+    # latter, and the offset asked for here is the constant one
     if timezone.is_naive(moment):
         return timezone.make_aware(
-            moment, timezone.get_current_timezone()).astimezone(timezone.utc)
-    return moment.astimezone(timezone.utc)
+            moment, timezone.get_current_timezone()).astimezone(dt_timezone.utc)
+    return moment.astimezone(dt_timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -199,8 +201,16 @@ class RetentionPolicy:
 
     @property
     def is_destructive(self):
-        """Whether acting on this policy could take anything back at all."""
-        return bool(self.max_age_days) or (self.max_per_scope is not None)
+        """Whether acting on this policy could take anything back at all.
+
+        ``0`` is a bound here, not the absence of one — an age of 0 means
+        "eligible as soon as the row closed" — so the age is asked whether it
+        *is set*, exactly as :attr:`max_per_scope` is. ``bool()`` on the age
+        would read 0 as "no bound" and let a policy which is ready to delete
+        answer that it takes nothing.
+        """
+        return (self.max_age_days is not None
+                or self.max_per_scope is not None)
 
     @property
     def is_enabled(self):
@@ -348,17 +358,22 @@ class RetentionPolicy:
             takes them. How many rows per scope the cap protects is that
             function's arithmetic, not a third number a caller could get wrong.
         """
-        age = self.max_age_days if max_age_days is None else max_age_days
-        cap = self.max_per_scope if max_per_scope is None else max_per_scope
-        if age is not None and self.max_age_days is not None:
-            age = min(age, self.max_age_days)
-        if cap is not None and self.max_per_scope is not None:
-            cap = min(cap, self.max_per_scope)
-        if cap is not None and cap < ABSOLUTE_MIN_PER_SCOPE:
+        # the three bounds are narrowed in one direction only, and it is the
+        # direction which takes *less* back: the age of a fire may only ask for
+        # older rows than the reviewed entry, the cap (the newest rows a scope
+        # keeps) and the floor may only protect more of them. The number an
+        # operator typed is checked against the absolute bound first, so a
+        # ``--max-per-scope 0`` is answered with the refusal it deserves instead
+        # of disappearing into the reviewed number it could never have loosened
+        if max_per_scope is not None and max_per_scope < ABSOLUTE_MIN_PER_SCOPE:
             raise RetentionPolicyError(
                 f"policy {self.id}: a scope always keeps at least "
                 f"{ABSOLUTE_MIN_PER_SCOPE} row(s), the protected floor decides "
-                f"the rest; got {cap}")
+                f"the rest; got {max_per_scope}")
+        age = (self.max_age_days if max_age_days is None
+               else _stricter_of(max_age_days, self.max_age_days))
+        cap = (self.max_per_scope if max_per_scope is None
+               else _stricter_of(max_per_scope, self.max_per_scope))
         floor = (self.protected_min if protected_min is None
                  else max(protected_min, self.protected_min))
         return age, cap, floor
@@ -371,6 +386,20 @@ class RetentionPolicy:
         reach another consumer.
         """
         return replace(self, **overrides)
+
+
+def _stricter_of(operator, reviewed):
+    """The safer of two bounds which both mean "keep / wait at least this much".
+
+    ``None`` on either side says the bound is not asked for at all: an unbounded
+    reviewed policy may be narrowed by an operator, and a reviewed bound is
+    never lifted by an operator who left the option out.
+    """
+    if operator is None:
+        return reviewed
+    if reviewed is None:
+        return operator
+    return max(operator, reviewed)
 
 
 def _unique_by_id(declared):

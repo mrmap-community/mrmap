@@ -93,15 +93,16 @@ class DestructivenessTests(SimpleTestCase):
         self.assertTrue(policy(max_age_days=0, max_per_scope=None)
                         .is_destructive)
 
-    def test_cap_of_zero_is_destructive_but_keeps_the_floor(self):
-        # ``max_per_scope=0`` is #1497's "keep nothing beyond the floor", never
-        # a licence to empty a scope
+    def test_cap_of_zero_is_destructive_and_refused(self):
+        # ``max_per_scope=0`` says "count bounds", which makes the policy
+        # destructive — but it is not a licence to empty a scope, so the number
+        # is refused where it is answered rather than quietly rounded up
+        # (#1497: the protected floor decides what a scope keeps)
         capped = policy(max_age_days=None, max_per_scope=0, protected_min=3)
         self.assertTrue(capped.is_destructive)
-        _age, cap, floor = capped.bounds()
-        self.assertEqual(cap, capped.max_per_scope)
-        self.assertEqual(floor, capped.protected_min)
-        self.assertGreaterEqual(cap, ABSOLUTE_MIN_PER_SCOPE)
+        with self.assertRaises(RetentionPolicyError) as caught:
+            capped.bounds()
+        self.assertIn("at least", str(caught.exception))
 
     def test_boundless_policy_refuses_the_opt_in(self):
         # a policy which names no bound cannot be opted in: the operator would
@@ -214,13 +215,22 @@ class OperatorBoundsTests(SimpleTestCase):
             reviewed.bounds(max_age_days=1)[0], reviewed.max_age_days)
 
     def test_stricter_age_is_honoured(self):
+        # the age bound says "a row must be at least this old", so the stricter
+        # number is the HIGHER one: this fire waits longer than the reviewed
+        # policy, which is the only direction a command line may move it in
         reviewed = get_policy("celery_task_attempts")
-        self.assertEqual(reviewed.bounds(max_age_days=3)[0], 3)
+        self.assertEqual(reviewed.bounds(max_age_days=30)[0], 30)
 
     def test_looser_cap_is_clamped(self):
+        # the cap counts the newest rows a scope KEEPS, so a smaller typed
+        # number is the looser one and never reaches the fire
         reviewed = get_policy("celery_task_attempts")
         self.assertEqual(
             reviewed.bounds(max_per_scope=10)[1], reviewed.max_per_scope)
+
+    def test_stricter_cap_is_honoured(self):
+        reviewed = get_policy("celery_task_attempts")
+        self.assertEqual(reviewed.bounds(max_per_scope=300_000)[1], 300_000)
 
     def test_lower_floor_is_clamped_up(self):
         reviewed = get_policy("celery_task_attempts")
@@ -406,3 +416,36 @@ class DuplicateRegistryTests(SimpleTestCase):
         with self.assertRaises(ImproperlyConfigured) as caught:
             _unique_by_id(duplicated)
         self.assertIn(RETENTION_POLICIES[0].id, str(caught.exception))
+
+
+class ShippedRegistryTests(SimpleTestCase):
+    """The two entries a deployment inherits, as an operator meets them.
+
+    The safety promise of #1499 is about the shipped content, not about the
+    machinery: nothing this pull request merges deletes anything. These are the
+    tests which fail the moment somebody flips an ``enabled=`` or adds an entry
+    whose guards nobody reviewed, which is what the "preview-only" claim in the
+    documentation has to rest on.
+    """
+
+    def test_the_shipped_registry_deletes_nothing(self):
+        for entry in policies():
+            with self.subTest(policy=entry.id):
+                self.assertFalse(entry.enabled,
+                                 "%s must ship preview-only" % entry.id)
+                self.assertFalse(entry.is_enabled)
+                self.assertIsNotNone(entry.skip_reason())
+        self.assertEqual(enabled_policies(), ())
+
+    def test_every_destructive_shipped_policy_names_the_models_guards(self):
+        # a policy which could delete but names no selection method of its own
+        # model has no domain owner for its guards, and is the one thing the
+        # registry must not let anyone add
+        for entry in policies():
+            with self.subTest(policy=entry.id):
+                if entry.is_destructive:
+                    self.assertTrue(entry.selection_method)
+                    self.assertTrue(entry.protected_dependencies)
+                    if entry.max_per_scope is not None:
+                        self.assertGreaterEqual(entry.max_per_scope,
+                                                ABSOLUTE_MIN_PER_SCOPE)

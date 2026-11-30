@@ -21,7 +21,7 @@ a failing policy are exit 1, because a scheduled operator run has to notice.
 
 import json
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from system.retention_cleanup import RetentionExecutionError, execute, preview
 from system.retention_policies import (RetentionPolicyError, assert_enablable,
@@ -82,10 +82,12 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         problems = validate_registry()
         if problems:
-            self.stderr.write(self.style.ERROR(
-                "the retention registry does not answer:\n  "
-                + "\n  ".join(problems)))
-            return 1
+            # CommandError rather than a returned 1: Django turns it into exit
+            # code 1 for ``manage.py``, ``call_command`` propagates it to a
+            # caller which wants to assert on it, and a returned int would be
+            # written to stdout as the command's "output"
+            raise CommandError("the retention registry does not answer:\n  "
+                               + "\n  ".join(problems))
         if options["list_policies"]:
             return self._list()
 
@@ -94,8 +96,7 @@ class Command(BaseCommand):
             enabled = self._enabled_overrides(options)
             cutoff = resolve_cutoff(options["cutoff"])
         except RetentionPolicyError as error:
-            self.stderr.write(self.style.ERROR(str(error)))
-            return 1
+            raise CommandError(str(error)) from error
 
         try:
             report = self._run(selected, options, enabled, cutoff)
@@ -103,8 +104,7 @@ class Command(BaseCommand):
             # a broken registry and a bound which contradicts the reviewed entry
             # are both answered here: the numbers of a report an operator reads
             # before opting in have to be trustworthy or absent, never partial
-            self.stderr.write(self.style.ERROR(str(error)))
-            return 1
+            raise CommandError(str(error)) from error
 
         if options["as_json"]:
             self.stdout.write(json.dumps(report, default=str, indent=2))
@@ -112,15 +112,24 @@ class Command(BaseCommand):
             self._print(report)
         failed = [summary["policy"] for summary in report["policies"]
                   if summary["failures"]]
-        return 1 if failed else 0
+        if failed:
+            # the report is printed first: a scheduled operator run has to
+            # notice the failure through the exit code, and the operator who
+            # reads it wants the numbers which came with it
+            raise CommandError("retention %s failed for: %s" % (
+                report["mode"], ", ".join(failed)))
+        return 0
 
     def _list(self):
         """The registry as an operator sees it: every policy and why it acts."""
         for policy in policies():
             reason = policy.skip_reason()
+            # "preview-only" is stated rather than implied: #1497 asks that an
+            # operator reading the registry sees at a glance that an entry takes
+            # nothing back, rather than inferring it from a reason sentence
             self.stdout.write("- %s on %s: %s" % (
                 policy.id, policy.label,
-                "enabled" if reason is None else reason))
+                "enabled" if reason is None else "preview-only; %s" % reason))
         return 0
 
     def _select(self, options):

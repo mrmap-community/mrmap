@@ -60,10 +60,11 @@ def policy(**overrides):
     adds an entry does, and why the operator's own ``--max-per-scope`` cannot
     reach this: that argument only ever narrows what was reviewed.
     """
-    return get_policy(ATTEMPTS).narrowed(
-        enabled=True, max_age_days=None, max_per_scope=None, protected_min=0,
-        batch_size=100, max_rows_per_run=1000, max_seconds_per_run=60,
-        max_batches_per_run=20, **overrides)
+    defaults = dict(enabled=True, max_age_days=None, max_per_scope=None,
+                    protected_min=0, batch_size=100, max_rows_per_run=1000,
+                    max_seconds_per_run=60, max_batches_per_run=20)
+    defaults.update(overrides)
+    return get_policy(ATTEMPTS).narrowed(**defaults)
 
 
 def attempt(*, queue="celery", age_seconds=0, outcome="success", key=None):
@@ -124,9 +125,13 @@ class PreviewTests(TestCase):
         self.assertIn("cap", summary["kept_reason"])
         self.assertEqual(summary["kept_reason"], KEPT_BY_BOUND)
 
+    @override_settings(RETENTION_CLEANUP_ENABLED=True)
     def test_a_disabled_policy_is_answered_rather_than_left_out(self):
         # an operator asking "what would retention do here?" needs the reason a
-        # policy does nothing as much as the counts of the ones which do
+        # policy does nothing as much as the counts of the ones which do. The
+        # switch is on so the reason under test is the ENTRY being disabled:
+        # with it off, the deployment-wide reason would answer instead and the
+        # test would pass while proving nothing about the registry's own state
         summary = run_policy(get_policy(ATTEMPTS), execute=False)
         self.assertEqual(summary["continuation"], "skipped")
         self.assertEqual(summary["selected"], 0)
@@ -175,7 +180,7 @@ class PreviewTests(TestCase):
 
     def test_the_scope_counts_a_preview_reports_reach_an_operator(self):
         seed(4, queue="a")
-        seed(4, queue="b")
+        seed(4, queue="b", key=1000)
         summary = run_policy(policy(max_per_scope=1), execute=False)
         self.assertEqual(summary["scopes_visited"], 2)
         self.assertEqual(summary["scopes_total"], 2)
@@ -260,8 +265,12 @@ class ExecutionTests(TestCase):
 
     def test_a_disabled_policy_takes_nothing(self):
         rows = seed(6)
+        # the reviewed entry is left as reviewed apart from what the executor
+        # needs to be able to count at all: a cap below the reviewed floor is a
+        # contradiction, and the refusal of that is
+        # ``test_the_fire_refuses_an_operator_bound_which_would_empty_a_scope``
         summary = run_policy(get_policy(ATTEMPTS).narrowed(
-            max_per_scope=1, batch_size=10), execute=True)
+            max_per_scope=1, protected_min=0, batch_size=10), execute=True)
         self.assertEqual(summary["rows_deleted"], 0)
         self.assertEqual(summary["continuation"], "skipped")
         self.assertEqual(CeleryTaskAttempt.objects.count(), len(rows))
@@ -439,9 +448,12 @@ class RegistryFireTests(TestCase):
         # and a policy which is skipped reports them too. The executing case is
         # the command's ``test_execute_deletes_only_what_the_bounds_allow``
         seed(6)
-        report = execute([ATTEMPTS], binds={"max_per_scope": 1})
+        # 300000 keeps MORE newest rows per queue than the reviewed 200000, so
+        # it is the stricter number and survives; a looser one is clamped away
+        # by ``test_an_operator_bound_never_loosens_the_reviewed_floor``
+        report = execute([ATTEMPTS], binds={"max_per_scope": 300_000})
         entry = report["policies"][0]
-        self.assertEqual(entry["max_per_scope"], 1)
+        self.assertEqual(entry["max_per_scope"], 300_000)
         self.assertEqual(entry["continuation"], "skipped")
         self.assertEqual(report["rows_deleted"], 0)
 

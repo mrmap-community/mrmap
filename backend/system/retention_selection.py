@@ -353,9 +353,13 @@ def _scope_page(queryset, *, scope_field, held, offset, page_size):
     """
     if scope_field is None:
         return [None], 1
-    candidates = queryset.exclude(held)
-    total = candidates.values_list(scope_field, flat=True).distinct().count()
-    page = list(candidates.order_by(scope_field)
+    # over ALL rows, not over the free ones: a run whose every line is held by
+    # a guard is a real scope, and excluding held rows here would drop it out of
+    # the enumeration so that its protection is never counted and a fire over a
+    # table of nothing but protected rows answers an empty report
+    total = (queryset.values_list(scope_field, flat=True)
+             .distinct().count())
+    page = list(queryset.order_by(scope_field)
                 .values_list(scope_field, flat=True).distinct()
                 [offset:offset + page_size])
     return page, total
@@ -380,10 +384,17 @@ def _scope_counts(queryset, *, scope_field, scope, guards, held,
         # past an age bound
         aggregates["expired"] = Count(
             "pk", filter=Q(**{f"{time_field}__lt": age_bound}) & ~held)
-    for reason, query in guards:
-        aggregates[reason] = Count("pk", filter=query)
+    # the reasons are sentences for an operator and a column alias may not
+    # contain spaces or colons, so the guards aggregate under positional
+    # aliases and are mapped back to their wording below — the wording an
+    # operator reads stays the domain's own
+    for index, (_reason, query) in enumerate(guards):
+        aggregates[f"guard_{index}"] = Count("pk", filter=query)
     row = queryset.filter(**filters).aggregate(**aggregates)
-    return {key: value or 0 for key, value in row.items()}
+    counts = {key: value or 0 for key, value in row.items()}
+    for index, (reason, _query) in enumerate(guards):
+        counts[reason] = counts.pop(f"guard_{index}")
+    return counts
 
 
 def _oldest(queryset, *, scope_field, scope, held, time_field, limit):

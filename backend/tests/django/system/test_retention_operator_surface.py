@@ -30,6 +30,7 @@ from io import StringIO
 from unittest import mock
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from django_celery_beat.models import IntervalSchedule, PeriodicTask
@@ -95,17 +96,34 @@ def attempt(*, queue="celery", age_seconds=0, outcome="success"):
     return row
 
 
-class CommandPreviewTests(TestCase):
-    """The default path: the numbers of a fire, and none of its effects."""
+class CommandSurfaceMixin:
+    """Reads of the management command, shared by its three test classes.
 
-    def setUp(self):
-        self.out, self.err = StringIO(), StringIO()
+    ``call_command`` returns what ``handle()`` returns, which is how the exit
+    class an operator's cron line sees is asserted. A refusal goes the other
+    half of the same contract: ``CommandError`` is what ``manage.py`` turns into
+    exit code 1, so a refused run is read with :meth:`expect_failure`.
+    """
 
     def run_command(self, *args, **kwargs):
         out = StringIO()
         status = call_command("run_retention_policies", *args, stdout=out,
                               stderr=StringIO(), **kwargs)
         return status, out.getvalue()
+
+    def expect_failure(self, *args, **kwargs):
+        out, err = StringIO(), StringIO()
+        with self.assertRaises(CommandError):
+            call_command("run_retention_policies", *args, stdout=out,
+                         stderr=err, **kwargs)
+        return out.getvalue(), err.getvalue()
+
+
+class CommandPreviewTests(CommandSurfaceMixin, TestCase):
+    """The default path: the numbers of a fire, and none of its effects."""
+
+    def setUp(self):
+        self.out, self.err = StringIO(), StringIO()
 
     def test_the_default_run_is_a_preview(self):
         rows = [attempt(age_seconds=100_000 + index) for index in range(6)]
@@ -163,28 +181,30 @@ class CommandPreviewTests(TestCase):
                          [entry["selected"] for entry in second["policies"]])
 
     def test_an_unknown_policy_is_exit_one(self):
-        status, _ = self.run_command("--policy", "nope")
-        self.assertEqual(status, 1)
+        _out, err = self.expect_failure("--policy", "nope")
+        self.assertIn("nope", err)
 
     def test_a_broken_registry_is_exit_one(self):
         with mock.patch("system.management.commands.run_retention_policies"
                         ".validate_registry",
                         return_value=["policy x: no model a.B"]):
-            status, _ = self.run_command()
-        self.assertEqual(status, 1)
+            _out, err = self.expect_failure()
+        self.assertIn("does not answer", err)
 
     def test_a_failing_policy_is_exit_one(self):
-        # a scheduled operator run has to notice, so the exit status answers the
-        # question that was asked rather than pretending the database was fine
+        # a scheduled operator run has to notice, so the exit class answers the
+        # question that was asked rather than pretending the database was fine,
+        # and the report of the fire which failed is still printed for whoever
+        # reads the mail cron sends
         [attempt(age_seconds=100_000 + index) for index in range(3)]
         from django.db import DatabaseError
         with reviewed_registry(ATTEMPTS, max_per_scope=1, protected_min=0), \
                 mock.patch.object(CeleryTaskAttempt, "for_retention",
                                   side_effect=DatabaseError("connection lost")):
-            status, output = self.run_command("--policy", ATTEMPTS, "--enable",
-                                              ATTEMPTS, "--json")
-        self.assertEqual(status, 1)
+            output, err = self.expect_failure("--policy", ATTEMPTS,
+                                              "--enable", ATTEMPTS, "--json")
         self.assertTrue(json.loads(output)["policies"][0]["failures"])
+        self.assertIn(ATTEMPTS, err)
 
     def test_the_human_view_names_the_bounds_and_the_reasons(self):
         [attempt(age_seconds=100_000 + index) for index in range(4)]
@@ -220,7 +240,7 @@ class CommandRegistryListTests(TestCase):
             call_command("run_retention_policies", "--list", stdout=StringIO())
 
 
-class CommandGateTests(TestCase):
+class CommandGateTests(CommandSurfaceMixin, TestCase):
     """The two switches, and what a command line may never do."""
 
     def test_execute_without_the_deployment_switch_takes_nothing(self):
@@ -257,11 +277,8 @@ class CommandGateTests(TestCase):
         # an operator opts a reviewed policy in; they do not answer a normative
         # question of #1497 by typing a flag
         rows = [attempt(age_seconds=100_000 + index) for index in range(6)]
-        out, err = StringIO(), StringIO()
-        status = call_command("run_retention_policies", "--policy", LOGS,
-                              "--enable", LOGS, stdout=out, stderr=err)
-        self.assertEqual(status, 1)
-        self.assertIn("unanswered decision", err.getvalue())
+        _out, err = self.expect_failure("--policy", LOGS, "--enable", LOGS)
+        self.assertIn("unanswered decision", err)
         self.assertEqual(CeleryTaskAttempt.objects.count(), len(rows))
 
     def test_the_opt_in_does_not_reach_the_registry(self):
@@ -278,12 +295,9 @@ class CommandGateTests(TestCase):
         # ``--max-per-scope 0`` is #1497's floor question, not a licence to
         # empty a scope: answered with an error, never silently rounded up
         [attempt(age_seconds=100_000 + index) for index in range(6)]
-        err = StringIO()
-        status = call_command("run_retention_policies", "--policy", ATTEMPTS,
-                              "--enable", ATTEMPTS, "--max-per-scope", "0",
-                              stdout=StringIO(), stderr=err)
-        self.assertEqual(status, 1)
-        self.assertIn("at least", err.getvalue())
+        _out, err = self.expect_failure("--policy", ATTEMPTS, "--enable",
+                                        ATTEMPTS, "--max-per-scope", "0")
+        self.assertIn("at least", err)
         self.assertEqual(CeleryTaskAttempt.objects.count(), 6)
 
     def test_an_operator_bound_never_loosens_the_reviewed_floor(self):

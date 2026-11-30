@@ -173,30 +173,43 @@ Backend paths are relative to `backend/`, frontend paths to `frontend/src/`.
   OpenAPI/JSON:API contract diff against the committed baseline (today `pre-baseline`, measured 0
   tags, with the reviewed 0.x reading declared in the manifest), the version bump and the
   `### Migration notes` the range owes, the migration graph plus the staged #1180 boundaries and
-  fake or unapproved-destructive migrations, and the promotion attestation binding a candidate
-  SHA to its tests/Sonar/dependency/artifact evidence; the baseline, ledger and #1180 constraint
-  files in `scripts/` are reviewed content — the PR that edits one is the review (`python3
-  scripts/test_release_gates.py` runs the 63-check suite offline; `.github/workflows/
+  fake or unapproved-destructive migrations; the baseline, ledger and #1180 constraint
+  files in `scripts/` are reviewed content — the PR that edits one is the review. What a candidate
+  may claim about the RUN that publishes it is no longer the gate's job: #1800 deleted the
+  `promote` attestation and its hand-written evidence JSON, because a parser of claims about
+  somebody else's run can only prove them well shaped (`python3
+  scripts/test_release_gates.py` runs the 57-check suite offline; `.github/workflows/
   release-gates.yml` runs the gates; docs: `docs/source/development/release-compatibility-gates.rst`).
   `.github/workflows/release-promotion.yml` is the protected path a planned version takes from develop to
-  master (#1798, epic #1577, which replaced the orchestrator #1584 had shipped): two jobs — `verify` and
-  `publish` — wired through `needs`, one `concurrency` group and the protected `release-stable` environment
-  that covers the single job which writes. What decides publication is two facts fetched through `gh` and
+  master (#1798, epic #1577, which replaced the orchestrator #1584 had shipped): `verify`, then the four
+  required jobs of #1800 — `qa`, `gates`, `images`, `docs`, each one `uses:` of the workflow an ordinary
+  change already runs, called with the commit `verify` proved — then `publish`. One `concurrency` group and
+  the protected `release-stable` environment cover the single job which writes; `publish` needs every
+  required job ITSELF through `needs`, so GitHub never schedules a writer while a gate is red. There is no
+  verdict job between: a job that could only repeat the graph is redundant, and one able to reach a
+  different answer is a second verdict to get wrong — what survives of it is a step that prints the
+  required jobs and their conclusions, the digests and the verified commit, so the person approving the
+  write sees what they approve. No security scanner is required beyond the SonarCloud the QA call
+  already carries (CodeQL was removed by maintainer decision; `release-promotion.rst` names the reason). What decides publication is two facts fetched through `gh` and
   `git` and never remembered: the reviewed `develop` -> `master` release pull request is **merged** (a person
   merges it — that merge IS the release decision) and `master`'s tip **is** that pull request's merge commit,
   the exact commit the release stands on. A required check cannot be bypassed, so `merged` with a
   `mergeCommit` is itself the evidence that the candidate was tested; binding the job names and the built
   image digests to it is #1800 and #1799. `verify` writes nothing; `publish` re-reads master and the tag at
   the moment of writing, so a tag standing elsewhere is a conflict and never a move, publication needs one
-  `sha256:<64 hex>` digest per first-party image plus the reviewed `## [<version>]` changelog section, and the
-  annotated tag and the `gh release create` land in the **same run** (a `GITHUB_TOKEN` tag push emits no
-  event). `publish` defaults to **false**, which rehearses and writes no ref until #1799/#1800 sit in front of
-  it via `needs`. It never pushes a permanent branch, never moves a tag, writes no rolling alias (Q1 of #1578
+  `sha256:<64 hex>` digest per first-party image **as a job output of the build in this run** — never typed
+  in, since a dispatcher's string is how an artifact could be swapped — plus the reviewed `## [<version>]`
+  changelog section, and the image tags, the annotated tag and the `gh release create` land in the **same
+  run** (a `GITHUB_TOKEN` tag push emits no event). `publish` is the only `contents: write` and the only
+  `environment` in the file, and the only writer of a stable image tag: `release-images.yml` pushes candidate
+  tags and nothing else, with no `publish` input and no approval of its own — an approval in front of a build
+  is not a dependency edge. `publish` defaults to **false**, which rehearses and writes no ref. It never pushes a permanent branch, never moves a tag, writes no rolling alias (Q1 of #1578
   fixed the tag shape and approved no alias — ADR-0002) and refuses a prerelease version; the sync back to
   develop is an ordinary reviewed PR. An administrator must create `release-stable` WITH required reviewers
   before the first run (GitHub auto-creates a missing environment unprotected);
-  `python3 scripts/test_release_promotion.py` runs the 51-check offline suite by extracting the step scripts
-  from the workflow YAML and executing them against synthetic repositories and a journaling `gh` shim, via
+  `python3 scripts/test_release_promotion.py` runs the 103-check offline suite by extracting the step scripts
+  from the workflow YAML and executing them against synthetic repositories, a journaling `gh` shim and a fake
+  registry, and reads the writing side of both workflows plus the revision pin out of the *called* files, via
   `scripts/check_repo_tooling.sh`; docs:
   `docs/source/development/release-promotion.rst`).
   `scripts/release_lifecycle.json` is the machine-readable release lifecycle — the

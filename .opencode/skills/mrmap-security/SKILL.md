@@ -105,8 +105,6 @@ findings on open PRs — read them, never work around them (root `AGENTS.md`, So
    (`features/json:api/registry/security/`, `steps/object_permissions.py`) and the proxy unit
    tests under `tests/django/registry/mrmap-proxy/` (path form, not dotted label).
 3. Denials assert their reason code — extend the scenario, not just the status assertion.
-4. CI adds CodeQL `security-extended`; treat a new CodeQL finding on auth/proxy code as blocking
-   and fix at the reported line.
 
 ## Security constraints (this skill's own)
 

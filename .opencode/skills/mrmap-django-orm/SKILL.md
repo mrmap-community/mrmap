@@ -55,7 +55,7 @@ Load this skill when the task touches: `registry/models/`, `registry/managers/`,
   (`extras/viewsets.py`) exist — read endpoints are guarded by
   `tests/django/registry/tests_query_performance.py`.
 - Copying a manager/queryset into a feature to adjust one detail — extend it (`AGENTS.md` "Never do").
-- Raw SQL string interpolation (CodeQL security-extended runs in CI).
+- Raw SQL string interpolation.
 - Reopening the migration-squash idea without meeting its stated threshold
   (root `AGENTS.md`, "Verification reality check").
 

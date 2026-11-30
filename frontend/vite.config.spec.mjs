@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -54,6 +56,51 @@ describe("the vite build base (#941)", () => {
     expect(new URL("./assets/index-abc123.js", one).pathname).toBe("/assets/index-abc123.js");
   });
 
+});
+
+// The shipped bundle must carry no api address (#1873): an absolute host makes
+// every first-party request cross-origin for a browser that opened the page
+// under another name, and CSP connect-src 'self' of docker/nginx/mrmap.conf
+// kills the schema fetch before it leaves the browser. vite reads frontend/.env
+// in EVERY mode - a plain `vite build` included, and regardless of the
+// environment of the builder - so this file is the one place the rule can be
+// re-established by accident. The override lives in .env.development, which
+// vite loads in the dev mode only.
+describe("no api address for the production bundle (#1873)", () => {
+  const API_KEYS = ["VITE_API_SCHEMA", "VITE_API_BASE_URL", "VITE_API_PORT"];
+
+  // dirname(fileURLToPath(..)) and not new URL(name, import.meta.url): vite
+  // compiles that second form into an asset reference, which is what the
+  // VERSION check below relies on and which answers ENOENT for a dotfile
+  const frontendDir = dirname(fileURLToPath(import.meta.url));
+  const readFrontendFile = (name) => {
+    try {
+      return readFileSync(`${frontendDir}/${name}`, "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    }
+  };
+
+  const definedIn = (body) => API_KEYS
+    .filter((key) => new RegExp(`^\\s*(export\\s+)?${key}\\s*=`, "m").test(body));
+
+  it("keeps the three values out of the all-modes env files", () => {
+    for (const name of [".env", ".env.production"]) {
+      const body = readFrontendFile(name);
+      // absent is the wanted state: vite loads these two in every mode, so a
+      // single line here re-pins the shipped bundle to one hostname
+      expect(body, `${name} must not exist with an api address`).toBeUndefined();
+    }
+  });
+
+  it("keeps the dev server override complete in its own mode file", () => {
+    // the three of one topology, or none of them: a half set would make
+    // apiBaseUrlFrom fall back and the dev server would ask its own origin
+    const dev = readFrontendFile(".env.development");
+    expect(dev, ".env.development carries the dev server override").toBeDefined();
+    expect(definedIn(dev).sort()).toEqual([...API_KEYS].sort());
+  });
 });
 
 describe("the canonical version injection (#1579)", () => {

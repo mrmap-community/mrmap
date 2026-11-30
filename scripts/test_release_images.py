@@ -402,6 +402,19 @@ def shape_checks() -> None:
           "context: ./backend" in blocks["build-backend"]
           and "context: ." in blocks["build-frontend"])
 
+    # The released frontend must be portable (#1873). An address compiled into
+    # the bundle makes the app reachable under exactly that one hostname: the
+    # CSP connect-src 'self' of docker/nginx/mrmap.conf is evaluated against
+    # the URL in the browser's address bar, so the same-origin schema fetch of
+    # a page opened under any other name died in the browser and the app stuck
+    # at "Downloading OpenAPI schema". The three args are the documented
+    # override for an api on ANOTHER origin, which the shipped topology has not.
+    check("the published frontend bakes no api address in",
+          not [a for a in ("VITE_API_BASE_URL", "VITE_API_PORT", "VITE_API_SCHEMA")
+               if a in blocks["build-frontend"]],
+          [l.strip() for l in blocks["build-frontend"].splitlines()
+           if "VITE_API" in l])
+
     check("least privilege: write only where the candidate is pushed and tagged",
           all("packages: write" not in blocks[j]
               for j in ("smoke", "verify-provenance"))

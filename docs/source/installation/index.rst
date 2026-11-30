@@ -298,16 +298,25 @@ of the backend's statics builds that image too — a plain
 ``docker compose up -d --build`` covers every service with a ``build:``
 section.
 
-The address the SPA talks to is build content of the same kind. The
-``frontend`` service hands ``EXTERNAL_BASE_URL``, ``EXTERNAL_PORT`` and
-``EXTERNAL_SCHEME`` to the image build as ``VITE_API_*`` arguments, and the
-built bundle carries that address compiled in — the API base and the websocket
-URL are not read at runtime. Changing one of the three in ``.env`` therefore
-reaches the browser through a rebuild of the ``frontend`` image, exactly like a
-source change does: the build command of ``docker/nginx/nginx.Dockerfile``
-names the arguments, so a changed value re-runs the bundle build (issue
-``#1027``). After the edit, ``docker compose up -d --build`` recreates the
-container onto the new bundle and a reloading browser talks to the new address.
+The API address is **not** build content. The SPA asks the origin the browser
+used to open the page for ``/api``, ``/ws`` and ``/mrmap-proxy``, and the nginx
+of the ``frontend`` service proxies exactly those paths to the backend — so
+``EXTERNAL_BASE_URL``, ``EXTERNAL_PORT`` and ``EXTERNAL_SCHEME`` decide which
+name the edge answers, never which name the bundle calls (issue ``#1873``). An
+instance is therefore reachable under any name the edge accepts — the value of
+``EXTERNAL_BASE_URL``, ``localhost``, a loopback address, a LAN address — with
+one build; which names are accepted at all is the ``DJANGO_ALLOWED_HOSTS``
+question of the section above. Nothing has to be rebuilt after editing the
+three variables, and the ``frontend`` image needs no build argument to be
+portable.
+
+The image still accepts ``VITE_API_BASE_URL``, ``VITE_API_PORT`` and
+``VITE_API_SCHEMA`` as an explicit override for a topology whose API really is
+on another origin than the page; nothing of the shipped stack passes them, and
+doing so pins the instance to that one hostname again, because the CSP
+``connect-src 'self'`` of the edge is evaluated against the URL in the
+browser's address bar. ``frontend/.env.development`` uses the override for the
+dev server of ``npm run dev``, which proxies nothing.
 
 Deployments created before issue ``#922`` are the exception, and they need one
 manual step, once. Their compose file kept the two statics in the named

@@ -13,6 +13,9 @@ const state = vi.hoisted(() => ({
   readyState: 0 as number,
   socket: {} as Record<string, unknown>,
   url: "" as string,
+  // the page's own origin, as HttpClientContext derives it (#1873); the two
+  // spellings of the shipped deployment are exercised below
+  apiBaseUrl: "http://localhost:8001",
   options: undefined as
     | {
         shouldReconnect?: (event: CloseEvent) => boolean;
@@ -34,6 +37,10 @@ vi.mock("../../../context/HttpClientContext", () => ({
   useHttpClientContext: () => ({
     setRealtimeIsReady: state.setRealtimeIsReady,
   }),
+  // read at render time, so a test may hand the bus another page origin
+  get API_BASE_URL() {
+    return state.apiBaseUrl;
+  },
 }));
 vi.mock("react-use-websocket", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -57,6 +64,7 @@ beforeEach(() => {
   state.readyState = ReadyState.CONNECTING;
   state.socket = {};
   state.url = "";
+  state.apiBaseUrl = "http://localhost:8001";
   state.options = undefined;
   state.enabled = true;
   vi.clearAllMocks();
@@ -69,6 +77,19 @@ describe("RealtimeBus", () => {
     // here would put a live credential into logs and history
     expect(state.url).toBe("ws://localhost:8001/ws/default/");
     expect(state.url).not.toContain("token");
+  });
+
+  it("asks the origin of the page, whichever hostname it was opened under (#1873)", () => {
+    // the socket used to be built from VITE_API_BASE_URL / VITE_API_PORT, which
+    // made it cross-origin - and unanswerable for CSP connect-src 'self' -
+    // whenever the page was opened under another name than the baked one
+    state.apiBaseUrl = "http://127.0.0.1:18081";
+    render(<RealtimeBus />);
+    expect(state.url).toBe("ws://127.0.0.1:18081/ws/default/");
+
+    state.apiBaseUrl = "https://mrmap.example.com";
+    render(<RealtimeBus />);
+    expect(state.url).toBe("wss://mrmap.example.com/ws/default/");
   });
 
   it("reconnects every drop, bounded with a capped backoff", () => {

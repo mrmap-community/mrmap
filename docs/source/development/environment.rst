@@ -106,9 +106,11 @@ into ``docker/backend/.mrmap.env``: a name declared without a value in the
     front owes the same normalization, or Django reads its own https traffic as
     plain http and answers every request with a ``301`` to the https origin it
     just arrived on -- the loop a deployment in this situation reports.
-    ``EXTERNAL_SCHEME`` is the deployment's own statement of that protocol and
-    reaches the frontend bundle as ``VITE_API_SCHEMA``; it does **not** tell the
-    backend anything. So: a deployment whose TLS really terminates in front and
+    ``EXTERNAL_SCHEME`` is the deployment's own statement of that protocol. It
+    tells the backend nothing, and it tells the SPA nothing either: the bundle
+    takes its api origin -- and with it the ``ws``/``wss`` of its socket -- from
+    the page it was loaded from, not from a build argument (``#1873``). So: a
+    deployment whose TLS really terminates in front and
     which names itself ``MRMAP_PRODUCTION=True`` gets the block and is fine; a
     deployment which answers plain http -- the ``http://localhost`` quickstart of
     the installation page, or anything behind a terminator which forwards plain

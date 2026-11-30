@@ -205,12 +205,14 @@ class TelemetryPolicyTests(SimpleTestCase):
                                          SpanKind.SERVER, {}, []).decision
 
         # the rate decides a local root, and a caller cannot override it
-        self.assertTrue(decision(2 ** 127 - 1).is_drop)
+        dropped = decision(2 ** 127 - 1)
+        self.assertFalse(dropped.is_sampled())
+        self.assertFalse(dropped.is_recording())
         # a producer inside the deployment which was sampled stays sampled, and
         # one which was not stays dropped: internal correlation works, and an
         # empty traceparent from outside never reaches this sampler as sampled
-        self.assertTrue(decision(2 ** 127 - 1, sampled=True).is_sampled)
-        self.assertTrue(decision(1, sampled=False).is_drop)
+        self.assertTrue(decision(2 ** 127 - 1, sampled=True).is_sampled())
+        self.assertFalse(decision(1, sampled=False).is_sampled())
 
     def test_the_module_itself_imports_nothing_of_the_sdk(self):
         """The disabled path costs no import, so the switch needs no rebuild.
@@ -487,9 +489,11 @@ class TelemetryEnabledTests(SimpleTestCase):
                 raise RuntimeError("simulated SDK change")
 
         span._attributes = Unreadable()
+        # the filter runs on the export thread of the batch processor, so the
+        # flush which reaches it belongs inside the log assertion
         with self.assertLogs("system.telemetry", level="ERROR"):
             span.end()
-        exported = self.exported_spans()[-1]
+            exported = self.exported_spans()[-1]
         self.assertEqual(dict(exported.attributes), {})
         self.assertEqual(list(exported.events), [])
         self.assertEqual(list(exported.links), [])
@@ -582,9 +586,19 @@ class TelemetryEnabledTests(SimpleTestCase):
             description="The time it took to run the task.").record(
                 1.0, {"task": "registry.tasks.harvest_record",
                       "worker": "celery@mrmap-worker"})
+        # a reader with nothing to collect never calls export(), so a stream
+        # which survives the Views is recorded alongside it: without that control
+        # the assertion below would pass on an empty collection rather than on a
+        # dropped stream
+        metrics.get_meter(__name__).create_histogram(
+            name=telemetry.HTTP_SERVER_DURATION, unit="s",
+            description="Duration of HTTP server requests.").record(
+                0.1, {"http.request.method": "GET", "url.scheme": "http",
+                      "http.response.status_code": 200})
         metrics.get_meter_provider().force_flush()
-        self.assertNotIn("flower.task.runtime.seconds",
-                         self.exported_metric_names())
+        names = self.exported_metric_names()
+        self.assertIn(telemetry.HTTP_SERVER_DURATION, names)
+        self.assertNotIn("flower.task.runtime.seconds", names)
 
 
 class TelemetryEntryPointTests(SimpleTestCase):

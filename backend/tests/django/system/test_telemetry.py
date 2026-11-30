@@ -1,11 +1,11 @@
 """Behavioural tests of the optional OpenTelemetry integration (#1779).
 
 These run the *real* pinned SDK: the real providers, the real sampler, the real
-View projection, the real span processor chain and the real instrumentor calls.
-Only the OTLP/HTTP transport is replaced, by the SDK's own in-memory span
-collector plus a recording subclass of the SDK's own ``MetricExporter`` - a unit
-test must not open a socket to a store, and everything above the transport is
-production code of ``system.telemetry``.
+View projection, the real batch processor and the real instrumentor calls. Only
+the OTLP/HTTP transport is replaced, by the SDK's own in-memory span collector
+plus a recording subclass of the SDK's own ``MetricExporter`` - a unit test must
+not open a socket to a store, and everything above the transport is production
+code of ``system.telemetry``, including the privacy adapter of the exporter.
 
 The enabled integration installs the *global* providers of the SDK, which are
 write-once per process, so exactly one class brings them up. That class
@@ -74,12 +74,12 @@ class TelemetryPolicyTests(SimpleTestCase):
 
     def test_only_reviewed_attribute_names_may_travel(self):
         for key in ("http.request.method", "http.response.status_code",
-                    "error.type", "celery.action", "celery.task_name",
-                    "celery.retry.reason"):
+                    "error.type", "celery.action", "celery.task_name"):
             with self.subTest(key=key):
                 self.assertIn(key, telemetry.SAFE_ATTRIBUTES)
         # a name of either instrumentor which identifies a caller, a request or a
-        # task, plus any name a later release might add
+        # task, or which carries text somebody else supplied - plus any name a
+        # later release might add
         for key in ("url.full", "url.path", "url.query", "url.scheme", "http.url",
                     "http.target", "http.route", "http.host", "http.server_name",
                     "http.client_ip", "http.user_agent", "http.flavor",
@@ -90,9 +90,9 @@ class TelemetryPolicyTests(SimpleTestCase):
                     "messaging.conversation_id", "messaging.destination",
                     "correlation_id", "task_id", "celery.id",
                     "celery.correlation_id", "celery.delivery_info",
-                    "celery.routing_key", "exception.message",
-                    "exception.stacktrace", "exception.type", "enduser.id",
-                    "db.statement", "db.query.text", "SQL", ""):
+                    "celery.routing_key", "celery.retry.reason",
+                    "exception.message", "exception.stacktrace", "exception.type",
+                    "enduser.id", "db.statement", "db.query.text", "SQL", ""):
             with self.subTest(key=key):
                 self.assertNotIn(key, telemetry.SAFE_ATTRIBUTES)
 
@@ -106,8 +106,20 @@ class TelemetryPolicyTests(SimpleTestCase):
                          {"http.request.method", "url.scheme", "http.route",
                           "http.response.status_code", "error.type"})
 
-    def test_the_celery_runtime_stream_is_dropped_and_not_replaced(self):
-        self.assertIn("flower.task.runtime.seconds", telemetry.UNSAFE_METRICS)
+    def test_the_unsafe_streams_are_dropped_and_not_replaced(self):
+        self.assertEqual(
+            set(telemetry.DROPPED_METRICS),
+            {"flower.task.runtime.seconds", "http.server.active_requests"})
+        # the legacy twin of the duration histogram is *projected*, not dropped, so
+        # the safe request-duration stream survives whichever way the native
+        # semantic-convention opt-in of the deployment is set
+        self.assertNotIn(telemetry.LEGACY_HTTP_SERVER_DURATION,
+                         telemetry.DROPPED_METRICS)
+        self.assertEqual(set(telemetry.LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS),
+                         {"http.method", "http.status_code", "http.scheme"})
+        self.assertEqual(list(telemetry.LEGACY_HTTP_DURATION_BOUNDARIES),
+                         [boundary * 1000
+                          for boundary in telemetry.HTTP_DURATION_BOUNDARIES])
 
     def test_no_request_is_instrumented_twice(self):
         # one role table, and no role for the ASGI server: it answers only /ws/,
@@ -116,6 +128,24 @@ class TelemetryPolicyTests(SimpleTestCase):
                          {"http": ("django", "celery"),
                           "worker": ("celery",),
                           "beat": ("celery",)})
+
+    def test_the_adapter_touches_no_private_state_of_the_sdk(self):
+        """The whole integration goes through public seams.
+
+        The first attempt at this issue reset the write-once provider flags of the
+        SDK and edited the fields of a span in place. Both are gone, and a re-run
+        of either would read as an unreadable provider or a half written span, so
+        the source is checked for them rather than trusted.
+        """
+        source = pathlib.Path(
+            importlib.util.find_spec("system.telemetry").origin
+        ).read_text(encoding="utf-8")
+        for private in ("_TRACER_PROVIDER_SET_ONCE", "_METER_PROVIDER_SET_ONCE",
+                        "_SET_TRACE_APP", "span._attributes", "span._events",
+                        "span._links", "span._status", "span._name",
+                        "_at_fork_reinit", "_release_once"):
+            with self.subTest(private=private):
+                self.assertNotIn(private, source)
 
     def test_the_deferred_instrumentors_are_not_even_named(self):
         source = importlib.util.find_spec("system.telemetry")
@@ -343,7 +373,8 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertEqual(self.applied["service_name"], "mrmap-http")
         self.assertEqual(self.applied["instrumentors"], ["django", "celery"])
         self.assertEqual(self.applied["dropped_metrics"],
-                         ["flower.task.runtime.seconds"])
+                         ["flower.task.runtime.seconds",
+                          "http.server.active_requests"])
         self.assertEqual(self.applied["sampler"], "ParentBasedTraceIdRatio")
 
     def test_the_upstream_instrumentors_are_the_ones_in_place(self):
@@ -425,6 +456,7 @@ class TelemetryEnabledTests(SimpleTestCase):
         span.set_attributes({
             "celery.action": "run",
             "celery.task_name": "registry.tasks.harvest_record",
+            # the reason of a retry is the str() of the exception which caused it
             "celery.retry.reason": "connection reset by peer",
             "celery.id": "11111111-2222-3333-4444-555555555555",
             "celery.delivery_info": "{'exchange': 'default'}",
@@ -433,16 +465,18 @@ class TelemetryEnabledTests(SimpleTestCase):
         span.end()
         exported = self.exported_spans()[-1]
         self.assertEqual(set(dict(exported.attributes)),
-                         {"celery.action", "celery.task_name",
-                          "celery.retry.reason"})
+                         {"celery.action", "celery.task_name"})
         # the name upstream gave it, which is what the correlation reads
         self.assertEqual(exported.name, "run/registry.tasks.harvest_record")
         self.assertNotIn("11111111", str(exported.attributes))
+        self.assertNotIn("connection reset", str(exported.attributes))
 
     def test_a_span_that_cannot_be_checked_leaves_without_any_content(self):
-        # the guard of on_end: a read which raises costs the span its content and
-        # its name, never the request which created it - raising here would
-        # propagate out of Span.end(), which runs on the request's own thread
+        # the guard of the privacy adapter: a read which raises costs the span its
+        # content and its name rather than the batch of which it is part, and
+        # rather than the request which created it - the adapter runs on the
+        # export thread, but an exception escaping export() would still be the
+        # loss of every span in that batch, silently
         from opentelemetry import trace
 
         span = trace.get_tracer(__name__).start_span(
@@ -500,6 +534,45 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertEqual(point.bucket_counts[7], 1)
         self.assertEqual([count for index, count in enumerate(point.bucket_counts)
                           if index != 7], [0] * (len(point.bucket_counts) - 1))
+
+    def test_the_legacy_duration_histogram_is_projected_too(self):
+        """The safe stream survives the semantic convention a deployment picks.
+
+        With ``OTEL_SEMCONV_STABILITY_OPT_IN`` unset the instrumentor records the
+        legacy millisecond histogram instead of the stable one, and its own
+        attribute set offers ``http.host``, ``http.server_name`` and
+        ``net.host.port``: the second View is what keeps a deployment which makes
+        that choice from losing request durations or exporting a host name.
+        """
+        from opentelemetry import metrics
+
+        metrics.get_meter(__name__).create_histogram(
+            name=telemetry.LEGACY_HTTP_SERVER_DURATION, unit="ms",
+            description="Measures the duration of inbound HTTP requests.").record(
+                400, {"http.method": "GET", "http.status_code": 200,
+                      "http.scheme": "http", "http.host": "backend.internal:8001",
+                      "http.server_name": "backend", "net.host.port": 8001,
+                      "http.target": "/api/v3/services/42?api_key=secret"})
+        metrics.get_meter_provider().force_flush()
+
+        points = [point
+                  for collected in self.exporters[1].exported
+                  for resource_metrics in collected.resource_metrics
+                  for scope in resource_metrics.scope_metrics
+                  for metric in scope.metrics
+                  if metric.name == telemetry.LEGACY_HTTP_SERVER_DURATION
+                  for point in metric.data.data_points]
+        self.assertTrue(points, "the legacy duration stream was dropped")
+        point = points[-1]
+        self.assertEqual(set(point.attributes),
+                         {"http.method", "http.status_code", "http.scheme"})
+        self.assertEqual(list(point.explicit_bounds),
+                         list(telemetry.LEGACY_HTTP_DURATION_BOUNDARIES))
+        self.assertNotIn("42", str(point.attributes))
+        self.assertNotIn("backend.internal", str(point.attributes))
+        # 400 ms of the instrumentor's unit lands in the bucket above the 400 ms
+        # boundary, the same reading as the 0.4 s entry of the stable stream
+        self.assertEqual(point.bucket_counts[7], 1)
 
     def test_the_celery_runtime_histogram_of_the_instrumentor_is_dropped(self):
         from opentelemetry import metrics

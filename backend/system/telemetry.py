@@ -4,21 +4,20 @@ MrMap keeps its authoritative operational evidence where it always was: the
 per-attempt collector of ``system.capacity_telemetry``, the task profiling, the
 slow request dumps, the worker healthcheck and the console logging. What this
 module adds on top is the technical half of the picture, and it adds it by
-*delegating*: the official Python SDK supplies the providers, the batch span
+delegating: the official Python SDK supplies the providers, the batch span
 processor, the periodic metric reader, the sampler, the Views and the OTLP/HTTP
 exporters, and the upstream Django and Celery instrumentors supply the spans and
-the HTTP server metrics. Nothing below reimplements, subclasses or wraps any of
-those.
-
-Two rules hold it together, both from the scope clarification of #1779:
+the HTTP server metrics. Nothing below reimplements, subclasses or wraps those,
+and nothing below parses a configuration the SDK does not read itself.
 
 *Configuration before code.* Everything an operator may decide is a standard
-``OTEL_*`` variable which the pinned SDK reads itself: the two endpoints, the
-sampler and its rate, the queue bounds of the batch processor, the interval of
-the metric reader, the export timeout, the temporality, the resource identity,
-the span limits and the URLs the server stays out of. :func:`setup_telemetry`
-reads exactly one of them by hand, because a manual setup does not ask the SDK
-for it - the sampler. There is no configuration parser here, and the declarative
+``OTEL_*`` variable which the pinned SDK reads on its own: the two endpoints, the
+sampler's rate, the queue bounds of the batch processor, the interval of the
+metric reader, the export timeout, the temporality, the resource identity and the
+span limits. :func:`setup_telemetry` resolves exactly one variable by hand — the
+sampler's rate, because a manually constructed ``TracerProvider`` only consults
+the environment when the argument is omitted, and its fallback there is
+``AlwaysOnSampler``. There is no configuration parser here, and the declarative
 config of ``opentelemetry.sdk._configuration`` is the extra feature this
 integration deliberately does not use.
 
@@ -27,14 +26,14 @@ returns before its first ``opentelemetry`` import: no library is patched, no
 provider is created, no exporter thread is started, no name is resolved and no
 socket is opened.
 
-What the SDK cannot be configured to omit is the *content* the two upstream
-instrumentors write by default: the full URL with its query string, the client
-address, the user agent, the message and correlation identifiers of a task, and
-on a failure the exception text with its traceback.
-:class:`PrivacySpanProcessor` is the one small adapter which closes that gap
-through the public ``add_span_processor`` seam, and the only policy code here. It
-is a keep-list, not a framework: content which was not reviewed does not leave
-the process.
+What the SDK cannot be configured to omit is the *content* the two instrumentors
+write by default: the full URL with its query string, the client address, the user
+agent, the task identifiers, and on a failure the exception text with its
+traceback. :class:`PrivacyFilteredSpanExporter` is the one small adapter which
+closes that gap: the exporter decorator of the SDK's own documentation, composing
+the native exporter and rebuilding every span through the public ``ReadableSpan``
+constructor with only what the keep-list allows. It runs on the export thread of
+the batch processor, not on the request thread.
 """
 
 import logging
@@ -45,73 +44,90 @@ logger = logging.getLogger(__name__)
 #: The single MrMap-specific setting. Off unless it says otherwise.
 ENABLE_ENV_VAR = "MRMAP_OTEL_ENABLED"
 
-#: The one variable read by hand: ``TracerProvider`` consults the environment for
-#: the sampler only when the argument is omitted, and its fallback there is
-#: ``AlwaysOnSampler``. Sampling 100 % of a public deployment is not a default to
-#: boot a process with, so the rate is resolved here and nothing else is.
+#: The one variable resolved by hand, for the reason named on
+#: :func:`_sampler`. ``OTEL_TRACES_SAMPLER`` is deliberately *not* passed through
+#: by ``docker-compose.yml``: a name which could select ``always_on`` could select
+#: all of the public traffic.
 SAMPLER_ARG_ENV_VAR = "OTEL_TRACES_SAMPLER_ARG"
 
 #: The starting rate ADR-0003 proposes. A starting hypothesis, not a measured
-#: tuning value; ``OTEL_TRACES_SAMPLER_ARG`` overrides it.
+#: tuning value.
 DEFAULT_SAMPLE_RATE = 0.01
 
-#: Read together with the sampler, for the same reason: ``Resource.create`` lets the
-#: attributes it is *passed* outrank the ones the ``otel`` detector reads, so naming
-#: the role unconditionally would outrank the deployment's own name. The role is a
-#: default, and these two lines are what keep it one.
+#: The resource is the operator's, decided by these two native names. They are
+#: read only to decide whether the role name below is a default or an override.
 SERVICE_NAME_ENV_VAR = "OTEL_SERVICE_NAME"
 RESOURCE_ATTRIBUTES_ENV_VAR = "OTEL_RESOURCE_ATTRIBUTES"
 
-#: Attribute names which may leave this process, whatever instrumentor wrote
+#: The attribute names which may leave this process, whatever instrumentor wrote
 #: them. A keep-list, because the SDK has no switch which omits what the upstream
-#: instrumentors collect: ``url.full``, ``url.path``, ``url.query``, the client
-#: address, the user agent and the port identify a request and its caller,
-#: ``messaging.*`` and the remaining ``celery.*`` names carry task identifiers and
-#: user-supplied arguments, and the ``exception.*`` names carry the text and the
-#: traceback. Everything the policy cannot name, it drops - so an instrumentor of
-#: a later release cannot widen what is exported by adding an attribute of its
-#: own.
+#: instrumentors collect: ``url.full`` and ``url.query`` carry the query string,
+#: ``client.address`` / ``server.port`` / ``user_agent.original`` identify the
+#: caller, ``messaging.message_id``, ``correlation_id`` and the remaining
+#: ``celery.*`` names carry task identifiers and delivery information, and
+#: ``exception.*`` plus ``celery.retry.reason`` carry exception text. Everything a
+#: policy cannot name, it drops — so an instrumentor of a later release cannot
+#: widen what is exported by adding a name of its own.
 SAFE_ATTRIBUTES = (
     "http.request.method", "http.response.status_code", "error.type",
-    "celery.action", "celery.task_name", "celery.retry.reason",
+    "celery.action", "celery.task_name",
 )
 
 #: The name of a span whose content could not be read at all, so that neither its
-#: attributes nor its name - which is content too - reach the store. A fixed
-#: literal keeps such a span visible in the store as the failure it is.
+#: attributes nor its name — which is content too — reach the store.
 UNVERIFIED_SPAN_NAME = "telemetry.unverified"
 
 #: The stable HTTP semantic convention metric of the request duration, which the
 #: Django instrumentor records for every request, sampled or not. It is the stream
-#: the comparison against the slow-request dump (#1781) reads, which is why its
+#: the comparison against the slow request dumps (#1781) reads, which is why its
 #: buckets are pinned below rather than left to the instrumentor's advisory.
 HTTP_SERVER_DURATION = "http.server.request.duration"
 
-#: The duration buckets of ADR-0003, in seconds. The 0.4 s entry is the boundary
-#: that comparison needs; the implicit final bucket is +Inf.
+#: The duration buckets of ADR-0003, in seconds; the implicit final bucket is
+#: +Inf. The 0.4 s entry is the boundary that comparison needs.
 HTTP_DURATION_BOUNDARIES = (
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.4, 0.5, 0.75, 1, 2.5, 5, 7.5,
     10)
 
 #: The dimensions of that histogram which may identify a caller or raise the
-#: cardinality of the store without answering a question: the client address, the
-#: user agent, the negotiated protocol and the port are projected away *before*
-#: aggregation, which is where the memory a View saves is saved. A cardinality cap
-#: is therefore not configured on top of this list.
+#: cardinality of the store without answering a question are projected away
+#: *before* aggregation, which is where the memory a View saves is saved. A
+#: cardinality cap is therefore not configured on top of this list.
 HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
     "http.request.method", "url.scheme", "http.route",
     "http.response.status_code", "error.type"})
 
-#: Metrics of the upstream instrumentors whose dimensions a View cannot make safe,
-#: with what each would leak. Dropped natively instead of exported and cleaned
-#: afterwards, and not replaced: ``system.capacity_telemetry`` owns that evidence
-#: authoritatively already, and a second collector measuring it differently is
-#: what the review of #1847 rejected.
-UNSAFE_METRICS = {
-    # opentelemetry-instrumentation-celery 0.66b2 labels every task runtime
-    # observation with the task name and the worker hostname.
-    "flower.task.runtime.seconds": "task name and worker hostname",
-}
+#: The same instrument records a second, *legacy* duration histogram in
+#: milliseconds when ``OTEL_SEMCONV_STABILITY_OPT_IN`` is not ``http`` - the value
+#: the reference deployment pins, but a value a deployment may still change. Rather
+#: than let that choice silently remove the request-duration stream, the legacy
+#: twin is projected by its own View onto the three names of its own convention
+#: which identify nothing (its whitelist also offers ``http.url``,
+#: ``http.target``, ``http.host``, ``http.server_name`` and ``net.host.port``) with
+#: the same buckets, scaled to its unit. Both streams are then safe, and only the
+#: one the opt-in selects is ever recorded.
+LEGACY_HTTP_SERVER_DURATION = "http.server.duration"
+LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
+    "http.method", "http.status_code", "http.scheme"})
+LEGACY_HTTP_DURATION_BOUNDARIES = tuple(
+    boundary * 1000 for boundary in HTTP_DURATION_BOUNDARIES)
+
+#: Metrics of the two instrumentors which are dropped by a native
+#: ``DropAggregation`` View, with what each would export. Dropped before
+#: aggregation rather than exported and cleaned afterwards, and not replaced:
+#: ``system.capacity_telemetry`` owns the task evidence authoritatively already,
+#: and a second collector measuring it differently is what the review of the first
+#: attempt at this issue rejected.
+#:
+#: ``flower.task.runtime.seconds`` labels every observation with the task name and
+#: the *worker hostname*, and it is not replaced: the task evidence stays with the
+#: existing collector of ``system.capacity_telemetry``.
+#: ``http.server.active_requests`` is the concurrency gauge of the Django
+#: instrumentor: no question of this deployment is answered by an active-request
+#: series, and with the stable opt-in off its dimensions include ``http.host``,
+#: which is a value the caller sends.
+DROPPED_METRICS = ("flower.task.runtime.seconds",
+                   "http.server.active_requests")
 
 #: Which upstream instrumentor each serving role installs, by direct call and
 #: once. ``http`` and ``beat`` publish tasks, so they carry the Celery *producer*
@@ -127,10 +143,10 @@ PROCESS_INSTRUMENTORS = {
     "beat": ("celery",),
 }
 
-#: The role this process installed telemetry for, or ``None``. The global providers
-#: of the SDK are write-once, so one provider set per process is the contract, and
-#: this marker is what makes a second call a logged no-op: the module never touches
-#: the SDK's private "already set" flags to force a second set through.
+#: The role this process installed telemetry for, or ``None``. The global
+#: providers of the SDK are write-once, so one provider set per process is the
+#: contract, and this marker is what makes a second call a logged no-op: the
+#: module never touches the write-once state of the SDK to force a second set.
 _installed_process = None
 
 
@@ -149,13 +165,16 @@ def setup_telemetry(process: str):
     because that is what the upstream Django instrumentor inserts into. The three
     entry points of this deployment are the top of ``MrMap.wsgi`` for the gunicorn
     HTTP workers, and the ``worker_process_init`` and ``beat_init`` receivers of
-    ``MrMap.celery``; the ASGI websocket server installs nothing.
+    ``MrMap.celery``; the ASGI websocket server installs nothing, and the shipped
+    shape does not preload the web tier — ``.bash_scripts/process_defaults.sh``
+    refuses that combination rather than boot a master which owns the only export
+    pipeline its children cannot drive.
 
-    ``process`` names the role and becomes ``service.name``, so the three kinds of
-    process are distinguishable at the store. It is the only value the SDK is not
-    configured from by itself; everything else comes from the standard ``OTEL_*``
-    variables, listed with their pinned defaults in
-    ``docs/source/development/observability-integration.rst``.
+    ``process`` names the role and becomes the default ``service.name``, so the
+    three kinds of process are distinguishable at the store. It is the only value
+    the SDK is not configured from by itself; everything else comes from the
+    standard ``OTEL_*`` variables, listed with the defaults of the pinned release
+    in ``docs/source/development/observability-integration.rst``.
 
     Returns what was installed as a dict, or ``None`` when telemetry is disabled
     here, has no endpoint to export to, is missing its packages, or is already
@@ -198,14 +217,14 @@ def setup_telemetry(process: str):
         return None
 
     # Plain constructors, and two arguments: the sampler and the resource, both
-    # below. The limits, the batch bounds and the reader interval are not passed at
-    # all: their environment handling is in the SDK already.
+    # below. The limits, the batch bounds and the reader interval are not passed
+    # at all — their environment handling is in the SDK already, including the
+    # per-process identity which keeps the cumulative metric streams of the
+    # several workers apart at the store (#1778).
     resource = Resource.create(_role_attributes(process))
     provider = TracerProvider(sampler=_sampler(), resource=resource)
-    # Added first, so it runs before the batch processor hands the span to the
-    # exporter: what leaves the process is what the adapter below left behind.
-    provider.add_span_processor(PrivacySpanProcessor())
-    provider.add_span_processor(BatchSpanProcessor(span_exporter))
+    provider.add_span_processor(BatchSpanProcessor(
+        PrivacyFilteredSpanExporter(span_exporter)))
     trace.set_tracer_provider(provider)
     metrics.set_meter_provider(_meter_provider(metric_exporter))
 
@@ -216,7 +235,7 @@ def setup_telemetry(process: str):
         "service_name": resource.attributes.get("service.name"),
         "sampler": type(provider.sampler).__name__,
         "instrumentors": list(PROCESS_INSTRUMENTORS[process]),
-        "dropped_metrics": sorted(UNSAFE_METRICS),
+        "dropped_metrics": list(DROPPED_METRICS),
     }
     logger.info("opentelemetry enabled for '%s': %s", process, applied)
     return applied
@@ -226,16 +245,14 @@ def shutdown_telemetry() -> None:
     """Flush and stop the export pipelines of this process.
 
     Called from ``worker_process_shutdown``, so the buffered spans and the last
-    cumulative metric point of a worker child survive a clean stop. What the pinned
-    SDK guarantees there is one bounded shutdown per provider, and no deadline;
-    nothing here claims one, and a hard kill loses the buffer exactly as the
-    un-flushed attempt buffer of ``capacity_telemetry`` does.
+    cumulative metric point of a worker child survive a clean stop. What the
+    pinned SDK guarantees there is one bounded shutdown per provider, and no
+    deadline; nothing here claims one, and a hard kill loses the buffer exactly as
+    the un-flushed attempt buffer of ``capacity_telemetry`` does.
 
     The gunicorn HTTP workers deliberately do not call it: ``graceful_timeout``
-    already lets a worker finish the request in flight and the batch processor's
-    at most one schedule interval of buffered spans rides in that same window, so a
-    second, own shutdown would only trade a possibly unbounded wait for the seconds
-    of coverage a kill costs.
+    already lets a worker finish the request in flight, and the batch processor's
+    at most one schedule interval of buffered spans rides in that same window.
 
     A drain is not a reset: ``_installed_process`` stays as it was, because the
     providers of this process still are.
@@ -252,60 +269,62 @@ def shutdown_telemetry() -> None:
                            "of this process is lost", type(provider).__name__)
 
 
-class PrivacySpanProcessor:
-    """Drop every span attribute, event and link which may carry content.
+class PrivacyFilteredSpanExporter:
+    """Export only what the policy allows, without touching SDK state.
 
-    The one adapter of this integration, and the last place inside the process
-    where it can still be done: ADR-0003 does not allow sending raw telemetry
-    somewhere else to be cleaned, and the SDK cannot be configured to omit what the
-    two upstream instrumentors write. It is registered through the public
-    ``add_span_processor`` *ahead of* the batch processor and acts on ``on_end``,
-    which the SDK calls with the readable span as it ends, before handing it on -
-    the only moment after which nothing is added any more, since the instrumentors
-    fill the span while the request or the task runs. It never samples: the
-    processors of the SDK already drop an unsampled span before an exporter sees it,
-    so this filters content only.
+    The pre-export boundary ADR-0003 requires: sensitive content may not be sent
+    somewhere else to be cleaned, so it is dropped in the process which produced
+    it. This is the exporter decorator the OpenTelemetry documentation describes
+    for exactly that — it *composes* the native OTLP/HTTP exporter and hands it
+    freshly built ``ReadableSpan`` objects, so nothing here edits a field, a
+    write-once flag or any other state of the SDK, and nothing here queues,
+    retries or buffers: the bounds of the batch processor in front of it and the
+    timeout of the exporter behind it are the contract.
 
-    The policy, on the whole exported shape and not only the headers:
+    It is reached only for a span the sampler kept, and it runs on the export
+    thread of the batch processor rather than on the request thread.
+
+    The policy covers the whole exported shape, not only the headers:
 
     *   an attribute survives only if :data:`SAFE_ATTRIBUTES` names it;
-    *   an event keeps its name - the only one the instrumentors add is the SDK's
-        ``exception`` event, whose name is a fixed literal - and never its
-        attributes, which are the exception type, its text and its traceback;
+    *   an event keeps its name — the only one either instrumentor adds is the
+        SDK's ``exception`` event, a fixed literal — and never its attributes,
+        which are the exception type, its text and its traceback;
     *   a link survives only when every one of its attribute names is safe, which
-        today means no link at all: the Celery instrumentor adds links only when
+        today means none: the Celery instrumentor adds links only when
         ``use_span_links`` is asked for, and it is not;
-    *   the status description is dropped, because the SDK puts
-        ``"<ExceptionType>: <text>"`` there;
-    *   the span name stays what upstream gave it. A Django server span is named
-        ``"<METHOD> <route template>"`` from the resolver, never from the request
-        path, and a Celery span ``"run/<task name>"`` - registered first-party
-        names, which the policy allows as content anyway and whose rewrite would
-        break the correlation they exist for;
-    *   the resource keeps what :func:`setup_telemetry` and the operator's own
-        variables put there: no host, cloud or process detector is enabled, so no
-        address, container id or user name enters it either.
+    *   the status keeps its code and loses its description, because the SDK
+        writes ``"<ExceptionType>: <text>"`` there;
+    *   the span name stays what upstream gave it. A Django server span is
+        ``"<METHOD> <route template>"`` taken from the resolver, never from the
+        request path, and a Celery span is ``"run/<task name>"`` or
+        ``"apply_async/<task name>"``: registered first-party names, whose rewrite
+        would break the correlation they exist for;
+    *   the resource is passed through as the SDK built it, which is
+        :func:`setup_telemetry` plus the operator's own two variables — no host,
+        cloud, container or process detector is enabled, so it carries no address,
+        container id or user name.
 
-    A span processor must never break the request or the task it observes, so a
-    read which raises costs the span its content instead of propagating: no
-    attributes, no event, no link, no status description, and the fixed
-    :data:`UNVERIFIED_SPAN_NAME` in place of a name which was not verified either.
-    The failure goes to ``logger.error`` and not to the SDK's own diagnostics, which
-    would re-enter this processor while the span's fields were only half read.
-
-    The span is filtered rather than dropped, because raising here would leave the
-    batch processor after it never called - which drops the span, but as a silent
-    hole in the data rather than as one row a reader can see is a redaction failure.
+    An exporter must never break what it exports, and a failure here must not read
+    as a silently missing span either, so a read which raises exports the span with
+    no content at all and the fixed :data:`UNVERIFIED_SPAN_NAME`, next to an
+    ``logger.error`` saying so.
     """
 
-    def on_start(self, span, parent_context=None) -> None:
-        # Nothing to remove yet: the instrumentors have only just started to
-        # collect and add the rest while the span records.
-        return None
+    def __init__(self, delegate):
+        self._delegate = delegate
 
-    def on_end(self, span) -> None:
-        from opentelemetry.sdk.trace import (
-            BoundedAttributes, BoundedList, Event, Status)
+    def export(self, spans):
+        return self._delegate.export([self._filtered(span) for span in spans])
+
+    def shutdown(self):
+        return self._delegate.shutdown()
+
+    def force_flush(self, timeout_millis=30000):
+        return self._delegate.force_flush(timeout_millis)
+
+    def _filtered(self, span):
+        from opentelemetry.sdk.trace import Event, ReadableSpan, Status
 
         try:
             attributes = {key: value
@@ -314,44 +333,25 @@ class PrivacySpanProcessor:
             links = [link for link in (span.links or ())
                      if all(key in SAFE_ATTRIBUTES
                             for key in dict(link.attributes or {}))]
+            # the name of the event survives, its attributes never
             events = [Event(name=event.name, attributes={},
                             timestamp=event.timestamp)
                       for event in (span.events or ())]
-            # Replace the fields rather than edit them: the span froze its own
-            # collections before ``on_end`` ran, the attributes of an event are
-            # immutable by design, and the SDK offers no seam for a filtered
-            # readable span. These names are the known, deliberate dependency of
-            # this method on the pinned SDK.
-            span._attributes = BoundedAttributes(maxlen=None, attributes=attributes)
-            span._events = BoundedList.from_seq(len(events), events)
-            span._links = BoundedList.from_seq(len(links), links)
-            status = span.status
-            if status is not None and status.description:
-                span._status = Status(status.status_code)
-        except Exception:  # noqa: BLE001 - telemetry never breaks a request
+            status = Status(span.status.status_code)
+        except Exception:  # noqa: BLE001 - telemetry never breaks an export
             logger.error("telemetry dropped the content of a span which could "
                          "not be checked", exc_info=True)
-            # Letting this raise would leave the batch processor never called,
-            # which is a dropped span - but it would also propagate into the
-            # request or task which created it, and telemetry is never worth
-            # that. So the span leaves with nothing on it: no attributes, no
-            # event, no link, no status description, and not its name either,
-            # since that is content which was not verified either.
-            span._attributes = BoundedAttributes(maxlen=None, attributes={})
-            span._events = BoundedList(0)
-            span._links = BoundedList(0)
-            span._status = Status()
-            span._name = UNVERIFIED_SPAN_NAME
-
-    def _on_ending(self, span) -> None:
-        # Nothing to remove at this moment which ``on_end`` will not see anyway.
-        return None
-
-    def shutdown(self) -> None:
-        return None
-
-    def force_flush(self, timeout_millis=30000) -> bool:
-        return True
+            return ReadableSpan(
+                name=UNVERIFIED_SPAN_NAME, context=span.context,
+                parent=span.parent, resource=span.resource, kind=span.kind,
+                start_time=span.start_time, end_time=span.end_time,
+                instrumentation_scope=span.instrumentation_scope)
+        return ReadableSpan(
+            name=span.name, context=span.context, parent=span.parent,
+            resource=span.resource, attributes=attributes, events=events,
+            links=links, kind=span.kind, status=status,
+            start_time=span.start_time, end_time=span.end_time,
+            instrumentation_scope=span.instrumentation_scope)
 
 
 def _endpoints_configured() -> bool:
@@ -368,13 +368,11 @@ def _endpoints_configured() -> bool:
 def _role_attributes(process: str) -> dict:
     """The resource attributes of this role, unless the deployment named one.
 
-    ``service.name`` is the only thing this module puts on the resource, and it is a
-    default: ``Resource.create`` ranks the attributes it is *passed* above those the
-    ``otel`` detector reads from ``OTEL_SERVICE_NAME`` and
-    ``OTEL_RESOURCE_ATTRIBUTES``, so naming the role unconditionally would outrank an
-    operator who wants one name for the whole fleet. The per-process
-    ``service.instance.id`` which keeps the cumulative streams of the several workers
-    apart at the store (#1778) is added by the SDK itself, so nothing here has to.
+    ``service.name`` is the only thing this module puts on the resource, and it is
+    a default: ``Resource.create`` ranks the attributes it is *passed* above those
+    the ``otel`` detector reads from ``OTEL_SERVICE_NAME`` and
+    ``OTEL_RESOURCE_ATTRIBUTES``, so naming the role unconditionally would outrank
+    an operator who wants one name for the whole fleet.
     """
     if (os.environ.get(SERVICE_NAME_ENV_VAR) or "").strip():
         return {}
@@ -388,11 +386,9 @@ def _role_attributes(process: str) -> dict:
 def _native_exporters():
     """The two native OTLP/HTTP exporters, constructed plainly.
 
-    No subclass, no retry loop, no null exporter and no own buffer: the queue
-    bounds, the timeout and the failure behaviour of the pinned SDK are the
-    contract, and the SDK's own diagnostics are the operator's diagnostics. The
-    ``ImportError`` is left to the caller, which can tell "not installed" apart from
-    a misconfiguration.
+    No subclass, no retry loop, no null exporter and no own buffer. The ``ImportError``
+    is left to the caller, which can tell "not installed" apart from a
+    misconfiguration.
     """
     from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
         OTLPMetricExporter)
@@ -405,15 +401,14 @@ def _native_exporters():
 def _sampler():
     """Parent-based head sampling, at the rate of the native variable.
 
-    A parent decided by a trusted internal producer is honoured, which is what makes
-    the HTTP-to-task and Beat-to-task correlation work; a local root is decided by
-    the rate. Trusting *only* an internal parent is the ingress' job and is enforced
-    there: ``docker/nginx/mrmap.conf`` answers a caller's trace context with the
-    empty value, so a public request cannot arrive as "sampled" and cannot name its
-    own trace. That is why the application carries no propagator of its own: the
-    ingress is the boundary, and a propagator which repeated the rule there would be
-    a second source of truth for one decision. Baggage is never propagated either -
-    see :func:`_instrument`.
+    A parent decided by a trusted internal producer is honoured, which is what
+    makes the HTTP-to-task and Beat-to-task correlation work; a local root is
+    decided by the rate. Trusting *only* an internal parent is the ingress' job and
+    is enforced there: ``docker/nginx/mrmap.conf`` answers a caller's trace context
+    with the empty value, so a public request cannot arrive as "sampled" and cannot
+    name its own trace. That is why the application carries no propagator of its
+    own: the ingress is the boundary, and a propagator which repeated the rule
+    there would be a second source of truth for one decision.
     """
     from opentelemetry.sdk.trace.sampling import ParentBasedTraceIdRatio
 
@@ -442,9 +437,14 @@ def _meter_provider(metric_exporter):
         instrument_name=HTTP_SERVER_DURATION,
         attribute_keys=set(HTTP_DURATION_ATTRIBUTE_KEYS),
         aggregation=ExplicitBucketHistogramAggregation(
-            boundaries=list(HTTP_DURATION_BOUNDARIES)))]
+            boundaries=list(HTTP_DURATION_BOUNDARIES))),
+        View(
+            instrument_name=LEGACY_HTTP_SERVER_DURATION,
+            attribute_keys=set(LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS),
+            aggregation=ExplicitBucketHistogramAggregation(
+                boundaries=list(LEGACY_HTTP_DURATION_BOUNDARIES)))]
     views += [View(instrument_name=name, aggregation=DropAggregation())
-              for name in sorted(UNSAFE_METRICS)]
+              for name in DROPPED_METRICS]
     return MeterProvider(
         metric_readers=[PeriodicExportingMetricReader(metric_exporter)],
         views=views)
@@ -455,21 +455,22 @@ def _instrument(process: str) -> None:
 
     The Django instrumentor inserts its middleware into ``settings.MIDDLEWARE``,
     which is why the entry points call this before Django builds the chain, and it
-    reads ``OTEL_PYTHON_DJANGO_EXCLUDED_URLS`` itself when no ``excluded_urls``
-    argument is passed: the native form is left in place rather than duplicated, so
-    an operator narrows the server instrumentation by naming a regex list there and
-    matching it against the absolute URL the middleware builds.
+    reads ``OTEL_PYTHON_DJANGO_EXCLUDED_URLS`` itself: the native form is left in
+    place rather than duplicated, so an operator narrows the server instrumentation
+    by naming a regex list there, matched against the absolute URL of the request.
+    No SQL commentor and no request/response header capture is asked for, and the
+    defaults of both are off.
 
-    The Celery instrumentor connects its signals, the same ones ``MrMap.celery``
-    already uses for its connection hygiene, and that is the whole propagation path
-    from a publishing process to the worker which runs the task. With client
-    instrumentation deferred, no outbound request - the OGC fetches included - ever
-    carries a trace header: nothing injects one.
+    The Celery instrumentor connects its signals — the same ones ``MrMap.celery``
+    already uses for its connection hygiene — and that is the whole propagation
+    path from a publishing process to the worker which runs the task. With client
+    instrumentation deferred, no outbound request, the OGC fetches and their
+    redirects included, ever carries a trace header: nothing injects one.
 
-    Baggage is never propagated. The SDK's own ``OTEL_PROPAGATORS`` would default to
-    ``tracecontext,baggage``, and baggage is what would let whoever publishes a task
-    name a key that travels to the worker and back into a response; the reference
-    deployment therefore pins that variable to ``tracecontext`` in
+    Baggage is never propagated. ``OTEL_PROPAGATORS`` would default to
+    ``tracecontext,baggage``, and baggage is what would let whoever publishes a
+    task name a key that travels to the worker and back into a response; the
+    reference deployment pins that variable to ``tracecontext`` in
     ``docker-compose.yml``, which is also why no propagator is constructed here.
     """
     from opentelemetry import metrics, trace

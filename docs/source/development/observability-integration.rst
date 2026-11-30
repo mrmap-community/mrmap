@@ -165,9 +165,10 @@ own default. Defaults below are those of the pinned release, not of MrMap.
    * - ``OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT``,
      ``OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT``,
      ``OTEL_SPAN_EVENT_COUNT_LIMIT``, ``OTEL_SPAN_LINK_COUNT_LIMIT``
-     - The span budget of the ADR, 128 / unlimited / 128 / 128 by default. These
-       bound only what survives the privacy policy, since exception text is
-       dropped outright rather than truncated.
+     - The span budget of the ADR, 128 / unlimited / 128 / 128 by default. The SDK
+       applies these while the request or task records, i.e. *before* the privacy
+       adapter of the exporter filters; they bound the work the instrumentors do,
+       and exception text is dropped outright rather than truncated.
    * - ``OTEL_PYTHON_DJANGO_EXCLUDED_URLS``
      - The URLs the HTTP instrumentation stays out of, read by the upstream
        Django instrumentor itself: a comma-separated list of regular expressions
@@ -193,10 +194,14 @@ else to be cleaned, so it is dropped in the process which produced it.
 
 Two of the decisions below exist because the SDK cannot be configured to omit what
 the two upstream instrumentors write by default, and a metric View filters *metric*
-dimensions only. The single ``PrivacySpanProcessor`` registered ahead of the batch
-processor closes that gap through the public ``add_span_processor`` seam; it is a
-keep-list rather than a framework, and the only custom policy code in the
-integration.
+dimensions only. The single ``PrivacyFilteredSpanExporter`` of
+``system/telemetry.py`` closes that gap: it is the exporter decorator the
+OpenTelemetry documentation describes for this case, composing the native OTLP/HTTP
+exporter and rebuilding each span through the public ``ReadableSpan`` constructor
+with only what the keep-list allows. It runs on the export thread of the batch
+processor rather than on the request thread, it does not queue, retry or buffer, and
+it reads no state of the SDK it does not own. It is the only custom policy code in
+the integration.
 
 .. list-table::
    :header-rows: 1
@@ -207,11 +212,12 @@ integration.
    * - Attributes
      - Only the names ``system.telemetry.SAFE_ATTRIBUTES`` lists:
        ``http.request.method``, ``http.response.status_code``, ``error.type``,
-       ``celery.action``, ``celery.task_name`` and ``celery.retry.reason``.
-       Everything else is dropped - the full URL and its query string, the client
-       address, the user agent, the port, the negotiated protocol, the message and
-       correlation identifiers of a task, the delivery information, and the
-       exception type, text and traceback.
+       ``celery.action`` and ``celery.task_name``. Everything else is dropped -
+       the full URL and its query string, the client address, the user agent, the
+       port, the negotiated protocol, the message and correlation identifiers of a
+       task, the delivery information, the exception type, text and traceback, and
+       ``celery.retry.reason``, which upstream fills with ``str()`` of the
+       exception that caused the retry.
    * - Events
      - The name only. The one event either instrumentor adds is the SDK's
        ``exception`` event, and its attributes are exactly the text and the
@@ -242,13 +248,22 @@ integration.
        buckets of ``HTTP_DURATION_BOUNDARIES`` including the **0.4 s** boundary the
        slow-request comparison of #1781 reads. The projection happens before
        aggregation, which is where the memory a View saves is saved, so no
-       cardinality cap is configured on top of it.
-     - ``flower.task.runtime.seconds``, the one metric of the Celery
-       instrumentor, is dropped by a native ``DropAggregation`` View: it labels
-       every observation with the task name and the **worker hostname**. It is not
-       replaced - ``system.capacity_telemetry`` already owns attempt, wait, retry
-       and quality evidence authoritatively, and a second collector measuring the
-       same thing differently is what a review is there to prevent.
+       cardinality cap is configured on top of it. The legacy millisecond twin
+       ``http.server.duration`` - the stream the instrumentor records when
+       ``OTEL_SEMCONV_STABILITY_OPT_IN`` is not ``http`` - has a View of its own
+       onto the three names of its own convention which identify nothing
+       (``http.method``, ``http.status_code``, ``http.scheme``) and the same
+       buckets scaled to milliseconds, so a deployment which leaves that variable
+       unset neither loses its request durations nor exports a host name.
+     - ``flower.task.runtime.seconds`` of the Celery instrumentor and
+       ``http.server.active_requests`` of the Django one are dropped by native
+       ``DropAggregation`` Views. The first labels every observation with the task
+       name and the **worker hostname**; the second is a concurrency gauge whose
+       legacy dimensions include the caller's ``Host``, and no question of this
+       deployment is answered by an active-request series. Neither is replaced -
+       ``system.capacity_telemetry`` already owns attempt, wait, retry and quality
+       evidence authoritatively, and a second collector measuring the same thing
+       differently is what a review is there to prevent.
 
 A caller cannot decide any of this either. ``docker/nginx/mrmap.conf`` answers
 ``Traceparent``, ``Tracestate`` and ``Baggage`` of a public request with the empty

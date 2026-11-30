@@ -281,29 +281,14 @@ class PrivacyFilteredSpanExporter:
     retries or buffers: the bounds of the batch processor in front of it and the
     timeout of the exporter behind it are the contract.
 
-    It is reached only for a span the sampler kept, and it runs on the export
-    thread of the batch processor rather than on the request thread.
-
-    The policy covers the whole exported shape, not only the headers:
-
-    *   an attribute survives only if :data:`SAFE_ATTRIBUTES` names it;
-    *   an event keeps its name — the only one either instrumentor adds is the
-        SDK's ``exception`` event, a fixed literal — and never its attributes,
-        which are the exception type, its text and its traceback;
-    *   a link survives only when every one of its attribute names is safe, which
-        today means none: the Celery instrumentor adds links only when
-        ``use_span_links`` is asked for, and it is not;
-    *   the status keeps its code and loses its description, because the SDK
-        writes ``"<ExceptionType>: <text>"`` there;
-    *   the span name stays what upstream gave it. A Django server span is
-        ``"<METHOD> <route template>"`` taken from the resolver, never from the
-        request path, and a Celery span is ``"run/<task name>"`` or
-        ``"apply_async/<task name>"``: registered first-party names, whose rewrite
-        would break the correlation they exist for;
-    *   the resource is passed through as the SDK built it, which is
-        :func:`setup_telemetry` plus the operator's own two variables — no host,
-        cloud, container or process detector is enabled, so it carries no address,
-        container id or user name.
+    It runs on the export thread of the batch processor, and only for a span the
+    sampler kept. The policy covers the whole exported shape and not only the
+    headers — attributes are kept by name, an event keeps its name but never its
+    attributes (which are the exception type, text and traceback), a link survives
+    only if every one of its attribute names is safe, the status keeps its code and
+    loses its description, and the span name stays what upstream produced, because
+    those names are what the correlation reads. The table of what that leaves is in
+    ``docs/source/development/observability-integration.rst``.
 
     An exporter must never break what it exports, and a failure here must not read
     as a silently missing span either, so a read which raises exports the span with

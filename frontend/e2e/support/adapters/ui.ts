@@ -14,6 +14,14 @@ import type { ListShape } from "../paths";
 // metadata explorer itself uses to keep its compact result list and its map
 // selection in sync (a DOM contract of the app, not a styling class).
 
+/**
+ * The two languages the application offers — `getLocales()` of
+ * `providers/i18nProvider.ts`, whose `name` is what the app-bar button and the
+ * language menu render. A scenario switches by naming the one which is *not*
+ * current and asserting the label which changed.
+ */
+const LANGUAGES = { en: "english", de: "deutsch" } as const;
+
 export class UiAdapter {
   constructor(private readonly page: Page) {}
 
@@ -79,6 +87,159 @@ export class UiAdapter {
   /** A row of the screen's shape whose cells carry `text`. */
   listRowContaining(shape: ListShape, text: string): Locator {
     return shape === "explorer" ? this.explorerRowContaining(text) : this.rowContaining(text);
+  }
+
+  // ---- generic screen steps of #1690 -------------------------------------
+  //
+  // Everything below serves the resource-neutral steps of `steps/when.ts` and
+  // `steps/then.ts`. Two rules decide their shape (#1690 review, findings 1 and
+  // 2):
+  //
+  // - No counting of our own. `Locator` is strict and every action and assertion
+  //   below waits for actionability, so a control which renders late is waited
+  //   for and a control which is present twice is an error by itself. A locator
+  //   that must be unique is asserted with `expect(…, message).toHaveCount(1)`
+  //   or used directly; nothing calls `count()` to decide whether to proceed.
+  // - A region is the element the *application* names, never a positional pick.
+  //   A missing region is a red scenario with the region's name in the message —
+  //   it never silently widens to the whole page, and nothing uses `first()` or
+  //   `last()` to escape ambiguity.
+
+  /**
+   * The content region of a screen: react-admin's `<main id="main-content">`
+   * (`layout/Layout.tsx`), which holds the list *and* the toolbar above it and
+   * excludes the app bar and the menu.
+   *
+   * A list-level control belongs here and never inside `listRows()`: the
+   * toolbar of a list — `EXPORT`, `ADD FILTER`, the search box — renders outside
+   * the table, so a lookup inside the rows cannot reach it (#1690 review,
+   * finding 2). Records go the other way: only through `listRows()` /
+   * `listRowContaining()`, which name the row element of the screen's shape.
+   *
+   * Not the page: a region a screen does not have must fail the step, not widen
+   * to the whole document.
+   */
+  screenRegion(): Locator {
+    return this.page.getByRole("main");
+  }
+
+  /** A list-level control of the screen's region — strict and auto-waiting. */
+  listControl(kind: "button" | "searchbox", name: RegExp): Locator {
+    return this.screenRegion().getByRole(kind, { name });
+  }
+
+  /**
+   * The app bar: MUI renders `AppBar` as a `<header>`, which is the `banner`
+   * landmark, and react-admin mounts the language control in it
+   * (`components/Layout/AppBarToolbar.tsx`). Two landmarks therefore divide the
+   * screen — `main` for the screen under test, `banner` for the chrome around
+   * it — so a control is never looked for in whichever half happens to hold a
+   * control of that name.
+   */
+  appBarRegion(): Locator {
+    return this.page.getByRole("banner");
+  }
+
+  /**
+   * The control of one record which opens it.
+   *
+   * Scoped to the row identified by the business value the scenario named, so a
+   * control which exists once per row can never resolve to "some row" (#1690
+   * review, finding 2). Which control that is is a fact of the resource
+   * (`support/paths.ts`), and the step asserts it exists before using it:
+   *
+   * - `show` / `edit`: the react-admin row button of that name, of a resource
+   *   whose entry in `components/Resource/Definition.tsx` has (or lacks) a show
+   *   view. The accessible name is exactly the action word, anchored.
+   * - `select`: the metadata explorer opens no record screen — its row is one
+   *   `ListItemButton` which selects the record for the coverage map, named
+   *   after the content of the row. Matching that name against the record value
+   *   is a name match, not a positional pick; the coverage chips a row also
+   *   carries are named after their state and cannot match a title.
+   */
+  rowAction(shape: ListShape, text: string, opens: "show" | "edit" | "select"): Locator {
+    const row = this.listRowContaining(shape, text);
+    return opens === "select"
+      ? row.getByRole("button", { name: text })
+      : row.getByRole("button", { name: new RegExp(`^${opens}$`, "i") });
+  }
+
+  /**
+   * The dialog the app opened, identified by its own accessible name.
+   *
+   * The create and edit dialogs of `jsonapi/components/ListWithDialogs.tsx` and
+   * the delete confirmation of react-admin all carry a title, so a dialog is
+   * named rather than counted: `dialogs.last()` would prove that *a* dialog is
+   * open, never that the intended one is. MUI renders a dialog into a portal at
+   * the end of `<body>`, which is why the lookup is page-scoped by role and not
+   * nested under the region that opened it — the scoping that matters is the
+   * accessible name.
+   */
+  dialog(name: RegExp): Locator {
+    return this.page.getByRole("dialog", { name });
+  }
+
+  /** A control inside the named dialog — strict, auto-waiting, portal-safe. */
+  dialogControl(name: RegExp, kind: "button" | "combobox" | "textbox" | "option", control: RegExp | string) {
+    return this.dialog(name).getByRole(kind, { name: control, exact: typeof control === "string" });
+  }
+
+  /**
+   * A field of the named dialog (or of the page, with no dialog) by its label.
+   * `getByLabel` follows the label/`for` contract the app renders, so a form
+   * control is found the way a user finds it.
+   */
+  dialogField(label: string, name?: RegExp): Locator {
+    return (name ? this.dialog(name) : this.page).getByLabel(label, { exact: true });
+  }
+
+  /** The name the app bar shows for a locale, e.g. `de` → "deutsch". */
+  languageName(locale: string): string {
+    const name = LANGUAGES[locale as keyof typeof LANGUAGES];
+    if (!name) throw new Error(`unknown language "${locale}" — known: ${Object.values(LANGUAGES).join(", ")}`);
+    return name;
+  }
+
+  /**
+   * The language control of the app bar — react-admin's `LocalesMenuButton`,
+   * whose label is the name of the locale which is currently active.
+   *
+   * Switching the language means clicking this control and the language entry
+   * inside the menu it opens: that is the path of a user, and it goes through
+   * `i18nProvider.changeLocale`, which is the only place the catalog is swapped
+   * (`providers/i18nProvider.ts`). Writing `RaStore.locale` into localStorage
+   * would leave the rendered labels untouched, so the harness never does it
+   * (#1690 review, finding 3).
+   */
+  languageButton(name: RegExp | string): Locator {
+    return this.appBarRegion().getByRole("button", { name, exact: typeof name === "string" });
+  }
+
+  /** One entry of the language menu; the caller asserts the visible change. */
+  languageEntry(name: string): Locator {
+    return this.page.getByRole("menuitem", { name, exact: true });
+  }
+
+  /**
+   * One operation id of the live OpenAPI document (#1690 review, finding 4).
+   *
+   * The single schema read of the harness, deliberately narrow: it answers one
+   * question about one operation, exactly the way `components/MrMapFrontend.tsx`
+   * asks it — by `operationId`, never by a path prefix, because a nested
+   * relationship such as `/wms/{id}/operations` also begins with the detail path
+   * of its parent. It is used to *explain* a missing screen in a failure
+   * message, never to skip an assertion: the UI decides what must work.
+   */
+  async hasOperation(operationId: string): Promise<boolean> {
+    const response = await this.page.request.get("/api/schema", {
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok()) throw new Error(`/api/schema answered ${response.status()}`);
+    const document = (await response.json()) as { paths?: Record<string, Record<string, { operationId?: string }>> };
+    for (const methods of Object.values(document.paths ?? {}))
+      for (const operation of Object.values(methods))
+        if (operation?.operationId === operationId) return true;
+    return false;
   }
 
   field(label: string): Locator {

@@ -118,16 +118,18 @@ npm run type-check         # the package's own tsc gate, no application imports
 npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
-npm run bdd:demonstrate    # the canary alone: must exit nonzero (#1689 AC)
+npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
+npm run contract           # the selector contract of #1690 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
 ```
 
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
 gate that stays green when `.features-gen/` is missing would not gate the
 Gherkin layer at all: Playwright finds no `bdd` project and reports success. It
-also excludes `@intentional-failure`: that scenario asserts text the
-application never renders, which is the proof that a red scenario fails the run
-loudly and leaves a trace. It is opt-in by name, never part of a green tier.
+also excludes `@intentional-failure`: those scenarios assert something the
+application never renders or never omits, which is the proof that a red scenario
+fails the run loudly and leaves a trace. They are opt-in by name, never part of a
+green tier.
 
 Every run also writes the Cucumber-compatible reports of the Gherkin layer into
 `cucumber-report/` (gitignored): `cucumber.json` for machine consumers and
@@ -142,33 +144,76 @@ grammar) and #1687 (waiting and assertion invariants): a step is one of
 `Given/When/Then` of the grammar, all UI knowledge lives in
 `support/adapters/`, and no step waits on a timeout or a CSS selector.
 
-## 5. The selector layer (issue #1690)
+## 5. The generic screen layer (issue #1690)
 
-Three modules decide how a step reaches a control, so that no feature file ever
-names a route, a class or an index:
+A step names a **resource** and a **business action**; nothing in a feature file
+names a route, a class or an index (contract "Selector policy"). Two modules turn
+the name into a locator, and both are small on purpose — the review of the first
+attempt asked for exactly that (#1690):
 
-| Module | Owns | Verified by |
-| --- | --- | --- |
-| `support/registry.ts` | the resource: its React-Admin route, its JSON:API collection, the shape of its list, the names its records carry, its seeded records | `support/registry.spec.ts` (resolution + drift guards against `Definition.tsx`, the URL confs and `i18n/de.ts`) |
-| `support/labels.ts` | the accessible names of the screen chrome, per locale | `support/labels.spec.ts` (the German answers against the app's catalog) |
-| `support/selectors.ts` | the resolution: scoped `page`/`dialog`/`list`/`show` lookup, one element or a loud failure | `support/selectors.spec.ts` (success, absent, duplicate-label, nested dialogs) |
+| Module | Owns |
+| --- | --- |
+| `support/paths.ts` | `SCREENS` (route of every screen a feature may name) and `RESOURCE_SCREEN`: for a resource, its screen, its list shape and how a record is opened (`show` / `edit` / `select`). Aliases are *derived* from these facts, so a new resource is one row and cannot be registered inconsistently. |
+| `support/adapters/ui.ts` | every locator of the Gherkin layer — the only module of the harness which knows how the SPA renders. |
 
-`support/adapters/resource.ts` is the only thing a step talks to for one resource;
-`E2EWorld.resource(name)` hands it out, resolving the business name of the step
-through the registry. Row selectors stay in `adapters/ui.ts` (#1689).
+A label is deliberately in neither module: it is something the app *renders*, so
+the steps read it from the browser (`getByRole` / `getByLabel`) and no copy of a
+translation catalog can drift here. There is no resource registry module, no label
+table and no per-resource adapter class — each was a second source of truth for a
+fact `SCREENS` or the live DOM already answers.
 
-The OpenAPI document is consulted at exactly one point — `ResourceAdapter.operations()`
-asks whether the deployment has the operations whose presence `components/MrMapFrontend.tsx`
-derives `hasList` / `hasCreate` / `hasEdit` / `hasDelete` from (`list_`, `create_`,
-`partial_update_`, `destroy_` of the resource, matched here by path and method so a
-renamed `operationId` cannot blind the harness) — and only to fail early when the
-deployment has no such screen. No form control is ever guessed from the schema: a field is found by
-the label the screen renders, and a control which is missing or present twice
-raises a `SelectorError` naming the resource, the control, the scope and the
-candidates that were tried, with a screenshot under `.output/evidence/`.
+Three rules hold the layer honest:
 
-The unit project needs no stack and no browser:
+- **No counting of our own.** Every assertion is a native Playwright assertion on
+  a strict locator, so a control that renders late is waited for and a control
+  present twice is Playwright's own strict-mode error. Nothing calls `count()` to
+  decide whether to proceed and nothing uses `first()` / `last()` to escape
+  ambiguity — those two were the shape of the flakiness this issue exists to
+  remove.
+- **A region is the element the application names.** Records only through the row
+  locators (`tbody.RaDatagrid-tbody > tr`, `#dataset-result-<pk>`); list-level
+  controls inside react-admin's `<main id="main-content">`, because the toolbar of
+  a list renders outside the table; dialogs by their own accessible name, because
+  MUI portals them to the end of `<body>` and "the last dialog" proves nothing
+  about the intended target.
+- **The schema is read once, and never to skip.** `UiAdapter.hasOperation()` asks
+  the live `/api/schema` for a single `operationId`, the way
+  `components/MrMapFrontend.tsx` asks it — never by path prefix, so a nested
+  relationship cannot stand in for the parent's operation. It only *explains* a
+  red step ("the schema has no `partial_update_Keyword` operation"); a missing
+  operation never turns an assertion into a skip.
+
+The steps of this layer are `When I open the record … of <resource>`,
+`When I switch the language to <language>` and the `Then … offers the … action` /
+`… is missing` / `the <action> dialog of <resource> is open` / `the language
+control of the app bar reads <name>` assertions; the scenarios which exercise them
+are `features/resource-screens.feature` — the service datagrid (WMS), the metadata
+explorer (dataset) and a term list (keyword, language) through one set of steps.
+
+### Proving a negative (the tier of #1689, extended)
+
+A harness which can only prove presence lets a missing button pass. Two artifacts
+close that gap, and both are red by construction:
+
+- `features/selector-negatives.feature` asserts the *absence* of controls the
+  seeded SPA does render. It carries `@intentional-failure @negative` exactly like
+  the #1689 canary, so it is excluded from `npm test` and `npm run bdd:smoke` and
+  runs only under `npm run bdd:demonstrate`, which must exit nonzero.
+- `specs/selector-contract.spec.ts` is the `contract` project of this config: four
+  browser tests against a DOM shaped like the react-admin output the adapter is
+  written against (`<main id="main-content">`, `tbody.RaDatagrid-tbody`, a dialog
+  portal), covering the failure modes a healthy application cannot produce —
+  absent, ambiguous, late-rendering, and a control inside the *other* of two open
+  dialogs.
+
+That spec is the harness's own unit test, and it is the only place in the Gherkin
+layer where a DOM is simulated: a mock can prove a failure mode, but it must not
+stand in for proof that a real screen works, so the happy path of every one of
+these locators lives in the scenarios above instead. Its four tests are each
+load-bearing — reverting the fix they cover (a bare `tbody tr`, a `.first()` on the
+row action, `getByRole("dialog").last()`) turns exactly one of them red.
 
 ```bash
-npm run unit               # playwright test --project=unit
+npm run contract           # playwright test --project=contract — no stack, no login
+npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero
 ```

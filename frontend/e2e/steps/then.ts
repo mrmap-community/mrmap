@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import { createBdd } from "playwright-bdd";
 
 import { test } from "../support/fixtures";
+import { resourceScreen } from "../support/paths";
 import type { E2EWorld } from "../support/world";
 import { resolveNamedValue } from "../support/namedValues";
 import { expectBackgroundProcessState } from "../support/waiters";
@@ -12,6 +13,17 @@ import { expectBackgroundProcessState } from "../support/waiters";
 // asynchronous shape carries its interval and deadline in code.
 
 const { Then } = createBdd(test);
+
+/**
+ * The operation whose presence `components/MrMapFrontend.tsx` turns into
+ * `hasCreate` / `hasEdit` for a resource. The mapping is written down once, next
+ * to its only consumer; an unknown action is a typo in a feature file.
+ */
+const OPERATION_OF_ACTION: Record<string, string> = {
+  create: "create",
+  edit: "partial_update",
+  delete: "destroy",
+};
 
 const expectRecordsReadBack = async (world: E2EWorld, status: number) => {
   const ids = world.created.flatMap((entry) => entry.ids);
@@ -54,6 +66,87 @@ Then("the list shows the record named {string}", async ({ world }, value) => {
   // review, finding 5).
   const row = world.ui.listRowContaining(world.screenShape, text);
   await expect(row.first(), `${world.currentScreen} has no row carrying "${text}"`).toBeVisible({ timeout: 30_000 });
+});
+
+Then("the list of {word} offers the {word} action", async ({ world }, resource, action) => {
+  // A list-level control is looked up in the content region of the screen — the
+  // toolbar of a list renders outside the table, so a row-scoped lookup cannot
+  // reach it — and the records of the same screen stay reachable only through
+  // the row locators (#1690 review, finding 2).
+  const { screen } = resourceScreen(resource);
+  await expect(
+    world.ui.listControl("button", new RegExp(`^${action}$`, "i")),
+    `${screen}: the ${resource} list offers no "${action}" action`,
+  ).toBeVisible();
+});
+
+Then("the record {string} of {word} offers the {word} action", async ({ world }, value, resource, action) => {
+  // The row action, scoped to the row of the named record: a control which the
+  // app renders once per row can only be proven for the row the scenario named.
+  const { shape } = resourceScreen(resource);
+  const text = resolveNamedValue(value);
+  await expect(
+    world.ui.rowAction(shape, text, action as "show" | "edit" | "select"),
+    `${resourceScreen(resource).screen}: the ${resource} record "${text}" has no "${action}" action`,
+  ).toBeVisible();
+});
+
+Then("the {word} dialog of {word} is open", async ({ world }, action, resource) => {
+  // The dialog is identified by its own accessible name, never by being "the last
+  // dialog": a second dialog can open above it, and "some dialog is open" proves
+  // nothing about the intended target (#1690 review, finding 2). MUI portals a
+  // dialog to the end of <body>, so the accessible name is the scoping that
+  // matters — the element is not nested under whatever opened it.
+  //
+  // The title of the create dialog of `jsonapi/components/ListWithDialogs.tsx`
+  // is "<create label> <resource label>", so a prefix match is the name match;
+  // the step names the *action*, not a label, and the same action word decides
+  // which operation the schema is asked about when the dialog stays closed.
+  const { screen } = resourceScreen(resource);
+  const dialog = world.ui.dialog(new RegExp(`^${action}`, "i"));
+  try {
+    await expect(dialog, `${screen}: the ${resource} ${action} dialog never opened`).toBeVisible();
+  } catch (error) {
+    // The one targeted schema read of the harness, asked exactly the way
+    // `components/MrMapFrontend.tsx` asks it — by `operationId` of the resource,
+    // never by a path prefix, so a nested relationship such as
+    // `/api/registry/wms/{id}/operations` cannot stand in for the parent's own
+    // operation (#1690 review, finding 4). It only *explains* the red step: the
+    // UI decides whether a screen has to work, and a missing operation is
+    // reported as a missing operation instead of turning into a skipped
+    // assertion.
+    const operation = `${OPERATION_OF_ACTION[action]}_${screen}`;
+    const offered = await world.ui.hasOperation(operation).catch(() => undefined);
+    const why =
+      offered === undefined
+        ? `/api/schema could not be read`
+        : offered
+          ? `the schema does offer ${operation}, so the screen is not the reason`
+          : `the schema has no ${operation} operation`;
+    throw new Error(`${(error as Error).message} — ${why}`, { cause: error });
+  }
+});
+
+Then("the {word} action of the record {string} of {word} is missing", async ({ world }, action, value, resource) => {
+  // The negative probe of #1690: an absent control must be red. A native locator
+  // asserts absence; a step which counted elements and treated "zero" as a
+  // passable answer would let a screen that never rendered its rows through.
+  const { shape } = resourceScreen(resource);
+  const text = resolveNamedValue(value);
+  await expect(
+    world.ui.rowAction(shape, text, action as "show" | "edit" | "select"),
+    `the ${resource} record "${text}" unexpectedly offers "${action}"`,
+  ).toHaveCount(0);
+});
+
+Then("the language control of the app bar reads {word}", async ({ world }, name) => {
+  // The label of the app-bar language control *is* the rendered catalog entry of
+  // the active locale, so this asserts the language change in the visible UI
+  // rather than in a storage key (#1690 review, finding 3).
+  await expect(
+    world.ui.languageButton(name),
+    `the app bar has no language control reading "${name}"`,
+  ).toBeVisible();
 });
 
 Then("the page title contains {string}", async ({ world }, expected) => {

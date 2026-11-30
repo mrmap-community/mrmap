@@ -5,7 +5,7 @@
   "scripts": {
     "test": "bddgen && playwright test --grep-invert @intentional-failure",
     "type-check": "tsc --noEmit",
-    "unit": "playwright test --project=unit",
+    "contract": "playwright test --project=contract",
     "bdd:gen": "bddgen",
     "bdd:test": "bddgen && playwright test --project=bdd",
     "bdd:smoke": "bddgen && playwright test --project=bdd --grep-invert @intentional-failure",

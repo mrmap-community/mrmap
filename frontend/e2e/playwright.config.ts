@@ -71,18 +71,26 @@ export default defineConfig({
       dependencies: ['setup']
     },
     {
-      // The unit tests of the support layer (#1690). Pure TypeScript against
-      // in-process fakes — no page, no stack, no browser. The project asks for no
-      // storage state and its specs request no fixture, so Playwright's own
-      // transpilation and reporter serve them and no second runner enters the
-      // harness (#1687: one execution stack).
-      name: 'unit',
-      testDir: './support',
-      testMatch: /.*\.spec\.ts/,
-      use: {},
+      // The selector contract of #1690. Browser tests against a DOM shaped like
+      // the react-admin output the adapter is written against — no stack, no
+      // login state, no seeded database — because the failure modes they prove
+      // (absent, ambiguous, late-rendering, wrong-dialog) cannot be produced by a
+      // healthy application. Their happy paths are the scenarios of
+      // features/resource-screens.feature, which run against the built SPA.
+      //
+      // A project of THIS config, not a second runner (#1687: one execution
+      // stack): it asks for no storage state and depends on no setup project, so
+      // it also runs on a runner where the stack is absent.
+      name: 'contract',
+      testDir: './specs',
+      testMatch: /selector-contract\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] }
     },
     {
       name: 'chromium',
+      // the contract spec is the project above — with its own browser and without
+      // the login state it does not need
+      testIgnore: /selector-contract\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], storageState: '.output/state.json' },
       dependencies: ['setup']
     }

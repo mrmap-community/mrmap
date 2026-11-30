@@ -123,8 +123,12 @@ HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
 LEGACY_HTTP_SERVER_DURATION = "http.server.duration"
 LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
     "http.method", "http.status_code", "http.scheme"})
-LEGACY_HTTP_DURATION_BOUNDARIES = tuple(
-    boundary * 1000 for boundary in HTTP_DURATION_BOUNDARIES)
+#: The stable boundaries above scaled to the milliseconds of the legacy
+#: instrument. Written out instead of multiplied at import: they are a fixed
+#: specification, and a test asserts they still match the tuple above.
+LEGACY_HTTP_DURATION_BOUNDARIES = (
+    5.0, 10.0, 25.0, 50.0, 75.0, 100.0, 250.0, 400.0, 500.0, 750.0, 1000.0,
+    2500.0, 5000.0, 7500.0, 10000.0)
 
 #: Metrics of the two instrumentors which are dropped by a native
 #: ``DropAggregation`` View, with what each would export. Dropped before
@@ -436,12 +440,12 @@ def _meter_provider(metric_exporter):
         instrument_name=HTTP_SERVER_DURATION,
         attribute_keys=set(HTTP_DURATION_ATTRIBUTE_KEYS),
         aggregation=ExplicitBucketHistogramAggregation(
-            boundaries=list(HTTP_DURATION_BOUNDARIES))),
+            boundaries=HTTP_DURATION_BOUNDARIES)),
         View(
             instrument_name=LEGACY_HTTP_SERVER_DURATION,
             attribute_keys=set(LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS),
             aggregation=ExplicitBucketHistogramAggregation(
-                boundaries=list(LEGACY_HTTP_DURATION_BOUNDARIES)))]
+                boundaries=LEGACY_HTTP_DURATION_BOUNDARIES))]
     views += [View(instrument_name=name, aggregation=DropAggregation())
               for name in DROPPED_METRICS]
     return MeterProvider(

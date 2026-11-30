@@ -296,6 +296,66 @@ class UnknownSizeTest(TestCase):
         self.assertEqual(
             report["datasets"][0]["total_bytes"]["state"], STATE_MEASURED)
 
+    @skipUnless(connection.vendor == "postgresql",
+                "the size catalog is a PostgreSQL catalog")
+    def test_every_default_dataset_answers_its_bytes(self):
+        """A dataset without a TOAST table still answers its bytes.
+
+        ``pg_total_relation_size(0)`` — the OID a TOAST-less table carries in
+        ``reltoastrelid`` — raises rather than answering zero, and the read
+        sits inside one handler for the whole catalog pass, so one such table
+        costs every dataset its sizes and turns the baseline into exit ``2``.
+        A table of narrow columns only is exactly that case, so the six
+        datasets an operator's baseline reads are each asserted to answer, by
+        name.
+        """
+        from system.management.commands.retention import DEFAULT_DATASETS
+
+        datasets = [
+            DatasetSpec("%s.%s" % (app_label, model_name),
+                        app_label, model_name, time_field, prefixes)
+            for app_label, model_name, time_field, prefixes
+            in DEFAULT_DATASETS]
+        report = report_dict(inspect_storage(datasets=datasets, media=False))
+        self.assertEqual(
+            report["unknowns"], [],
+            "the catalog pass lost its read: %s" % (report["unknowns"],))
+        self.assertEqual(len(report["datasets"]), len(datasets))
+        for entry in report["datasets"]:
+            self.assertEqual(
+                entry["total_bytes"]["state"], STATE_MEASURED,
+                "%s answered no bytes" % (entry["id"],))
+            self.assertEqual(
+                entry["toast_bytes"]["state"], STATE_MEASURED,
+                "%s answered no TOAST bytes" % (entry["id"],))
+
+    @skipUnless(connection.vendor == "postgresql",
+                "the size catalog is a PostgreSQL catalog")
+    def test_a_table_without_toast_answers_zero_not_an_unknown(self):
+        """No TOAST table is measured zero, not a question with no answer.
+
+        A table of narrow columns only gets no TOAST table at all, so its
+        ``reltoastrelid`` is ``0`` — and ``pg_total_relation_size(0)`` raises
+        instead of answering zero. Deterministic probe table, because whether
+        a model's columns are wide enough for a TOAST table is nobody's
+        contract.
+        """
+        table = "retention_no_toast_probe"
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'create table "%s" (id integer primary key)' % table)
+            self.addCleanup(
+                lambda: connection.cursor().execute(
+                    'drop table if exists "%s"' % table))
+            cursor.execute(
+                "select reltoastrelid from pg_catalog.pg_class"
+                " where relname = %s", (table,))
+            self.assertEqual(cursor.fetchone()[0], 0,
+                             "the probe must be TOAST-less to test this")
+            catalog = storage.catalog_sizes(cursor, table)
+        self.assertEqual(catalog["toast_bytes"], 0)
+        self.assertGreaterEqual(catalog["total_bytes"], 0)
+
 
 class MediaScanTest(TestCase):
     """Bytes and inodes below the media root, within the reader's own budget."""
@@ -446,9 +506,21 @@ class CommandTest(TestCase):
                          stderr=self.err, **kwargs)
         return exited.exception.code
 
+    def inspected_json(self, *args):
+        """The exit status and parsed report of an accepted ``inspect`` run.
+
+        A baseline which exits ``2`` must say which answer it left out, so the
+        status is asserted together with the report that produced it.
+        """
+        status = self.run_command("inspect", "--format", "json", *args)
+        text = self.out.getvalue()
+        return status, (json.loads(text) if text.strip() else {})
+
     def test_inspect_json_is_scriptable(self):
-        self.assertEqual(self.run_command("inspect", "--format", "json"), 0)
-        payload = json.loads(self.out.getvalue())
+        status, payload = self.inspected_json()
+        self.assertEqual(
+            status, 0, "the baseline owes a clean exit; unknowns: %s, "
+            "coverage: %s" % (payload.get("unknowns"), payload.get("coverage")))
         self.assertIn("datasets", payload)
         self.assertIn("coverage", payload)
         self.assertIn("lifetime_settings", payload)
@@ -456,8 +528,10 @@ class CommandTest(TestCase):
                          self.out.getvalue())
 
     def test_inspect_reports_its_own_scope_coverage(self):
-        self.assertEqual(self.run_command("inspect", "--format", "json"), 0)
-        payload = json.loads(self.out.getvalue())
+        status, payload = self.inspected_json()
+        self.assertEqual(
+            status, 0, "the baseline owes a clean exit; unknowns: %s, "
+            "coverage: %s" % (payload.get("unknowns"), payload.get("coverage")))
         coverage = payload["coverage"]
         self.assertEqual(
             sum(len(coverage[key]) for key in coverage),

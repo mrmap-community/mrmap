@@ -1,0 +1,340 @@
+.. _observability-integration:
+
+========================================
+OpenTelemetry integration (HTTP, Celery)
+========================================
+
+The operator contract of the **optional** technical telemetry of #1779, the one
+application issue of epic #1775 which ships code. It says what the single switch
+does, which environment variables a deployment may set, which processes export,
+what leaves the process and what never does. The decision behind it is the
+maintainer scope revision of
+:doc:`ADR-0003 <../design/decisions/ADR-0003-low-overhead-observability>`;
+what MrMap already measures, and what stays authoritative, is
+:doc:`observability-inventory`.
+
+The whole integration is one module - ``backend/system/telemetry.py`` - plus the
+four entry points named below. It is additive technical telemetry: the
+per-attempt Celery collector of :doc:`celery-capacity-telemetry`, the task
+profiling, the slow request dumps of ``system.logging``, the worker healthcheck
+and the console logging are untouched and stay authoritative. Nothing here
+migrates, replaces or shadows them.
+
+The one switch
+==============
+
+``MRMAP_OTEL_ENABLED`` (``1``, ``true``, ``yes`` or ``on``, case insensitive)
+turns the integration on for a process. **Unset means off**, and off is the
+shipped shape: the initialization function returns before it imports
+``opentelemetry``, so a disabled deployment patches no library, creates no
+provider, starts no exporter thread, resolves no name and opens no socket. The
+packages ship installed (``backend/.requirements/observability.txt``) precisely so
+that the switch is an operator decision and not a rebuild of the image.
+
+Enabling it is a restart, not a migration: no database write, no schedule change,
+no route, and no existing setting is read or rewritten.
+
+A deployment enables it with the values ADR-0003 proposes as a *starting
+hypothesis* - they are a starting point, not measured tuning:
+
+.. code-block:: dotenv
+
+   # .env of the deployment
+   MRMAP_OTEL_ENABLED=true
+   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://victoria-traces:10428/insert/opentelemetry/v1/traces
+   OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://victoria-metrics:8428/opentelemetry/v1/metrics
+   OTEL_TRACES_SAMPLER_ARG=0.01
+   OTEL_BSP_MAX_QUEUE_SIZE=512
+   OTEL_BSP_MAX_EXPORT_BATCH_SIZE=128
+   OTEL_BSP_SCHEDULE_DELAY=5000
+   OTEL_METRIC_EXPORT_INTERVAL=30000
+   OTEL_EXPORTER_OTLP_TIMEOUT=1
+   OTEL_SEMCONV_STABILITY_OPT_IN=http
+   OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=CUMULATIVE
+
+The stores behind those two endpoints are the optional ``victoria-metrics`` and
+``victoria-traces`` services of #1778 (see :doc:`compose-profiles`). They publish
+no host port, and MrMap neither starts nor requires them: with a store down, the
+exporters fail on their own bounded schedule and nothing else changes - HTTP still
+answers, tasks still run and are acknowledged, and job state is unaffected. There
+is no disk spool and no database fallback. If telemetry cannot be exported,
+coverage is simply unknown, and an absent series is never a healthy zero.
+
+What runs where
+===============
+
+One provider set per serving process, installed in the process which does the
+work, because the batch span processor and the periodic metric reader each own a
+thread and a thread does not survive a fork.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 30 46
+
+   * - Process
+     - Entry point
+     - Installs
+   * - HTTP workers (gunicorn)
+     - top of ``MrMap/wsgi.py``, before ``get_wsgi_application()``
+     - Django server instrumentation (middleware, spans and HTTP server
+       metrics) and the Celery *producer* instrumentation, so a task published
+       from a request carries the trace
+   * - Celery worker children
+     - ``worker_process_init`` / ``worker_process_shutdown`` of ``MrMap/celery.py``
+     - the Celery instrumentor, whose signals open the child span of the task;
+       also the drain on a clean stop
+   * - Beat scheduler
+     - ``beat_init`` of ``MrMap/celery.py``
+     - the Celery *producer* instrumentation, so a scheduled task carries the
+       trace from the schedule to the worker
+   * - websocket server (uvicorn/ASGI)
+     - none
+     - nothing: it answers only ``/ws/``, whose tracing is deferred, and HTTP
+       answers go to the WSGI server alone - so no request is ever instrumented
+       twice
+
+Two consequences of that shape are worth knowing before tuning anything:
+
+*No preloading of a telemetry-enabled web tier.* ``GUNICORN_PRELOAD`` is refused
+by ``backend/.bash_scripts/process_defaults.sh`` while ``MRMAP_OTEL_ENABLED`` is
+on, because a master which imports ``MrMap.wsgi`` would create the exporter
+threads and hand its children a pipeline none of them can drive. The default
+(shipped, preload off) is unaffected, and so is every deployment which leaves the
+telemetry switch off.
+
+*The web tier and Beat publish, the worker consumes.* The three processes each
+own their own export pipeline, so the worker child never buffers spans on behalf
+of a master it does not share a thread with.
+
+Supported settings
+==================
+
+The SDK reads all of these itself. ``docker-compose.yml`` passes them through for
+``backend``, ``celery-worker`` and ``celery-beat`` from the deployment's ``.env``;
+a name which stays unset stays unset inside the container, so the SDK keeps its
+own default. Defaults below are those of the pinned release, not of MrMap.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Variable
+     - Effect, and the default of the pinned SDK (1.45.2 / contrib 0.66b2)
+   * - ``MRMAP_OTEL_ENABLED``
+     - The only MrMap-specific name. Off unless one of ``1/true/yes/on``.
+   * - ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT``,
+     ``OTEL_EXPORTER_OTLP_METRICS_ENDPOINT``
+     - The complete URLs of the two stores. A signal without one of them is not
+       exported at all: if either is missing, the process logs an error and
+       telemetry stays off, rather than exporting half a picture. There is no
+       third endpoint - OTLP logs are deferred.
+   * - ``OTEL_TRACES_SAMPLER_ARG``
+     - The rate of the parent-based head sampler; ``0.01`` is the shipped
+       starting value. The sampler itself is fixed by the integration and
+       ``OTEL_TRACES_SAMPLER`` is deliberately not passed through: a deployment
+       which could select ``always_on`` could select 100 % of its public traffic.
+   * - ``OTEL_SERVICE_NAME``, ``OTEL_RESOURCE_ATTRIBUTES``
+     - The resource of the process. The integration supplies only
+       ``service.name`` (``mrmap-http`` / ``mrmap-worker`` / ``mrmap-beat``) and
+       only when the operator names neither: an explicit ``OTEL_SERVICE_NAME``
+       wins over the role name, which is what a fleet that prefers one name has
+       to set. ``service.instance.id`` is added by the SDK per process, which is
+       what keeps the cumulative streams of the several workers of one deployment
+       apart at the store (#1778 reads it). No host, cloud, container or process
+       detector is enabled.
+   * - ``OTEL_BSP_MAX_QUEUE_SIZE``, ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE``,
+     ``OTEL_BSP_SCHEDULE_DELAY``
+     - The bounds of the batch span processor: 2048, 512 and 5000 ms by default,
+       of which the ADR proposes 512 / 128 / 5000 as a starting point.
+   * - ``OTEL_METRIC_EXPORT_INTERVAL``
+     - The interval of the single periodic metric reader; 60000 ms by default,
+       30000 proposed.
+   * - ``OTEL_EXPORTER_OTLP_TIMEOUT``
+     - The timeout of one OTLP/HTTP request, in **seconds** - 10 by default, and
+       the ``1`` of the sketch above is one second. The unit is worth stating
+       because the batch and reader bounds around it are in milliseconds.
+   * - ``OTEL_SEMCONV_STABILITY_OPT_IN``
+     - ``http`` selects the stable HTTP semantic conventions, i.e.
+       ``http.server.request.duration`` in seconds and the ``http.*`` /
+       ``url.*`` attribute names the privacy list below is written against.
+       Unset, the instrumentor records the deprecated ``http.server.duration`` in
+       milliseconds instead.
+   * - ``OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE``
+     - ``CUMULATIVE``, which is also the SDK default, so that the restart of one
+       worker does not read as a counter reset of the whole fleet.
+   * - ``OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT``,
+     ``OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT``,
+     ``OTEL_SPAN_EVENT_COUNT_LIMIT``, ``OTEL_SPAN_LINK_COUNT_LIMIT``
+     - The span budget of the ADR, 128 / unlimited / 128 / 128 by default. These
+       bound only what survives the privacy policy, since exception text is
+       dropped outright rather than truncated.
+   * - ``OTEL_PYTHON_DJANGO_EXCLUDED_URLS``
+     - The URLs the HTTP instrumentation stays out of, read by the upstream
+       Django instrumentor itself: a comma-separated list of regular expressions
+       matched (as a search) against the absolute URL of the request. Unset,
+       nothing is excluded; the reference deployment runs no HTTP healthcheck
+       against the web tier, so a deployment which adds one names its probe path
+       here.
+
+What the deployment pins, rather than passes through
+----------------------------------------------------
+
+``OTEL_PROPAGATORS`` is set to ``tracecontext`` for the three exporting services.
+That is a policy and not a knob, which is why it carries a value where the names
+above carry none: the SDK default is ``tracecontext,baggage``, and baggage is what
+would let whoever publishes a task name a key that travels to the worker and back
+out through a response header. Nothing in MrMap needs it.
+
+What leaves the process, and what never does
+============================================
+
+The pre-export boundary of ADR-0003: sensitive content may not be sent somewhere
+else to be cleaned, so it is dropped in the process which produced it.
+
+Two of the decisions below exist because the SDK cannot be configured to omit what
+the two upstream instrumentors write by default, and a metric View filters *metric*
+dimensions only. The single ``PrivacySpanProcessor`` registered ahead of the batch
+processor closes that gap through the public ``add_span_processor`` seam; it is a
+keep-list rather than a framework, and the only custom policy code in the
+integration.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Part of a span
+     - What leaves the process
+   * - Attributes
+     - Only the names ``system.telemetry.SAFE_ATTRIBUTES`` lists:
+       ``http.request.method``, ``http.response.status_code``, ``error.type``,
+       ``celery.action``, ``celery.task_name`` and ``celery.retry.reason``.
+       Everything else is dropped - the full URL and its query string, the client
+       address, the user agent, the port, the negotiated protocol, the message and
+       correlation identifiers of a task, the delivery information, and the
+       exception type, text and traceback.
+   * - Events
+     - The name only. The one event either instrumentor adds is the SDK's
+       ``exception`` event, and its attributes are exactly the text and the
+       traceback.
+   * - Links
+     - Only when every attribute name of the link is on the list above, which
+       today means none: the Celery instrumentor adds links solely when
+       ``use_span_links`` is asked for, and it is not.
+   * - Status
+     - The status code; the description is dropped, because the SDK writes
+       ``"<ExceptionType>: <text>"`` into it.
+   * - Span name
+     - What upstream produced, unchanged. A Django server span is
+       ``"<METHOD> <route template>"`` taken from the resolver - never from the
+       request path - and a Celery span is ``"run/<task name>"`` or
+       ``"apply_async/<task name>"``: registered first-party names, which the
+       policy allows as content anyway and whose rewrite would break the
+       correlation they exist for.
+   * - Resource
+     - ``telemetry.sdk.*``, the role name of ``service.name``, the SDK's per
+       process ``service.instance.id``, and whatever the operator named in
+       ``OTEL_SERVICE_NAME`` / ``OTEL_RESOURCE_ATTRIBUTES``. No address, container
+       id or user name, because no detector is enabled.
+   * - Metric dimensions
+     - The HTTP duration histogram is projected by a native View to
+       ``http.request.method``, ``url.scheme``, ``http.route``,
+       ``http.response.status_code`` and ``error.type``, with the explicit
+       buckets of ``HTTP_DURATION_BOUNDARIES`` including the **0.4 s** boundary the
+       slow-request comparison of #1781 reads. The projection happens before
+       aggregation, which is where the memory a View saves is saved, so no
+       cardinality cap is configured on top of it.
+     - ``flower.task.runtime.seconds``, the one metric of the Celery
+       instrumentor, is dropped by a native ``DropAggregation`` View: it labels
+       every observation with the task name and the **worker hostname**. It is not
+       replaced - ``system.capacity_telemetry`` already owns attempt, wait, retry
+       and quality evidence authoritatively, and a second collector measuring the
+       same thing differently is what a review is there to prevent.
+
+A caller cannot decide any of this either. ``docker/nginx/mrmap.conf`` answers
+``Traceparent``, ``Tracestate`` and ``Baggage`` of a public request with the empty
+value, so no external request can name its own trace, arrive as "sampled", or push
+a baggage key onwards; the WSGI server starts a local root span and the local
+sampler decides. That is the trust boundary ADR-0003 names, and the reason the
+application carries no custom propagator to enforce it a second time. Internal
+propagation between these processes stays intact - it is what an HTTP-triggered
+task and a Beat-triggered task are correlated by.
+
+No outbound request carries a trace header. The client-side instrumentors are not
+installed at all, so nothing injects one into an OGC request, a harvest fetch or a
+redirect of either.
+
+Deferred, and what to do about it
+=================================
+
+Deliberately not in this integration, per the maintainer scope revision of
+ADR-0003. Each row is a gap relative to the historical evaluation of that ADR and
+to #1779, listed so that a later issue reads a decision rather than an oversight.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 28 38
+
+   * - Deferred
+     - Replaced by
+     - Note
+   * - SQL / database instrumentation
+     - nothing
+     - not installed, so it cannot be enabled by configuration alone. The SQL
+       evidence of a slow request stays with the existing dumps and the task SQL
+       guards until #1780 measures parity.
+   * - Redis instrumentation
+     - nothing
+     - as above; the broker and the cache stay untraced.
+   * - ``requests`` / OGC client instrumentation
+     - nothing
+     - as above, and its absence is what proves no trace header leaves towards an
+       external service.
+   * - ASGI / WebSocket tracing
+     - nothing
+     - the uvicorn server of this deployment answers only ``/ws/``.
+   * - OTLP log export
+     - the console logging of ``MrMap/settings.py``
+     - there is no third endpoint.
+   * - Custom ``mrmap.*`` metric contract
+     - the native HTTP metrics and ``system.capacity_telemetry``
+     - the contract of the historical evaluation stays evaluation evidence; no
+       parallel naming registry ships.
+   * - Custom task metrics, drop counters, diagnostic timers
+     - ``system.capacity_telemetry``, ``system.capacity_measures``
+     - the authoritative collectors are kept rather than mirrored.
+   * - Exporter retry wrappers, own buffering, null exporters
+     - the native batch processor and OTLP/HTTP exporters
+     - their queue bounds and timeout are the contract; the SDK's own diagnostics
+       are the operator's diagnostics, and no hard delivery deadline is claimed
+       that the SDK does not guarantee.
+   * - Automatic diagnostic expiry, telemetry UI, new API or models
+     - nothing
+     - no new persistence, no migration, and no telemetry reader of its own.
+   * - Declarative configuration (``opentelemetry.sdk._configuration``)
+     - direct constructors
+     - the SDK's own auto-configuration does not cover a manual setup of this
+       shape, and the one variable it would have to duplicate (the sampler) is
+       read directly by ``system/telemetry.py``.
+   * - An optional internal Collector
+     - direct OTLP export
+     - it would remove no application code here, so the ADR's condition for one is
+       not met. Direct export is simpler and stays within the pre-export trust
+       boundary.
+
+Verification
+============
+
+The behavioural tests are ``backend/tests/django/system/test_telemetry.py``, run
+by the ordinary unit-test job; they exercise the real SDK, the real Views and the
+real privacy policy against the SDK's in-memory collectors, and they pin the
+deployment side too - the ingress header stripping, the per-child Celery hooks,
+the refusal to preload, the pass-through block and the absence of the deferred
+instrumentors from both the pins and the configuration.
+
+What they cannot assert from inside a test container is the shape of a real
+process: one provider and one export pipeline per enabled gunicorn worker and
+worker child, one server span per sampled request, the decoded OTLP payload as the
+store receives it, and behaviour while a store is unreachable. That evidence
+belongs to #1780, which measures it on the real pinned Compose stack. Treat any
+statement about overhead, parity or store-side content here as unmeasured until
+that issue reports.

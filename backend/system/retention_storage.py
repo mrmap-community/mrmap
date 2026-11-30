@@ -209,6 +209,18 @@ def _cursor():
     return connection.cursor()
 
 
+def _quoted(identifier):
+    """A quoted SQL identifier from Django's own quoting — never an f-string.
+
+    The table comes from a model's ``_meta.db_table`` and the column from a
+    field the model really has, so both are already framework-controlled; they
+    still enter the statement through the driver's quoting rather than as text,
+    so the read stays parameter-shaped even for an identifier an integration
+    supplies.
+    """
+    return connection.ops.quote_name(identifier)
+
+
 def _set_statement_timeout(cursor):
     """Bound this report's own reads; see :data:`STATEMENT_TIMEOUT_MS`."""
     cursor.execute(
@@ -379,11 +391,11 @@ def measure_rows(table_name, max_rows=MAX_MEASURED_ROWS, time_column=None,
                 if until is None:
                     raise RetentionStorageError(
                         "a time column needs the cutoff it counts against")
-                where = f' where "{time_column}" < %s'
+                where = " where {} < %s".format(_quoted(time_column))
                 params = [as_utc(until)]
-            cursor.execute(
-                f'select count(*) from (select 1 from "{table_name}"{where}'
-                " limit %s) as bounded", (*params, int(max_rows) + 1))
+            bounded = ('select count(*) from (select 1 from {}{} limit %s)'
+                       " as bounded").format(_quoted(table_name), where)
+            cursor.execute(bounded, (*params, int(max_rows) + 1))
             counted = cursor.fetchone()[0]
             if counted > max_rows:
                 return Quantity.unavailable(
@@ -560,6 +572,35 @@ def _media_unavailable(reason):
     }
 
 
+def _walk_entries(entries, total, stack, depth, node_budget, visited):
+    """Account for one directory's entries; ``None`` when the budget ran out.
+
+    A directory at the last counted depth is totalled by :func:`_total_leaf`
+    instead of joining the walk, a file adds its own bytes; the new number of
+    visited nodes comes back so the caller owns the budget's bookkeeping.
+    """
+    for entry in entries:
+        visited += 1
+        if node_budget is not None and visited > node_budget:
+            return None
+        try:
+            if entry.is_symlink():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if depth + 1 >= MEDIA_TREE_DEPTH:
+                    leaf = _total_leaf(entry)
+                    total["bytes"] += leaf["bytes"]
+                    total["files"] += leaf["files"]
+                else:
+                    stack.append((entry.path, depth + 1))
+            elif entry.is_file(follow_symlinks=False):
+                total["bytes"] += entry.stat(follow_symlinks=False).st_size
+                total["files"] += 1
+        except OSError:
+            continue
+    return visited
+
+
 def _walk_tree(root, node_budget):
     """Total one directory, one level at a time; ``None`` when the budget ran out.
 
@@ -579,25 +620,10 @@ def _walk_tree(root, node_budget):
             entries = list(os.scandir(current))
         except OSError:
             continue
-        for entry in entries:
-            visited += 1
-            if node_budget is not None and visited > node_budget:
-                return None
-            try:
-                if entry.is_symlink():
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    if depth + 1 >= MEDIA_TREE_DEPTH:
-                        leaf = _total_leaf(entry)
-                        total["bytes"] += leaf["bytes"]
-                        total["files"] += leaf["files"]
-                    else:
-                        stack.append((entry.path, depth + 1))
-                elif entry.is_file(follow_symlinks=False):
-                    total["bytes"] += entry.stat(follow_symlinks=False).st_size
-                    total["files"] += 1
-            except OSError:
-                continue
+        visited = _walk_entries(entries, total, stack, depth, node_budget,
+                                visited)
+        if visited is None:
+            return None
     total["nodes"] = visited
     return total
 
@@ -699,6 +725,45 @@ class DatasetSpec:
         return self.time_field
 
 
+def _media_scope(report, datasets, location, node_budget, extra_media_prefixes):
+    """Scan the media root into the report and name what it could not answer."""
+    prefixes = list(_media_prefixes(datasets) or ())
+    prefixes += [p for p in (extra_media_prefixes or ()) if p not in prefixes]
+    report["media"] = _serialize_media(scan_media(
+        location=location, node_budget=node_budget, prefixes=prefixes or None))
+    if report["media"].get("scan_reason"):
+        report["unknowns"].append({
+            "what": "media", "reason": report["media"]["scan_reason"]})
+    elif location is None:
+        report["unknowns"].append({
+            "what": "media", "reason": REASON_UNSUPPORTED_STORAGE})
+
+
+def _catalog_scope(report, datasets, include_counts, cutoff, index_limit,
+                   max_rows):
+    """Read the size catalog for every dataset, in one read-only transaction."""
+    try:
+        with transaction.atomic(using=connection.alias):
+            cursor = _cursor()
+            if is_postgresql():
+                _set_statement_timeout(cursor)
+                cursor.execute("SET LOCAL transaction_read_only = on")
+            for dataset in datasets:
+                entry = _inspect_dataset(
+                    cursor, dataset, include_counts=include_counts,
+                    cutoff=cutoff, index_limit=index_limit,
+                    max_rows=max_rows)
+                report["datasets"].append(entry)
+                _tally_coverage(report, entry)
+    except (DatabaseError, OperationalError, ProgrammingError) as exc:
+        report["warnings"].append(
+            f"the catalog read failed ({type(exc).__name__}); the report "
+            "answers its totals and the media scan only")
+        report["unknowns"].append({
+            "what": "catalog", "reason": REASON_QUERY_FAILED,
+            "error": type(exc).__name__})
+
+
 def inspect_storage(datasets=(), include_counts=False, cutoff=None,
                     media=True, node_budget=MEDIA_SCAN_NODE_BUDGET,
                     index_limit=20, extra_media_prefixes=(),
@@ -753,41 +818,12 @@ def inspect_storage(datasets=(), include_counts=False, cutoff=None,
             "this reader does not read; every size reading is unavailable")
 
     if datasets:
-        try:
-            with transaction.atomic(using=connection.alias):
-                cursor = _cursor()
-                if is_postgresql():
-                    _set_statement_timeout(cursor)
-                    cursor.execute("SET LOCAL transaction_read_only = on")
-                for dataset in datasets:
-                    entry = _inspect_dataset(
-                        cursor, dataset, include_counts=include_counts,
-                        cutoff=cutoff, index_limit=index_limit,
-                        max_rows=max_rows)
-                    report["datasets"].append(entry)
-                    _tally_coverage(report, entry)
-        except (DatabaseError, OperationalError, ProgrammingError) as exc:
-            report["warnings"].append(
-                f"the catalog read failed ({type(exc).__name__}); the report "
-                "answers its totals and the media scan only")
-            report["unknowns"].append({
-                "what": "catalog", "reason": REASON_QUERY_FAILED,
-                "error": type(exc).__name__})
+        _catalog_scope(report, datasets, include_counts, cutoff, index_limit,
+                       max_rows)
 
     if media:
-        location = storage_location()
-        prefixes = list(_media_prefixes(datasets) or ())
-        prefixes += [p for p in (extra_media_prefixes or ())
-                     if p not in prefixes]
-        report["media"] = _serialize_media(scan_media(
-            location=location, node_budget=node_budget,
-            prefixes=prefixes or None))
-        if report["media"].get("scan_reason"):
-            report["unknowns"].append({
-                "what": "media", "reason": report["media"]["scan_reason"]})
-        elif location is None:
-            report["unknowns"].append({
-                "what": "media", "reason": REASON_UNSUPPORTED_STORAGE})
+        _media_scope(report, datasets, storage_location(), node_budget,
+                     extra_media_prefixes)
     else:
         report["media"] = _media_unavailable("not_requested")
 
@@ -814,20 +850,42 @@ def _inspect_dataset(cursor, dataset, include_counts, cutoff, index_limit,
     try:
         table = dataset.table_name()
     except RetentionStorageError as exc:
-        entry["table"] = None
-        entry["unknowns"] = [{"what": "table", "reason": REASON_TABLE_ABSENT,
-                              "detail": str(exc)}]
-        entry["total_bytes"] = Quantity.unavailable(REASON_TABLE_ABSENT).as_dict()
-        return entry
+        return _no_table_entry(entry, detail=str(exc))
     entry["table"] = table
     if not table_exists(cursor, table):
-        entry["unknowns"] = [{"what": "table", "reason": REASON_TABLE_ABSENT}]
+        return _no_table_entry(entry)
+
+    catalog = catalog_sizes(cursor, table) or {}
+    _catalog_quantities(entry, catalog, table, include_counts, max_rows,
+                        index_limit, cursor)
+    _cutoff_quantity(entry, dataset, table, cutoff, include_counts, max_rows)
+    _dataset_media(entry, dataset)
+    return entry
+
+
+def _no_table_entry(entry, detail=None):
+    """The entry of a dataset whose table this reader cannot reach.
+
+    A table which cannot even be named (``detail`` set) has no size at all; a
+    table which is simply not in the schema has neither size nor rows — the
+    two shapes stay distinguishable in the report.
+    """
+    unknown = {"what": "table", "reason": REASON_TABLE_ABSENT}
+    if detail is not None:
+        entry["table"] = None
+        unknown["detail"] = detail
+        entry["total_bytes"] = Quantity.unavailable(REASON_TABLE_ABSENT).as_dict()
+    else:
         for key in ("total_bytes", "heap_bytes", "index_bytes", "toast_bytes"):
             entry[key] = Quantity.unavailable(REASON_TABLE_ABSENT).as_dict()
         entry["rows"] = Quantity.unavailable(REASON_TABLE_ABSENT).as_dict()
-        return entry
+    entry["unknowns"] = [unknown]
+    return entry
 
-    catalog = catalog_sizes(cursor, table) or {}
+
+def _catalog_quantities(entry, catalog, table, include_counts, max_rows,
+                        index_limit, cursor):
+    """Sizes, row estimate, largest indexes and maintenance stamps of one table."""
     for key in ("total_bytes", "heap_bytes", "index_bytes", "toast_bytes"):
         entry[key] = _size_quantity(catalog.get(key), table).as_dict()
     entry["rows"] = (
@@ -843,9 +901,11 @@ def _inspect_dataset(cursor, dataset, include_counts, cutoff, index_limit,
         maintenance[key] = as_utc(value).isoformat() if value else None
     entry["maintenance"] = maintenance
     if catalog.get("never_analyzed"):
-        entry["unknowns"] = entry.get("unknowns", [])
-        entry["unknowns"].append({"what": "rows", "reason": REASON_NO_STATISTICS})
+        _add_unknown(entry, "rows", REASON_NO_STATISTICS)
 
+
+def _cutoff_quantity(entry, dataset, table, cutoff, include_counts, max_rows):
+    """Rows older than the cutoff — or the reason the question has no answer."""
     time_field = dataset.declared_time_field()
     entry["time_field"] = time_field
     if time_field is None:
@@ -859,18 +919,24 @@ def _inspect_dataset(cursor, dataset, include_counts, cutoff, index_limit,
             table, max_rows=max_rows if include_counts else None,
             time_column=time_field, until=cutoff).as_dict()
 
-    if dataset.media_prefixes:
-        report = scan_media(prefixes=list(dataset.media_prefixes))
-        entry["media"] = {
-            "bytes": report["bytes"].as_dict(),
-            "files": report["files"].as_dict(),
-            "complete": report["complete"],
-        }
-        if report.get("scan_reason"):
-            entry["unknowns"] = entry.get("unknowns", [])
-            entry["unknowns"].append(
-                {"what": "media", "reason": report["scan_reason"]})
-    return entry
+
+def _dataset_media(entry, dataset):
+    """The file totals below the prefixes this dataset declared, if any."""
+    if not dataset.media_prefixes:
+        return
+    report = scan_media(prefixes=list(dataset.media_prefixes))
+    entry["media"] = {
+        "bytes": report["bytes"].as_dict(),
+        "files": report["files"].as_dict(),
+        "complete": report["complete"],
+    }
+    if report.get("scan_reason"):
+        _add_unknown(entry, "media", report["scan_reason"])
+
+
+def _add_unknown(entry, what, reason):
+    entry["unknowns"] = entry.get("unknowns", [])
+    entry["unknowns"].append({"what": what, "reason": reason})
 
 
 def _size_quantity(value, table):

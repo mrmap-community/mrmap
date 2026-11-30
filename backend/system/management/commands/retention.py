@@ -337,6 +337,13 @@ class Command(BaseCommand):
             self._render_policies(report)
 
     def _render_inspect(self, report):
+        self._render_storage(report)
+        self._render_media(report)
+        self._render_datasets(report)
+        self._render_coverage(report)
+        self._render_lifetimes(report)
+
+    def _render_storage(self, report):
         totals = report["totals"]
         self.stdout.write("")
         self.stdout.write(self.style.MIGRATE_HEADING("Storage"))
@@ -352,6 +359,8 @@ class Command(BaseCommand):
                     f"{format_bytes(growth['unaccounted_bytes'])} (dead tuples, "
                     f"free space, WAL) — deletion does not guarantee its "
                     f"reclamation (#1497)"))
+
+    def _render_media(self, report):
         media = report.get("media") or {}
         self.stdout.write("")
         self.stdout.write(self.style.MIGRATE_HEADING("Media storage"))
@@ -368,35 +377,40 @@ class Command(BaseCommand):
                 "  the media storage has no filesystem location; its scope is "
                 "not covered by this inspection"))
 
+    def _render_datasets(self, report):
         self.stdout.write("")
         self.stdout.write(self.style.MIGRATE_HEADING("Datasets"))
         for entry in report.get("datasets", []):
-            self.stdout.write(
-                f"  {entry['id']}  ({entry.get('table') or 'no table'})")
-            self.stdout.write(
-                "    total {} | heap {} | index {} | toast {}".format(
-                    *(self._format_quantity(entry.get(key), size=True)
-                      for key in ("total_bytes", "heap_bytes", "index_bytes",
-                                  "toast_bytes"))))
-            self.stdout.write(
-                f"    rows  {self._format_quantity(entry.get('rows'))}"
-                f" | before cutoff "
-                f"{self._format_quantity(entry.get('rows_before_cutoff'))}")
-            media_entry = entry.get("media")
-            if media_entry:
-                self.stdout.write(
-                    "    files {} / {}".format(
-                        self._format_quantity(media_entry.get("bytes"),
-                                              size=True),
-                        self._format_quantity(media_entry.get("files"))))
-            indexes = entry.get("indexes") or []
-            if indexes:
-                named = ", ".join(
-                    f"{item['name']} "
-                    f"{self._format_quantity(item.get('bytes'), size=True)}"
-                    for item in indexes[:3])
-                self.stdout.write(f"    largest indexes: {named}")
+            self._render_dataset(entry)
 
+    def _render_dataset(self, entry):
+        self.stdout.write(
+            f"  {entry['id']}  ({entry.get('table') or 'no table'})")
+        self.stdout.write(
+            "    total {} | heap {} | index {} | toast {}".format(
+                *(self._format_quantity(entry.get(key), size=True)
+                  for key in ("total_bytes", "heap_bytes", "index_bytes",
+                              "toast_bytes"))))
+        self.stdout.write(
+            f"    rows  {self._format_quantity(entry.get('rows'))}"
+            f" | before cutoff "
+            f"{self._format_quantity(entry.get('rows_before_cutoff'))}")
+        media_entry = entry.get("media")
+        if media_entry:
+            self.stdout.write(
+                "    files {} / {}".format(
+                    self._format_quantity(media_entry.get("bytes"),
+                                          size=True),
+                    self._format_quantity(media_entry.get("files"))))
+        indexes = entry.get("indexes") or []
+        if indexes:
+            named = ", ".join(
+                f"{item['name']} "
+                f"{self._format_quantity(item.get('bytes'), size=True)}"
+                for item in indexes[:3])
+            self.stdout.write(f"    largest indexes: {named}")
+
+    def _render_coverage(self, report):
         coverage = report.get("coverage") or {}
         self.stdout.write("")
         self.stdout.write(self.style.MIGRATE_HEADING("Scope coverage"))
@@ -424,6 +438,7 @@ class Command(BaseCommand):
         for warning in report.get("warnings", []):
             self.stdout.write(self.style.WARNING(f"  note: {warning}"))
 
+    def _render_lifetimes(self, report):
         settings_answers = report.get("lifetime_settings") or {}
         self.stdout.write("")
         self.stdout.write(self.style.MIGRATE_HEADING("Configured lifetimes"))

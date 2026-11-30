@@ -78,9 +78,12 @@ cannot leak a page, only an activation can.
 
 Two versions are managed by the service itself and cannot be renamed.
 
-- ``latest`` follows the repository's **default branch**, which is ``develop``.
-  That is the version answering ``https://mrmap.readthedocs.io/`` today, so a
-  reader at the root is reading *development* documentation.
+- ``latest`` follows the **default branch the service has recorded for the
+  project**, which is not necessarily the repository's default branch. GitHub
+  reports ``develop``; the project record measured on 2026-11-30 reports
+  ``master``, and that is what ``latest`` is built from. Confirming or
+  correcting it (**Admin → Advanced → Default branch**) is a step below rather
+  than an assumption here.
 - ``stable`` tracks the greatest stable semantic version **tag** the repository
   has, with tags taking preference over branches of the same name. The
   repository has no tags yet, which is why ``/en/stable/`` does not exist.
@@ -105,13 +108,17 @@ Two versions are managed by the service itself and cannot be renamed.
    * - ``master``
      - the promotion branch of the #1577 flow
      - no rule activates it; a push there is the promotion of an already
-       published tag, whose documentation rule 1 already built
+       published tag, whose documentation rule 1 already built. Measured
+       2026-11-30: the service has it **active and built**, so today this row
+       describes the target, not the state - deactivating it belongs to the
+       checklist below
      - no - leave it inactive
    * - ``latest``
-     - the default branch, ``develop``
+     - the default branch recorded by the service - measured ``master``, while
+       the repository's default branch is ``develop``
      - exists by default and is the current default version
      - **no** - hide it and set the default version to ``stable``, or readers
-       keep landing on development documentation
+       keep landing on documentation of whatever the recorded default branch is
    * - ``develop``
      - the pull-request branch
      - nothing automatic; build it on demand from the Versions page, or opt in
@@ -216,8 +223,15 @@ and the repository's job is to keep them few and to say what they must be.
    candidate preview is actually wanted.
 #. **Hide** ``latest`` **and leave** ``master`` **inactive** (**Admin →
    Versions**), so the only public documentation is release documentation.
-   ``latest`` is the default version today, so until the next step the root of
-   the site serves development documentation.
+   Both are active and built today, so this is a change and not a confirmation.
+   ``latest`` is the default version, so until the next step the root of the
+   site serves whatever the recorded default branch last built successfully.
+#. **Set the recorded default branch** (**Admin → Advanced**) to the branch the
+   project should track, or accept that ``latest`` keeps following ``master``.
+   The service records ``master`` while the repository's default branch is
+   ``develop``, so "``latest`` is development documentation" is not true today.
+   Both versions' last successful build is the same commit, so the two URLs
+   differ in name rather than in how current they are.
 #. **Set the default version to** ``stable``. This can only be done once a
    SemVer tag exists, which the repository does not have yet: ``VERSION`` is
    ``0.1.0`` and no tag has been cut, so ``/en/stable/`` answers *Documentation
@@ -258,12 +272,18 @@ checklist above is what closes the gap between them.
        change
    * - Read the Docs
      - ``https://mrmap.readthedocs.io/`` redirects to ``/en/latest/``, which
-       serves a built portal - and ``latest`` follows the **default branch**,
-       ``develop``, so the public root is development documentation;
-       ``/en/stable/`` answers *Documentation version not found*
-     - the project exists and builds, but **no stable version exists yet** - the
-       tag that would create it has not been cut, and rules 1 and 3 above are not
-       configured
+       serves a built portal - but the served tree is the **last successful**
+       build, measured 2023-10-05 at ``b2ea74ce696e``; the build attempts that
+       followed, up to 2024-01-30 at ``971c0ad38140``, all failed. Pages this
+       repository added since then answer *404* there, including this page.
+       ``latest`` follows the **default branch recorded by the service**,
+       measured ``master``, not the repository default ``develop``;
+       ``/en/stable/`` answers *Documentation version not found*, and the
+       version list holds no tag version at all
+     - the project exists and has built, but **nothing published is current**:
+       the public site is a 2023 tree, **no stable version exists yet** - the
+       tag that would create it has not been cut - and rules 1 and 3 above are
+       not configured
 
 Within a hosted site the corpus keeps its addresses: ``docs/source/index.rst`` is
 the root document and no page is renamed or moved by this change, so
@@ -295,10 +315,46 @@ no Pages deployment job has appeared beside the service. Run it with:
 
     python3 scripts/test_docs_build.py
 
-The remaining acceptance criteria are visible only in the service, so the
-evidence for them is the two HTTP facts in the table above plus the settings an
-administrator confirms; they are stated as observed rather than asserted so that
-the first release tag (#1609) is the moment they become provable.
+The gate itself was rehearsed once, outside any release and against no live
+site, on 2026-11-30 at ``origin/develop`` ``c8ad77f47e65``. Both halves ran on
+the same extracted tree with the one pin file, and both are reproducible with
+the commands below:
+
+.. code-block:: bash
+
+    mkdir -p /tmp/rehearsal
+    git archive --format=tar origin/develop | tar -x -C /tmp/rehearsal
+    python -m venv /tmp/rehearsal/venv
+    /tmp/rehearsal/venv/bin/pip install -r /tmp/rehearsal/backend/.requirements/docs.txt
+    # the known-good baseline: exit 0, no warning, provenance.json naming the SHA.
+    # MRMAP_DOCS_REVISION is what an extracted tree without .git reads its
+    # identity from; CI passes GITHUB_SHA instead.
+    MRMAP_DOCS_REVISION=$(git rev-parse origin/develop) \
+      /tmp/rehearsal/venv/bin/python -m sphinx -b html -E -W --keep-going \
+        -d /tmp/rehearsal/dt /tmp/rehearsal/docs/source /tmp/rehearsal/out
+    # then add one toctree entry naming a page that does not exist, and rebuild
+
+The baseline built clean; the same tree with one invented toctree entry exited
+``1`` with ``toctree contains reference to nonexisting document
+[toc.not_readable]`` - and still wrote every page and a well-formed
+``provenance.json``. That is the load-bearing observation of the rehearsal: a
+red build looks green on disk, so an artifact cannot vouch for a release and
+only the job's exit status can. Which is how the promotion consumes it -
+``publish`` in ``.github/workflows/release-promotion.yml`` lists the portal job
+in ``needs``, so Actions refuses to schedule the one job that writes a tag over
+a red or missing build, without a script deciding anything. The same build ran
+green in CI for that revision, with the identity step asserting the recorded
+SHA: run ``46439480626`` of this repository's *Documentation build* workflow.
+
+What the rehearsal could **not** cover stays open, and each gap needs a person
+rather than code: no isolated, authorized hosting project exists, so publishing
+an authorized test tag, the version appearing in isolated hosting, and a native
+retry of a failed build are untested; the automation rules and the activation
+state of the ``stable`` tag are administrator settings, observed above only as
+far as the service publishes them; and there is no reviewed promotion merge
+commit to build, because ``develop`` into ``master`` still conflicts - which is
+#1798's, not this page's. The first release tag is where these become provable
+(#1609).
 
 What is deliberately absent
 ===========================

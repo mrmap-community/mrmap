@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -100,6 +100,59 @@ describe("no api address for the production bundle (#1873)", () => {
     const dev = readFrontendFile(".env.development");
     expect(dev, ".env.development carries the dev server override").toBeDefined();
     expect(definedIn(dev).sort()).toEqual([...API_KEYS].sort());
+  });
+});
+
+// The public images of frontend/public/ are referenced by name. A name without
+// its leading slash is a *relative* reference, so the browser resolves it
+// against the directory of the current route: opening the app directly on
+// /BackgroundProcess/77687/show requested
+// /BackgroundProcess/77687/mrmap_openapi_loading_01.png, the asset rule of
+// docker/nginx/mrmap.conf answered that with a real 404, and the beacon of #942
+// POSTed an /api/system/error?source=resource report per missing image. On "/"
+// the same markup worked, so the defect only showed on deep routes (#1912).
+// The rendered half of this guard is src/components/publicImages.spec.tsx.
+// The `base` check of #941 above is the same class of failure for the hashed
+// bundle: both ask whether a url reaches the origin root from a deep route.
+describe("public images are root-absolute (#1912)", () => {
+  const srcDir = `${dirname(fileURLToPath(import.meta.url))}/src`;
+
+  const listSourceFiles = (dir) => readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => entry.isDirectory()
+      ? listSourceFiles(`${dir}/${entry.name}`)
+      : (/\.tsx?$/.test(entry.name) && !/\.spec\.tsx?$/.test(entry.name)
+        ? [`${dir}/${entry.name}`]
+        : []));
+
+  const publicImages = readdirSync(`${dirname(fileURLToPath(import.meta.url))}/public`)
+    .filter((name) => /\.(?:png|jpe?g|gif|svg|webp)$/i.test(name));
+
+  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  it("knows the images of public/ to check", () => {
+    // a scan over an empty list would be green without testing anything
+    expect(publicImages.length).toBeGreaterThan(0);
+    for (const name of [
+      "mr_map.png",
+      "mr_map_500.png",
+      "mr_map_empty_list.png",
+      "mr_map_empty_list_with_filter.png",
+      "mrmap_openapi_loading_01.png",
+    ]) {
+      expect(publicImages, `${name} ships in public/`).toContain(name);
+    }
+  });
+
+  it("names every public image with its leading slash", () => {
+    // `"mr_map.png"` matches — that is the bug; `"/mr_map.png"` cannot, because
+    // the leading slash sits between the quote and the name
+    const offenders = listSourceFiles(srcDir).flatMap((file) => {
+      const body = readFileSync(file, "utf8");
+      return publicImages
+        .filter((name) => new RegExp(`["'\`]${escapeRegExp(name)}`).test(body))
+        .map((name) => `${file}: ${name} is referenced relative to the route`);
+    });
+    expect(offenders).toEqual([]);
   });
 });
 

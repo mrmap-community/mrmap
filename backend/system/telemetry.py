@@ -127,6 +127,14 @@ SAFE_SPAN_NAME_PREFIXES = (
 #: ``service.instance.id`` which keeps the cumulative streams apart (#1778).
 SAFE_RESOURCE_ATTRIBUTES = ("service.name", "service.instance.id")
 
+#: The event names which may leave the process. An event is content too, and the
+#: two reviewed instrumentors write exactly one of them — ``record_exception`` of
+#: the Django middleware, whose attributes (``exception.type``,
+#: ``exception.message``, ``exception.stacktrace``) never survive. The name alone
+#: keeps a failed request identifiable; any other name is not something this
+#: policy can describe and goes with the attributes it would have carried.
+SAFE_EVENT_NAMES = ("exception",)
+
 #: The resource attribute the role name below is a default for, and the name the
 #: initialization reports back.
 SERVICE_NAME_ATTRIBUTE = "service.name"
@@ -424,8 +432,9 @@ class PrivacyFilteredSpanExporter:
         A span from a scope which is not one of the two reviewed instrumentors, or
         whose name is not one of their shapes, is dropped rather than exported with
         content the table in the documentation cannot describe. Surviving
-        attributes are kept by name *and* by value, and the resource is the
-        process' own rebuilt one rather than whatever the span carries.
+        attributes are kept by name *and* by value, the vendor state of every
+        context is removed, and the resource is the process' own rebuilt one rather
+        than whatever the span carries.
         """
         from opentelemetry.sdk.trace import Event, ReadableSpan, Status
 
@@ -444,25 +453,51 @@ class PrivacyFilteredSpanExporter:
                      if not _trace_state(link)
                      and all(key in SAFE_ATTRIBUTES and not _is_sensitive(value)
                              for key, value in (link.attributes or {}).items())]
-            # the name of the event survives, its attributes never
+            # the name of an allowed event survives, its attributes never; an event
+            # whose name the policy cannot describe is dropped with them
             events = [Event(name=event.name, attributes={},
                             timestamp=event.timestamp)
-                      for event in (span.events or ())]
+                      for event in (span.events or ())
+                      if event.name in SAFE_EVENT_NAMES]
             status = Status(span.status.status_code)
         except Exception:  # noqa: BLE001 - telemetry never breaks an export
             logger.exception("telemetry dropped the content of a span which "
                              "could not be checked")
             return ReadableSpan(
-                name=UNVERIFIED_SPAN_NAME, context=span.context,
-                parent=span.parent, resource=self._resource, kind=span.kind,
+                name=UNVERIFIED_SPAN_NAME,
+                context=_without_vendor_state(span.context),
+                parent=_without_vendor_state(span.parent),
+                resource=self._resource, kind=span.kind,
                 start_time=span.start_time, end_time=span.end_time,
                 instrumentation_scope=span.instrumentation_scope)
         return ReadableSpan(
-            name=span.name, context=span.context, parent=span.parent,
+            name=span.name, context=_without_vendor_state(span.context),
+            parent=_without_vendor_state(span.parent),
             resource=self._resource, attributes=attributes, events=events,
             links=links, kind=span.kind, status=status,
             start_time=span.start_time, end_time=span.end_time,
             instrumentation_scope=span.instrumentation_scope)
+
+
+def _without_vendor_state(context):
+    """The span context without the vendor state of whoever propagated it.
+
+    ``tracestate`` is the one part of a span context an outside caller can fill with
+    arbitrary text of its own, and the OTLP encoder writes whatever a context
+    carries (``span.trace_state``, ``parent_span_id`` beside it). The ingress of the
+    reference deployment answers a ``tracestate`` with the empty value, and both
+    reviewed instrumentors only propagate what they extracted from the request, but
+    the export boundary does not rely on either: what leaves never carries vendor
+    state. ``trace_id``, ``span_id``, ``is_remote`` and the sampled flag are what the
+    stores join on and stay.
+    """
+    from opentelemetry.trace import SpanContext
+
+    if context is None:
+        return None
+    return SpanContext(
+        trace_id=context.trace_id, span_id=context.span_id,
+        is_remote=context.is_remote, trace_flags=context.trace_flags)
 
 
 def _is_sensitive(value) -> bool:

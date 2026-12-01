@@ -465,6 +465,9 @@ class TelemetryEnabledTests(SimpleTestCase):
             "exception.message": "psycopg.OperationalError: connection lost",
             "exception.stacktrace": "Traceback (most recent call last): ...",
         })
+        # an event of an instrumentor this policy has not reviewed: not its name,
+        # and nothing of the attributes it would have carried
+        span.add_event("cache.miss", {"cache.key": "cache-key-canary"})
         # a link of the kind the Celery producer instrumentation writes: the
         # context of the publishing span, its trace state and its attributes
         remote_context = SpanContext(
@@ -507,6 +510,7 @@ class TelemetryEnabledTests(SimpleTestCase):
                        "5f2f0a1c", "Traceback", "8001", "divide by zero",
                        "/api/v3/services/42", "sid-4711", "deadc0de",
                        "9e9e9e9e", "messaging.", "ValidationError",
+                       "cache.miss", "cache-key-canary",
                        "user@example.com"):
             self.assertNotIn(secret, readable)
 
@@ -764,17 +768,74 @@ class TelemetryEnabledTests(SimpleTestCase):
         from opentelemetry.proto.collector.metrics.v1 \
             import metrics_service_pb2
         from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
-        from opentelemetry.trace import (SpanContext, SpanKind, Status,
+        from opentelemetry.trace import (SpanContext, SpanKind, Status, TraceFlags,
                                          StatusCode, TraceState)
 
         canaries = (b"api_key=secret", b"Bearer tok3n", b"10.0.0.5", b"curl/8.0",
                     b"Traceback", b"psycopg", b"sid-4711", b"9e9e9e9e",
-                    b"user@example.com", b"divide by zero")
+                    b"user@example.com", b"divide by zero", b"cache.miss",
+                    b"cache-key-canary", b"tenant-canary")
         # a link whose context is searched as the bytes the encoder writes for it,
         # which is what an encoded link actually consists of
-        link_trace_id = bytes.fromhex("7f000000000000000000000000000000f1")
+        link_trace_id = bytes.fromhex("7f0000000000000000000000000000f1")
         link_span_id = bytes.fromhex("00000000deadc0de")
 
+        # the span of a caller which propagated its own context: what the encoder
+        # writes for ``span.trace_state`` is whatever the propagated context carried
+        propagated = SpanContext(
+            trace_id=0x7f0000000000000000000000000000aa,
+            span_id=0x0000000000000fee, is_remote=True,
+            trace_flags=TraceFlags(TraceFlags.SAMPLED),
+            trace_state=TraceState([("vendor", "tenant-canary")]))
+
+        # the active context of ``use_span`` makes it the parent of the span
+        # below, so a missing parent would make this prove nothing about state
+        with trace.use_span(trace.NonRecordingSpan(propagated), end_on_exit=False):
+            self._record_privacy_span(trace, metrics, SpanKind, Status,
+                                      StatusCode, SpanContext, TraceState)
+
+        metrics.get_meter_provider().force_flush()
+        trace_request = trace_service_pb2.ExportTraceServiceRequest()
+        trace_request.ParseFromString(
+            encode_spans(self.exported_spans()).SerializeToString())
+        metric_request = metrics_service_pb2.ExportMetricsServiceRequest()
+        metric_request.ParseFromString(
+            encode_metrics(self.exporters[1].exported[-1]).SerializeToString())
+
+        for blob, name in ((trace_request.SerializeToString(), "traces"),
+                           (metric_request.SerializeToString(), "metrics")):
+            with self.subTest(signal=name):
+                for canary in canaries:
+                    self.assertNotIn(canary, blob)
+                self.assertNotIn(link_trace_id, blob)
+                self.assertNotIn(link_span_id, blob)
+        # the same reading, structurally: what the encoder was asked to write
+        spans = [span for resource_spans in trace_request.resource_spans
+                 for scope_spans in resource_spans.scope_spans
+                 for span in scope_spans.spans]
+        self.assertTrue(spans)
+        # the propagated parent really is on the exported span -- otherwise this
+        # would prove only that an unparented span carries no vendor state
+        self.assertIn(bytes.fromhex("0000000000000fee"),
+                      [span.parent_span_id for span in spans])
+        for exported in spans:
+            with self.subTest(name=exported.name):
+                self.assertEqual(list(exported.links), [])
+                self.assertFalse(exported.trace_state)
+                for event in exported.events:
+                    self.assertEqual(dict(event.attributes), {})
+                    self.assertIn(event.name, telemetry.SAFE_EVENT_NAMES)
+        for data_point in self._metric_data_points(metric_request):
+            self.assertFalse(list(data_point.exemplars),
+                             "an exemplar of the process reached the metric request")
+
+    def _record_privacy_span(self, trace, metrics, SpanKind, Status, StatusCode,
+                             SpanContext, TraceState):
+        """One server span with everything the policy must not export on it.
+
+        Called with the context of a propagated caller active, so the span is a
+        child of a foreign trace and inherits the state that caller sent.
+        """
         span = trace.get_tracer(DJANGO_SCOPE).start_span(
             "GET api/v3/services/<int:pk>/", kind=SpanKind.SERVER)
         span.set_attributes({
@@ -800,42 +861,14 @@ class TelemetryEnabledTests(SimpleTestCase):
             "exception.message": "psycopg.OperationalError: connection lost",
             "exception.stacktrace": "Traceback (most recent call last): ...",
         })
+        span.add_event("cache.miss", {"cache.key": "cache-key-canary"})
         span.add_link(SpanContext(
-            trace_id=0x7f00000000000000000000000000000f1,
+            trace_id=0x7f0000000000000000000000000000f1,
             span_id=0x00000000deadc0de, is_remote=True,
             trace_state=TraceState([("session", "sid-4711")])), attributes={
                 "messaging.message_id": "9e9e9e9e-0000-4000-8000-000000000001"})
         span.set_status(Status(StatusCode.ERROR, "divide by zero in serializer"))
         span.end()
-
-        metrics.get_meter_provider().force_flush()
-        trace_request = trace_service_pb2.ExportTraceServiceRequest()
-        trace_request.ParseFromString(
-            encode_spans(self.exported_spans()).SerializeToString())
-        metric_request = metrics_service_pb2.ExportMetricsServiceRequest()
-        metric_request.ParseFromString(
-            encode_metrics(self.exporters[1].exported[-1]).SerializeToString())
-
-        for blob, name in ((trace_request.SerializeToString(), "traces"),
-                           (metric_request.SerializeToString(), "metrics")):
-            with self.subTest(signal=name):
-                for canary in canaries:
-                    self.assertNotIn(canary, blob)
-                self.assertNotIn(link_trace_id, blob)
-                self.assertNotIn(link_span_id, blob)
-        # the same reading, structurally: what the encoder was asked to write
-        spans = [span for resource_spans in trace_request.resource_spans
-                 for scope_spans in resource_spans.scope_spans
-                 for span in scope_spans.spans]
-        self.assertTrue(spans)
-        for exported in spans:
-            with self.subTest(name=exported.name):
-                self.assertEqual(list(exported.links), [])
-                for event in exported.events:
-                    self.assertEqual(dict(event.attributes), {})
-        for data_point in self._metric_data_points(metric_request):
-            self.assertFalse(list(data_point.exemplars),
-                             "an exemplar of the process reached the metric request")
 
     @staticmethod
     def _metric_data_points(metric_request):

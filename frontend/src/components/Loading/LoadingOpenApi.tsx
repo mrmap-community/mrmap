@@ -15,7 +15,7 @@ type StatusConfig = {
 const statusConfig: Record<HttpClientStatus, StatusConfig> = {
   [HttpClientStatus.Idle]: {
     frames: [
-      'mrmap_openapi_loading_01.png',
+      '/mrmap_openapi_loading_01.png',
     ],
     title: 'Initializing MrMap',
     text: 'Preparing OpenAPI client…',
@@ -23,8 +23,8 @@ const statusConfig: Record<HttpClientStatus, StatusConfig> = {
 
   [HttpClientStatus.DownloadingSchema]: {
     frames: [
-      'mrmap_openapi_loading_02.png',
-      'mrmap_openapi_loading_03.png',
+      '/mrmap_openapi_loading_02.png',
+      '/mrmap_openapi_loading_03.png',
     ],
     title: 'Loading API schema',
     text: 'Downloading OpenAPI schema…',
@@ -32,7 +32,7 @@ const statusConfig: Record<HttpClientStatus, StatusConfig> = {
 
   [HttpClientStatus.InitializingClient]: {
     frames: [
-      'mrmap_openapi_loading_05.png',
+      '/mrmap_openapi_loading_05.png',
     ],
     title: 'Preparing API client',
     text: 'Processing API definitions…',
@@ -40,7 +40,7 @@ const statusConfig: Record<HttpClientStatus, StatusConfig> = {
 
   [HttpClientStatus.Ready]: {
     frames: [
-      'mrmap_openapi_loading_06.png',
+      '/mrmap_openapi_loading_06.png',
     ],
     title: 'Ready',
     text: 'OpenAPI client initialized.',
@@ -48,7 +48,7 @@ const statusConfig: Record<HttpClientStatus, StatusConfig> = {
 
   [HttpClientStatus.Error]: {
     frames: [
-      'mr_map_500.png',
+      '/mr_map_500.png',
     ],
     title: 'Connection failed',
     text: 'Waiting for the API…',

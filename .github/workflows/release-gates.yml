@@ -111,10 +111,16 @@ jobs:
           ref: ${{ inputs.sha }}
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by ``github.event_name``: a called workflow
+      # is granted its caller's whole ``github`` context, so a hand-dispatched
+      # promotion reads ``workflow_dispatch`` here and a condition on the
+      # trigger would skip the assertion it exists for. An ordinary run of this
+      # workflow has the empty input instead - and a release call cannot hand one
+      # over: the input is required there, and the promotion's ``verify`` refuses
+      # anything that is not 40-hex before any call starts.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -176,10 +182,16 @@ jobs:
           fetch-depth: 0
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by ``github.event_name``: a called workflow
+      # is granted its caller's whole ``github`` context, so a hand-dispatched
+      # promotion reads ``workflow_dispatch`` here and a condition on the
+      # trigger would skip the assertion it exists for. An ordinary run of this
+      # workflow has the empty input instead - and a release call cannot hand one
+      # over: the input is required there, and the promotion's ``verify`` refuses
+      # anything that is not 40-hex before any call starts.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |

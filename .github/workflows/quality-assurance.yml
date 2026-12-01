@@ -87,10 +87,11 @@ jobs:
           fetch-depth: 0
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -119,10 +120,11 @@ jobs:
           fetch-depth: 0
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -179,10 +181,11 @@ jobs:
           fetch-depth: 0
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -225,10 +228,11 @@ jobs:
           ref: ${{ inputs.sha }}
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -290,10 +294,11 @@ jobs:
           ref: ${{ inputs.sha }}
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -342,10 +347,11 @@ jobs:
           ref: ${{ inputs.sha }}
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -394,16 +400,19 @@ jobs:
     # Fork PRs and Dependabot do not receive repository secrets. Variables opt in
     # only after the public SonarCloud project and its analysis token are ready.
     #
-    # A release call can never fall through this condition unnoticed: `workflow_call`
-    # is not `pull_request` and its actor is not Dependabot, so only the two
-    # variables could skip it — and the step below refuses exactly that state for a
-    # release run. Skipping here means a release that skipped its security scan, so
-    # it must cost the release.
+    # A release call (`inputs.sha` set) is never filtered out here: a skipped job
+    # satisfies the `needs` of the promotion's `publish` exactly as a green one
+    # does, so a job-level skip on a missing variable or a token the caller
+    # forgot to pass would release with no security scan and nothing to say so.
+    # The guard step below is the only place that decides, and it can only decide
+    # if the job actually runs. For every other trigger the skip stays free —
+    # an ordinary PR may run with no Sonar configuration at all.
     if: >-
+      inputs.sha != '' || (
       vars.SONAR_ORGANIZATION != '' && vars.SONAR_PROJECT_KEY != '' &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' ||
-       github.event.pull_request.head.repo.full_name == github.repository)
+       github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -415,10 +424,11 @@ jobs:
           fetch-depth: 0
 
       # The tree the runner holds, not what a later step claims about it: a
-      # release must never be green for a commit nobody reviewed. The assertion is
-      # release-only because an ordinary run has no input to compare against.
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -492,7 +502,7 @@ jobs:
       # replicate the job's own `if`, so this step fails whenever the job below
       # would have skipped, and passes whenever it will run.
       - name: Guard a release run against a skipped Sonar analysis
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
           PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}

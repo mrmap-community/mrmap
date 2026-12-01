@@ -101,12 +101,14 @@
 #            stable ref anywhere, so nothing about a release is published before
 #            the gates below have spoken.
 #
+#   docs     .github/workflows/docs.yml (#1609) - the strict Sphinx portal of the
+#            reviewed tree; see below.
+#
 # No CodeQL job here, deliberately: the scanner was disabled by maintainer
 # decision and SonarCloud is the security gate (#1800 review). Requiring a
 # second scanner on the release path is not what #1800 asked for, and a required
 # job that the project has decided not to run is a release that can never happen.
-#   docs     .github/workflows/docs.yml (#1609) - the strict Sphinx portal of the
-#            reviewed tree; see below.
+# The dependency and security checks the project does run stay where they are.
 #
 # There is no `evidence` JOB. An earlier draft added one to re-read the
 # conclusions of the jobs above and refuse one that was missing, skipped or
@@ -559,6 +561,35 @@ jobs:
             docker buildx imagetools inspect "${repository}@${digest}" \
               --format '{{ .Manifest.Digest }}' >/dev/null
 
+            # Native artifact evidence, asked of the registry rather than
+            # restated by a job: the build called
+            # `actions/attest-build-provenance` for this digest, so its signed
+            # attestation is stored beside the manifest. A release is refused
+            # unless that attestation is there, is a build provenance written by
+            # buildx, and speaks of the very manifest getting the version name.
+            attestation=$(docker buildx imagetools inspect "${repository}@${digest}" \
+                            --format '{{ json .Attestations }}')
+            printf '%s' "$attestation" \
+              | grep -qi 'in-toto.io/Statement' \
+              || { echo "::error::$image has no in-toto attestation at $digest - the build did not attest these bytes (see the attest step of .github/workflows/release-images.yml), so nothing may carry a version name."; exit 1; }
+            if ! ATTESTED="$digest" python3 -c '
+          import json, os, sys
+          digest = os.environ["ATTESTED"].split(":", 1)[-1]
+          data = json.loads(sys.stdin.read() or "{}")
+          for statement in data.get("statements") or []:
+              blob = json.dumps(statement)
+              if "slsa.dev/provenance" not in blob \
+                      or "docker-buildx" not in blob:
+                  continue
+              for entry in statement.get("subject") or []:
+                  if digest in json.dumps(entry):
+                      sys.exit(0)
+          sys.exit(1)
+          ' <<< "$attestation"; then
+              echo "::error::no buildx build provenance at $digest of $image names that manifest - the version tag would name bytes the build never attested."
+              exit 1
+            fi
+
             if [ "$PUBLISH" != "true" ]; then
               echo "rehearsal: would tag $repository:$VERSION at $digest (publish=false)"
               echo "* \`$repository:$VERSION\` <- \`$digest\` (rehearsal)" >> "$GITHUB_STEP_SUMMARY"
@@ -579,8 +610,9 @@ jobs:
               echo "::error::$repository:$VERSION does not carry the tested bytes: identity '$from_tag' for the digest '$from_digest'."
               exit 1
             fi
-            echo "published $repository:$VERSION = identity of $digest (the index digest may differ by design; the child manifests are the identity)"
-            echo "* \`$repository:$VERSION\` = \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+            echo "published $repository:$VERSION = identity of $digest, attested by the build's provenance (the index digest may differ by design; the child manifests are the identity)"
+            echo "* \`$repository:$VERSION\` = \`$digest\` (provenance attested)" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Publish the tag and the GitHub release

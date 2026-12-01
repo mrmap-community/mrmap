@@ -95,6 +95,64 @@ def check(name, ok, detail=""):
     return bool(ok)
 
 
+def job_condition(text, job):
+    """The job's own `if:` as written, with a folded scalar joined to one line.
+
+    Read rather than assumed, because whether a job runs at all is as
+    load-bearing as what its steps do: a SKIPPED job satisfies the `needs` of a
+    downstream job exactly as a green one does.
+    """
+    block = workflow_steps.job_block(text, job).splitlines()
+    found, collected, indent = False, [], None
+    for line in block:
+        stripped = line.strip()
+        if not found:
+            if stripped.startswith("if:"):
+                rest = stripped[3:].strip()
+                if rest and not rest.startswith((">", "|")):
+                    return rest
+                found, indent = True, len(line) - len(line.lstrip())
+            continue
+        if not stripped:
+            continue
+        if len(line) - len(line.lstrip(" ")) <= indent:
+            break
+        collected.append(stripped)
+    if not found:
+        raise workflow_steps.WorkflowReadingError(f"job {job!r} has no if:")
+    return " ".join(collected)
+
+
+def job_runs(text, job, context):
+    """Whether the runner starts `job` for `context`, plus the condition read.
+
+    The expression language here is deliberately tiny - `&&`, `||`, parentheses,
+    `!=` / `==` and quoted strings are everything a job `if:` of these workflows
+    has ever used - and anything else, including a context name this test forgot
+    to supply, comes back as `(None, why)` so the caller reports a failed check
+    rather than dying or guessing.
+    """
+    try:
+        condition = job_condition(text, job)
+    except workflow_steps.WorkflowReadingError as exc:
+        if "has no if:" in str(exc):
+            return True, "always runs (no job `if:`)"
+        return None, str(exc)
+    expression = condition
+    for name in sorted(context, key=len, reverse=True):
+        expression = expression.replace(name, repr(context[name]))
+    for prefix in ("inputs.", "vars.", "github."):
+        if prefix in expression:
+            return None, f"unresolved context in {condition!r}"
+    expression = (expression.replace("&&", " and ").replace("||", " or ")
+                  .replace("!=", "\0").replace("==", "\1")
+                  .replace("\0", " != ").replace("\1", " == "))
+    try:
+        return bool(eval(expression, {"__builtins__": {}}, {})), condition
+    except SyntaxError as exc:
+        return None, f"{condition!r}: {exc}"
+
+
 GIT_ENV = dict(os.environ,
                GIT_AUTHOR_NAME="release test", GIT_AUTHOR_EMAIL="ci@example.invalid",
                GIT_COMMITTER_NAME="release test", GIT_COMMITTER_EMAIL="ci@example.invalid",
@@ -204,6 +262,23 @@ def fail(message, code=1):
     sys.exit(code)
 
 
+def attestations_for(entry):
+    # What `--format {{ json .Attestations }}` answers for a stored manifest: a
+    # registry holding the output of a real build answers with the signed
+    # statement `actions/attest-build-provenance` wrote beside it. A scenario asks
+    # for less by naming "attestations" itself, which is how "the build never
+    # attested these bytes" is expressed as data rather than as a mock.
+    if "attestations" in entry:
+        return entry["attestations"]
+    digest = entry["manifest"].get("digest", "")
+    return {"statements": [
+        {"_type": "https://in-toto.io/Statement/v1",
+         "predicateType": "https://slsa.dev/provenance/v1",
+         "builder": {"id": "https://github.com/actions/attest-build-provenance"},
+         "subject": [{"name": digest, "digest": {"sha256": digest.split(":")[-1]}}],
+         "predicate": {"buildDefinition": {"buildType": "docker-buildx"}}}]}
+
+
 argv = sys.argv[1:]
 if argv[:2] != ["buildx", "imagetools"]:
     fail(f"fake docker: unexpected call {' '.join(argv)}; only imagetools is served")
@@ -236,11 +311,13 @@ if "inspect" in argv:
     ref = reference(argv)
     if ref not in served or ref == "_tamper":
         fail(f"no such reference: {ref}")
-    doc = served[ref]["manifest"]
-    if "json" in fmt:
-        print(json.dumps(doc))
+    entry = served[ref]
+    if ".Attestations" in fmt:
+        print(json.dumps(attestations_for(entry)))
+    elif "json" in fmt:
+        print(json.dumps(entry["manifest"]))
     else:
-        print(doc.get("digest", ""))
+        print(entry["manifest"].get("digest", ""))
     sys.exit(0)
 
 if "create" in argv:
@@ -288,7 +365,21 @@ SUMMARY_STEP = "Summarise the evidence this publication stands on"
 TAG_STEP = "Tag the tested digests with the version"
 PUBLISH_STEP = "Publish the tag and the GitHub release"
 QA_WORKFLOW = REPO / ".github" / "workflows" / "quality-assurance.yml"
+GATES_WORKFLOW = REPO / ".github" / "workflows" / "release-gates.yml"
+DOCS_WORKFLOW = REPO / ".github" / "workflows" / "docs.yml"
 SONAR_GUARD_STEP = "Guard a release run against a skipped Sonar analysis"
+# The jobs of the workflows the promotion calls, pinned by name for
+# called_jobs_never_skip_a_release(). They are pinned rather than read because a
+# job that is renamed out of a called workflow disappears from a check that reads
+# the file, which is the one outcome such a check must not be able to reach.
+QA_JOBS = ["pre-commit-checks", "acceptance-tests", "unit-tests", "frontend-tests",
+           "backend-coverage", "orm-static-analysis", "sonarcloud"]
+GATES_JOBS = ["api-contract", "release-gates"]
+DOCS_JOBS = ["portal"]
+# The release-only assertion of each called workflow: the step that binds
+# the runner to the exact candidate its caller was asked to release.
+RUN_REVISION_STEP = "Assert the run is of the reviewed revision"
+BUILD_REVISION_STEP = "Assert the build is of the reviewed revision"
 
 CHANGELOG = """# Changelog
 
@@ -816,12 +907,27 @@ def shape_checks(text):
     # sonar_guard_refuses(), pinned here so a removed guard cannot pass.
     check("the QA workflow refuses a release run whose Sonar analysis would skip",
           SONAR_GUARD_STEP in qa_text
-          and "if: github.event_name == \'workflow_call\'" in qa_text
+          and "if: inputs.sha != ''" in qa_text
           and "vars.SONAR_ORGANIZATION" in qa_text
           and "vars.SONAR_PROJECT_KEY" in qa_text
           and "secrets.SONAR_TOKEN" in qa_text,
           qa_text[qa_text.find(SONAR_GUARD_STEP) - 200:qa_text.find(SONAR_GUARD_STEP)]
           if SONAR_GUARD_STEP in qa_text else "guard step missing")
+    # #1800 review (P0): the release-only steps of the CALLED workflows used to
+    # recognise a release with `if: github.event_name == 'workflow_call'`. A
+    # called workflow is granted the caller's whole `github` context, so a
+    # promotion dispatched by hand - the path the protected environment exists
+    # for - showed 'workflow_dispatch' there and every one of those assertions
+    # silently skipped. They are gated by the caller-supplied input instead, and
+    # release_only_assertions_are_the_gate() executes them.
+    for name, path in (("quality-assurance.yml", QA_WORKFLOW),
+                       ("release-gates.yml", GATES_WORKFLOW),
+                       ("docs.yml", DOCS_WORKFLOW)):
+        check(f"no release-only condition of {name} reads the inherited trigger",
+              "github.event_name == 'workflow_call'"
+              not in path.read_text(encoding="utf-8"),
+              "a called workflow inherits the caller's event_name, so it cannot "
+              "tell a release from a hand-dispatched promotion")
     check("no job reads a deployment secret; the release reads only the Sonar token",
           not any("secrets." in block
                   for job, block in blocks.items() if job != "qa"),
@@ -1123,6 +1229,41 @@ def summary_names_evidence(text):
         shutil.rmtree(w.dir, ignore_errors=True)
 
 
+def build_provenance(subject_digest):
+    """The attestation section a build leaves beside a manifest.
+
+    The shape `actions/attest-build-provenance` writes for `docker-buildx`: an
+    in-toto statement of the SLSA build-provenance predicate whose subject is the
+    manifest it attests. A scenario names its own when the registry holds
+    something else, which is how a release that must be refused is described as
+    data instead of as a mock.
+    """
+    bare = subject_digest.split(":")[-1]
+    return {"statements": [
+        {"_type": "https://in-toto.io/Statement/v1",
+         "predicateType": "https://slsa.dev/provenance/v1",
+         "builder": {"id": "https://github.com/actions/attest-build-provenance"},
+         "subject": [{"name": subject_digest, "digest": {"sha256": bare}}],
+         "predicate": {"buildDefinition": {"buildType": "docker-buildx"}}}]}
+
+
+def tagged_served(attestations=None):
+    """The two digests a successful build pushed, as the registry serves them.
+
+    With `attestations` given, that section stands beside the backend manifest -
+    the only thing in this harness that can say whether the build attested them.
+    """
+    served = {f"{BACKEND_REPOSITORY}@{BACKEND_DIGEST}": {
+                  "manifest": {"digest": BACKEND_DIGEST,
+                               "manifests": [{"digest": "sha256:" + "11" * 32}]}},
+              f"{FRONTEND_REPOSITORY}@{FRONTEND_DIGEST}": {
+                  "manifest": {"digest": FRONTEND_DIGEST,
+                               "manifests": [{"digest": "sha256:" + "22" * 32}]}}}
+    if attestations is not None:
+        served[f"{BACKEND_REPOSITORY}@{BACKEND_DIGEST}"]["attestations"] = attestations
+    return served
+
+
 def image_tagging(text):
     """The stable image tags, executed against a fake registry.
 
@@ -1248,6 +1389,19 @@ def image_tagging(text):
             ("an empty repository is refused",
              {"repositories": {"mrmap-backend": "",
                                "mrmap-frontend": FRONTEND_REPOSITORY}}),
+            # Native artifact evidence: a version name may only go on bytes the
+            # build attested, and the registry - not a job's own word - says
+            # whether that evidence is there.
+            ("an image the build never attested is never given a version name",
+             {"served": tagged_served(attestations={})}),
+            ("an attestation that is not a build provenance does not unlock a release",
+             {"served": tagged_served(attestations={"statements": [
+                 {"_type": "https://in-toto.io/Statement/v1",
+                  "predicateType": "https://cyclonedx.org/bom",
+                  "subject": [{"name": BACKEND_DIGEST,
+                               "digest": {"sha256": BACKEND_DIGEST[7:]}}]}]})}),
+            ("a build provenance about other bytes does not unlock a release",
+             {"served": tagged_served(attestations=build_provenance("sha256:" + "7" * 64))}),
             ("a prerelease never takes a version tag", {"version_pre": True}),
         ]:
             kwargs = {k: v for k, v in override.items() if k != "version_pre"}
@@ -1295,6 +1449,161 @@ def image_tagging(text):
         shutil.rmtree(w.dir, ignore_errors=True)
 
 
+def release_only_assertions_are_the_gate(text):
+    """The release-only assertions of the called workflows run, and refuse.
+
+    #1800 review (P0). Each of these steps used to carry
+    `if: github.event_name == 'workflow_call'`, and a called workflow is granted
+    its caller's whole `github` context: a promotion dispatched by hand - the
+    very path the protected environment exists for - reported
+    `workflow_dispatch` there, so every one of them silently skipped. They are
+    gated by the caller-supplied input now, which the promotion validates before
+    any call starts. The steps are read out of the CALLED files and executed as
+    bash, so this is the runner's evidence and not a reading of the YAML:
+
+      a release call on the exact candidate passes, whatever trigger the caller
+      had; the same call on the tree the dispatch commit checked out instead
+      fails; a malformed input fails rather than falling back to the runner's
+      own revision; and an ordinary run of the called workflow - whose input is
+      empty, which is the only thing that still distinguishes it - is what the
+      condition skips, never a release.
+    """
+    called = (("the gates workflow", GATES_WORKFLOW, "release-gates", RUN_REVISION_STEP),
+              # The Sonar job is the one whose evidence the promotion binds a
+              # release to, so it is the one exercised here.
+              ("the QA workflow", QA_WORKFLOW, "sonarcloud", RUN_REVISION_STEP),
+              ("the docs workflow", DOCS_WORKFLOW, "portal", BUILD_REVISION_STEP))
+    w = World(tempfile.mkdtemp(prefix="mrmap-1800-exact-"))
+    try:
+        candidate = w.prepare_release_pr()
+        # What a called workflow actually reports for a hand-dispatched
+        # promotion: the caller's trigger. An assertion gated on it is the bug.
+        dispatch = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
+        git_ok("checkout", "-q", "--detach", candidate, cwd=w.repo)
+        for label, path, job, step in called:
+            workflow = path.read_text(encoding="utf-8")
+            proc, _ = w.run_step(workflow, job, step, dict(dispatch, INPUT_SHA=candidate))
+            check(f"{label} asserts the exact candidate on a hand-dispatched release call",
+                  proc.returncode == 0,
+                  (proc.stdout + proc.stderr)[-250:])
+            # The condition the runner evaluates, read from the job that owns it:
+            # an ordinary run of the called workflow has an empty input, and that
+            # - not the inherited trigger - is what skips the assertion.
+            check(f"and {label} skips it only for a run with no candidate input",
+                  "if: inputs.sha != ''" in workflow_steps.job_block(workflow, job)
+                  and "GITHUB_SHA" not in step_script(workflow, job, step),
+                  "the release must never fall back to the runner's own revision")
+        # The dispatch commit is what a checkout with no ref lands on, and what
+        # the docs build of #1870 documented: the tree of master's tip, not the
+        # reviewed candidate. That is the state the assertion exists to refuse.
+        w.merge_to_master()
+        git_ok("checkout", "-q", "--detach", w.merge_commit, cwd=w.repo)
+        for label, path, job, step in called:
+            workflow = path.read_text(encoding="utf-8")
+            proc, _ = w.run_step(workflow, job, step, dict(dispatch, INPUT_SHA=candidate))
+            check(f"{label} refuses a release whose tree is not the reviewed candidate",
+                  proc.returncode == 1 and "checked out" in proc.stdout + proc.stderr,
+                  (proc.stdout + proc.stderr)[-250:])
+            # A retry of the same release, on the right tree, still passes: the
+            # assertion refuses a state, not a run.
+            git_ok("checkout", "-q", "--detach", candidate, cwd=w.repo)
+            proc, _ = w.run_step(workflow, job, step, dict(dispatch, INPUT_SHA=candidate))
+            check(f"{label} passes again once the candidate is checked out",
+                  proc.returncode == 0, (proc.stdout + proc.stderr)[-250:])
+            git_ok("checkout", "-q", "--detach", w.merge_commit, cwd=w.repo)
+            proc, _ = w.run_step(workflow, job, step, dict(dispatch, INPUT_SHA="0" * 39))
+            check(f"{label} refuses a malformed candidate instead of guessing one",
+                  proc.returncode == 1, (proc.stdout + proc.stderr)[-250:])
+    finally:
+        shutil.rmtree(w.dir, ignore_errors=True)
+
+
+def called_jobs_never_skip_a_release(text):
+    """Every job of every workflow a release calls RUNS on a release call.
+
+    #1800 review: "verify negative failure/**skip**/missing/... paths". A SKIPPED
+    job satisfies a downstream `needs` exactly as a green one does, so a job-level
+    `if:` that evaluates false on a release call deletes a mandatory check from
+    the run and still lets `publish` reach its protected approval. The Sonar job
+    is where that happened: its `if` read only the two variables, so unsetting one
+    skipped the job, its guard step and the scan together, and QA stayed green.
+
+    Each job is therefore evaluated over the context a release call really carries
+    (the caller's inherited `workflow_dispatch`, a non-empty `sha`, an actor that
+    is not Dependabot) for every combination of the Sonar variables a deployment
+    might have. The job names are pinned, not read, so a job renamed out of the
+    workflow cannot drop out of this check unnoticed.
+    """
+    for name, path, jobs in (("the QA workflow", QA_WORKFLOW, QA_JOBS),
+                             ("the gates workflow", GATES_WORKFLOW, GATES_JOBS),
+                             ("the docs workflow", DOCS_WORKFLOW, DOCS_JOBS)):
+        workflow = path.read_text(encoding="utf-8")
+        found = workflow_steps.keys(
+            workflow_steps.region(workflow, "jobs", 0), 2)
+        check(f"{name} still has exactly the jobs this suite knows",
+              found == jobs, str(found))
+        for job in jobs:
+            for org, key in [("", ""), ("o", ""), ("", "k"), ("o", "k")]:
+                runs, condition = job_runs(workflow, job, {
+                    "inputs.sha": "c" * 40,
+                    "vars.SONAR_ORGANIZATION": org,
+                    "vars.SONAR_PROJECT_KEY": key,
+                    "github.actor": "release-manager",
+                    "github.event_name": "workflow_dispatch",
+                    "github.repository": "mrmap-community/mrmap",
+                    "github.event.pull_request.head.repo.full_name":
+                        "someone/mrmap",
+                })
+                check(f"{name} runs {job} on a release call, whatever the "
+                      f"Sonar variables are (org={org!r}, key={key!r})",
+                      runs is True, condition)
+
+
+def called_jobs_may_still_skip_ordinary_runs(text):
+    """The release must not have cost the ordinary PR its free skips.
+
+    The other half of the rule above: the Sonar job's condition still refuses
+    itself for a fork PR, a Dependabot PR and an unconfigured deployment, which
+    is why it cannot simply have lost its `if`. Same evaluator, the contexts an
+    ordinary run has, where `inputs.sha` is the empty string.
+    """
+    qa = QA_WORKFLOW.read_text(encoding="utf-8")
+    for label, over in [
+        ("a fork pull request from outside the repository",
+         {"github.event_name": "pull_request",
+          "github.event.pull_request.head.repo.full_name": "someone/mrmap"}),
+        ("a pull request opened by Dependabot",
+         {"github.event_name": "pull_request", "github.actor": "dependabot[bot]"}),
+        ("an ordinary run with no Sonar configuration",
+         {"github.event_name": "push"}),
+        ("a pull request with no Sonar configuration",
+         {"github.event_name": "pull_request"}),
+    ]:
+        context = {"inputs.sha": "",
+                   "vars.SONAR_ORGANIZATION": "",
+                   "vars.SONAR_PROJECT_KEY": "",
+                   "github.actor": "jokiefer",
+                   "github.event_name": "pull_request",
+                   "github.repository": "mrmap-community/mrmap",
+                   "github.event.pull_request.head.repo.full_name":
+                       "mrmap-community/mrmap"}
+        context.update(over)
+        runs, condition = job_runs(qa, "sonarcloud", context)
+        check(f"the Sonar job still skips for free on {label}",
+              runs is False, condition)
+    # ... and still runs where an ordinary run always has: the configured push.
+    runs, condition = job_runs(qa, "sonarcloud", {
+        "inputs.sha": "",
+        "vars.SONAR_ORGANIZATION": "mrmap-community",
+        "vars.SONAR_PROJECT_KEY": "mrmap-community_mrmap",
+        "github.actor": "jokiefer",
+        "github.event_name": "push",
+        "github.repository": "mrmap-community/mrmap",
+        "github.event.pull_request.head.repo.full_name": "mrmap-community/mrmap"})
+    check("the Sonar job still runs on an ordinary configured push",
+          runs is True, condition)
+
+
 def sonar_guard_refuses(text):
     """The called QA workflow must not be able to go green over a skipped scan.
 
@@ -1329,7 +1638,7 @@ def sonar_guard_refuses(text):
                   in proc.stdout + proc.stderr,
                   (proc.stdout + proc.stderr)[-250:])
         check("the guard is release-only, so ordinary PRs still skip on missing credentials",
-              "if: github.event_name == 'workflow_call'" in qa
+              "if: inputs.sha != ''" in qa
               and "github.actor != 'dependabot[bot]'" in qa,
               "a guard that fired on every trigger would break fork PRs")
     finally:
@@ -1386,7 +1695,11 @@ def main():
                      ("green publish, rehearsal and rerun", green_publish),
                      ("a summary that names the evidence without gating", summary_names_evidence),
                      ("image tags downstream of every gate", image_tagging),
-                     ("a QA release run that may not skip its scan", sonar_guard_refuses)):
+                     ("no called job may skip a release", called_jobs_never_skip_a_release),
+                     ("the ordinary run keeps its free skips", called_jobs_may_still_skip_ordinary_runs),
+                     ("a QA release run that may not skip its scan", sonar_guard_refuses),
+                     ("release-only assertions of the called workflows",
+                      release_only_assertions_are_the_gate)):
         try:
             fn(text)
         except Exception as exc:

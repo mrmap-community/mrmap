@@ -83,9 +83,12 @@ jobs:
       # revision would silently document the wrong tree. Assert the input and the
       # tree the runner actually holds, rather than what a build claims about it
       # afterwards: this is the one release-only fact the gate needs, and the
-      # native exit status of the steps below is the gate itself (#1609).
+      # native exit status of the steps below is the gate itself (#1609). The
+      # build is recognised by the caller-supplied input and not by
+      # github.event_name, which a called workflow inherits from its caller: a
+      # hand-dispatched promotion would otherwise skip the assertion it exists for.
       - name: Assert the build is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != ''
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -118,7 +121,8 @@ jobs:
       - name: Run the portal suite
         env:
           MRMAP_DOCS_PYTHON: /tmp/docsenv/bin/python
-        run: python scripts/test_docs_build.py
+        run: |
+          python scripts/test_docs_build.py
 
       # -W makes every warning a failure; --keep-going lists all of them instead
       # of stopping at the first, which is what makes a red build readable.
@@ -129,9 +133,9 @@ jobs:
       - name: Build the portal strictly
         env:
           MRMAP_DOCS_REVISION: ${{ inputs.sha }}
-        run: >
-          /tmp/docsenv/bin/python -m sphinx -b html -E -W --keep-going
-          -d /tmp/doctrees docs/source docs/build/html
+        run: |
+          /tmp/docsenv/bin/python -m sphinx -b html -E -W --keep-going \
+            -d /tmp/doctrees docs/source docs/build/html
 
       # Build identity: an artifact that cannot say what it was built from is not
       # reviewable. The documented commit of a pull-request checkout is a SHA
@@ -140,7 +144,7 @@ jobs:
       - name: Assert the build recorded its identity
         env:
           INPUT_SHA: ${{ inputs.sha }}
-          IS_RELEASE: ${{ github.event_name == 'workflow_call' }}
+          IS_RELEASE: ${{ inputs.sha != '' }}
         run: |
           /tmp/docsenv/bin/python - <<'PYTHON'
           import json, os, pathlib, re, sys
@@ -177,9 +181,9 @@ jobs:
       # header for why an upstream 500 must not refuse an unrelated pull request.
       - name: Check links (informational)
         continue-on-error: true
-        run: >
-          /tmp/docsenv/bin/python -m sphinx -b linkcheck -E --keep-going
-          -d /tmp/doctrees docs/source docs/build/linkcheck
+        run: |
+          /tmp/docsenv/bin/python -m sphinx -b linkcheck -E --keep-going \
+            -d /tmp/doctrees docs/source docs/build/linkcheck
 
       - name: Publish the artifacts for review
         if: always()

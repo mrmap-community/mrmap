@@ -722,10 +722,18 @@ def test_the_release_build_names_the_revision_it_builds() -> None:
           and "inputs.sha ||" not in workflow,
           "an empty input must not silently become the caller's revision")
     check("a release build asserts the tree it holds before building",
-          "github.event_name == 'workflow_call'" in workflow
+          "if: inputs.sha != ''" in workflow
           and "git rev-parse HEAD" in workflow
           and re.search(r"grep -Eq '\^\[0-9a-f\]\{40\}\$'", workflow) is not None,
           "the gate has to know it built the reviewed candidate")
+    # The assertion is recognised by the SHA its caller handed it. Gating it on
+    # the trigger was the bug #1800 review caught: a called workflow inherits the
+    # caller's ``github`` context, so a promotion dispatched by hand reported
+    # ``workflow_dispatch`` and this step - the only thing binding the documented
+    # tree to the reviewed candidate - skipped.
+    check("and it does not ask the inherited context which run it is",
+          "github.event_name == 'workflow_call'" not in workflow,
+          "a called workflow cannot tell a release from a hand-dispatched caller")
     check("the build is told the revision to record in its provenance",
           re.search(r"^\s*MRMAP_DOCS_REVISION: \$\{\{ inputs\.sha \}\}$",
                     workflow, re.MULTILINE) is not None

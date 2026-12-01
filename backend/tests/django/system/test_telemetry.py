@@ -21,6 +21,8 @@ import re
 from unittest import skipUnless
 from unittest.mock import patch
 
+from celery.signals import (beat_init, worker_process_init,
+                            worker_process_shutdown, worker_shutdown)
 from django.test import SimpleTestCase
 
 from system import telemetry
@@ -476,6 +478,9 @@ class TelemetryEnabledTests(SimpleTestCase):
         span.set_status(Status(StatusCode.ERROR, "divide by zero in serializer"))
         span.end()
 
+        # the collector holds the spans of the earlier tests too; this count is
+        # about the one span this test ended
+        self.exporters[0].clear()
         finished = self.exported_spans()
         self.assertEqual(len(finished), 1)
         exported = finished[0]
@@ -696,14 +701,16 @@ class TelemetryEnabledTests(SimpleTestCase):
     def test_a_look_alike_span_scope_is_not_matched_on_a_prefix(self):
         from opentelemetry import trace
 
-        trace.get_tracer(DJANGO_SCOPE + "x", "9.9.9").start_as_current_span(
-            "GET api/v3/services/").end()
-        trace.get_tracer(DJANGO_SCOPE, "9.9.9").start_as_current_span(
-            "GET api/v3/services/").end()
+        self.exporters[0].clear()
+        # start_as_current_span would only return a context manager; an ended
+        # span is what reaches the processor and the exporter at all
+        for scope in (DJANGO_SCOPE + "x", DJANGO_SCOPE):
+            tracer = trace.get_tracer(scope, "9.9.9")
+            span = tracer.start_span("GET api/v3/services/")
+            span.end()
         scopes = [span.instrumentation_scope.name
                   for span in self.exported_spans()]
-        self.assertIn(DJANGO_SCOPE, scopes)
-        self.assertNotIn(DJANGO_SCOPE + "x", scopes)
+        self.assertEqual(scopes, [DJANGO_SCOPE])
 
     def test_both_signals_carry_the_identity_of_the_same_process(self):
         """The metric request is identified like the span request.
@@ -853,20 +860,43 @@ class TelemetryEntryPointTests(SimpleTestCase):
         self.assertLess(text.index('setup_telemetry("http")'),
                         text.index("get_wsgi_application()"))
 
+    def test_the_celery_entry_point_imports(self):
+        """The module which installs the Celery hooks has to be importable.
+
+        Reading its source is not enough: a signal the pinned Celery does not
+        export raises ``ImportError`` at import time, ``MrMap/__init__.py``
+        imports that module and every Django test goes down with it (#1779
+        review - a ``beat_shutdown`` which does not exist passed a test which
+        only grepped the file).
+        """
+        module = importlib.import_module("MrMap.celery")
+        self.assertEqual(module.app.main, "MrMap")
+
     def test_the_celery_hooks_are_the_per_child_ones(self):
-        source = importlib.util.find_spec("MrMap.celery")
-        with open(source.origin, encoding="utf-8") as handle:
+        module = importlib.import_module("MrMap.celery")
+        # connected to the live signal objects, which pins them to the Celery
+        # release in .requirements rather than to a string in a file
+        for signal, name in ((worker_process_init, "init_telemetry_in_worker_child"),
+                             (worker_process_shutdown,
+                              "shutdown_telemetry_in_worker_child"),
+                             (beat_init, "init_telemetry_in_beat")):
+            with self.subTest(signal=signal.name):
+                receiver = getattr(module, name)
+                self.assertIn(receiver, [found for _, found in signal.receivers],
+                              "%s is not connected to %s" % (name, signal.name))
+        # Beat has no shutdown signal of its own (see the comment in
+        # MrMap.celery), so its drain is the atexit handler of the SDK and this
+        # module must not answer a worker signal for it
+        self.assertEqual(
+            [getattr(found, "__name__", "") for _, found in worker_shutdown.receivers
+             if getattr(found, "__module__", None) == "MrMap.celery"], [])
+        source = importlib.util.find_spec("MrMap.celery").origin
+        with open(source, encoding="utf-8") as handle:
             text = handle.read()
-        for hook in ("@worker_process_init.connect",
-                     "@worker_process_shutdown.connect",
-                     "@beat_init.connect",
-                     "@beat_shutdown.connect"):
-            self.assertIn(hook, text)
         self.assertIn('setup_telemetry("worker")', text)
         self.assertIn('setup_telemetry("beat")', text)
-        # Beat is the publishing process of the fleet and outlives every batch
-        # interval, so its clean stop needs the drain the worker children have
-        self.assertEqual(text.count("shutdown_telemetry()"), 2)
+        # only the prefork children, which do have a shutdown signal, drain here
+        self.assertEqual(text.count("shutdown_telemetry()"), 1)
         # the connection hygiene of the same module is untouched
         self.assertIn("close_old_connections()", text)
         self.assertIn("connections.close_all()", text)

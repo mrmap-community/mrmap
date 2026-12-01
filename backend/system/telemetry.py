@@ -345,8 +345,11 @@ def shutdown_telemetry() -> None:
     """Flush and stop the export pipelines of this process.
 
     Called from ``worker_process_shutdown``, so the buffered spans and the last
-    cumulative metric point of a worker child survive a clean stop. What the
-    pinned SDK guarantees there is one bounded shutdown per provider, and no
+    cumulative metric point of a worker child survive a clean stop. Beat is not
+    called from here and needs no hook of its own: it has no shutdown signal, and
+    the SDK registers the same ``shutdown`` of both providers with ``atexit`` by
+    default, which a SIGTERM does reach (see ``MrMap.celery``). What the pinned
+    SDK guarantees for either path is one bounded shutdown per provider, and no
     deadline; nothing here claims one, and a hard kill loses the buffer exactly as
     the un-flushed attempt buffer of ``capacity_telemetry`` does.
 
@@ -435,7 +438,7 @@ class PrivacyFilteredSpanExporter:
             if not str(span.name).startswith(SAFE_SPAN_NAME_PREFIXES):
                 return None
             attributes = {key: value
-                          for key, value in dict(span.attributes or {}).items()
+                          for key, value in (span.attributes or {}).items()
                           if key in SAFE_ATTRIBUTES and not _is_sensitive(value)}
             links = [link for link in (span.links or ())
                      if not _trace_state(link)
@@ -598,7 +601,9 @@ def _meter_provider(metric_exporter, resource):
     def projection(name, attribute_keys, boundaries):
         return django(
             instrument_name=name,
-            attribute_keys=set(attribute_keys),
+            # the frozensets are handed over as they are: the SDK only tests
+            # membership of ``attribute_keys``, a copy would change nothing
+            attribute_keys=attribute_keys,
             aggregation=ExplicitBucketHistogramAggregation(
                 boundaries=boundaries))
 

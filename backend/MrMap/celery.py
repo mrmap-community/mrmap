@@ -5,7 +5,7 @@ import os
 import sys
 
 from celery import Celery
-from celery.signals import (after_setup_logger, beat_init, beat_shutdown,
+from celery.signals import (after_setup_logger, beat_init,
                             celeryd_after_setup,
                             task_postrun, task_prerun, worker_process_init,
                             worker_process_shutdown)
@@ -63,10 +63,17 @@ def close_connections_after_task(*args, **kwargs):
 # prescribes for a prefork fleet (see system/telemetry.py for what is installed
 # and why nothing of it runs while MRMAP_OTEL_ENABLED is unset). Every receiver
 # below fires in the process which does the work: the child of the prefork pool,
-# and the Beat scheduler itself. Neither the worker master nor the Beat parent
-# ever owns an exporter thread, which is the point - a thread does not survive a
-# fork, and a master-owned exporter would buffer the spans of children it never
-# runs.
+# and the Beat scheduler. The worker master installs nothing, which is the point
+# - a thread does not survive a fork, and a master-owned exporter would buffer
+# the spans of children it never runs. Beat is a single process and owns its own
+# provider set from ``beat_init`` on.
+#
+# Beat has no counterpart to worker_process_shutdown: Celery sends no shutdown
+# signal from celery.beat.Service.start (5.7 has no beat_shutdown at all, and
+# worker_shutdown is only sent by the worker's own WorkController.stop), so the
+# drain of Beat is the atexit handler the SDK registers for both providers by
+# default. It is reached, because the SIGTERM handler of celery.apps.beat raises
+# SystemExit out of that tick loop and the interpreter then exits normally.
 #
 # The existing receivers above and the collector of system.capacity_telemetry are
 # untouched and stay authoritative for attempts, waiting, retries and quality.
@@ -91,13 +98,6 @@ def init_telemetry_in_beat(*args, **kwargs):
     from system.telemetry import setup_telemetry
 
     setup_telemetry("beat")
-
-
-@beat_shutdown.connect(weak=False)
-def shutdown_telemetry_in_beat(*args, **kwargs):
-    from system.telemetry import shutdown_telemetry
-
-    shutdown_telemetry()
 
 
 app.autodiscover_tasks()

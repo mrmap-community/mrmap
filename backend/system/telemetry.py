@@ -278,12 +278,10 @@ def setup_telemetry(process: str):
                          % (process, ", ".join(sorted(PROCESS_INSTRUMENTORS))))
 
     # Everything below imports the SDK, so the switch above is what keeps the
-    # packages out of a deployment which does not ask for telemetry.
-    from opentelemetry import metrics, trace
-    from opentelemetry.sdk.resources import Resource
-    from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
+    # packages out of a deployment which does not ask for telemetry. The imports
+    # are inside the guard below and not above it: with the switch on and the
+    # packages missing, the *first* import is what fails, and the documented
+    # fail-open promise is only kept if that first failure is the one handled.
     if _installed_process is not None:
         logger.warning("telemetry already installed in this process (%s); the "
                        "request for '%s' is ignored", _installed_process, process)
@@ -297,6 +295,11 @@ def setup_telemetry(process: str):
             ENABLE_ENV_VAR)
         return None
     try:
+        from opentelemetry import metrics, trace
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
         span_exporter, metric_exporter = _native_exporters()
     except ImportError:
         logger.error(

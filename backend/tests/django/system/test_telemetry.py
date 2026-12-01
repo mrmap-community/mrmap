@@ -14,6 +14,7 @@ unstruments what the upstream instrumentors patched and restores
 classes only call functions.
 """
 
+import builtins
 import importlib
 import pathlib
 import re
@@ -301,6 +302,25 @@ class TelemetryDisabledTests(SimpleTestCase):
         self.assertIsNone(telemetry._installed_process)
 
     def test_enabled_without_the_packages_stays_off(self):
+        # the fail-open promise is about the *first* SDK import, not only the
+        # exporter: with the packages missing, no ImportError may reach the
+        # process which asked for telemetry.
+        real_import = builtins.__import__
+
+        def no_opentelemetry(name, *args, **kwargs):
+            if name == "opentelemetry" or name.startswith("opentelemetry."):
+                raise ImportError("no module named %r" % name)
+            return real_import(name, *args, **kwargs)
+
+        with self.assertLogs("system.telemetry", level="ERROR") as logs:
+            with patch.dict("os.environ", dict(
+                    OTEL_ENDPOINTS, **{telemetry.ENABLE_ENV_VAR: "true"})):
+                with patch("builtins.__import__", side_effect=no_opentelemetry):
+                    self.assertIsNone(telemetry.setup_telemetry("http"))
+        self.assertIn("observability.txt", "\n".join(logs.output))
+        self.assertIsNone(telemetry._installed_process)
+
+    def test_enabled_without_the_otlp_exporter_stays_off(self):
         with patch.dict("os.environ", dict(
                 OTEL_ENDPOINTS, **{telemetry.ENABLE_ENV_VAR: "true"})):
             with patch("system.telemetry._native_exporters",

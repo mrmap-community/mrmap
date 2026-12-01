@@ -44,6 +44,7 @@ on the export thread of the batch processor, not on the request thread.
 import logging
 import os
 import re
+import uuid
 
 logger = logging.getLogger(__name__)
 
@@ -123,9 +124,17 @@ SAFE_SPAN_NAME_PREFIXES = (
 #: detectors and an operator's ``OTEL_RESOURCE_ATTRIBUTES`` put ``host.name``,
 #: ``process.*``, ``os.*`` or any other name on every span and every metric point
 #: of the process, and none of them answers a question of this deployment.
-#: ``Resource.create`` adds the ``telemetry.sdk.*`` names and the per-process
-#: ``service.instance.id`` which keeps the cumulative streams apart (#1778).
-SAFE_RESOURCE_ATTRIBUTES = ("service.name", "service.instance.id")
+#: ``service.name`` names the role; ``service.instance.id`` is the per-process
+#: identity ``Resource.create`` assigns, and the one which keeps the cumulative
+#: streams of the several processes of one role -- the forked gunicorn children,
+#: the worker pool, the beat scheduler -- apart at the store (#1778), so it is not
+#: merely allowed through but required (see :func:`_safe_resource`). The
+#: ``telemetry.sdk.*`` names of the SDK's own detector are what they claim to be:
+#: the version of the exporter which produced a data point, which is what a store
+#: needs when a point of an upgrade reads wrong.
+SAFE_RESOURCE_ATTRIBUTES = ("service.name", "service.instance.id",
+                            "telemetry.sdk.language", "telemetry.sdk.name",
+                            "telemetry.sdk.version")
 
 #: The event names which may leave the process. An event is content too, and the
 #: two reviewed instrumentors write exactly one of them — ``record_exception`` of
@@ -329,12 +338,19 @@ def setup_telemetry(process: str):
     # at all — their environment handling is in the SDK already, including the
     # per-process identity which keeps the cumulative metric streams of the
     # several workers apart at the store (#1778).
-    resource = Resource.create(_role_attributes(process))
+    #
+    # The resource of the process is the *safe* one, and it is what both providers
+    # and the adapter are handed: a resource is attached to every span and every
+    # metric point, so filtering it once here — rather than trusting whatever the
+    # detectors and ``OTEL_RESOURCE_ATTRIBUTES`` produced — is what keeps
+    # ``host.*``/``process.*``/``os.*`` off both signals.
+    resource = _safe_resource(Resource.create(_role_attributes(process)))
     provider = TracerProvider(sampler=_sampler(), resource=resource)
     provider.add_span_processor(BatchSpanProcessor(
         PrivacyFilteredSpanExporter(span_exporter, resource)))
     trace.set_tracer_provider(provider)
     metrics.set_meter_provider(_meter_provider(metric_exporter, resource))
+    _diagnostics_keep_working()
 
     _instrument(process)
     _installed_process = process
@@ -347,6 +363,43 @@ def setup_telemetry(process: str):
     }
     logger.info("opentelemetry enabled for '%s': %s", process, applied)
     return applied
+
+
+def _diagnostics_keep_working() -> None:
+    """Do not let a broken or missing exporter silence the application's logs.
+
+    Both native exporters hand their failures to ``logging.getLogger(__name__)``
+    of the ``opentelemetry.*`` packages. Nothing in this deployment configures those
+    names — ``LOGGING`` covers the ``django`` and ``celery`` hierarchies and the root
+    logger of the application — so with the SDK imported and no handler for them,
+    Python hands their records to ``logging.lastResort``, a ``StreamHandler`` on
+    stderr at WARNING which does not honour the root configuration. That is a second,
+    unconfigured logging path in an enabled process: it bypasses the configured
+    handlers of the deployment, and its records never reach ``victoria-logs``, which
+    is the one reader of the application logs (#1781).
+
+    An exporter which fails therefore has to fail where the deployment can see it.
+    This hands the diagnostics of those two namespaces to the handlers this
+    integration's own logger resolves to — the ones ``LOGGING`` configured for the
+    application — and lets them propagate no further, so they land in the
+    application's log files exactly once and the fallback handler stays out. It does
+    not change what the exporters do, add a dependency, or read any logging setting:
+    it is the wiring for the two names the exporter itself uses (see
+    ``docs/source/development/observability-integration.rst``).
+    """
+    source = logger
+    while source is not None and not source.handlers:
+        source = source.parent
+    if source is None:  # nothing configured for this process to join
+        return
+    for name in ("opentelemetry.exporter.otlp.proto",
+                 "opentelemetry.exporter.otlp.proto.http"):
+        sdk_logger = logging.getLogger(name)
+        if sdk_logger.handlers:
+            continue
+        for handler in source.handlers:
+            sdk_logger.addHandler(handler)
+        sdk_logger.propagate = False
 
 
 def shutdown_telemetry() -> None:
@@ -408,8 +461,18 @@ class PrivacyFilteredSpanExporter:
     """
 
     def __init__(self, delegate, resource):
+        from opentelemetry.sdk.trace import Event, ReadableSpan, Status
+        from opentelemetry.sdk.util.instrumentation import InstrumentationScope
+
         self._delegate = delegate
         self._resource = resource
+        # bound here rather than inside ``_filtered``: an import which failed in
+        # the middle of a batch would raise out of ``export`` and take the whole
+        # batch down, which is exactly what this adapter exists to prevent
+        self._event = Event
+        self._readable_span = ReadableSpan
+        self._status = Status
+        self._scope = InstrumentationScope
 
     def export(self, spans):
         from opentelemetry.sdk.trace.export import SpanExportResult
@@ -436,14 +499,18 @@ class PrivacyFilteredSpanExporter:
         context is removed, and the resource is the process' own rebuilt one rather
         than whatever the span carries.
         """
-        from opentelemetry.sdk.trace import Event, ReadableSpan, Status
-
+        Event, ReadableSpan = self._event, self._readable_span
+        Status = self._status
         try:
+            # the scope name is the only thing kept of the scope: it is allowlisted
+            # to the two reviewed package names below, and its version and schema
+            # URL belong to whatever object produced the span
             scope = getattr(span.instrumentation_scope, "name", None) or ""
             # the exact package name, not a prefix of it: ``startswith`` would let a
             # look-alike scope of another library export under the reviewed policy
             if scope not in SAFE_INSTRUMENTATION_SCOPES:
                 return None
+            scope = self._scope(name=scope)
             if not str(span.name).startswith(SAFE_SPAN_NAME_PREFIXES):
                 return None
             attributes = {key: value
@@ -468,15 +535,14 @@ class PrivacyFilteredSpanExporter:
                 context=_without_vendor_state(span.context),
                 parent=_without_vendor_state(span.parent),
                 resource=self._resource, kind=span.kind,
-                start_time=span.start_time, end_time=span.end_time,
-                instrumentation_scope=span.instrumentation_scope)
+                start_time=span.start_time, end_time=span.end_time)
         return ReadableSpan(
             name=span.name, context=_without_vendor_state(span.context),
             parent=_without_vendor_state(span.parent),
             resource=self._resource, attributes=attributes, events=events,
             links=links, kind=span.kind, status=status,
             start_time=span.start_time, end_time=span.end_time,
-            instrumentation_scope=span.instrumentation_scope)
+            instrumentation_scope=scope)
 
 
 def _without_vendor_state(context):
@@ -500,6 +566,42 @@ def _without_vendor_state(context):
         is_remote=context.is_remote, trace_flags=context.trace_flags)
 
 
+def _safe_resource(resource):
+    """The process' resource, rebuilt from the allowlisted names alone.
+
+    A resource is attached to *every* span and every metric point of the process, and
+    the SDK fills it from the environment: the ``otel`` detector reads
+    ``OTEL_RESOURCE_ATTRIBUTES`` and the host, process and OS detectors add
+    ``host.name``, ``process.pid``, ``process.executable_path`` and friends. None of
+    those answer a question of this deployment, so the resource is not filtered in
+    place but rebuilt, which means an attribute the table in
+    ``docs/source/development/observability-integration.rst`` does not name cannot
+    reach a store even when an operator writes it into the environment.
+
+    ``service.instance.id`` is not merely kept but *ensured*: it is what keeps the
+    cumulative streams of the several processes of one role apart at the store, and
+    a forked child which inherited a provider without one would have its metric
+    points merged with its siblings'. The two identity names are also read as
+    values: ``service.name`` is the one attribute an operator supplies from the
+    environment, and a value which trips the canary check is dropped rather than
+    exported.
+    """
+    from opentelemetry.sdk.resources import Resource
+
+    attributes = {}
+    for name in SAFE_RESOURCE_ATTRIBUTES:
+        value = resource.attributes.get(name)
+        if value is None or _is_sensitive(value):
+            continue
+        attributes[name] = value
+    attributes.setdefault(
+        "service.instance.id",
+        # the native shape of the SDK's own detector, so a store cannot tell the
+        # two apart and a re-run of ``Resource.create`` stays idempotent
+        str(uuid.uuid4()))
+    return Resource(attributes=attributes)
+
+
 def _is_sensitive(value) -> bool:
     """Whether an attribute *value* reads like content which must not leave.
 
@@ -508,12 +610,20 @@ def _is_sensitive(value) -> bool:
     ``error.type`` of ``"Bearer eyJ..."`` is a token. An over-eager match costs an
     attribute, an under-eager one a breach, so the patterns are wide and the value is
     dropped outright rather than sanitized: a truncated token is still a token.
+
+    Only what the SDK can actually export is examined: a sequence is examined item
+    by item and a string against the patterns. Anything else -- an object a
+    ``__str__`` of which raises, or one which renders to a value its own class
+    would not have exported -- is not examined but refused, because the safe answer
+    for content this tripwire cannot read is that it does not leave the process. An
+    error inside the adapter which drops content would be the worse failure: it
+    would take the content of a whole span down unchecked.
     """
-    if not isinstance(value, str):
-        if isinstance(value, (list, tuple)):
-            return any(_is_sensitive(item) for item in value)
-        return False
-    return any(pattern.search(value) for pattern in SENSITIVE_VALUE_PATTERNS)
+    if isinstance(value, str):
+        return any(pattern.search(value) for pattern in SENSITIVE_VALUE_PATTERNS)
+    if isinstance(value, (list, tuple)):
+        return any(_is_sensitive(item) for item in value)
+    return not isinstance(value, (bool, int, float))
 
 
 def _trace_state(link) -> bool:

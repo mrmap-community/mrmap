@@ -716,6 +716,29 @@ class TelemetryEnabledTests(SimpleTestCase):
                   for span in self.exported_spans()]
         self.assertEqual(scopes, [DJANGO_SCOPE])
 
+    def test_the_resource_of_the_provider_carries_nothing_unreviewed(self):
+        """The resource is filtered, not only the span.
+
+        The exporter adapter rebuilds the resource of every span, which covers a
+        span against a mistake in ``OTEL_RESOURCE_ATTRIBUTES``; what this asserts
+        is the other half — that the objects *inside* the process do not carry the
+        host, OS and process attributes either. They are the default of the pinned
+        SDK, which the documented resource options invite an operator to extend,
+        and an in-process reader or a future second exporter would see them.
+        """
+        from opentelemetry import metrics, trace
+
+        unsafe_prefixes = ("host.", "os.", "process.", "container.")
+        for name, attributes in (
+                ("tracer", dict(trace.get_tracer_provider().resource.attributes)),
+                ("meter", dict(metrics.get_meter_provider().resource.attributes))):
+            with self.subTest(provider=name):
+                for attribute in attributes:
+                    self.assertFalse(attribute.startswith(unsafe_prefixes),
+                                     "%s leaked %s" % (name, attribute))
+                self.assertEqual(attributes["service.name"], "mrmap-http")
+        self.assertIn("telemetry.sdk.name", attributes)
+
     def test_both_signals_carry_the_identity_of_the_same_process(self):
         """The metric request is identified like the span request.
 

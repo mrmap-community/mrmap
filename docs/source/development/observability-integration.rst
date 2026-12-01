@@ -145,10 +145,17 @@ own default. Defaults below are those of the pinned release, not of MrMap.
        ``service.name`` (``mrmap-http`` / ``mrmap-worker`` / ``mrmap-beat``) and
        only when the operator names neither: an explicit ``OTEL_SERVICE_NAME``
        wins over the role name, which is what a fleet that prefers one name has
-       to set. ``service.instance.id`` is added by the SDK per process, which is
-       what keeps the cumulative streams of the several workers of one deployment
-       apart at the store (#1778 reads it). No host, cloud, container or process
-       detector is enabled.
+       to set. What leaves is then *rebuilt* from an allowlist of names —
+       ``service.name``, ``service.instance.id`` and the three
+       ``telemetry.sdk.*`` names of the SDK's own detector — because a resource
+       rides on every span and every metric point: whatever else the SDK's
+       detectors produce, or whatever an operator writes into
+       ``OTEL_RESOURCE_ATTRIBUTES``, ``host.*``, ``process.*`` and ``os.*`` do not
+       reach a store. ``service.instance.id`` is not merely kept but ensured,
+       since it is what keeps the cumulative streams of the several workers of one
+       deployment apart at the store (#1778 reads it); a ``service.name`` whose
+       text reads like a credential is dropped like any other sensitive value. No
+       host, cloud, container or process detector is enabled.
    * - ``OTEL_BSP_MAX_QUEUE_SIZE``, ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE``,
        ``OTEL_BSP_SCHEDULE_DELAY``
      - The bounds of the batch span processor: 2048, 512 and 5000 ms by default,

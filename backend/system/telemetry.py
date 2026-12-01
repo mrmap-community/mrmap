@@ -95,6 +95,14 @@ SAFE_INSTRUMENTATION_SCOPES = (
     "opentelemetry.instrumentation.celery",
 )
 
+#: The same two names as the meter names of the two instrumentors: an instrumentor
+#: names its meter after its own package, which is the second half of what a ``View``
+#: matches on. The HTTP duration histograms are pinned to *their* instrumentor rather
+#: to "a meter of this process", because a second library sharing the global meter
+#: provider would otherwise land in the reviewed buckets of a stream #1781 compares.
+DJANGO_INSTRUMENTATION_SCOPE = SAFE_INSTRUMENTATION_SCOPES[0]
+CELERY_INSTRUMENTATION_SCOPE = SAFE_INSTRUMENTATION_SCOPES[1]
+
 #: The shapes of the span names the two reviewed instrumentors produce: the Django
 #: middleware names a span ``"<METHOD> <route>"`` (``"HTTP"`` for a method it cannot
 #: sanitize, the resolved path when there is no route), the Celery instrumentor
@@ -135,7 +143,7 @@ SENSITIVE_VALUE_PATTERNS = (
                re.IGNORECASE),
     re.compile(r"(?:\A|\s|;|,|:)authorization[ \t]*[=:]", re.IGNORECASE),
     re.compile(r"session(?:id)?[ \t]*[=:][^\s;,]+", re.IGNORECASE),
-    re.compile(r"[?&][^=&\s]{1,64}=(?:[^&\s]{1,128}%[0-9a-fA-F]{2})", ),
+    re.compile(r"[?&][^=&\s]{1,64}=[^&\s]{1,128}%[0-9a-fA-F]{2}"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}"),               # JWT / JOSE header
     re.compile(r"\bbearer[ \t]+\S{8,}", re.IGNORECASE),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),                  # AWS access key id
@@ -420,7 +428,9 @@ class PrivacyFilteredSpanExporter:
 
         try:
             scope = getattr(span.instrumentation_scope, "name", None) or ""
-            if not scope.startswith(SAFE_INSTRUMENTATION_SCOPES):
+            # the exact package name, not a prefix of it: ``startswith`` would let a
+            # look-alike scope of another library export under the reviewed policy
+            if scope not in SAFE_INSTRUMENTATION_SCOPES:
                 return None
             if not str(span.name).startswith(SAFE_SPAN_NAME_PREFIXES):
                 return None
@@ -430,7 +440,7 @@ class PrivacyFilteredSpanExporter:
             links = [link for link in (span.links or ())
                      if not _trace_state(link)
                      and all(key in SAFE_ATTRIBUTES and not _is_sensitive(value)
-                             for key, value in dict(link.attributes or {}))]
+                             for key, value in (link.attributes or {}).items())]
             # the name of the event survives, its attributes never
             events = [Event(name=event.name, attributes={},
                             timestamp=event.timestamp)
@@ -583,7 +593,7 @@ def _meter_provider(metric_exporter, resource):
         DropAggregation, ExplicitBucketHistogramAggregation, View)
 
     def django(**kwargs):
-        return View(meter_name=SAFE_INSTRUMENTATION_SCOPES[0], **kwargs)
+        return View(meter_name=DJANGO_INSTRUMENTATION_SCOPE, **kwargs)
 
     def projection(name, attribute_keys, boundaries):
         return django(
@@ -637,10 +647,18 @@ def _instrument(process: str) -> None:
     if "django" in roles:
         from opentelemetry.instrumentation.django import DjangoInstrumentor
 
-        DjangoInstrumentor().instrument(
-            tracer_provider=tracer_provider, meter_provider=meter_provider)
+        instrumentor = DjangoInstrumentor()
+        # a fresh pipeline must not inherit the middleware of a previous one, and
+        # the pinned instrumentor refuses a second instrument() while it still
+        # thinks it is instrumented -- which is exactly the state a drained
+        # provider leaves behind in a long-lived process
+        instrumentor.uninstrument()
+        instrumentor.instrument(tracer_provider=tracer_provider,
+                                meter_provider=meter_provider)
     if "celery" in roles:
         from opentelemetry.instrumentation.celery import CeleryInstrumentor
 
-        CeleryInstrumentor().instrument(
-            tracer_provider=tracer_provider, meter_provider=meter_provider)
+        instrumentor = CeleryInstrumentor()
+        instrumentor.uninstrument()
+        instrumentor.instrument(tracer_provider=tracer_provider,
+                                meter_provider=meter_provider)

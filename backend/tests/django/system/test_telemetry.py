@@ -670,6 +670,41 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertNotIn("http.server.active_requests", names)
         self.assertNotIn("http.client.duration", names)
 
+    def test_a_histogram_of_another_meter_never_lands_in_a_reviewed_stream(self):
+        """The reviewed buckets belong to the instrumentor they were measured for.
+
+        A ``View`` matches on the meter name as well as the instrument name, and
+        the global meter provider is shared: without the pin, a second library
+        exporting ``http.server.duration`` would land in the buckets #1781 compares.
+        """
+        from opentelemetry import metrics
+
+        self.exporters[1].exported.clear()
+        metrics.get_meter(DJANGO_SCOPE + "x").create_histogram(
+            name=telemetry.HTTP_SERVER_DURATION, unit="s",
+            description="Duration of HTTP server requests.").record(
+                0.1, {"http.request.method": "GET", "url.scheme": "http",
+                      "http.response.status_code": 200})
+        metrics.get_meter_provider().force_flush()
+        names = {metric.name
+                 for collected in self.exporters[1].exported
+                 for resource_metrics in collected.resource_metrics
+                 for scope in resource_metrics.scope_metrics
+                 for metric in scope.metrics}
+        self.assertNotIn(telemetry.HTTP_SERVER_DURATION, names)
+
+    def test_a_look_alike_span_scope_is_not_matched_on_a_prefix(self):
+        from opentelemetry import trace
+
+        trace.get_tracer(DJANGO_SCOPE + "x", "9.9.9").start_as_current_span(
+            "GET api/v3/services/").end()
+        trace.get_tracer(DJANGO_SCOPE, "9.9.9").start_as_current_span(
+            "GET api/v3/services/").end()
+        scopes = [span.instrumentation_scope.name
+                  for span in self.exported_spans()]
+        self.assertIn(DJANGO_SCOPE, scopes)
+        self.assertNotIn(DJANGO_SCOPE + "x", scopes)
+
     def test_both_signals_carry_the_identity_of_the_same_process(self):
         """The metric request is identified like the span request.
 
@@ -824,10 +859,14 @@ class TelemetryEntryPointTests(SimpleTestCase):
             text = handle.read()
         for hook in ("@worker_process_init.connect",
                      "@worker_process_shutdown.connect",
-                     "@beat_init.connect"):
+                     "@beat_init.connect",
+                     "@beat_shutdown.connect"):
             self.assertIn(hook, text)
         self.assertIn('setup_telemetry("worker")', text)
         self.assertIn('setup_telemetry("beat")', text)
+        # Beat is the publishing process of the fleet and outlives every batch
+        # interval, so its clean stop needs the drain the worker children have
+        self.assertEqual(text.count("shutdown_telemetry()"), 2)
         # the connection hygiene of the same module is untouched
         self.assertIn("close_old_connections()", text)
         self.assertIn("connections.close_all()", text)

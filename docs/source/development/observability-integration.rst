@@ -84,9 +84,13 @@ thread and a thread does not survive a fork.
      - the Celery instrumentor, whose signals open the child span of the task;
        also the drain on a clean stop
    * - Beat scheduler
-     - ``beat_init`` of ``MrMap/celery.py``
+     - ``beat_init`` / ``beat_shutdown`` of ``MrMap/celery.py``
      - the Celery *producer* instrumentation, so a scheduled task carries the
-       trace from the schedule to the worker
+       trace from the schedule to the worker; ``beat_shutdown`` is also the drain
+       on a clean stop - Beat is the long-lived process of the fleet which publishes,
+       so the batch would otherwise sit in the processor until the container exits,
+       and a drain registered with ``atexit`` would not run at all under the
+       ``stop_signal: SIGKILL`` of ``docker-compose.yml``
    * - websocket server (uvicorn/ASGI)
      - none
      - nothing: it answers only ``/ws/``, whose tracing is deferred, and HTTP

@@ -5,7 +5,8 @@ import os
 import sys
 
 from celery import Celery
-from celery.signals import (after_setup_logger, beat_init, celeryd_after_setup,
+from celery.signals import (after_setup_logger, beat_init, beat_shutdown,
+                            celeryd_after_setup,
                             task_postrun, task_prerun, worker_process_init,
                             worker_process_shutdown)
 from django.db import close_old_connections, connections
@@ -90,6 +91,13 @@ def init_telemetry_in_beat(*args, **kwargs):
     from system.telemetry import setup_telemetry
 
     setup_telemetry("beat")
+
+
+@beat_shutdown.connect(weak=False)
+def shutdown_telemetry_in_beat(*args, **kwargs):
+    from system.telemetry import shutdown_telemetry
+
+    shutdown_telemetry()
 
 
 app.autodiscover_tasks()

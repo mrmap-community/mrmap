@@ -726,9 +726,68 @@ def test_the_release_build_names_the_revision_it_builds() -> None:
           and "git rev-parse HEAD" in workflow
           and re.search(r"grep -Eq '\^\[0-9a-f\]\{40\}\$'", workflow) is not None,
           "the gate has to know it built the reviewed candidate")
+    check("the build is told the revision to record in its provenance",
+          re.search(r"^\s*MRMAP_DOCS_REVISION: \$\{\{ inputs\.sha \}\}$",
+                    workflow, re.MULTILINE) is not None
+          and "reviewed" in workflow,
+          "otherwise the runner's own revision names the wrong tree")
     check("no release build overrides a runner default variable",
           "GITHUB_SHA:" not in workflow,
           "the runner's own revision is not ours to rewrite")
+    _test_provenance_names_the_requested_revision()
+
+
+#: Two distinguishable 40-hex revisions for the identity probe below.
+REQUESTED_REVISION = "a" * 40
+CALLER_REVISION = "b" * 40
+
+_PROBE = """
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("mrmap_docs", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(module.documented_commit(Path(sys.argv[2])))
+"""
+
+
+def _test_provenance_names_the_requested_revision() -> None:
+    """``provenance.json`` names the revision that was asked for, not the caller's.
+
+    A release build arrives through ``workflow_call``, so the runner's own
+    ``GITHUB_SHA`` is the promotion's dispatch commit while the tree is the
+    reviewed candidate the job was handed and asserted. The workflow proves the
+    checkout; this proves the artifact describes it, by running the extension's
+    own selection under both environments.
+    """
+    interpreter, why_unavailable, is_defect = _sphinx_interpreter()
+    if interpreter is None:
+        check("the identity probe can run where it was asked to run", not is_defect,
+              why_unavailable)
+        if not is_defect:
+            print(f"SKIP  provenance names the requested revision ({why_unavailable})")
+        return
+
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = Path(tmp) / "probe.py"
+        probe.write_text(_PROBE, encoding="utf-8")
+
+        def ask(env: dict[str, str]) -> str:
+            child = {key: value for key, value in os.environ.items()
+                     if key not in ("GITHUB_SHA", "MRMAP_DOCS_REVISION")}
+            child.update(env)
+            answer = subprocess.run([interpreter, str(probe), str(EXTENSION), str(tmp)],
+                                    capture_output=True, text=True, env=child)
+            return answer.stdout.strip() or answer.stderr.strip()[-200:]
+
+        explicit = ask({"MRMAP_DOCS_REVISION": REQUESTED_REVISION,
+                        "GITHUB_SHA": CALLER_REVISION})
+        ci_default = ask({"GITHUB_SHA": CALLER_REVISION})
+
+    check("an explicitly named revision wins over the runner's",
+          explicit == REQUESTED_REVISION, explicit)
+    check("without an explicit revision CI still names GITHUB_SHA",
+          ci_default == CALLER_REVISION, ci_default)
 
 
 def main() -> int:

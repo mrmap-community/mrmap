@@ -122,7 +122,13 @@ jobs:
 
       # -W makes every warning a failure; --keep-going lists all of them instead
       # of stopping at the first, which is what makes a red build readable.
+      # MRMAP_DOCS_REVISION names the tree under review, not the runner's own
+      # revision: a release call runs from the promotion's dispatch commit, so
+      # the GITHUB_SHA the extension would otherwise fall back to is a different
+      # commit than the asserted checkout above.
       - name: Build the portal strictly
+        env:
+          MRMAP_DOCS_REVISION: ${{ inputs.sha }}
         run: >
           /tmp/docsenv/bin/python -m sphinx -b html -E -W --keep-going
           -d /tmp/doctrees docs/source docs/build/html
@@ -132,9 +138,12 @@ jobs:
       # taken from the tree rather than a ref, so assert the field and its shape,
       # not a value this runner cannot know.
       - name: Assert the build recorded its identity
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          IS_RELEASE: ${{ github.event_name == 'workflow_call' }}
         run: |
           /tmp/docsenv/bin/python - <<'PYTHON'
-          import json, pathlib, re, sys
+          import json, os, pathlib, re, sys
           path = pathlib.Path("docs/build/html/provenance.json")
           if not path.is_file():
               sys.exit("provenance.json was not written: the build cannot say what it built")
@@ -142,8 +151,16 @@ jobs:
           problems = []
           if data.get("schema") != "mrmap.docs.provenance.v1":
               problems.append(f"schema: {data.get('schema')!r}")
-          if not re.fullmatch(r"[0-9a-f]{40}", str(data.get("documented_commit") or "")):
+          documented = str(data.get("documented_commit") or "")
+          if not re.fullmatch(r"[0-9a-f]{40}", documented):
               problems.append(f"documented_commit: {data.get('documented_commit')!r}")
+          elif os.environ.get("IS_RELEASE") == "true":
+              # The checkout step already proved the tree; this proves the
+              # artifact describes that tree and not the caller's dispatch commit.
+              expected = os.environ.get("INPUT_SHA") or ""
+              if documented != expected:
+                  problems.append(f"documented_commit {documented} is not the "
+                                  f"reviewed {expected}")
           for key in ("builder", "version", "release", "toolchain", "source_digest"):
               if not data.get(key):
                   problems.append(f"{key} missing")

@@ -211,13 +211,21 @@ the integration.
      - What leaves the process
    * - Attributes
      - Only the names ``system.telemetry.SAFE_ATTRIBUTES`` lists:
-       ``http.request.method``, ``http.response.status_code``, ``error.type``,
-       ``celery.action`` and ``celery.task_name``. Everything else is dropped -
-       the full URL and its query string, the client address, the user agent, the
-       port, the negotiated protocol, the message and correlation identifiers of a
-       task, the delivery information, the exception type, text and traceback, and
+       ``http.request.method``, ``http.response.status_code``, ``celery.action``
+       and ``celery.task_name``. Everything else is dropped - the full URL and its
+       query string, the client address, the user agent, the port, the negotiated
+       protocol, the message and correlation identifiers of a task, the delivery
+       information, the exception type, text and traceback, and
        ``celery.retry.reason``, which upstream fills with ``str()`` of the
-       exception that caused the retry.
+       exception that caused the retry. Also dropped is the ``error.type`` the
+       instrumentor writes next to a 5xx status: one of its two producers is
+       ``wsgi``, which sets it to ``type(ex).__qualname__`` of whatever the
+       application raised, so the class of an exception carrying user input would
+       travel with the span. A failed request stays identifiable by its status code
+       and by the name of the ``exception`` event; the class of the exception
+       belongs to the log, which stays in this process. The metric dimension of the
+       same name below is the deliberate exception, being an aggregate label rather
+       than a value of one request.
    * - Events
      - The name only. The one event either instrumentor adds is the SDK's
        ``exception`` event, and its attributes are exactly the text and the
@@ -261,15 +269,28 @@ the integration.
        buckets scaled to milliseconds, so a deployment which leaves that variable
        unset neither loses its request durations nor exports a host name.
 
-       - ``flower.task.runtime.seconds`` of the Celery instrumentor and
-         ``http.server.active_requests`` of the Django one are dropped by native
-         ``DropAggregation`` Views. The first labels every observation with the task
-         name and the **worker hostname**; the second is a concurrency gauge whose
-         legacy dimensions include the caller's ``Host``, and no question of this
-         deployment is answered by an active-request series. Neither is replaced -
-         ``system.capacity_telemetry`` already owns attempt, wait, retry and quality
-         evidence authoritatively, and a second collector measuring the same thing
-         differently is what a review is there to prevent.
+       - What may leave the process is an allowlist: the two duration histograms
+         above are the only instruments either pinned instrumentor creates, and a
+         catch-all ``DropAggregation`` View drops everything else before
+         aggregation. ``flower.task.runtime.seconds`` of the Celery instrumentor
+         and ``http.server.active_requests`` of the Django one are thereby dropped,
+         together with any instrument a later release introduces. The first labels
+         every observation with the task name and the **worker hostname**; the
+         second is a concurrency gauge whose legacy dimensions include the caller's
+         ``Host``, and no question of this deployment is answered by an
+         active-request series. Neither is replaced - ``system.capacity_telemetry``
+         already owns attempt, wait, retry and quality evidence authoritatively,
+         and a second collector measuring the same thing differently is what a
+         review is there to prevent.
+
+       - Exemplars are off, through the native ``exemplar_filter`` of
+         ``MeterProvider``. The SDK default is ``trace_based``, which stores the
+         trace id and span id of a sampled request inside the metric request, so a
+         duration aggregate of an *unrecorded* request would still name a trace and
+         make a store query it for a span that was never exported. The correlation
+         this deployment reads runs the other way - ``otel_trace_id`` of the slow
+         request dump names the span whose id it carries - and no question of
+         #1778 asks a histogram which trace fell into its 0.4 s bucket.
 
 A caller cannot decide any of this either. ``docker/nginx/mrmap.conf`` answers
 ``Traceparent``, ``Tracestate`` and ``Baggage`` of a public request with the empty

@@ -32,7 +32,16 @@ OTEL_ENDPOINTS = {
 # one level above the bind mount of the backend suite; present on a checkout,
 # absent inside the QA image, which is why the deployment tests below skip
 COMPOSE_FILE = pathlib.Path(__file__).resolve().parents[4] / "docker-compose.yml"
-EDGE_CONF = pathlib.Path(__file__).resolve().parents[4] / "docker" / "nginx" / "mrmap.conf"
+EDGE_CONF = (pathlib.Path(__file__).resolve().parents[4]
+             / "docker" / "nginx" / "mrmap.conf")
+
+# The two instrumentation scopes whose spans and metrics the privacy policy of
+# ``system.telemetry`` allows out of the process. A tracer or meter named after this
+# test module is a scope the policy cannot vouch for, so the shapes the policy is
+# meant to keep are recorded through the scopes of the two reviewed instrumentors;
+# the module scope stays what the drop tests of an unreviewed scope use.
+DJANGO_SCOPE = "opentelemetry.instrumentation.django"
+CELERY_SCOPE = "opentelemetry.instrumentation.celery"
 
 
 def _collecting_exporters():
@@ -74,12 +83,16 @@ class TelemetryPolicyTests(SimpleTestCase):
 
     def test_only_reviewed_attribute_names_may_travel(self):
         for key in ("http.request.method", "http.response.status_code",
-                    "error.type", "celery.action", "celery.task_name"):
+                    "celery.action", "celery.task_name"):
             with self.subTest(key=key):
                 self.assertIn(key, telemetry.SAFE_ATTRIBUTES)
         # a name of either instrumentor which identifies a caller, a request or a
         # task, or which carries text somebody else supplied - plus any name a
-        # later release might add
+        # later release might add. ``error.type`` is on the rejected side although
+        # the instrumentor writes it on every 5xx: `wsgi` sets it to
+        # ``type(ex).__qualname__`` of whatever the application raised. It stays a
+        # projected *metric* dimension, where the value is an aggregate label
+        # (test_the_http_dimensions_are_the_reviewed_safe_ones).
         for key in ("url.full", "url.path", "url.query", "url.scheme", "http.url",
                     "http.target", "http.route", "http.host", "http.server_name",
                     "http.client_ip", "http.user_agent", "http.flavor",
@@ -90,7 +103,7 @@ class TelemetryPolicyTests(SimpleTestCase):
                     "messaging.conversation_id", "messaging.destination",
                     "correlation_id", "task_id", "celery.id",
                     "celery.correlation_id", "celery.delivery_info",
-                    "celery.routing_key", "celery.retry.reason",
+                    "celery.routing_key", "celery.retry.reason", "error.type",
                     "exception.message", "exception.stacktrace", "exception.type",
                     "enduser.id", "db.statement", "db.query.text", "SQL", ""):
             with self.subTest(key=key):
@@ -107,14 +120,17 @@ class TelemetryPolicyTests(SimpleTestCase):
                           "http.response.status_code", "error.type"})
 
     def test_the_unsafe_streams_are_dropped_and_not_replaced(self):
+        # an allowlist of what may leave the process, not a denylist of today's
+        # names: see the comment on SELECTED_METRICS
         self.assertEqual(
-            set(telemetry.DROPPED_METRICS),
-            {"flower.task.runtime.seconds", "http.server.active_requests"})
+            set(telemetry.SELECTED_METRICS),
+            {telemetry.HTTP_SERVER_DURATION, telemetry.LEGACY_HTTP_SERVER_DURATION})
+        for name in ("flower.task.runtime.seconds", "http.server.active_requests"):
+            with self.subTest(name=name):
+                self.assertNotIn(name, telemetry.SELECTED_METRICS)
         # the legacy twin of the duration histogram is *projected*, not dropped, so
         # the safe request-duration stream survives whichever way the native
         # semantic-convention opt-in of the deployment is set
-        self.assertNotIn(telemetry.LEGACY_HTTP_SERVER_DURATION,
-                         telemetry.DROPPED_METRICS)
         self.assertEqual(set(telemetry.LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS),
                          {"http.method", "http.status_code", "http.scheme"})
         self.assertEqual(list(telemetry.LEGACY_HTTP_DURATION_BOUNDARIES),
@@ -224,7 +240,8 @@ class TelemetryPolicyTests(SimpleTestCase):
         import ast
 
         source = importlib.util.find_spec("system.telemetry")
-        tree = ast.parse(open(source.origin, encoding="utf-8").read())
+        with open(source.origin, encoding="utf-8") as handle:
+            tree = ast.parse(handle.read())
         top_level = []
         for node in tree.body:
             if isinstance(node, ast.Import):
@@ -374,9 +391,9 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertEqual(self.applied["process"], "http")
         self.assertEqual(self.applied["service_name"], "mrmap-http")
         self.assertEqual(self.applied["instrumentors"], ["django", "celery"])
-        self.assertEqual(self.applied["dropped_metrics"],
-                         ["flower.task.runtime.seconds",
-                          "http.server.active_requests"])
+        self.assertEqual(self.applied["exported_metrics"],
+                         [telemetry.HTTP_SERVER_DURATION,
+                          telemetry.LEGACY_HTTP_SERVER_DURATION])
         self.assertEqual(self.applied["sampler"], "ParentBasedTraceIdRatio")
 
     def test_the_upstream_instrumentors_are_the_ones_in_place(self):
@@ -400,9 +417,10 @@ class TelemetryEnabledTests(SimpleTestCase):
 
     def test_a_span_leaves_the_process_without_content(self):
         from opentelemetry import trace
-        from opentelemetry.trace import SpanKind, Status, StatusCode
+        from opentelemetry.trace import (SpanContext, SpanKind, Status,
+                                         StatusCode, TraceState)
 
-        span = trace.get_tracer(__name__).start_span(
+        span = trace.get_tracer(DJANGO_SCOPE).start_span(
             "GET api/v3/services/<int:pk>/", kind=SpanKind.SERVER)
         span.set_attributes({
             "url.full": "http://backend/api/v3/services/42?api_key=secret",
@@ -412,6 +430,9 @@ class TelemetryEnabledTests(SimpleTestCase):
             "http.route": "api/v3/services/<int:pk>/",
             "http.request.method": "GET",
             "http.response.status_code": 500,
+            # what `wsgi` writes next to the status code on a 5xx: the class of the
+            # exception the application raised, whose instance text can be anything
+            "error.type": "ValidationError: invalid email 'user@example.com'",
             "user_agent.original": "curl/8.0",
             "client.address": "10.0.0.5",
             "server.port": 8001,
@@ -422,6 +443,16 @@ class TelemetryEnabledTests(SimpleTestCase):
             "exception.message": "psycopg.OperationalError: connection lost",
             "exception.stacktrace": "Traceback (most recent call last): ...",
         })
+        # a link of the kind the Celery producer instrumentation writes: the
+        # context of the publishing span, its trace state and its attributes
+        remote_context = SpanContext(
+            trace_id=0x7f0000000000000000000000000000f1,
+            span_id=0x00000000deadc0de, is_remote=True,
+            trace_state=TraceState([("session", "sid-4711")]))
+        span.add_link(remote_context, attributes={
+            "messaging.system": "redis",
+            "messaging.destination.name": "celery",
+            "messaging.message_id": "9e9e9e9e-0000-4000-8000-000000000001"})
         span.set_status(Status(StatusCode.ERROR, "divide by zero in serializer"))
         span.end()
 
@@ -437,6 +468,9 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertEqual([event.name for event in exported.events], ["exception"])
         for event in exported.events:
             self.assertEqual(dict(event.attributes or {}), {})
+        # a link is not rewritten but left out: its context, its trace state and
+        # its attributes are all values of the peer, and the correlation of #1781
+        # reads the trace id of the span itself rather than a link
         self.assertEqual(list(exported.links), [])
         self.assertIsNone(exported.status.description)
         # the name of the instrumentor: the route template, never the path
@@ -446,14 +480,16 @@ class TelemetryEnabledTests(SimpleTestCase):
                     + str(exported.resource.attributes))
         for secret in ("api_key", "secret", "curl", "10.0.0.5", "psycopg",
                        "5f2f0a1c", "Traceback", "8001", "divide by zero",
-                       "/api/v3/services/42"):
+                       "/api/v3/services/42", "sid-4711", "deadc0de",
+                       "9e9e9e9e", "messaging.", "ValidationError",
+                       "user@example.com"):
             self.assertNotIn(secret, readable)
 
     def test_a_task_span_keeps_only_the_reviewed_celery_names(self):
         from opentelemetry import trace
         from opentelemetry.trace import SpanKind
 
-        span = trace.get_tracer(__name__).start_span(
+        span = trace.get_tracer(CELERY_SCOPE).start_span(
             "run/registry.tasks.harvest_record", kind=SpanKind.CONSUMER)
         span.set_attributes({
             "celery.action": "run",
@@ -481,7 +517,7 @@ class TelemetryEnabledTests(SimpleTestCase):
         # loss of every span in that batch, silently
         from opentelemetry import trace
 
-        span = trace.get_tracer(__name__).start_span(
+        span = trace.get_tracer(DJANGO_SCOPE).start_span(
             "GET api/v3/services/42?api_key=secret")
 
         class Unreadable:
@@ -504,7 +540,7 @@ class TelemetryEnabledTests(SimpleTestCase):
     def test_the_http_duration_histogram_keeps_bounded_dimensions(self):
         from opentelemetry import metrics
 
-        metrics.get_meter(__name__).create_histogram(
+        metrics.get_meter(DJANGO_SCOPE).create_histogram(
             name=telemetry.HTTP_SERVER_DURATION, unit="s",
             description="Duration of HTTP server requests.").record(0.4, {
                 "http.request.method": "GET", "url.scheme": "http",
@@ -550,7 +586,7 @@ class TelemetryEnabledTests(SimpleTestCase):
         """
         from opentelemetry import metrics
 
-        metrics.get_meter(__name__).create_histogram(
+        metrics.get_meter(DJANGO_SCOPE).create_histogram(
             name=telemetry.LEGACY_HTTP_SERVER_DURATION, unit="ms",
             description="Measures the duration of inbound HTTP requests.").record(
                 400, {"http.method": "GET", "http.status_code": 200,
@@ -578,19 +614,31 @@ class TelemetryEnabledTests(SimpleTestCase):
         # boundary, the same reading as the 0.4 s entry of the stable stream
         self.assertEqual(point.bucket_counts[7], 1)
 
-    def test_the_celery_runtime_histogram_of_the_instrumentor_is_dropped(self):
+    def test_an_instrument_which_is_not_allowed_is_dropped(self):
         from opentelemetry import metrics
 
-        metrics.get_meter(__name__).create_histogram(
+        # the two streams whose dimensions were judged unsafe in the review...
+        metrics.get_meter(DJANGO_SCOPE).create_histogram(
             name="flower.task.runtime.seconds", unit="seconds",
             description="The time it took to run the task.").record(
                 1.0, {"task": "registry.tasks.harvest_record",
                       "worker": "celery@mrmap-worker"})
+        metrics.get_meter(DJANGO_SCOPE).create_up_down_counter(
+            name="http.server.active_requests", unit="requests",
+            description="The number of active HTTP requests.").add(
+                1, {"http.request.method": "GET", "http.host": "backend:8001"})
+        # ...and an instrument which exists in neither pinned instrumentor, which
+        # is what a catch-all View buys: a name a later release introduces, or one
+        # of a library which shares this meter provider
+        metrics.get_meter(DJANGO_SCOPE).create_histogram(
+            name="http.client.duration", unit="s",
+            description="Duration of outbound requests.").record(
+                0.2, {"url.full": "http://other/api?key=secret"})
         # a reader with nothing to collect never calls export(), so a stream
         # which survives the Views is recorded alongside it: without that control
-        # the assertion below would pass on an empty collection rather than on a
+        # the assertions below would pass on an empty collection rather than on a
         # dropped stream
-        metrics.get_meter(__name__).create_histogram(
+        metrics.get_meter(DJANGO_SCOPE).create_histogram(
             name=telemetry.HTTP_SERVER_DURATION, unit="s",
             description="Duration of HTTP server requests.").record(
                 0.1, {"http.request.method": "GET", "url.scheme": "http",
@@ -599,6 +647,145 @@ class TelemetryEnabledTests(SimpleTestCase):
         names = self.exported_metric_names()
         self.assertIn(telemetry.HTTP_SERVER_DURATION, names)
         self.assertNotIn("flower.task.runtime.seconds", names)
+        self.assertNotIn("http.server.active_requests", names)
+        self.assertNotIn("http.client.duration", names)
+
+    def test_both_signals_carry_the_identity_of_the_same_process(self):
+        """The metric request is identified like the span request.
+
+        OTLP writes the resource of the provider into every request of either
+        signal, so a missing resource would leave the metrics of a worker at the
+        SDK's own ``unknown_service`` while its spans say ``mrmap-worker`` -- two
+        series of one process which no store can join.
+        """
+        from opentelemetry import metrics, trace
+
+        metrics.get_meter(DJANGO_SCOPE).create_histogram(
+            name=telemetry.HTTP_SERVER_DURATION, unit="s",
+            description="Duration of HTTP server requests.").record(
+                0.1, {"http.request.method": "GET"})
+        metrics.get_meter_provider().force_flush()
+        metric_resources = [dict(resource_metrics.resource.attributes)
+                            for collected in self.exporters[1].exported
+                            for resource_metrics in collected.resource_metrics]
+        self.assertTrue(metric_resources)
+        span_attributes = dict(self.exported_spans()[-1].resource.attributes)
+        for attribute in ("service.name", "service.instance.id",
+                          "telemetry.sdk.name"):
+            with self.subTest(attribute=attribute):
+                self.assertEqual({resource[attribute]
+                                  for resource in metric_resources},
+                                 {span_attributes[attribute]})
+        self.assertEqual(metric_resources[0]["service.name"], "mrmap-http")
+        # the role marker of #1778's stores, which is what the dashboards filter on
+        self.assertEqual(span_attributes["service.name"], "mrmap-http")
+        self.assertEqual(trace.get_tracer_provider().resource.attributes
+                         ["service.instance.id"],
+                         metric_resources[0]["service.instance.id"])
+
+    def test_the_encoded_requests_carry_nothing_of_what_was_dropped(self):
+        """The privacy reading is taken off the bytes, not off the SDK objects.
+
+        The adapter runs one step before the OTLP encoder, so an assertion against
+        a ``ReadableSpan`` proves only what the encoder was *given*. It is the
+        encoder which decides what a store sees, and the metric data point has
+        fields an application never set: its exemplars, each of which carries a
+        trace id, a span id and attributes of its own. Both signals are therefore
+        encoded with the encoder of the pinned exporter, re-parsed to prove the
+        bytes really are such a request, and searched as bytes.
+        """
+        from opentelemetry import metrics, trace
+        from opentelemetry.exporter.otlp.proto.common.metrics_encoder import \
+            encode_metrics
+        from opentelemetry.exporter.otlp.proto.common.trace_encoder import \
+            encode_spans
+        from opentelemetry.proto.collector.metrics.v1 \
+            import metrics_service_pb2
+        from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
+        from opentelemetry.trace import (SpanContext, SpanKind, Status,
+                                         StatusCode, TraceState)
+
+        canaries = (b"api_key=secret", b"Bearer tok3n", b"10.0.0.5", b"curl/8.0",
+                    b"Traceback", b"psycopg", b"sid-4711", b"9e9e9e9e",
+                    b"user@example.com", b"divide by zero")
+        # a link whose context is searched as the bytes the encoder writes for it,
+        # which is what an encoded link actually consists of
+        link_trace_id = bytes.fromhex("7f000000000000000000000000000000f1")
+        link_span_id = bytes.fromhex("00000000deadc0de")
+
+        span = trace.get_tracer(DJANGO_SCOPE).start_span(
+            "GET api/v3/services/<int:pk>/", kind=SpanKind.SERVER)
+        span.set_attributes({
+            "url.full": "http://backend/api/v3/services/42?api_key=secret",
+            "authorization": "Bearer tok3n",
+            "http.request.method": "GET",
+            "http.response.status_code": 500,
+            "error.type": "ValidationError: invalid email 'user@example.com'",
+            "client.address": "10.0.0.5",
+            "user_agent.original": "curl/8.0",
+            "celery.task_name": "registry.tasks.harvest_record",
+        })
+        # a metric recorded inside the span: this is where an SDK which sampled
+        # exemplars would copy the trace context, and the attributes of the
+        # recording, into the metric request
+        with trace.use_span(span, end_on_exit=False):
+            metrics.get_meter(DJANGO_SCOPE).create_histogram(
+                name=telemetry.HTTP_SERVER_DURATION, unit="s",
+                description="Duration of HTTP server requests.").record(
+                    0.2, {"http.request.method": "GET",
+                          "http.response.status_code": 500})
+        span.add_event("exception", {
+            "exception.message": "psycopg.OperationalError: connection lost",
+            "exception.stacktrace": "Traceback (most recent call last): ...",
+        })
+        span.add_link(SpanContext(
+            trace_id=0x7f00000000000000000000000000000f1,
+            span_id=0x00000000deadc0de, is_remote=True,
+            trace_state=TraceState([("session", "sid-4711")])), attributes={
+                "messaging.message_id": "9e9e9e9e-0000-4000-8000-000000000001"})
+        span.set_status(Status(StatusCode.ERROR, "divide by zero in serializer"))
+        span.end()
+
+        metrics.get_meter_provider().force_flush()
+        trace_request = trace_service_pb2.ExportTraceServiceRequest()
+        trace_request.ParseFromString(
+            encode_spans(self.exported_spans()).SerializeToString())
+        metric_request = metrics_service_pb2.ExportMetricsServiceRequest()
+        metric_request.ParseFromString(
+            encode_metrics(self.exporters[1].exported[-1]).SerializeToString())
+
+        for blob, name in ((trace_request.SerializeToString(), "traces"),
+                           (metric_request.SerializeToString(), "metrics")):
+            with self.subTest(signal=name):
+                for canary in canaries:
+                    self.assertNotIn(canary, blob)
+                self.assertNotIn(link_trace_id, blob)
+                self.assertNotIn(link_span_id, blob)
+        # the same reading, structurally: what the encoder was asked to write
+        spans = [span for resource_spans in trace_request.resource_spans
+                 for scope_spans in resource_spans.scope_spans
+                 for span in scope_spans.spans]
+        self.assertTrue(spans)
+        for exported in spans:
+            with self.subTest(name=exported.name):
+                self.assertEqual(list(exported.links), [])
+                for event in exported.events:
+                    self.assertEqual(dict(event.attributes), {})
+        for data_point in self._metric_data_points(metric_request):
+            self.assertFalse(list(data_point.exemplars),
+                             "an exemplar of the process reached the metric request")
+
+    @staticmethod
+    def _metric_data_points(metric_request):
+        for resource_metrics in metric_request.resource_metrics:
+            for scope_metrics in resource_metrics.scope_metrics:
+                for metric in scope_metrics.metrics:
+                    for field in ("gauge", "sum", "histogram", "exponential_histogram"):
+                        data = getattr(metric, field, None)
+                        if data is None:
+                            continue
+                        for data_point in getattr(data, "data_points", ()):
+                            yield data_point
 
 
 class TelemetryEntryPointTests(SimpleTestCase):

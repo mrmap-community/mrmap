@@ -71,11 +71,17 @@ RESOURCE_ATTRIBUTES_ENV_VAR = "OTEL_RESOURCE_ATTRIBUTES"
 #: ``client.address`` / ``server.port`` / ``user_agent.original`` identify the
 #: caller, ``messaging.message_id``, ``correlation_id`` and the remaining
 #: ``celery.*`` names carry task identifiers and delivery information, and
-#: ``exception.*`` plus ``celery.retry.reason`` carry exception text. Everything a
-#: policy cannot name, it drops — so an instrumentor of a later release cannot
-#: widen what is exported by adding a name of its own.
+#: ``exception.*`` plus ``celery.retry.reason`` carry exception text. ``error.type``
+#: is absent although the Django instrumentor writes it next to every 5xx status:
+#: one of its two producers is ``wsgi``, which fills it with
+#: ``type(ex).__qualname__`` of whatever the application raised, and the class of an
+#: exception whose instance carries user input is not a name this deployment wants
+#: in a store. A failed request stays identifiable by its status code and by the
+#: name of the ``exception`` event. Everything a policy cannot name, it drops — so
+#: an instrumentor of a later release cannot widen what is exported by adding a name
+#: of its own.
 SAFE_ATTRIBUTES = (
-    "http.request.method", "http.response.status_code", "error.type",
+    "http.request.method", "http.response.status_code",
     "celery.action", "celery.task_name",
 )
 
@@ -193,19 +199,24 @@ LEGACY_HTTP_DURATION_BOUNDARIES = (
     5.0, 10.0, 25.0, 50.0, 75.0, 100.0, 250.0, 400.0, 500.0, 750.0, 1000.0,
     2500.0, 5000.0, 7500.0, 10000.0)
 
-#: The metrics which a ``DropAggregation`` View removes *before* aggregation (see
-#: ``_meter_provider``), with what each would export. Not replaced:
-#: ``system.capacity_telemetry`` owns the task evidence authoritatively already, and
-#: a second collector measuring it differently is what the review of the first
-#: attempt at this issue rejected.
+#: The instruments which may leave the process, as far as their name. An allowlist
+#: rather than a denylist of today's names, because a View can also match everything
+#: a release does not know yet: :func:`_meter_provider` ends its View list with a
+#: catch-all ``DropAggregation``, so what is exported is exactly this table plus
+#: nothing, and an instrument a later release of either instrumentor introduces -- or
+#: one of a library which shares this meter provider -- is dropped *before*
+#: aggregation rather than discovered in a store.
 #:
-#: ``flower.task.runtime.seconds`` labels every observation with the task name and
-#: the *worker hostname*. ``http.server.active_requests`` is the concurrency gauge of
-#: the Django instrumentor: no question of this deployment is answered by an
-#: active-request series, and with the stable opt-in off its dimensions include
-#: ``http.host``, which is a value the caller sends.
-DROPPED_METRICS = ("flower.task.runtime.seconds",
-                   "http.server.active_requests")
+#: These two are the only instruments the two reviewed instrumentors create. The
+#: streams which the review of the first attempt judged unsafe --
+#: ``flower.task.runtime.seconds`` of the Celery instrumentor, which labels every
+#: observation with the task name and the *worker hostname*, and
+#: ``http.server.active_requests``, the concurrency gauge of the Django one whose
+#: legacy dimensions include the ``Host`` a caller sends -- are therefore not on it.
+#: None of them is replaced: ``system.capacity_telemetry`` owns the task evidence
+#: authoritatively already, and a second collector measuring it differently is what
+#: the review of that first attempt rejected.
+SELECTED_METRICS = (HTTP_SERVER_DURATION, LEGACY_HTTP_SERVER_DURATION)
 
 #: Which upstream instrumentor each serving role installs, by direct call and
 #: once. ``http`` and ``beat`` publish tasks, so they carry the Celery *producer*
@@ -302,7 +313,7 @@ def setup_telemetry(process: str):
     resource = Resource.create(_role_attributes(process))
     provider = TracerProvider(sampler=_sampler(), resource=resource)
     provider.add_span_processor(BatchSpanProcessor(
-        PrivacyFilteredSpanExporter(span_exporter)))
+        PrivacyFilteredSpanExporter(span_exporter, resource)))
     trace.set_tracer_provider(provider)
     metrics.set_meter_provider(_meter_provider(metric_exporter, resource))
 
@@ -313,7 +324,7 @@ def setup_telemetry(process: str):
         "service_name": resource.attributes.get(SERVICE_NAME_ATTRIBUTE),
         "sampler": type(provider.sampler).__name__,
         "instrumentors": list(PROCESS_INSTRUMENTORS[process]),
-        "dropped_metrics": list(DROPPED_METRICS),
+        "exported_metrics": list(SELECTED_METRICS),
     }
     logger.info("opentelemetry enabled for '%s': %s", process, applied)
     return applied
@@ -543,42 +554,52 @@ def _meter_provider(metric_exporter, resource):
     """One periodic reader, and the Views which bound the content first.
 
     The Views are resolved by the SDK most-recently-added-first, so the last entry
-    is the rule and the ones before it are its exceptions: everything the two
-    reviewed instrumentors do not produce is dropped *before* aggregation, which is
-    where the memory a View saves is saved and where an unreviewed instrumentor
-    stops being a data source. A ``View`` matches a meter by its name, which for an
-    instrumentor is its package name. The metric resource is the same rebuilt
-    resource as the spans carry, because a metric point carries a resource too.
+    is the rule and the ones before it are its exceptions: everything outside
+    :data:`SELECTED_METRICS` is dropped *before* aggregation, which is where the
+    memory a View saves is saved and where an unreviewed instrumentor stops being a
+    data source. The two projections are the only exceptions, so this list and that
+    table are one decision rather than two: a stream which is not named there cannot
+    be exported, and a name added there without a projection of its own would arrive
+    with the buckets of the SDK rather than those of ADR-0003. A ``View`` matches a
+    meter by its name, which for an instrumentor is its package name. The metric
+    resource is the same rebuilt resource as the spans carry, because a metric point
+    carries a resource too.
+
+    Exemplars are switched off by the SDK's own filter rather than left at its
+    default: that default is ``trace_based``, which records the trace id and span id
+    of a sampled request *inside the metric request*, so a metric of an unrecorded
+    request would still name a trace. The correlation this deployment reads is the
+    other way round — ``otel_trace_id`` of the slow request dump and the span which
+    carries the same id — and no store of #1778 asks a histogram which trace its
+    0.4 s bucket contains.
     """
-    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics import (
+        AlwaysOffExemplarFilter, MeterProvider)
     from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
     from opentelemetry.sdk.metrics.view import (
         DropAggregation, ExplicitBucketHistogramAggregation, View)
 
-    def from_scope(scope):
-        return lambda **kwargs: View(meter_name=scope, **kwargs)
+    def django(**kwargs):
+        return View(meter_name=SAFE_INSTRUMENTATION_SCOPES[0], **kwargs)
 
-    django = from_scope(SAFE_INSTRUMENTATION_SCOPES[0])
-    celery = from_scope(SAFE_INSTRUMENTATION_SCOPES[1])
+    def projection(name, attribute_keys, boundaries):
+        return django(
+            instrument_name=name,
+            attribute_keys=set(attribute_keys),
+            aggregation=ExplicitBucketHistogramAggregation(
+                boundaries=boundaries))
+
     views = [
-        django(
-            instrument_name=HTTP_SERVER_DURATION,
-            attribute_keys=set(HTTP_DURATION_ATTRIBUTE_KEYS),
-            aggregation=ExplicitBucketHistogramAggregation(
-                boundaries=HTTP_DURATION_BOUNDARIES)),
-        django(
-            instrument_name=LEGACY_HTTP_SERVER_DURATION,
-            attribute_keys=set(LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS),
-            aggregation=ExplicitBucketHistogramAggregation(
-                boundaries=LEGACY_HTTP_DURATION_BOUNDARIES)),
-        django(instrument_name="http.server.active_requests",
-               aggregation=DropAggregation()),
-        celery(instrument_name="flower.task.runtime.seconds",
-               aggregation=DropAggregation()),
+        projection(HTTP_SERVER_DURATION, HTTP_DURATION_ATTRIBUTE_KEYS,
+                   HTTP_DURATION_BOUNDARIES),
+        projection(LEGACY_HTTP_SERVER_DURATION,
+                   LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS,
+                   LEGACY_HTTP_DURATION_BOUNDARIES),
         View(instrument_name="*", aggregation=DropAggregation())]
     return MeterProvider(
         metric_readers=[PeriodicExportingMetricReader(metric_exporter)],
         views=views,
+        exemplar_filter=AlwaysOffExemplarFilter(),
         resource=resource)
 
 

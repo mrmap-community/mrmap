@@ -471,7 +471,7 @@ To re-check that list without a database:
 cd backend && python3 - <<'PY'
 import glob, re
 src = open('registry/urls.py').read()
-segments = set(re.findall(r"register\x28\s*[r]?['\"]([^'\"]+)['\"]", src))
+segments = set(re.findall(r"register\(\s*[r]?['\"]{1}([^'\"]+)['\"]", src))
 features = ''.join(open(f).read() for f in
                    glob.glob('tests/behave/features/**/*.feature', recursive=True))
 missing = sorted(s for s in segments if s.strip('/').split('/')[-1] not in features)

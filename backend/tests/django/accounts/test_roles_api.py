@@ -491,15 +491,36 @@ class NestedRoleReadsTest(RoleAPITestCaseMixin, TestCase):
             "in the answer may offer a create")
 
     def test_the_user_api_does_not_answer_another_users_create_permissions(self):
-        """The field belongs to the caller; a read of someone else is empty."""
+        """The field belongs to the caller; a read of someone else has none."""
         self.login(self.admin)
         response = self.api.get(
             reverse("accounts:user-detail", args=[self.member.pk]))
         self.assertEqual(response.status_code, 200, response.content)
         attributes = self.json_body(response)["data"]["attributes"]
-        self.assertEqual(
-            attributes.get("modelAddPermissions", []), [],
-            "the editor's add must not leak through a member read")
+        self.assertNotIn(
+            "modelAddPermissions", attributes,
+            "the editor's add must not travel with a member read")
+
+    def test_the_create_permissions_are_answered_by_who_am_i_only(self):
+        """Not even the caller's own row of the users endpoint answers them.
+
+        ``UserSerializer`` is the person representation every other resource
+        embeds - ``createdBy`` and ``lastModifiedBy`` of #738, ``historyUser``
+        of the changelogs of #741, the members of an organization - so a field
+        declared on it is evaluated for every embedded row. The changelog of a
+        service embeds the person who registered it, which is the caller for
+        their own services: the row which turned the field into the permission
+        reads of the whole ``add`` catalogue on a changelog request (#1911).
+        The who-am-i answer above is the one the create gate reads.
+        """
+        self.login(self.member)
+        response = self.api.get(
+            reverse("accounts:user-detail", args=[self.member.pk]))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertNotIn(
+            "modelAddPermissions",
+            self.json_body(response)["data"]["attributes"],
+            "the own row of the users endpoint is not who-am-i")
 
     def test_a_user_sees_their_own_roles(self):
         self.login(self.member)

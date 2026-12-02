@@ -56,13 +56,6 @@ class UserSerializer(
         related_link_url_kwarg='parent_lookup_memberships__user',
     )
 
-    # the registrations this account may offer: the ``add`` permissions the
-    # create gate of #1911 answers yes to, in the vocabulary the catalogue of
-    # #731 writes (``registry.add_webmapservice``). A screen offers a form
-    # only where the endpoint behind it would accept it; the endpoint stays
-    # authoritative for every request.
-    model_add_permissions = SerializerMethodField()
-
     related_serializers = {
         "groups": GroupSerializer,
         "roles": RoleSerializer,
@@ -89,23 +82,6 @@ class UserSerializer(
         if request is not None and not may_see_roles_of(request.user, user):
             return Role.objects.none()
         return Role.objects.filter(memberships__user=user).distinct()
-
-    @extend_schema_field({"type": "array", "items": {"type": "string"}})
-    def get_model_add_permissions(self, instance) -> list:
-        """The registrations this account may offer - for its own row only.
-
-        Whose rights are answered here is who-holds-what, so the answer
-        belongs to the person it is about and to nobody else: a platform
-        reader of another account's row is not told what that account may
-        register (#1807 answers the *person*, the grants are the caller's
-        own). Without a request there is no caller to answer for, and a
-        process which reads a user is not a screen offering a button.
-        """
-        request = self._request()
-        if request is None or getattr(request, "user", None) != instance:
-            return []
-        from extras.permissions import model_add_permissions
-        return model_add_permissions(instance)
 
     #: the keys which survive the field filter because their own answer is
     #: guarded: ``url`` and ``id`` are the resource identifier a relation needs,
@@ -147,6 +123,35 @@ class UserSerializer(
         allowed = set(allowed) | set(self.RELATIONSHIP_FIELDS)
         return {name: value for name, value in answered.items()
                 if name in allowed}
+
+
+class CurrentUserSerializer(UserSerializer):
+    """The caller's own account, as ``who-am-i`` answers it (#1911).
+
+    ``model_add_permissions`` is not a statement about a person: it names what
+    the *caller* may register, answered from the very expression the endpoint's
+    ``POST`` gate uses (:func:`extras.permissions.model_add_permissions`), so a
+    screen offers a form exactly where that endpoint would accept it. The
+    endpoint stays authoritative for every request either way.
+
+    It is therefore declared here and not on :class:`UserSerializer`, which is
+    the representation every other resource embeds a person in - ``createdBy``
+    and ``lastModifiedBy`` of #738, ``historyUser`` of the changelogs of #741,
+    the members of an organization. There the answer would be the caller's own
+    grants travelling inside somebody else's audit trail, and DRF would
+    evaluate it for every embedded row: the whole ``add`` catalogue read once
+    per changelog whose author happens to be the caller, for a value the field
+    guard of :meth:`UserSerializer.to_representation` throws away.
+    """
+
+    # the ``add`` permissions the create gate of #1911 answers yes to, in the
+    # vocabulary the catalogue of #731 writes (``registry.add_webmapservice``)
+    model_add_permissions = SerializerMethodField()
+
+    @extend_schema_field({"type": "array", "items": {"type": "string"}})
+    def get_model_add_permissions(self, instance) -> list:
+        from extras.permissions import model_add_permissions
+        return model_add_permissions(instance)
 
 
 class OrganizationMemberAddSerializer(Serializer):

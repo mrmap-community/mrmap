@@ -32,6 +32,7 @@ Django / DRF JSON:API backend; schema-driven React-Admin / MUI frontend; PostGIS
 - Run targeted checks available in the execution environment. Full CI is authoritative; when the external launcher delegates full suites to CI, write the relevant tests and report them as not run locally.
 - Do not install system dependencies or start services unless the execution environment explicitly permits it.
 - Use isolated Docker projects when local Docker is available; read the [execution reference](docs/agent-reference/root.md) before starting any stack. Never touch another job's resources or globally prune Docker.
+- Set a unique job-owned `COMPOSE_PROJECT_NAME` and pass the exact project with `docker compose -p` for every operation, especially teardown. Verify ownership before removing resources; never use `--remove-orphans` during job cleanup.
 - No artificial sleeps or polling loops. Batch independent reads.
 - Keep translations synchronized; use generators for migrations and catalogs; do not create migrations without a schema change.
 - Do not run whole-tree formatting or autofix for a scoped change. Fix Sonar findings at their source, not by moving code around them.

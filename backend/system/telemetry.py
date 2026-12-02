@@ -26,19 +26,27 @@ returns before its first ``opentelemetry`` import: no library is patched, no
 provider is created, no exporter thread is started, no name is resolved and no
 socket is opened.
 
-What the SDK cannot be configured to omit is the *content* the two instrumentors
-write by default: the full URL with its query string, the client address, the user
-agent, the task identifiers, and on a failure the exception text with its
-traceback. :class:`PrivacyFilteredSpanExporter` is the one small adapter which
-closes that gap: the exporter decorator of the SDK's own documentation, composing
-the native exporter and rebuilding every span through the public ``ReadableSpan``
-constructor from what the policy allows. It checks *names* — of the attributes, of
-the producing instrumentation scope, of the span itself — and the *values* which
-could carry a secret, and it rebuilds the resource from the operator's own
-attributes only, so no name the SDK, the instrumentor or an operator's
-``OTEL_RESOURCE_ATTRIBUTES`` puts on a span leaves the process unnamed and unchecked
-by the table in ``docs/source/development/observability-integration.rst``. It runs
-on the export thread of the batch processor, not on the request thread.
+*Nothing leaves that the policy cannot name positively.* What the SDK cannot be
+configured to omit is the *content* the two instrumentors write by default: the
+full URL with its query string, the client address, the task identifiers, and on
+a failure the exception text with its traceback. :class:`PrivacyFilteredSpanExporter`
+is the one small adapter which closes that gap — the exporter decorator of the
+SDK's own documentation, composing the native exporter and rebuilding every span
+through the public ``ReadableSpan`` constructor. It keeps no content on trust: a
+span name survives only when it is one of the shapes the two reviewed
+instrumentors produce *and* its route is a template of this deployment's URLconf
+or its task is a name of the Celery registry; an attribute value survives only
+when it is one of the closed value sets below; the resource is rebuilt from the
+reviewed names alone with a process-owned ``service.instance.id``. It is a
+projection onto verified names, not a scanner for bad content: whatever the
+policy cannot positively describe is dropped rather than examined. The table of
+what survives is in ``docs/source/development/observability-integration.rst``.
+
+*Failure never reaches the process.* A missing package or endpoint, a malformed
+value or a constructor which raises leaves telemetry off with one logged error;
+both providers are built completely before either becomes a process global, and
+a failure after that point shuts them down again rather than leaving a half
+pipeline installed.
 """
 
 import logging
@@ -75,22 +83,43 @@ RESOURCE_ATTRIBUTES_ENV_VAR = "OTEL_RESOURCE_ATTRIBUTES"
 #: ``exception.*`` plus ``celery.retry.reason`` carry exception text. ``error.type``
 #: is absent although the Django instrumentor writes it next to every 5xx status:
 #: one of its two producers is ``wsgi``, which fills it with
-#: ``type(ex).__qualname__`` of whatever the application raised, and the class of an
-#: exception whose instance carries user input is not a name this deployment wants
-#: in a store. A failed request stays identifiable by its status code and by the
-#: name of the ``exception`` event. Everything a policy cannot name, it drops — so
-#: an instrumentor of a later release cannot widen what is exported by adding a name
-#: of its own.
+#: ``type(ex).__qualname__`` of whatever the application raised. A failed request
+#: stays identifiable by its status code and by the name of the ``exception``
+#: event. Everything a policy cannot name, it drops — so an instrumentor of a
+#: later release cannot widen what is exported by adding a name of its own.
 SAFE_ATTRIBUTES = (
     "http.request.method", "http.response.status_code",
     "celery.action", "celery.task_name",
 )
 
-#: The instrumentation scopes whose spans may leave the process at all, as far as
-#: the prefix of the scope name. A span from a scope this policy cannot name is
-#: dropped rather than exported with its name and links: an upstream instrumentor
-#: which starts producing spans in a later release is not reviewed by that release,
-#: and its span names are content the table below cannot vouch for.
+#: The closed value set of ``http.request.method`` and the closed method part of
+#: a Django span name: exactly what ``opentelemetry.util.http.sanitize_method``
+#: of the pinned release can emit (its ``_OTHER`` branch produces the constant
+#: ``"HTTP"`` below, and the deployment never sets
+#: ``OTEL_PYTHON_INSTRUMENTATION_HTTP_CAPTURE_ALL_METHODS``, which is the one
+#: variable that would make the instrumentor pass an arbitrary method through).
+#: The request line of a caller is not a contract; membership in this tuple is.
+SAFE_HTTP_METHODS = (
+    "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT",
+    "TRACE", "QUERY",
+)
+
+#: The closed value set of ``celery.action``: the two constants the pinned Celery
+#: instrumentor writes (``apply_async`` on a publish, ``run`` on the task run).
+SAFE_CELERY_ACTIONS = ("apply_async", "run")
+
+#: The two name shapes the Celery instrumentor gives its spans, as the prefix
+#: before the task name. The prefix alone proves nothing — the name behind it is
+#: verified against the task registry (:func:`_registered_task_names`), because
+#: ``apply_async/<name>`` of an anonymous ``send_task`` carries whatever string
+#: the publisher chose.
+CELERY_SPAN_NAME_PREFIXES = ("apply_async", "run")
+
+#: The instrumentation scopes whose spans may leave the process at all. A span
+#: from a scope this policy cannot name is dropped rather than exported with its
+#: name and links: an upstream instrumentor which starts producing spans in a
+#: later release is not reviewed by that release, and its span names are content
+#: the table in the documentation cannot vouch for.
 SAFE_INSTRUMENTATION_SCOPES = (
     "opentelemetry.instrumentation.django",
     "opentelemetry.instrumentation.celery",
@@ -99,25 +128,10 @@ SAFE_INSTRUMENTATION_SCOPES = (
 #: The same two names as the meter names of the two instrumentors: an instrumentor
 #: names its meter after its own package, which is the second half of what a ``View``
 #: matches on. The HTTP duration histograms are pinned to *their* instrumentor rather
-#: to "a meter of this process", because a second library sharing the global meter
+#: than to "a meter of this process", because a second library sharing the global meter
 #: provider would otherwise land in the reviewed buckets of a stream #1781 compares.
 DJANGO_INSTRUMENTATION_SCOPE = SAFE_INSTRUMENTATION_SCOPES[0]
 CELERY_INSTRUMENTATION_SCOPE = SAFE_INSTRUMENTATION_SCOPES[1]
-
-#: The shapes of the span names the two reviewed instrumentors produce: the Django
-#: middleware names a span ``"<METHOD> <route>"`` (``"HTTP"`` for a method it cannot
-#: sanitize, the resolved path when there is no route), the Celery instrumentor
-#: ``"apply_async/<task.name>"`` for a publish and ``"run/<task.name>"`` for the run
-#: of a task. The task name and the route are *domain* names of this deployment, not
-#: caller input, so they may stay: they are what the correlation and the slow-request
-#: comparison read. Anything whose name is none of these shapes is dropped, so
-#: neither a Django view method name nor a foreign instrumentor can introduce a new
-#: span naming scheme from the outside.
-SAFE_SPAN_NAME_PREFIXES = (
-    "/", "HTTP", "GET ", "POST ", "PATCH ", "PUT ", "DELETE ", "HEAD ",
-    "OPTIONS ", "TRACE ",                               # django middleware spans
-    "apply_async/", "run/",                             # celery producer + run
-)
 
 #: The resource attributes which may leave the process. The resource is *rebuilt*
 #: from these alone rather than forwarded, because it is content too: the SDK's
@@ -125,16 +139,22 @@ SAFE_SPAN_NAME_PREFIXES = (
 #: ``process.*``, ``os.*`` or any other name on every span and every metric point
 #: of the process, and none of them answers a question of this deployment.
 #: ``service.name`` names the role; ``service.instance.id`` is the per-process
-#: identity ``Resource.create`` assigns, and the one which keeps the cumulative
-#: streams of the several processes of one role -- the forked gunicorn children,
-#: the worker pool, the beat scheduler -- apart at the store (#1778), so it is not
-#: merely allowed through but required (see :func:`_safe_resource`). The
-#: ``telemetry.sdk.*`` names of the SDK's own detector are what they claim to be:
-#: the version of the exporter which produced a data point, which is what a store
-#: needs when a point of an upgrade reads wrong.
+#: identity which keeps the cumulative streams of the several processes of one
+#: role -- the forked gunicorn children, the worker pool, the beat scheduler --
+#: apart at the store (#1778), and it is *never* taken from the environment but
+#: generated per process (see :func:`_safe_resource`). The ``telemetry.sdk.*``
+#: names of the SDK's own detector are what they claim to be: the version of the
+#: exporter which produced a data point, which is what a store needs when a point
+#: of an upgrade reads wrong.
 SAFE_RESOURCE_ATTRIBUTES = ("service.name", "service.instance.id",
                             "telemetry.sdk.language", "telemetry.sdk.name",
                             "telemetry.sdk.version")
+
+#: The grammar a surviving resource *value* must match in full: a short, flat,
+#: printable token. It makes a URL, a credential shape or any other text the
+#: policy has no reading for impossible by construction rather than by
+#: recognition; a value outside the grammar is dropped, not sanitized.
+SAFE_RESOURCE_VALUE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 
 #: The event names which may leave the process. An event is content too, and the
 #: two reviewed instrumentors write exactly one of them — ``record_exception`` of
@@ -147,29 +167,6 @@ SAFE_EVENT_NAMES = ("exception",)
 #: The resource attribute the role name below is a default for, and the name the
 #: initialization reports back.
 SERVICE_NAME_ATTRIBUTE = "service.name"
-
-#: A *value* can carry a secret under an allowlisted name, so the surviving values
-#: are read as content too. Anything that looks like an origin, a credential or a
-#: serialized identity drops the whole span rather than being sanitized: the policy
-#: has no safe projection for a URL, and a truncated token is still a token. The
-#: patterns are deliberately wide (and therefore over-eager on a name like
-#: ``error.type``) because an over-dropped span costs a data point and an exported
-#: secret costs a breach.
-SENSITIVE_VALUE_PATTERNS = (
-    re.compile(r"(?:https?|wss?|ftp|file|ldap|redis|amqp|postgresql)://",
-               re.IGNORECASE),
-    re.compile(r"(?:\A|\s|;|,|:)authorization[ \t]*[=:]", re.IGNORECASE),
-    re.compile(r"session(?:id)?[ \t]*[=:][^\s;,]+", re.IGNORECASE),
-    re.compile(r"[?&][^=&\s]{1,64}=[^&\s]{1,128}%[0-9a-fA-F]{2}"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}"),               # JWT / JOSE header
-    re.compile(r"\bbearer[ \t]+\S{8,}", re.IGNORECASE),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),                  # AWS access key id
-    re.compile(r"\bx-[a-z0-9-]*(?:token|secret|api-key|apikey|password|"
-               r"authorization)[a-z0-9-]*[ \t]*[=:]", re.IGNORECASE),
-    re.compile(r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|"
-               r"session[_-]?id)[ \t]*[=:][^\s;,]{3,}", re.IGNORECASE),
-    re.compile(r"(?i)\beg(?:ip|sa|ro)?[ \t]*[=:][0-9a-f]{8,}"),
-)
 
 #: The name of a span whose content could not be read at all, so that neither its
 #: attributes nor its name — which is content too — reach the store.
@@ -192,10 +189,20 @@ HTTP_DURATION_BOUNDARIES = (
 
 #: The dimensions of that histogram which may identify a caller or raise the
 #: cardinality of the store without answering a question are projected away
-#: *before* aggregation, which is where the memory a View saves is saved.
+#: *before* aggregation, which is where the memory a View saves is saved. What
+#: survives is chosen by the *value* each name can carry, because a ``View``
+#: filters attribute keys and cannot constrain values: ``http.route`` is a
+#: template of the URLconf (the instrumentor takes it from the resolver match,
+#: never from the path), ``http.response.status_code`` is an integer and
+#: ``url.scheme`` is set by the WSGI server. ``http.request.method`` is not on
+#: the list although the semantic convention names it: its value is the method
+#: token of the request line, text a caller chooses, and no View can bound a
+#: value. ``error.type`` is not on it either — its value is
+#: ``type(ex).__qualname__`` of whatever the application raised, the same reason
+#: the span policy above drops the name. A failed request stays identifiable by
+#: its status code.
 HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
-    "http.request.method", "url.scheme", "http.route",
-    "http.response.status_code", "error.type"})
+    "url.scheme", "http.route", "http.response.status_code"})
 
 #: The cardinality bound of the pinned SDK is *not* configured here on purpose:
 #: ``PeriodicExportingMetricReader`` takes it as a ``cardinality_limits`` argument
@@ -209,14 +216,14 @@ HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
 #: milliseconds when ``OTEL_SEMCONV_STABILITY_OPT_IN`` is not ``http`` - the value
 #: the reference deployment pins, but a value a deployment may still change. Rather
 #: than let that choice silently remove the request-duration stream, the legacy
-#: twin is projected by its own View onto the three names of its own convention
-#: which identify nothing (its whitelist also offers ``http.url``,
-#: ``http.target``, ``http.host``, ``http.server_name`` and ``net.host.port``) with
-#: the same buckets, scaled to its unit. Both streams are then safe, and only the
-#: one the opt-in selects is ever recorded.
+#: twin is projected by its own View onto the two names of its own convention whose
+#: values identify nothing (its whitelist also offers ``http.method``, ``http.url``,
+#: ``http.target``, ``http.host``, ``http.server_name`` and ``net.host.port``, all
+#: caller- or host-derived text) with the same buckets, scaled to its unit. Both
+#: streams are then safe, and only the one the opt-in selects is ever recorded.
 LEGACY_HTTP_SERVER_DURATION = "http.server.duration"
 LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
-    "http.method", "http.status_code", "http.scheme"})
+    "http.status_code", "http.scheme"})
 #: The stable boundaries above scaled to the milliseconds of the legacy
 #: instrument. Written out instead of multiplied at import: they are a fixed
 #: specification, and a test asserts they still match the tuple above.
@@ -233,14 +240,13 @@ LEGACY_HTTP_DURATION_BOUNDARIES = (
 #: aggregation rather than discovered in a store.
 #:
 #: These two are the only instruments the two reviewed instrumentors create. The
-#: streams which the review of the first attempt judged unsafe --
-#: ``flower.task.runtime.seconds`` of the Celery instrumentor, which labels every
-#: observation with the task name and the *worker hostname*, and
-#: ``http.server.active_requests``, the concurrency gauge of the Django one whose
-#: legacy dimensions include the ``Host`` a caller sends -- are therefore not on it.
-#: None of them is replaced: ``system.capacity_telemetry`` owns the task evidence
-#: authoritatively already, and a second collector measuring it differently is what
-#: the review of that first attempt rejected.
+#: streams whose dimensions the review judged unsafe -- ``flower.task.runtime.seconds``
+#: of the Celery instrumentor, which labels every observation with the task name and
+#: the *worker hostname*, and ``http.server.active_requests``, the concurrency gauge
+#: of the Django one whose legacy dimensions include the ``Host`` a caller sends --
+#: are therefore not on it. None of them is replaced: ``system.capacity_telemetry``
+#: owns the task evidence authoritatively already, and a second collector measuring
+#: it differently is what the review of that first attempt rejected.
 SELECTED_METRICS = (HTTP_SERVER_DURATION, LEGACY_HTTP_SERVER_DURATION)
 
 #: Which upstream instrumentor each serving role installs, by direct call and
@@ -262,6 +268,9 @@ PROCESS_INSTRUMENTORS = {
 #: contract, and this marker is what makes a second call a logged no-op: the
 #: module never touches the write-once state of the SDK to force a second set.
 _installed_process = None
+
+#: Cache of :func:`_verified_route_templates`; ``None`` until first use.
+_verified_routes = None
 
 
 def is_enabled(environ=None) -> bool:
@@ -291,9 +300,13 @@ def setup_telemetry(process: str):
     in ``docs/source/development/observability-integration.rst``.
 
     Returns what was installed as a dict, or ``None`` when telemetry is disabled
-    here, has no endpoint to export to, is missing its packages, or is already
-    installed. A missing package or endpoint is logged and leaves telemetry off:
-    this integration is additive and never fails the process which asked for it.
+    here, has no endpoint to export to, is missing its packages, failed to
+    install, or is already installed. Every one of those is logged and leaves
+    telemetry off: this integration is additive and never fails the process which
+    asked for it. Both providers are constructed completely before either becomes
+    a process global, and a failure after that point shuts them down and undoes
+    the instrumentor patching again, so a failed start leaves no half pipeline
+    behind.
     """
     global _installed_process  # noqa: PLW0603 - one provider set per process
     if not is_enabled():
@@ -335,24 +348,40 @@ def setup_telemetry(process: str):
 
     # Plain constructors, and two arguments: the sampler and the resource, both
     # below. The limits, the batch bounds and the reader interval are not passed
-    # at all — their environment handling is in the SDK already, including the
-    # per-process identity which keeps the cumulative metric streams of the
-    # several workers apart at the store (#1778).
+    # at all — their environment handling is in the SDK already.
     #
     # The resource of the process is the *safe* one, and it is what both providers
     # and the adapter are handed: a resource is attached to every span and every
     # metric point, so filtering it once here — rather than trusting whatever the
     # detectors and ``OTEL_RESOURCE_ATTRIBUTES`` produced — is what keeps
     # ``host.*``/``process.*``/``os.*`` off both signals.
-    resource = _safe_resource(Resource.create(_role_attributes(process)))
-    provider = TracerProvider(sampler=_sampler(), resource=resource)
-    provider.add_span_processor(BatchSpanProcessor(
-        PrivacyFilteredSpanExporter(span_exporter, resource)))
-    trace.set_tracer_provider(provider)
-    metrics.set_meter_provider(_meter_provider(metric_exporter, resource))
-    _diagnostics_keep_working()
+    provider = meter_provider = None
+    try:
+        resource = _safe_resource(Resource.create(_role_attributes(process)))
+        provider = TracerProvider(sampler=_sampler(), resource=resource)
+        provider.add_span_processor(BatchSpanProcessor(
+            PrivacyFilteredSpanExporter(span_exporter, resource)))
+        meter_provider = _meter_provider(metric_exporter, resource)
+        # Nothing above touched the process globals. The SDK's set_* is write-once,
+        # so both providers are built before either is installed: a failure lands
+        # in the handler below rather than between the two calls.
+        trace.set_tracer_provider(provider)
+        metrics.set_meter_provider(meter_provider)
+        _diagnostics_keep_working()
+        _instrument(process)
+    except Exception:  # noqa: BLE001 - telemetry never fails the process
+        logger.exception("%s is set but telemetry could not be installed in this "
+                         "process; it stays off here and the process carries on "
+                         "without it", ENABLE_ENV_VAR)
+        _uninstrument_quietly()
+        for created in (provider, meter_provider):
+            if created is not None:
+                try:
+                    created.shutdown()
+                except Exception:  # noqa: BLE001 - teardown of a failed start
+                    pass
+        return None
 
-    _instrument(process)
     _installed_process = process
     applied = {
         "process": process,
@@ -382,10 +411,7 @@ def _diagnostics_keep_working() -> None:
     This hands the diagnostics of those two namespaces to the handlers this
     integration's own logger resolves to — the ones ``LOGGING`` configured for the
     application — and lets them propagate no further, so they land in the
-    application's log files exactly once and the fallback handler stays out. It does
-    not change what the exporters do, add a dependency, or read any logging setting:
-    it is the wiring for the two names the exporter itself uses (see
-    ``docs/source/development/observability-integration.rst``).
+    application's log files exactly once and the fallback handler stays out.
     """
     source = logger
     while source is not None and not source.handlers:
@@ -434,7 +460,7 @@ def shutdown_telemetry() -> None:
 
 
 class PrivacyFilteredSpanExporter:
-    """Export only what the policy allows, without touching SDK state.
+    """Export only what the policy can name positively, without touching SDK state.
 
     The pre-export boundary ADR-0003 requires: sensitive content may not be sent
     somewhere else to be cleaned, so it is dropped in the process which produced
@@ -446,12 +472,17 @@ class PrivacyFilteredSpanExporter:
     timeout of the exporter behind it are the contract.
 
     It runs on the export thread of the batch processor, and only for a span the
-    sampler kept. The policy covers the whole exported shape and not only the
-    headers — attributes are kept by name, an event keeps its name but never its
-    attributes (which are the exception type, text and traceback), a link survives
-    only if every one of its attribute names is safe, the status keeps its code and
-    loses its description, and the span name stays what upstream produced, because
-    those names are what the correlation reads. The table of what that leaves is in
+    sampler kept. The policy is a projection onto verified names, not a scanner:
+    the span name must be one of the shapes of the two reviewed instrumentors
+    (:func:`_is_safe_span_name`), an attribute must be a reviewed name *and* a
+    value from its closed set (:func:`_is_safe_attribute`), an event keeps its
+    name but never its attributes (which are the exception type, text and
+    traceback), a link survives only if every one of its attribute names and
+    values passes and its context carries no vendor state, the status keeps its
+    code and loses its description, and the resource is the process' own rebuilt
+    one. What the policy cannot positively describe does not leave — there is
+    nothing here which looks for secrets, because nothing which could carry one
+    survives the projection. The table of what does is in
     ``docs/source/development/observability-integration.rst``.
 
     An exporter must never break what it exports, and a failure here must not read
@@ -490,17 +521,15 @@ class PrivacyFilteredSpanExporter:
         return self._delegate.force_flush(timeout_millis)
 
     def _filtered(self, span):
-        """The span as far as the policy can vouch for it, or ``None``.
+        """The span as far as the policy can name it positively, or ``None``.
 
         A span from a scope which is not one of the two reviewed instrumentors, or
-        whose name is not one of their shapes, is dropped rather than exported with
-        content the table in the documentation cannot describe. Surviving
-        attributes are kept by name *and* by value, the vendor state of every
-        context is removed, and the resource is the process' own rebuilt one rather
-        than whatever the span carries.
+        whose name is not one of their verified shapes, is dropped rather than
+        exported with content the table in the documentation cannot describe.
+        Surviving attributes are kept by name *and* by value, the vendor state of
+        every context is removed, and the resource is the process' own rebuilt one
+        rather than whatever the span carries.
         """
-        Event, ReadableSpan = self._event, self._readable_span
-        Status = self._status
         try:
             # the scope name is the only thing kept of the scope: it is allowlisted
             # to the two reviewed package names below, and its version and schema
@@ -510,34 +539,37 @@ class PrivacyFilteredSpanExporter:
             # look-alike scope of another library export under the reviewed policy
             if scope not in SAFE_INSTRUMENTATION_SCOPES:
                 return None
-            scope = self._scope(name=scope)
-            if not str(span.name).startswith(SAFE_SPAN_NAME_PREFIXES):
+            name = span.name
+            if not isinstance(name, str) or not _is_safe_span_name(scope, name):
                 return None
+            scope = self._scope(name=scope)
             attributes = {key: value
                           for key, value in (span.attributes or {}).items()
-                          if key in SAFE_ATTRIBUTES and not _is_sensitive(value)}
+                          if key in SAFE_ATTRIBUTES
+                          and _is_safe_attribute(key, value)}
             links = [link for link in (span.links or ())
                      if not _trace_state(link)
-                     and all(key in SAFE_ATTRIBUTES and not _is_sensitive(value)
+                     and all(key in SAFE_ATTRIBUTES
+                             and _is_safe_attribute(key, value)
                              for key, value in (link.attributes or {}).items())]
             # the name of an allowed event survives, its attributes never; an event
             # whose name the policy cannot describe is dropped with them
-            events = [Event(name=event.name, attributes={},
-                            timestamp=event.timestamp)
+            events = [self._event(name=event.name, attributes={},
+                                  timestamp=event.timestamp)
                       for event in (span.events or ())
                       if event.name in SAFE_EVENT_NAMES]
-            status = Status(span.status.status_code)
+            status = self._status(span.status.status_code)
         except Exception:  # noqa: BLE001 - telemetry never breaks an export
             logger.exception("telemetry dropped the content of a span which "
                              "could not be checked")
-            return ReadableSpan(
+            return self._readable_span(
                 name=UNVERIFIED_SPAN_NAME,
                 context=_without_vendor_state(span.context),
                 parent=_without_vendor_state(span.parent),
                 resource=self._resource, kind=span.kind,
                 start_time=span.start_time, end_time=span.end_time)
-        return ReadableSpan(
-            name=span.name, context=_without_vendor_state(span.context),
+        return self._readable_span(
+            name=name, context=_without_vendor_state(span.context),
             parent=_without_vendor_state(span.parent),
             resource=self._resource, attributes=attributes, events=events,
             links=links, kind=span.kind, status=status,
@@ -576,54 +608,145 @@ def _safe_resource(resource):
     those answer a question of this deployment, so the resource is not filtered in
     place but rebuilt, which means an attribute the table in
     ``docs/source/development/observability-integration.rst`` does not name cannot
-    reach a store even when an operator writes it into the environment.
+    reach a store even when an operator writes it into the environment. Surviving
+    values must match :data:`SAFE_RESOURCE_VALUE` in full, so no name the policy
+    allows through can carry a value the policy cannot read.
 
-    ``service.instance.id`` is not merely kept but *ensured*: it is what keeps the
-    cumulative streams of the several processes of one role apart at the store, and
-    a forked child which inherited a provider without one would have its metric
-    points merged with its siblings'. The two identity names are also read as
-    values: ``service.name`` is the one attribute an operator supplies from the
-    environment, and a value which trips the canary check is dropped rather than
-    exported.
+    ``service.instance.id`` is never copied from the incoming resource but generated
+    fresh per process: it is what keeps the cumulative streams of the several
+    processes of one role apart at the store, and an inherited or operator-supplied
+    constant -- a ``service.instance.id`` in a shared ``OTEL_RESOURCE_ATTRIBUTES``,
+    a provider built before a fork -- would silently merge the cumulative points of
+    every process which carries it. The shape is the native one of the SDK's own
+    detector, so a store cannot tell the two apart.
     """
     from opentelemetry.sdk.resources import Resource
 
     attributes = {}
     for name in SAFE_RESOURCE_ATTRIBUTES:
+        if name == "service.instance.id":
+            continue  # process-owned, never inherited -- see above
         value = resource.attributes.get(name)
-        if value is None or _is_sensitive(value):
-            continue
-        attributes[name] = value
-    attributes.setdefault(
-        "service.instance.id",
-        # the native shape of the SDK's own detector, so a store cannot tell the
-        # two apart and a re-run of ``Resource.create`` stays idempotent
-        str(uuid.uuid4()))
+        if value is not None and _is_safe_resource_value(value):
+            attributes[name] = value
+    attributes["service.instance.id"] = str(uuid.uuid4())
     return Resource(attributes=attributes)
 
 
-def _is_sensitive(value) -> bool:
-    """Whether an attribute *value* reads like content which must not leave.
+def _is_safe_resource_value(value) -> bool:
+    """Whether a resource *value* is a flat token the policy can describe.
 
-    Names are allowlisted, which stops an instrumentor from widening the export; this
-    is the other half, because a secret also fits under an allowlisted name — a
-    ``error.type`` of ``"Bearer eyJ..."`` is a token. An over-eager match costs an
-    attribute, an under-eager one a breach, so the patterns are wide and the value is
-    dropped outright rather than sanitized: a truncated token is still a token.
-
-    Only what the SDK can actually export is examined: a sequence is examined item
-    by item and a string against the patterns. Anything else -- an object a
-    ``__str__`` of which raises, or one which renders to a value its own class
-    would not have exported -- is not examined but refused, because the safe answer
-    for content this tripwire cannot read is that it does not leave the process. An
-    error inside the adapter which drops content would be the worse failure: it
-    would take the content of a whole span down unchecked.
+    The resource names are allowlisted; this is the matching value check. A
+    credential, URL or any other text outside the grammar is refused outright
+    rather than examined for what it might be.
     """
-    if isinstance(value, str):
-        return any(pattern.search(value) for pattern in SENSITIVE_VALUE_PATTERNS)
-    if isinstance(value, (list, tuple)):
-        return any(_is_sensitive(item) for item in value)
-    return not isinstance(value, (bool, int, float))
+    return isinstance(value, str) and SAFE_RESOURCE_VALUE.match(value) is not None
+
+
+def _is_safe_attribute(key, value) -> bool:
+    """Whether an attribute *value* is one the policy can state positively.
+
+    Names are allowlisted by :data:`SAFE_ATTRIBUTES`; a name alone is not enough,
+    because a secret also fits under an allowlisted name -- a ``celery.task_name``
+    of ``"Bearer eyJ..."`` is a token. So each surviving name has a closed value
+    set: the method tuple, an integer status, the two Celery action constants, and
+    for the task name the membership of the Celery registry, which is the one
+    authoritative contract for what a task of this deployment is called. Anything
+    else -- another string, a sequence, an object -- is refused without being
+    read, because the safe answer for content this projection cannot name is that
+    it does not leave the process.
+    """
+    if key == "http.request.method":
+        return value in SAFE_HTTP_METHODS
+    if key == "http.response.status_code":
+        return (isinstance(value, int) and not isinstance(value, bool)
+                and 100 <= value <= 599)
+    if key == "celery.action":
+        return value in SAFE_CELERY_ACTIONS
+    if key == "celery.task_name":
+        return isinstance(value, str) and value in _registered_task_names()
+    return False
+
+
+def _is_safe_span_name(scope, name) -> bool:
+    """Whether a span *name* is one of the shapes of its reviewed instrumentor.
+
+    A prefix is not a contract -- arbitrary text after ``run/`` or after a method
+    is still arbitrary text -- so each part is verified against the deployment's
+    own registries:
+
+    * the Django middleware names a span ``"<METHOD> <route>"`` from the resolver
+      match, the bare method when nothing resolved, and the constant ``"HTTP"``
+      for a method it sanitizes away. The route survives only when it is a
+      template of this project's URLconf (:func:`_verified_route_templates`), so
+      a raw request path -- which is what an unresolved or look-alike span would
+      carry -- can never travel.
+    * the Celery instrumentor names a publish ``apply_async/<task>`` and a run
+      ``run/<task>``. The task survives only when it is registered with the
+      Celery app (:func:`_registered_task_names`), which excludes the arbitrary
+      sender string the instrumentor uses for anonymous ``send_task`` calls.
+
+    Anything else is dropped: neither a view method name, a foreign instrumentor
+    nor a publisher from outside the deployment can introduce a new naming shape.
+    """
+    if scope == DJANGO_INSTRUMENTATION_SCOPE:
+        if name == "HTTP" or name in SAFE_HTTP_METHODS:
+            return True
+        method, space, route = name.partition(" ")
+        return bool(space) and method in SAFE_HTTP_METHODS \
+            and route in _verified_route_templates()
+    if scope == CELERY_INSTRUMENTATION_SCOPE:
+        prefix, slash, task = name.partition("/")
+        return bool(slash) and prefix in CELERY_SPAN_NAME_PREFIXES \
+            and task in _registered_task_names()
+    return False
+
+
+def _verified_route_templates():
+    """The route templates of this deployment's URLconf, as a frozenset.
+
+    The same strings ``request.resolver_match.route`` carries, which is what the
+    Django instrumentor writes into its span name: the ``_route`` of every
+    ``URLPattern``, joined over the ``include()`` prefixes exactly the way
+    Django's own resolver joins them. Built once on first use -- the URLconf is
+    fixed after startup -- and read on the export thread. A span whose route is
+    not in this set is not a resolved request of this application.
+    """
+    global _verified_routes  # noqa: PLW0603 - built once, the URLconf is static
+    if _verified_routes is None:
+        from django.urls import get_resolver
+        from django.urls.resolvers import URLPattern
+
+        def join(prefix, route):
+            # URLResolver._join_route of the pinned Django: the prefix wins and
+            # the child loses only its regex anchor
+            return route if not prefix else prefix + route.removeprefix("^")
+
+        routes = set()
+
+        def walk(resolver, prefix):
+            for entry in resolver.url_patterns:
+                route = str(entry.pattern)
+                if isinstance(entry, URLPattern):
+                    routes.add(join(prefix, route))
+                else:
+                    walk(entry, join(prefix, route))
+
+        walk(get_resolver(), "")
+        _verified_routes = frozenset(routes)
+    return _verified_routes
+
+
+def _registered_task_names():
+    """The task names registered with this deployment's Celery app.
+
+    The registry, read live on the export thread: it is the authoritative
+    contract for what a task of this deployment is called, and a name a
+    publisher invented is by definition not in it.
+    """
+    from celery import current_app
+
+    return current_app.tasks
 
 
 def _trace_state(link) -> bool:
@@ -726,6 +849,12 @@ def _meter_provider(metric_exporter, resource):
     resource is the same rebuilt resource as the spans carry, because a metric point
     carries a resource too.
 
+    A ``View`` projects attribute *keys*; it cannot constrain their values. That
+    is why the two projections above keep only names whose value is structurally
+    safe -- a URLconf template, an integer, a server-set scheme -- and drop the
+    method and ``error.type`` names whose values the caller or the application
+    chooses.
+
     Exemplars are switched off by the SDK's own filter rather than left at its
     default: that default is ``trace_based``, which records the trace id and span id
     of a sampled request *inside the metric request*, so a metric of an unrecorded
@@ -812,3 +941,24 @@ def _instrument(process: str) -> None:
         instrumentor.uninstrument()
         instrumentor.instrument(tracer_provider=tracer_provider,
                                 meter_provider=meter_provider)
+
+
+def _uninstrument_quietly() -> None:
+    """Undo whatever :func:`_instrument` had patched, on its failure path.
+
+    A failed start must not leave one instrumentor patched against providers
+    which are about to be shut down. Both calls are attempted, each behind its
+    own guard: this runs precisely when something in the stack is broken, and a
+    cleanup which raises would fail the process telemetry promised never to fail.
+    """
+    for module_name, class_name in (
+            ("opentelemetry.instrumentation.django", "DjangoInstrumentor"),
+            ("opentelemetry.instrumentation.celery", "CeleryInstrumentor")):
+        try:
+            import importlib
+
+            instrumentor = getattr(
+                importlib.import_module(module_name), class_name)()
+            instrumentor.uninstrument()
+        except Exception:  # noqa: BLE001 - cleanup after a failed start
+            pass

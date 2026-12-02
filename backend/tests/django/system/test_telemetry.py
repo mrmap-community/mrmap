@@ -54,10 +54,20 @@ def _collecting_exporters():
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
         InMemorySpanExporter)
 
+    class RecordingSpanExporter(InMemorySpanExporter):
+        def __init__(self):
+            super().__init__()
+            self.shutdown_called = False
+
+        def shutdown(self):
+            super().shutdown()
+            self.shutdown_called = True
+
     class RecordingMetricExporter(MetricExporter):
         def __init__(self):
             super().__init__()
             self.exported = []
+            self.shutdown_called = False
 
         def export(self, metrics_data, timeout_millis=10000, **kwargs):
             self.exported.append(metrics_data)
@@ -67,9 +77,10 @@ def _collecting_exporters():
             return True
 
         def shutdown(self, timeout_millis=30000, **kwargs):
+            self.shutdown_called = True
             return None
 
-    return InMemorySpanExporter(), RecordingMetricExporter()
+    return RecordingSpanExporter(), RecordingMetricExporter()
 
 
 class TelemetryPolicyTests(SimpleTestCase):
@@ -91,11 +102,11 @@ class TelemetryPolicyTests(SimpleTestCase):
                 self.assertIn(key, telemetry.SAFE_ATTRIBUTES)
         # a name of either instrumentor which identifies a caller, a request or a
         # task, or which carries text somebody else supplied - plus any name a
-        # later release might add. ``error.type`` is on the rejected side although
-        # the instrumentor writes it on every 5xx: `wsgi` sets it to
-        # ``type(ex).__qualname__`` of whatever the application raised. It stays a
-        # projected *metric* dimension, where the value is an aggregate label
-        # (test_the_http_dimensions_are_the_reviewed_safe_ones).
+        # later release might add. ``error.type`` is on the rejected side on both
+        # signals although the instrumentor writes it on every 5xx: ``wsgi`` sets
+        # it to ``type(ex).__qualname__`` of whatever the application raised, and
+        # a View cannot bound a value (test_the_http_dimensions_are_the_reviewed
+        # _safe_ones).
         for key in ("url.full", "url.path", "url.query", "url.scheme", "http.url",
                     "http.target", "http.route", "http.host", "http.server_name",
                     "http.client_ip", "http.user_agent", "http.flavor",
@@ -118,9 +129,20 @@ class TelemetryPolicyTests(SimpleTestCase):
         self.assertIn(0.4, boundaries)
 
     def test_the_http_dimensions_are_the_reviewed_safe_ones(self):
+        # a View projects attribute *keys*; it cannot constrain their values. So
+        # a dimension survives only when its value is structurally safe: a
+        # template of the URLconf (the instrumentor takes http.route from the
+        # resolver match, never from the path), an integer, or a scheme the WSGI
+        # server set. ``http.request.method`` and the legacy ``http.method`` are
+        # off the list although the semantic convention names them: their value
+        # is the method token of the request line, text a caller chooses.
+        # ``error.type`` is off it too - the qualname of whatever the application
+        # raised. A failed request stays identifiable by its status code.
         self.assertEqual(set(telemetry.HTTP_DURATION_ATTRIBUTE_KEYS),
-                         {"http.request.method", "url.scheme", "http.route",
-                          "http.response.status_code", "error.type"})
+                         {"url.scheme", "http.route", "http.response.status_code"})
+        self.assertNotIn("http.request.method",
+                         telemetry.HTTP_DURATION_ATTRIBUTE_KEYS)
+        self.assertNotIn("error.type", telemetry.HTTP_DURATION_ATTRIBUTE_KEYS)
 
     def test_the_unsafe_streams_are_dropped_and_not_replaced(self):
         # an allowlist of what may leave the process, not a denylist of today's
@@ -133,12 +155,144 @@ class TelemetryPolicyTests(SimpleTestCase):
                 self.assertNotIn(name, telemetry.SELECTED_METRICS)
         # the legacy twin of the duration histogram is *projected*, not dropped, so
         # the safe request-duration stream survives whichever way the native
-        # semantic-convention opt-in of the deployment is set
+        # semantic-convention opt-in of the deployment is set; its projection keeps
+        # only the two names of that convention whose values identify nothing
         self.assertEqual(set(telemetry.LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS),
-                         {"http.method", "http.status_code", "http.scheme"})
+                         {"http.status_code", "http.scheme"})
+        self.assertNotIn("http.method",
+                         telemetry.LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS)
         self.assertEqual(list(telemetry.LEGACY_HTTP_DURATION_BOUNDARIES),
                          [boundary * 1000
                           for boundary in telemetry.HTTP_DURATION_BOUNDARIES])
+
+    def test_span_names_are_verified_not_matched_on_a_prefix(self):
+        """A prefix is not a contract; each part is checked against a registry.
+
+        The route of a Django span name must be a template of this project's
+        URLconf and the task of a Celery span name must be registered with the
+        Celery app, so neither a raw request path nor the arbitrary sender
+        string of an anonymous ``send_task`` can travel.
+        """
+        from registry.tasks.harvest import sweep_ended_harvest_temp_files
+
+        task = sweep_ended_harvest_temp_files.name
+        django = telemetry.DJANGO_INSTRUMENTATION_SCOPE
+        celery = telemetry.CELERY_INSTRUMENTATION_SCOPE
+        kept = [
+            (django, "GET api/schema"),
+            (django, "POST api/schema"),
+            (django, "GET mrmap-proxy/wms/<uuid:pk>"),
+            (django, "GET api/accounts/who-am-i/"),
+            (django, "HTTP"),        # the instrumentor's sanitized-method name
+            (django, "GET"),         # the bare method of an unresolved request
+            (celery, "run/" + task),
+            (celery, "apply_async/" + task),
+        ]
+        dropped = [
+            # a raw path with a query string: what an unresolved or look-alike
+            # span would carry, and what no prefix check can tell from a route
+            (django, "GET /api/v3/services/42?api_key=secret"),
+            (django, "GET /any/caller/controlled/path"),
+            (django, "get api/schema"),            # not the sanitizer's set
+            (django, "GET api/schema/extra"),      # not a template
+            (django, "GET api/schema "),           # trailing whitespace
+            (django, "telemetry.unverified"),      # only the adapter writes it
+            (celery, "run/attacker.controlled.task"),
+            (celery, "apply_async/evil/name"),
+            (celery, "run/" + task + "/../../x"),
+            (celery, "received/" + task),          # not one of the two shapes
+            (celery, "run/"),                      # no name behind the prefix
+        ]
+        for scope, name in kept:
+            with self.subTest(kept=name):
+                self.assertTrue(telemetry._is_safe_span_name(scope, name))
+        for scope, name in dropped:
+            with self.subTest(dropped=name):
+                self.assertFalse(telemetry._is_safe_span_name(scope, name))
+
+    def test_the_route_templates_are_the_ones_django_would_match(self):
+        """The projection reads the real URLconf, joins included.
+
+        These are the exact strings ``request.resolver_match.route`` carries -
+        a ``path()`` route of the root URLconf, one with a converter, one below
+        an ``include()`` where the prefixes are joined, and the empty leaf of
+        the admin index - so the join cannot silently drift from the pinned
+        Django without a span of a working request disappearing.
+        """
+        routes = telemetry._verified_route_templates()
+        for route in ("api/schema", "mrmap-proxy/wms/<uuid:pk>",
+                      "api/accounts/who-am-i/", "django-admin/"):
+            with self.subTest(route=route):
+                self.assertIn(route, routes)
+
+    def test_attribute_values_are_projected_from_closed_sets(self):
+        """A safe name does not make an arbitrary value safe.
+
+        The four surviving names each have a closed value set - the method
+        tuple, an integer status, the two Celery action constants, and the
+        task registry - so a secret or a piece of PII under an allowlisted
+        name is refused by the projection rather than recognized by a scanner.
+        """
+        from registry.tasks.harvest import sweep_ended_harvest_temp_files
+
+        task = sweep_ended_harvest_temp_files.name
+        cases = [
+            ("http.request.method", "GET", True),
+            ("http.request.method", "get", False),
+            ("http.request.method", "GET;sessionid=abc", False),
+            ("http.request.method", ["GET"], False),
+            ("http.response.status_code", 200, True),
+            ("http.response.status_code", True, False),
+            ("http.response.status_code", 999, False),
+            ("http.response.status_code", "200", False),
+            ("celery.action", "run", True),
+            ("celery.action", "apply_async", True),
+            ("celery.action", "retried", False),
+            ("celery.task_name", task, True),
+            ("celery.task_name", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJhZG0iOjF9.sig",
+             False),
+            ("celery.task_name", task + "/../../x", False),
+            ("celery.task_name", 42, False),
+            # not even on the name list, so never reached - asserted anyway
+            ("error.type", "ValueError", False),
+        ]
+        for key, value, safe in cases:
+            with self.subTest(key=key, value=value):
+                self.assertEqual(telemetry._is_safe_attribute(key, value), safe)
+
+    def test_the_resource_identity_is_generated_per_process(self):
+        """A shared ``service.instance.id`` never collapses the cumulative streams.
+
+        The name is allowlisted but its value is never taken from the
+        environment: an operator who pins one ``service.instance.id`` in a
+        fleet-wide ``OTEL_RESOURCE_ATTRIBUTES`` - or a provider built before a
+        fork - would otherwise merge the cumulative points of every process
+        which carries it (#1778 reads this identity to keep the writers apart).
+        """
+        import uuid as uuid_module
+
+        from opentelemetry.sdk.resources import Resource
+
+        common = {"service.name": "mrmap-worker",
+                  "service.instance.id": "one-shared-constant"}
+        first = telemetry._safe_resource(Resource(attributes=common))
+        second = telemetry._safe_resource(Resource(attributes=common))
+        self.assertNotEqual(first.attributes["service.instance.id"],
+                            "one-shared-constant")
+        self.assertNotEqual(first.attributes["service.instance.id"],
+                            second.attributes["service.instance.id"])
+        # the native shape of the SDK's own detector, so a store cannot tell
+        # the two apart
+        self.assertEqual(
+            uuid_module.UUID(first.attributes["service.instance.id"]).version, 4)
+        self.assertEqual(first.attributes["service.name"], "mrmap-worker")
+        # a value outside the flat-token grammar is dropped, not exported
+        sneaky = telemetry._safe_resource(Resource(attributes={
+            "service.name": "http://user:token@secret.host/x",
+            "telemetry.sdk.name": "opentelemetry"}))
+        self.assertNotIn("service.name", sneaky.attributes)
+        self.assertEqual(sneaky.attributes["telemetry.sdk.name"],
+                         "opentelemetry")
 
     def test_no_request_is_instrumented_twice(self):
         # one role table, and no role for the ASGI server: it answers only /ws/,
@@ -178,6 +332,18 @@ class TelemetryPolicyTests(SimpleTestCase):
                          "opentelemetry.exporter.otlp.proto.http.log_exporter"):
             with self.subTest(deferred=deferred):
                 self.assertNotIn(deferred, text)
+        # and the deferred ones are not even installed: the requirements pin
+        # names only what the integration calls, so no deployment can enable one
+        # of them by configuration alone. (``wsgi`` arrives as a hard dependency
+        # of the Django instrumentor and is named above for that reason: the
+        # module must not use it, not even by name.)
+        for package in ("opentelemetry.instrumentation.psycopg",
+                        "opentelemetry.instrumentation.psycopg2",
+                        "opentelemetry.instrumentation.redis",
+                        "opentelemetry.instrumentation.requests",
+                        "opentelemetry.instrumentation.asgi"):
+            with self.subTest(package=package):
+                self.assertIsNone(importlib.util.find_spec(package))
 
     def test_the_sampler_is_parent_based_at_the_configured_rate(self):
         for value, rate in [(None, telemetry.DEFAULT_SAMPLE_RATE),
@@ -340,6 +506,78 @@ class TelemetryDisabledTests(SimpleTestCase):
 
 
 @skipUnless(OTEL_INSTALLED, "the pinned OpenTelemetry packages are not installed")
+class TelemetryStartupFailureTests(SimpleTestCase):
+    """A failed start leaves no half pipeline and no process global behind.
+
+    The providers of the SDK are write-once, so what a failed start must never
+    do is leave one provider installed while the other is missing, or leave an
+    instrumentor patched against providers which are gone. The two ``set_*``
+    calls of the SDK are recorded here rather than executed: these tests keep
+    the process globals of the suite untouched.
+    """
+
+    def setUp(self):
+        telemetry._installed_process = None
+
+    def tearDown(self):
+        telemetry._installed_process = None
+
+    def _enabled(self):
+        return patch.dict("os.environ", dict(
+            OTEL_ENDPOINTS, **{telemetry.ENABLE_ENV_VAR: "true"}))
+
+    def test_a_provider_which_cannot_be_built_installs_no_global_at_all(self):
+        # the second provider fails to construct: nothing may have been
+        # installed by the first one in the meantime
+        installed = []
+        with self._enabled(), \
+                patch("system.telemetry._native_exporters",
+                      return_value=_collecting_exporters()), \
+                patch("opentelemetry.trace.set_tracer_provider",
+                      side_effect=installed.append), \
+                patch("opentelemetry.metrics.set_meter_provider",
+                      side_effect=installed.append), \
+                patch("opentelemetry.sdk.metrics.MeterProvider",
+                      side_effect=RuntimeError("simulated SDK change")), \
+                patch("system.telemetry._uninstrument_quietly") as undone, \
+                self.assertLogs("system.telemetry", level="ERROR"):
+            self.assertIsNone(telemetry.setup_telemetry("http"))
+        self.assertEqual(installed, [],
+                         "a failed start installed a process global")
+        self.assertIsNone(telemetry._installed_process)
+        undone.assert_called_once()
+
+    def test_a_failure_after_the_installs_shuts_both_providers_down(self):
+        # the instrumentor patching fails with both providers already installed:
+        # the handler has to undo the instrumentors *and* drain both providers,
+        # or the process keeps exporter threads nothing can stop
+        exporters = _collecting_exporters()
+        installed = []
+        with self._enabled(), \
+                patch("system.telemetry._native_exporters",
+                      return_value=exporters), \
+                patch("opentelemetry.trace.set_tracer_provider",
+                      side_effect=installed.append), \
+                patch("opentelemetry.metrics.set_meter_provider",
+                      side_effect=installed.append), \
+                patch("system.telemetry._instrument",
+                      side_effect=RuntimeError("simulated instrumentor change")), \
+                patch("system.telemetry._uninstrument_quietly") as undone, \
+                self.assertLogs("system.telemetry", level="ERROR"):
+            self.assertIsNone(telemetry.setup_telemetry("http"))
+        self.assertEqual(len(installed), 2,
+                         "both providers are built before either is installed")
+        self.assertIsNone(telemetry._installed_process)
+        undone.assert_called_once()
+        # the drain reached both export pipelines: the batch processor hands
+        # its shutdown to the exporter behind it, the reader hands its own
+        self.assertTrue(exporters[0].shutdown_called,
+                        "the span pipeline of the failed start was not drained")
+        self.assertTrue(exporters[1].shutdown_called,
+                        "the metric pipeline of the failed start was not drained")
+
+
+@skipUnless(OTEL_INSTALLED, "the pinned OpenTelemetry packages are not installed")
 class TelemetryEnabledTests(SimpleTestCase):
     """The enabled shape, against the real providers, Views and processor."""
 
@@ -347,7 +585,10 @@ class TelemetryEnabledTests(SimpleTestCase):
     def setUpClass(cls):
         super().setUpClass()
         from django.conf import settings
+        from registry.tasks.harvest import sweep_ended_harvest_temp_files
 
+        # a name the Celery registry really knows, so the projection keeps it
+        cls._task = sweep_ended_harvest_temp_files.name
         cls._middleware = list(settings.MIDDLEWARE)
         cls.exporters = _collecting_exporters()
         cls._environment = patch.dict("os.environ", dict(
@@ -430,6 +671,27 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertIn(DjangoInstrumentor()._opentelemetry_middleware,
                       settings.MIDDLEWARE)
 
+    def test_exporter_failures_land_in_the_application_log(self):
+        """No second, unconfigured logging path in an enabled process.
+
+        The native exporters hand their failures to the ``opentelemetry.*``
+        logger names, which ``LOGGING`` does not cover; left alone, Python
+        hands those records to ``logging.lastResort`` on stderr — past the
+        handlers of the deployment and away from ``victoria-logs``, the one
+        reader of the application logs (#1781). The enabled setup hands the
+        two namespaces to the application's own handlers instead.
+        """
+        import logging
+
+        for name in ("opentelemetry.exporter.otlp.proto",
+                     "opentelemetry.exporter.otlp.proto.http"):
+            sdk_logger = logging.getLogger(name)
+            with self.subTest(name=name):
+                self.assertTrue(sdk_logger.handlers,
+                                "%s would fall back to lastResort" % name)
+                self.assertFalse(sdk_logger.propagate,
+                                 "%s would log twice" % name)
+
     def test_a_second_setup_is_ignored_rather_than_forced_through(self):
         # the global providers of the SDK are write-once, and this module never
         # resets their private "already set" flags to get a second set in
@@ -443,7 +705,7 @@ class TelemetryEnabledTests(SimpleTestCase):
                                          StatusCode, TraceState)
 
         span = trace.get_tracer(DJANGO_SCOPE).start_span(
-            "GET api/v3/services/<int:pk>/", kind=SpanKind.SERVER)
+            "GET api/schema", kind=SpanKind.SERVER)
         span.set_attributes({
             "url.full": "http://backend/api/v3/services/42?api_key=secret",
             "url.path": "/api/v3/services/42",
@@ -487,10 +749,12 @@ class TelemetryEnabledTests(SimpleTestCase):
         finished = self.exported_spans()
         self.assertEqual(len(finished), 1)
         exported = finished[0]
+        # the method survives as a member of the closed tuple and the status as
+        # an integer; the task name is not in the Celery registry and goes with
+        # everything else the policy cannot name positively
         self.assertEqual(dict(exported.attributes),
                          {"http.request.method": "GET",
-                          "http.response.status_code": 500,
-                          "celery.task_name": "registry.tasks.harvest_record"})
+                          "http.response.status_code": 500})
         # the event of the SDK keeps its name and nothing else: its attributes are
         # the exception type, its text and its traceback
         self.assertEqual([event.name for event in exported.events], ["exception"])
@@ -501,8 +765,8 @@ class TelemetryEnabledTests(SimpleTestCase):
         # reads the trace id of the span itself rather than a link
         self.assertEqual(list(exported.links), [])
         self.assertIsNone(exported.status.description)
-        # the name of the instrumentor: the route template, never the path
-        self.assertEqual(exported.name, "GET api/v3/services/<int:pk>/")
+        # the name of the instrumentor: the verified route template, never a path
+        self.assertEqual(exported.name, "GET api/schema")
         readable = (str(exported.attributes) + str(exported.events)
                     + str(exported.links) + exported.name
                     + str(exported.resource.attributes))
@@ -510,7 +774,7 @@ class TelemetryEnabledTests(SimpleTestCase):
                        "5f2f0a1c", "Traceback", "8001", "divide by zero",
                        "/api/v3/services/42", "sid-4711", "deadc0de",
                        "9e9e9e9e", "messaging.", "ValidationError",
-                       "cache.miss", "cache-key-canary",
+                       "cache.miss", "cache-key-canary", "harvest_record",
                        "user@example.com"):
             self.assertNotIn(secret, readable)
 
@@ -519,10 +783,10 @@ class TelemetryEnabledTests(SimpleTestCase):
         from opentelemetry.trace import SpanKind
 
         span = trace.get_tracer(CELERY_SCOPE).start_span(
-            "run/registry.tasks.harvest_record", kind=SpanKind.CONSUMER)
+            "run/" + self._task, kind=SpanKind.CONSUMER)
         span.set_attributes({
             "celery.action": "run",
-            "celery.task_name": "registry.tasks.harvest_record",
+            "celery.task_name": self._task,
             # the reason of a retry is the str() of the exception which caused it
             "celery.retry.reason": "connection reset by peer",
             "celery.id": "11111111-2222-3333-4444-555555555555",
@@ -534,9 +798,31 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertEqual(set(dict(exported.attributes)),
                          {"celery.action", "celery.task_name"})
         # the name upstream gave it, which is what the correlation reads
-        self.assertEqual(exported.name, "run/registry.tasks.harvest_record")
+        self.assertEqual(exported.name, "run/" + self._task)
         self.assertNotIn("11111111", str(exported.attributes))
         self.assertNotIn("connection reset", str(exported.attributes))
+
+    def test_a_span_name_the_projection_cannot_verify_never_reaches_the_wire(self):
+        """The name policy of the adapter, on the real export path.
+
+        A prefix check would have kept all three of these: a raw request path
+        under a method, a task name the Celery app does not know (the shape an
+        anonymous ``send_task`` gives the publisher's sender string) and a
+        look-alike of a real route. The verified control beside them proves
+        the drop is the name policy and not an idle pipeline.
+        """
+        from opentelemetry import trace
+
+        self.exported_spans()  # drain what an earlier test left in the queue
+        self.exporters[0].clear()
+        for scope, name in (
+                (DJANGO_SCOPE, "GET /api/v3/services/42?api_key=secret"),
+                (DJANGO_SCOPE, "GET api/schema/secret"),
+                (CELERY_SCOPE, "run/registry.tasks.harvest_record"),
+                (DJANGO_SCOPE, "GET api/schema")):
+            trace.get_tracer(scope).start_span(name).end()
+        self.assertEqual([span.name for span in self.exported_spans()],
+                         ["GET api/schema"])
 
     def test_a_span_that_cannot_be_checked_leaves_without_any_content(self):
         # the guard of the privacy adapter: a read which raises costs the span its
@@ -546,8 +832,9 @@ class TelemetryEnabledTests(SimpleTestCase):
         # loss of every span in that batch, silently
         from opentelemetry import trace
 
-        span = trace.get_tracer(DJANGO_SCOPE).start_span(
-            "GET api/v3/services/42?api_key=secret")
+        # a name the projection verifies, so the drop below is provably the
+        # unreadable attributes and not the name policy
+        span = trace.get_tracer(DJANGO_SCOPE).start_span("GET api/schema")
 
         class Unreadable:
             def items(self):
@@ -563,8 +850,8 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertEqual(list(exported.events), [])
         self.assertEqual(list(exported.links), [])
         self.assertIsNone(exported.status.description)
+        # the name is content too: an unreadable span loses it as well
         self.assertEqual(exported.name, telemetry.UNVERIFIED_SPAN_NAME)
-        self.assertNotIn("api_key", exported.name + str(exported.attributes))
 
     def test_the_http_duration_histogram_keeps_bounded_dimensions(self):
         from opentelemetry import metrics
@@ -573,7 +860,7 @@ class TelemetryEnabledTests(SimpleTestCase):
             name=telemetry.HTTP_SERVER_DURATION, unit="s",
             description="Duration of HTTP server requests.").record(0.4, {
                 "http.request.method": "GET", "url.scheme": "http",
-                "http.route": "api/v3/services/",
+                "http.route": "api/schema",
                 "http.response.status_code": 200,
                 "client.address": "10.0.0.5",
                 "user_agent.original": "curl/8.0",
@@ -591,8 +878,10 @@ class TelemetryEnabledTests(SimpleTestCase):
                   for point in metric.data.data_points]
         self.assertTrue(points)
         point = points[-1]
+        # the method is projected away with the caller-identifying names: a
+        # View filters keys and cannot bound the value of the request line
         self.assertEqual(set(point.attributes),
-                         {"http.request.method", "url.scheme", "http.route",
+                         {"url.scheme", "http.route",
                           "http.response.status_code"})
         self.assertEqual(list(point.explicit_bounds),
                          list(telemetry.HTTP_DURATION_BOUNDARIES))
@@ -634,7 +923,7 @@ class TelemetryEnabledTests(SimpleTestCase):
         self.assertTrue(points, "the legacy duration stream was dropped")
         point = points[-1]
         self.assertEqual(set(point.attributes),
-                         {"http.method", "http.status_code", "http.scheme"})
+                         {"http.status_code", "http.scheme"})
         self.assertEqual(list(point.explicit_bounds),
                          list(telemetry.LEGACY_HTTP_DURATION_BOUNDARIES))
         self.assertNotIn("42", str(point.attributes))
@@ -710,7 +999,7 @@ class TelemetryEnabledTests(SimpleTestCase):
         # span is what reaches the processor and the exporter at all
         for scope in (DJANGO_SCOPE + "x", DJANGO_SCOPE):
             tracer = trace.get_tracer(scope, "9.9.9")
-            span = tracer.start_span("GET api/v3/services/")
+            span = tracer.start_span("GET api/schema")
             span.end()
         scopes = [span.instrumentation_scope.name
                   for span in self.exported_spans()]
@@ -858,7 +1147,7 @@ class TelemetryEnabledTests(SimpleTestCase):
         child of a foreign trace and inherits the state that caller sent.
         """
         span = trace.get_tracer(DJANGO_SCOPE).start_span(
-            "GET api/v3/services/<int:pk>/", kind=SpanKind.SERVER)
+            "GET api/schema", kind=SpanKind.SERVER)
         span.set_attributes({
             "url.full": "http://backend/api/v3/services/42?api_key=secret",
             "authorization": "Bearer tok3n",
@@ -997,10 +1286,13 @@ class TelemetryEntryPointTests(SimpleTestCase):
         self.assertRegex(block, r"(?m)^\s+OTEL_PROPAGATORS:\s*tracecontext\s*$")
         # the three processes which own an export pipeline
         self.assertEqual(text.count("*otel-env"), 3)
-        # the deferred instrumentors cannot be enabled by configuration alone
+        # the deferred instrumentors cannot be enabled by configuration alone,
+        # and neither can the one variable which would make the HTTP
+        # instrumentor pass an arbitrary caller method through
         for deferred in ("OTEL_INSTRUMENTATION_CELERY",
                          "OTEL_PYTHON_REDIS",
-                         "OTEL_PYTHON_DJANGO_INSTRUMENT"):
+                         "OTEL_PYTHON_DJANGO_INSTRUMENT",
+                         "OTEL_PYTHON_INSTRUMENTATION_HTTP_CAPTURE_ALL_METHODS"):
             with self.subTest(deferred=deferred):
                 self.assertNotIn(deferred, text)
 

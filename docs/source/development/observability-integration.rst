@@ -34,6 +34,13 @@ that the switch is an operator decision and not a rebuild of the image.
 Enabling it is a restart, not a migration: no database write, no schedule change,
 no route, and no existing setting is read or rewritten.
 
+A failed start never fails the process. A missing package, a missing endpoint, a
+malformed value or a constructor which raises leaves telemetry off in that process
+with one logged error; both providers are constructed completely before either
+becomes a process global, and a failure after that point shuts both providers down
+and undoes the instrumentor patching again, so no half pipeline and no orphaned
+exporter thread is left behind.
+
 A deployment enables it with the values ADR-0003 proposes as a *starting
 hypothesis* - they are a starting point, not measured tuning:
 
@@ -151,11 +158,16 @@ own default. Defaults below are those of the pinned release, not of MrMap.
        rides on every span and every metric point: whatever else the SDK's
        detectors produce, or whatever an operator writes into
        ``OTEL_RESOURCE_ATTRIBUTES``, ``host.*``, ``process.*`` and ``os.*`` do not
-       reach a store. ``service.instance.id`` is not merely kept but ensured,
-       since it is what keeps the cumulative streams of the several workers of one
-       deployment apart at the store (#1778 reads it); a ``service.name`` whose
-       text reads like a credential is dropped like any other sensitive value. No
-       host, cloud, container or process detector is enabled.
+       reach a store. A surviving value must match ``SAFE_RESOURCE_VALUE`` in
+       full — a short, flat, printable token — so a URL, a credential shape or
+       any other text the policy cannot read is dropped rather than examined.
+       ``service.instance.id`` is never taken from the environment but generated
+       fresh per process (a UUID4, the native shape of the SDK's own detector):
+       it is what keeps the cumulative streams of the several workers of one
+       deployment apart at the store (#1778 reads it), and one constant shared
+       through a fleet-wide ``OTEL_RESOURCE_ATTRIBUTES`` — or a provider built
+       before a fork — would silently merge them. No host, cloud, container or
+       process detector is enabled.
    * - ``OTEL_BSP_MAX_QUEUE_SIZE``, ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE``,
        ``OTEL_BSP_SCHEDULE_DELAY``
      - The bounds of the batch span processor: 2048, 512 and 5000 ms by default,
@@ -212,7 +224,7 @@ dimensions only. The single ``PrivacyFilteredSpanExporter`` of
 ``system/telemetry.py`` closes that gap: it is the exporter decorator the
 OpenTelemetry documentation describes for this case, composing the native OTLP/HTTP
 exporter and rebuilding each span through the public ``ReadableSpan`` constructor
-with only what the keep-list allows. It runs on the export thread of the batch
+with only what the projection can name positively. It runs on the export thread of the batch
 processor rather than on the request thread, it does not queue, retry or buffer, and
 it reads no state of the SDK it does not own. It is the only custom policy code in
 the integration.
@@ -224,51 +236,77 @@ the integration.
    * - Part of a span
      - What leaves the process
    * - Attributes
-     - Only the names ``system.telemetry.SAFE_ATTRIBUTES`` lists:
-       ``http.request.method``, ``http.response.status_code``, ``celery.action``
-       and ``celery.task_name``. Everything else is dropped - the full URL and its
-       query string, the client address, the user agent, the port, the negotiated
-       protocol, the message and correlation identifiers of a task, the delivery
+     - A projection, not a scanner: a name survives only when
+       ``system.telemetry.SAFE_ATTRIBUTES`` lists it *and* its value is a member
+       of that name's closed set - ``http.request.method`` one of
+       ``SAFE_HTTP_METHODS`` (exactly what the pinned instrumentor's
+       ``sanitize_method`` can emit), ``http.response.status_code`` an integer
+       100-599, ``celery.action`` one of ``apply_async`` / ``run``, and
+       ``celery.task_name`` a name registered with the Celery app. Everything
+       else is dropped without being read - the full URL and its query string,
+       the client address, the user agent, the port, the negotiated protocol,
+       the message and correlation identifiers of a task, the delivery
        information, the exception type, text and traceback, and
        ``celery.retry.reason``, which upstream fills with ``str()`` of the
        exception that caused the retry. Also dropped is the ``error.type`` the
        instrumentor writes next to a 5xx status: one of its two producers is
        ``wsgi``, which sets it to ``type(ex).__qualname__`` of whatever the
-       application raised, so the class of an exception carrying user input would
-       travel with the span. A failed request stays identifiable by its status code
-       and by the name of the ``exception`` event; the class of the exception
-       belongs to the log, which stays in this process. The metric dimension of the
-       same name below is the deliberate exception, being an aggregate label rather
-       than a value of one request.
+       application raised, so the class of an exception carrying user input
+       would travel with the span. A failed request stays identifiable by its
+       status code and by the name of the ``exception`` event; the class of the
+       exception belongs to the log, which stays in this process. Because the
+       value sets are closed, a secret cannot hide under an allowlisted name -
+       a ``celery.task_name`` of ``"Bearer eyJ..."`` is simply not a registered
+       task - and there is nothing here which looks for secrets.
    * - Events
      - The name only. The one event either instrumentor adds is the SDK's
        ``exception`` event, and its attributes are exactly the text and the
        traceback.
    * - Links
-     - Only when every attribute name of the link is on the list above, which
-       today means none: the Celery instrumentor adds links solely when
-       ``use_span_links`` is asked for, and it is not.
+     - Only when every attribute of the link passes the name-and-value
+       projection above *and* the linked context carries no vendor
+       ``tracestate`` - the one part of a propagated context an outside caller
+       fills with text of its own. Which today means none: the Celery
+       instrumentor adds links solely when ``use_span_links`` is asked for, and
+       it is not.
    * - Status
      - The status code; the description is dropped, because the SDK writes
        ``"<ExceptionType>: <text>"`` into it.
    * - Span name
-     - What upstream produced, unchanged. A Django server span is
-       ``"<METHOD> <route template>"`` taken from the resolver - never from the
-       request path - and a Celery span is ``"run/<task name>"`` or
-       ``"apply_async/<task name>"``: registered first-party names, which the
-       policy allows as content anyway and whose rewrite would break the
-       correlation they exist for.
+     - Only a name the projection can verify, kept unchanged so the correlation
+       the names exist for survives. A Django server span must be
+       ``"<METHOD> <route>"`` with the method in the closed set and the route a
+       template of *this deployment's* URLconf (the same strings
+       ``request.resolver_match.route`` carries, joined the way Django's own
+       resolver joins them), or the instrumentor's own ``"HTTP"`` / bare-method
+       shapes; a Celery span must be ``"run/<task>"`` or ``"apply_async/<task>"``
+       with the task registered with the Celery app. A prefix is not a contract:
+       a raw request path, a look-alike route and the arbitrary sender string of
+       an anonymous ``send_task`` are dropped with their span rather than
+       matched on a prefix. Spans of any other instrumentation scope are dropped
+       outright.
    * - Resource
-     - ``telemetry.sdk.*``, the role name of ``service.name``, the SDK's per
-       process ``service.instance.id``, and whatever the operator named in
-       ``OTEL_SERVICE_NAME`` / ``OTEL_RESOURCE_ATTRIBUTES``. No address, container
-       id or user name, because no detector is enabled.
+     - Rebuilt from the allowlisted names with values in the flat-token grammar:
+       ``telemetry.sdk.*``, the role name of ``service.name`` (or the operator's
+       ``OTEL_SERVICE_NAME`` / ``OTEL_RESOURCE_ATTRIBUTES`` name), and a
+       ``service.instance.id`` generated fresh per process - never inherited, so
+       no shared constant can merge the cumulative streams of several workers.
+       No address, container id or user name, because no detector is enabled and
+       nothing else survives the rebuild.
    * - Metric dimensions
      - The HTTP duration histogram is projected by a native View to
-       ``http.request.method``, ``url.scheme``, ``http.route``,
-       ``http.response.status_code`` and ``error.type``, with the explicit
-       buckets of ``HTTP_DURATION_BOUNDARIES`` including the **0.4 s** boundary the
-       slow-request comparison of #1781 reads. The projection happens before
+       ``url.scheme``, ``http.route`` and ``http.response.status_code``, with the
+       explicit buckets of ``HTTP_DURATION_BOUNDARIES`` including the **0.4 s**
+       boundary the slow-request comparison of #1781 reads. The choice is by
+       *value*, because a ``View`` filters attribute keys and cannot constrain
+       values: ``http.route`` is a template of the URLconf (the instrumentor
+       takes it from the resolver match, never from the path), the status code is
+       an integer and the scheme is set by the WSGI server.
+       ``http.request.method`` is off the list although the semantic convention
+       names it - its value is the method token of the request line, text a
+       caller chooses - and so is ``error.type``, the qualname of whatever the
+       application raised; a failed request stays identifiable by its status
+       code. The projection happens before
        aggregation, which is where the memory a View saves is saved. It is also
        the only cardinality bound this integration configures: the pinned SDK caps
        each instrument at 2000 series through the ``cardinality_limits`` argument
@@ -278,8 +316,9 @@ the integration.
        not from a limit which discards what is left. The legacy millisecond twin
        ``http.server.duration`` - the stream the instrumentor records when
        ``OTEL_SEMCONV_STABILITY_OPT_IN`` is not ``http`` - has a View of its own
-       onto the three names of its own convention which identify nothing
-       (``http.method``, ``http.status_code``, ``http.scheme``) and the same
+       onto the two names of its own convention whose values identify nothing
+       (``http.status_code``, ``http.scheme`` - not ``http.method``, for the same
+       reason as the stable stream) and the same
        buckets scaled to milliseconds, so a deployment which leaves that variable
        unset neither loses its request durations nor exports a host name.
 
@@ -382,15 +421,20 @@ Verification
 
 The behavioural tests are ``backend/tests/django/system/test_telemetry.py``, run
 by the ordinary unit-test job; they exercise the real SDK, the real Views and the
-real privacy policy against the SDK's in-memory collectors, and they pin the
-deployment side too - the ingress header stripping, the per-child Celery hooks,
-the refusal to preload, the pass-through block and the absence of the deferred
-instrumentors from both the pins and the configuration.
+real privacy policy against the SDK's in-memory collectors - including the
+decoded OTLP request, re-parsed from the bytes the pinned encoder produced and
+searched for everything the policy dropped - and they pin the deployment side
+too: the ingress header stripping, the per-child Celery hooks, the refusal to
+preload, the pass-through block, the absence of the caller-controlled method
+flag and of the deferred instrumentors from both the pins and the configuration.
 
 What they cannot assert from inside a test container is the shape of a real
 process: one provider and one export pipeline per enabled gunicorn worker and
-worker child, one server span per sampled request, the decoded OTLP payload as the
-store receives it, and behaviour while a store is unreachable. That evidence
-belongs to #1780, which measures it on the real pinned Compose stack. Treat any
-statement about overhead, parity or store-side content here as unmeasured until
-that issue reports.
+worker child, one server span per sampled request, and behaviour while a store is
+unreachable. That evidence belongs to #1780, which measures it on the real pinned
+Compose stack; at the time of writing no authorized run of that stack has been
+reported, so it is **BLOCKED**, not passed - treat any statement about overhead,
+parity or store-side content here as unmeasured until #1780 reports. There is no
+separate probe script: what a probe once collected is asserted by the focused
+decoded-payload tests above, and the stack run belongs to #1780 rather than to a
+second harness.

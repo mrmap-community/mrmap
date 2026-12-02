@@ -1,0 +1,281 @@
+name: Process one issue
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Approved issue number
+        type: number
+        required: true
+      recovery_run:
+        description: Source workflow run ID containing the patch
+        type: string
+        required: true
+      recovery_attempt:
+        description: Source run attempt
+        type: string
+        required: true
+        default: '1'
+      recovery_autofix:
+        description: Apply native ESLint autofixes during recovery
+        type: boolean
+        default: true
+      recovery_task:
+        description: Exact TASK JSON from the source work job
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      issue:
+        type: number
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mrmap-issue-${{ inputs.issue }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: agent-github
+    timeout-minutes: 10
+    outputs:
+      task: ${{ steps.prepare.outputs.task }}
+      prompt: ${{ steps.prepare.outputs.prompt }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: mrmap-community
+          repositories: mrmap
+          permission-contents: read
+          permission-issues: read
+          permission-pull-requests: read
+          permission-actions: read
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue }}
+          AGENT_REVIEWERS: ${{ vars.AGENT_REVIEWERS }}
+          AGENT_BOT_LOGIN: ${{ vars.AGENT_BOT_LOGIN }}
+          AGENT_BASE_BRANCH: ${{ vars.AGENT_BASE_BRANCH }}
+          AGENT_CI_REPAIR: ${{ vars.AGENT_CI_REPAIR }}
+        run: python3 automation/agent.py prepare "$ISSUE"
+      - name: Verify recovery task matches current candidate
+        if: inputs.recovery_run != ''
+        env:
+          ORIGINAL: ${{ inputs.recovery_task }}
+          CURRENT: ${{ steps.prepare.outputs.task }}
+          SOURCE_RUN: ${{ inputs.recovery_run }}
+          SOURCE_ATTEMPT: ${{ inputs.recovery_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ && "$SOURCE_ATTEMPT" =~ ^[0-9]+$ ]]
+          jq -e -n --argjson original "$ORIGINAL" --argjson current "$CURRENT" '$original != null and $original == $current' >/dev/null
+  work:
+    needs: prepare
+    if: inputs.recovery_run == '' && needs.prepare.outputs.task != '' && needs.prepare.outputs.task != 'null' && needs.prepare.outputs.prompt != ''
+    runs-on: [self-hosted, linux, mrmap-agent, opencode]
+    permissions: {}
+    timeout-minutes: 90
+    steps:
+      - name: Run OpenCode against local LLM
+        shell: bash
+        env:
+          TASK: ${{ needs.prepare.outputs.task }}
+          PROMPT_JSON: ${{ needs.prepare.outputs.prompt }}
+          PATCH: ${{ runner.temp }}/mrmap-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}.patch
+          AGENT_MODEL: ${{ vars.AGENT_MODEL }}
+          OPENCODE_DISABLE_FREE_MODELS: '1'
+          GIT_LFS_SKIP_SMUDGE: '1'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/mrmap.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          sha=$(jq -er '.sha' <<< "$TASK")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          prompt=$(jq -er '.' <<< "$PROMPT_JSON")
+          git init -q "$work/repo"
+          cd "$work/repo"
+          git config core.hooksPath /dev/null
+          git remote add origin https://github.com/mrmap-community/mrmap.git
+          git fetch --depth=1 origin "$sha"
+          git checkout --detach FETCH_HEAD
+          # No GitHub token or app key is provided to OpenCode.
+          : "${AGENT_MODEL:?Set AGENT_MODEL repository variable}"
+          status=0
+          # Disable workflow command parsing while streaming untrusted agent output.
+          marker=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$marker"
+          timeout --kill-after=20s 75m \
+            opencode run --standalone --auto --print-logs --log-level info \
+              --model "$AGENT_MODEL" "$prompt" 2>&1 \
+            | sed -u 's/^/agent: /' \
+            | tee "$work/opencode.log" || status=$?
+          echo "::$marker::"
+          echo "OpenCode exit code: $status"
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          git add -A
+          # Whitespace failures are collected in preflight with the other diagnostics.
+          git diff --cached --binary --full-index "$sha" > "$PATCH"
+          if [ ! -s "$PATCH" ]; then
+            echo "OpenCode produced no changes" >&2
+            exit 1
+          fi
+          test "$(stat -c %s "$PATCH")" -le 5000000
+      - uses: actions/upload-artifact@v7
+        with:
+          name: patch-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}
+          path: ${{ runner.temp }}/mrmap-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}.patch
+          if-no-files-found: error
+          retention-days: 3
+      - name: Remove temporary patch
+        if: always()
+        env:
+          PATCH: ${{ runner.temp }}/mrmap-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}.patch
+        run: rm -f -- "$PATCH"
+  preflight:
+    needs: [prepare, work]
+    if: >-
+      always() && !cancelled() && needs.prepare.result == 'success' &&
+      (needs.work.result == 'success' || (inputs.recovery_run != '' && needs.work.result == 'skipped'))
+    uses: ./.github/workflows/preflight.yml
+    permissions:
+      actions: read
+    with:
+      issue: ${{ inputs.issue }}
+      task: ${{ needs.prepare.outputs.task }}
+      prompt: ${{ needs.prepare.outputs.prompt }}
+      round: 0
+      source_artifact: patch-${{ inputs.recovery_run || github.run_id }}-${{ inputs.recovery_attempt || github.run_attempt }}-${{ inputs.issue }}
+      source_file: mrmap-${{ inputs.recovery_run || github.run_id }}-${{ inputs.recovery_attempt || github.run_attempt }}-${{ inputs.issue }}.patch
+      source_run: ${{ inputs.recovery_run || '' }}
+      autofix: ${{ inputs.recovery_run == '' || inputs.recovery_autofix }}
+  preflight_1:
+    needs: [prepare, preflight]
+    if: >-
+      always() && !cancelled() && needs.preflight.result == 'success' &&
+      needs.preflight.outputs.passed == 'false' && needs.preflight.outputs.repaired == 'true'
+    uses: ./.github/workflows/preflight.yml
+    permissions:
+      actions: read
+    with:
+      issue: ${{ inputs.issue }}
+      task: ${{ needs.prepare.outputs.task }}
+      prompt: ${{ needs.prepare.outputs.prompt }}
+      round: 1
+      source_artifact: repair-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}-0
+      source_file: repair-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}-0.patch
+      autofix: ${{ inputs.recovery_run == '' || inputs.recovery_autofix }}
+      repair: true
+  preflight_2:
+    needs: [prepare, preflight_1]
+    if: >-
+      always() && !cancelled() && needs.preflight_1.result == 'success' &&
+      needs.preflight_1.outputs.passed == 'false' && needs.preflight_1.outputs.repaired == 'true'
+    uses: ./.github/workflows/preflight.yml
+    permissions:
+      actions: read
+    with:
+      issue: ${{ inputs.issue }}
+      task: ${{ needs.prepare.outputs.task }}
+      prompt: ${{ needs.prepare.outputs.prompt }}
+      round: 2
+      source_artifact: repair-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}-1
+      source_file: repair-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}-1.patch
+      autofix: ${{ inputs.recovery_run == '' || inputs.recovery_autofix }}
+      repair: true
+  preflight_3:
+    needs: [prepare, preflight_2]
+    if: >-
+      always() && !cancelled() && needs.preflight_2.result == 'success' &&
+      needs.preflight_2.outputs.passed == 'false' && needs.preflight_2.outputs.repaired == 'true'
+    uses: ./.github/workflows/preflight.yml
+    permissions:
+      actions: read
+    with:
+      issue: ${{ inputs.issue }}
+      task: ${{ needs.prepare.outputs.task }}
+      prompt: ${{ needs.prepare.outputs.prompt }}
+      round: 3
+      source_artifact: repair-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}-2
+      source_file: repair-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}-2.patch
+      autofix: ${{ inputs.recovery_run == '' || inputs.recovery_autofix }}
+      repair: false
+  publish:
+    needs: [prepare, work, preflight, preflight_1, preflight_2, preflight_3]
+    if: >-
+      always() && !cancelled() && needs.prepare.result == 'success' &&
+      needs.prepare.outputs.task != '' && needs.prepare.outputs.task != 'null' &&
+      (
+        (needs.preflight.result == 'success' && needs.preflight.outputs.passed == 'true') ||
+        (needs.preflight_1.result == 'success' && needs.preflight_1.outputs.passed == 'true') ||
+        (needs.preflight_2.result == 'success' && needs.preflight_2.outputs.passed == 'true') ||
+        (needs.preflight_3.result == 'success' && needs.preflight_3.outputs.passed == 'true') ||
+        needs.work.result == 'failure'
+      )
+    runs-on: ubuntu-latest
+    environment: agent-github
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: needs.work.result != 'failure'
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.issue }}-${{ (needs.preflight.result == 'success' && needs.preflight.outputs.passed == 'true') && '0' || (needs.preflight_1.result == 'success' && needs.preflight_1.outputs.passed == 'true') && '1' || (needs.preflight_2.result == 'success' && needs.preflight_2.outputs.passed == 'true') && '2' || '3' }}
+          path: ${{ runner.temp }}/agent-patch
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: mrmap-community
+          repositories: mrmap
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-actions: read
+      - name: Validate and publish patch (never execute agent code here)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TASK: ${{ needs.prepare.outputs.task }}
+          WORK_RESULT: ${{ needs.work.result == 'failure' && 'failure' || 'success' }}
+          PATCH: ${{ runner.temp }}/agent-patch/candidate.patch
+          AGENT_REVIEWERS: ${{ vars.AGENT_REVIEWERS }}
+          AGENT_BOT_LOGIN: ${{ vars.AGENT_BOT_LOGIN }}
+          AGENT_BASE_BRANCH: ${{ vars.AGENT_BASE_BRANCH }}
+          AGENT_CI_REPAIR: ${{ vars.AGENT_CI_REPAIR }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+          GIT_TERMINAL_PROMPT: '0'
+        run: python3 automation/agent.py publish
+  preflight_failed:
+    needs: [prepare, work, preflight, preflight_1, preflight_2, preflight_3]
+    if: >-
+      always() && !cancelled() && needs.prepare.result == 'success' &&
+      (needs.work.result == 'success' || (inputs.recovery_run != '' && needs.work.result == 'skipped')) &&
+      !(
+        (needs.preflight.result == 'success' && needs.preflight.outputs.passed == 'true') ||
+        (needs.preflight_1.result == 'success' && needs.preflight_1.outputs.passed == 'true') ||
+        (needs.preflight_2.result == 'success' && needs.preflight_2.outputs.passed == 'true') ||
+        (needs.preflight_3.result == 'success' && needs.preflight_3.outputs.passed == 'true')
+      )
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: |
+          echo "No fully validated patch. Check the preflight diagnostics; publication is blocked." >&2
+          exit 1

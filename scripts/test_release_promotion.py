@@ -367,6 +367,7 @@ PUBLISH_STEP = "Publish the tag and the GitHub release"
 QA_WORKFLOW = REPO / ".github" / "workflows" / "quality-assurance.yml"
 GATES_WORKFLOW = REPO / ".github" / "workflows" / "release-gates.yml"
 DOCS_WORKFLOW = REPO / ".github" / "workflows" / "docs.yml"
+IMAGES_WORKFLOW = REPO / ".github" / "workflows" / "release-images.yml"
 SONAR_GUARD_STEP = "Guard a release run against a skipped Sonar analysis"
 # The jobs of the workflows the promotion calls, pinned by name for
 # called_jobs_never_skip_a_release(). They are pinned rather than read because a
@@ -1472,7 +1473,14 @@ def release_only_assertions_are_the_gate(text):
               # The Sonar job is the one whose evidence the promotion binds a
               # release to, so it is the one exercised here.
               ("the QA workflow", QA_WORKFLOW, "sonarcloud", RUN_REVISION_STEP),
-              ("the docs workflow", DOCS_WORKFLOW, "portal", BUILD_REVISION_STEP))
+              ("the docs workflow", DOCS_WORKFLOW, "portal", BUILD_REVISION_STEP),
+              # The build jobs of #1799 name the tree in an image label rather
+              # than a checkout assertion, so their assertion is the one that
+              # decides what the registry's answer means.
+              ("the backend build workflow", IMAGES_WORKFLOW, "build-backend",
+               BUILD_REVISION_STEP),
+              ("the frontend build workflow", IMAGES_WORKFLOW, "build-frontend",
+               BUILD_REVISION_STEP))
     w = World(tempfile.mkdtemp(prefix="mrmap-1800-exact-"))
     try:
         candidate = w.prepare_release_pr()

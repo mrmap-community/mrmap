@@ -1,11 +1,13 @@
 import type { HttpError as RaHttpError, RaRecord } from 'react-admin';
-import { AdminContext, TextInput } from 'react-admin';
-import { useLocation } from 'react-router-dom';
+import { AdminContext, Notification, SaveButton, TextInput, Toolbar } from 'react-admin';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import polyglotI18nProvider from 'ra-i18n-polyglot';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import en from '../../i18n/en';
 import CreateGuesser from './CreateGuesser';
 
 const state = vi.hoisted(() => ({
@@ -14,6 +16,7 @@ const state = vi.hoisted(() => ({
   create: vi.fn(),
   createAccepted: vi.fn(),
   setOpen: vi.fn(),
+  track: vi.fn(),
 }));
 
 vi.mock('../hooks/useOperation', () => ({
@@ -23,8 +26,12 @@ vi.mock('./SchemaFormFields', () => ({
   default: () => <TextInput source="title" />,
 }));
 vi.mock('../../components/Resource/BackgroundProcess/JobCenter/BackgroundJobCenterContext', () => ({
-  useBackgroundJobCenter: () => ({ setOpen: state.setOpen }),
+  useBackgroundJobCenter: () => ({ setOpen: state.setOpen, track: state.track }),
 }));
+
+/** the answer of the shipped catalog to an accepted registration - what the
+ *  user of #1910 never saw: neither this nor the reason of a refused one */
+const ACCEPTED = 'The registration was accepted and runs in the background. The job center follows its progress.';
 
 /** Where the router ended up after the submission - the redirect of the screen
  *  is what tells an accepted registration apart from a created record. */
@@ -54,19 +61,34 @@ const makeProvider = () =>
     deleteMany: vi.fn(),
   }) as never;
 
-const renderCreate = () =>
+const renderCreate = (props: Parameters<typeof CreateGuesser>[0] = {}) =>
   render(
-    <AdminContext dataProvider={makeProvider()}>
-      <CreateGuesser resource="WebMapService" />
-      <LocationProbe />
-      <QueryClientProbe />
-    </AdminContext>,
+    <MemoryRouter>
+      <AdminContext
+        dataProvider={makeProvider()}
+        i18nProvider={polyglotI18nProvider(() => en, 'en')}
+      >
+        <CreateGuesser resource="WebMapService" {...props} />
+        {/* the toasts of the app: without this component the answer of a
+            submission is queued but never told to the user */}
+        <Notification />
+        <LocationProbe />
+        <QueryClientProbe />
+      </AdminContext>
+    </MemoryRouter>,
   );
 
 const submitTitle = async (title = 'a new service') => {
   const input = await screen.findByRole('textbox');
   fireEvent.change(input, { target: { value: title } });
   fireEvent.click(screen.getByRole('button', { name: /save/i }));
+};
+
+/** the submission of a form is asynchronous through react-hook-form, the
+ *  mutation and the redirect - a spec asks for what the user sees, which is
+ *  what tells a submission which ran from one which was only started */
+const submitted = async () => {
+  await waitFor(() => expect(state.createAccepted).toHaveBeenCalled());
 };
 
 beforeEach(() => {
@@ -88,13 +110,16 @@ describe('the create of an asynchronously created resource', () => {
     state.operation = { responses: { '202': {} } };
   });
 
+  const process = { id: '79907', status: 'pending', processType: 'registration' };
+
   it('submits through createAccepted and never through the resource create', async () => {
     state.createAccepted.mockResolvedValue({
-      data: { id: '79907', stringRepresentation: 'registering a new service' },
+      data: { ...process, stringRepresentation: 'registering a new service' },
       accepted: true,
     });
     renderCreate();
     await submitTitle();
+    await submitted();
 
     expect(state.createAccepted).toHaveBeenCalledWith(
       'WebMapService',
@@ -104,21 +129,32 @@ describe('the create of an asynchronously created resource', () => {
   });
 
   it('reports the acceptance instead of a creation, opens the job center and leaves for the list', async () => {
-    state.createAccepted.mockResolvedValue({ data: { id: '79907' }, accepted: true });
+    state.createAccepted.mockResolvedValue({ data: process, accepted: true });
     renderCreate();
     await submitTitle();
 
-    expect(await screen.findByText('backgroundActivity.registrationAccepted')).toBeVisible();
+    expect(await screen.findByText(ACCEPTED)).toBeVisible();
     expect(screen.queryByText(/created/i)).not.toBeInTheDocument();
     expect(state.setOpen).toHaveBeenCalledWith(true);
     expect(await screen.findByTestId('location')).toHaveTextContent('/WebMapService');
   });
 
-  it('caches no record of the resource for an accepted registration', async () => {
-    state.createAccepted.mockResolvedValue({ data: { id: '79907' }, accepted: true });
+  it('hands the process the api answered to the job center, by its real identity', async () => {
+    state.createAccepted.mockResolvedValue({ data: process, accepted: true });
     renderCreate();
     await submitTitle();
-    await screen.findByText('backgroundActivity.registrationAccepted');
+    await screen.findByText(ACCEPTED);
+
+    // the drawer follows the very process of this registration - not a copy of
+    // the submitted service and not an id invented for an answer without one
+    expect(state.track).toHaveBeenCalledWith(expect.objectContaining({ id: '79907' }));
+  });
+
+  it('caches no record of the resource for an accepted registration', async () => {
+    state.createAccepted.mockResolvedValue({ data: process, accepted: true });
+    renderCreate();
+    await submitTitle();
+    await screen.findByText(ACCEPTED);
 
     // react-admin's create writes the answered record into the getOne cache of
     // the resource; nothing of this submission may end up there - the service
@@ -139,6 +175,7 @@ describe('the create of an asynchronously created resource', () => {
     await submitTitle();
 
     expect(await screen.findByText('CSRF Failed: Origin checking failed')).toBeVisible();
+    expect(state.setOpen).not.toHaveBeenCalled();
   });
 
   it('maps the per-field messages of a rejected registration onto the form', async () => {
@@ -151,6 +188,7 @@ describe('the create of an asynchronously created resource', () => {
     await submitTitle('');
 
     expect(await screen.findByText('This field may not be blank.')).toBeVisible();
+    expect(screen.queryByText(ACCEPTED)).not.toBeInTheDocument();
   });
 
   it('shows the submit as busy while the registration runs', async () => {
@@ -162,13 +200,47 @@ describe('the create of an asynchronously created resource', () => {
     // the save runs inside the form's submit, so react-hook-form's submitting
     // state - and with it the button's spinner - covers the async submission
     expect(await screen.findByRole('progressbar')).toBeInTheDocument();
-    resolveSubmission({ data: { id: '79907' }, accepted: true });
+    resolveSubmission({ data: process, accepted: true });
+    await screen.findByText(ACCEPTED);
+  });
+
+  /**
+   * The save button of a dialog header is a `SaveButton type="button"`: it does
+   * not submit the surrounding form, it calls the save of the save context with
+   * its own `transform` and mutation callbacks. The accepted form runs no
+   * react-admin create mutation, so it has to honor those itself (#1910).
+   */
+  it('honors the transform and the success callback of a header save button', async () => {
+    const transform = vi.fn((values: RaRecord) => ({ ...values, title: values.title.trim() }));
+    const onSuccess = vi.fn();
+    state.createAccepted.mockResolvedValue({ data: { id: '42', title: 'x' }, accepted: false });
+    renderCreate({
+      toolbar: (
+        <Toolbar>
+          <SaveButton type="button" alwaysEnable transform={transform} mutationOptions={{ onSuccess }} />
+        </Toolbar>
+      ),
+    });
+    await submitTitle('  x  ');
+    await submitted();
+
+    expect(transform).toHaveBeenCalledWith(expect.objectContaining({ title: '  x  ' }));
+    expect(state.createAccepted).toHaveBeenCalledWith(
+      'WebMapService',
+      expect.objectContaining({ data: expect.objectContaining({ title: 'x' }) }),
+    );
+    // one click, one request - the header button must not submit twice
+    expect(state.createAccepted).toHaveBeenCalledTimes(1);
+    // an answer which carries a record of its own is a creation, and the
+    // screen's own success action answers it
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: '42' })));
+    expect(screen.queryByText(ACCEPTED)).not.toBeInTheDocument();
   });
 });
 
 /**
- * A resource the backend creates synchronously keeps the standard react-admin
- * create: its record is answered by the POST itself and belongs in the cache.
+ * A resource the backend creates synchronously keeps react-admin's create: its
+ * record is answered by the POST itself and belongs in the cache.
  */
 describe('the create of a synchronously created resource', () => {
   beforeEach(() => {
@@ -180,10 +252,10 @@ describe('the create of a synchronously created resource', () => {
     renderCreate();
     await submitTitle();
 
-    expect(state.create).toHaveBeenCalledWith(
+    await waitFor(() => expect(state.create).toHaveBeenCalledWith(
       'WebMapService',
       expect.objectContaining({ data: expect.objectContaining({ title: 'a new service' }) }),
-    );
+    ));
     expect(state.createAccepted).not.toHaveBeenCalled();
     expect(await screen.findByTestId('location')).toHaveTextContent('/WebMapService');
   });

@@ -381,6 +381,45 @@ describe('a refused create names the server answer', () => {
       });
   });
 
+  /**
+   * An `errors` array is the contract of the api, but the answer of a refused
+   * write may come from a proxy in front of it: an entry which is no object, or
+   * a `source.pointer` which is no text, used to replace the readable refusal
+   * by a TypeError of the mapping itself - and the user of #1910 saw nothing
+   * but a status line for an answer which named the reason.
+   */
+  const malformedEntries: [string, unknown[], string][] = [
+    ['an entry which is no object at all', [null, { detail: 'Only the proxy spoke.' }], 'Only the proxy spoke.'],
+    ['an entry which is a bare string', ['upstream failed', { detail: 'Only the proxy spoke.' }], 'Only the proxy spoke.'],
+    ['a pointer which is no text', [{ detail: 'Only the proxy spoke.', source: { pointer: 42 } }], 'Only the proxy spoke.'],
+    ['a source which is no object', [{ detail: 'Only the proxy spoke.', source: 'title' }], 'Only the proxy spoke.'],
+  ];
+  it.each(malformedEntries)(
+    'names the reason of a refusal whose errors carry %s',
+    async (_name, errors, message) => {
+      const provider = makeProvider(errors as never, 403);
+
+      await expect(provider.create('WebMapService', { data: { title: 'x' } }))
+        .rejects.toMatchObject({
+          message,
+          status: 403,
+          body: { errors: { root: { serverError: message } } },
+        });
+    },
+  );
+
+  it('keeps the status of an entry which answers neither detail nor pointer', async () => {
+    const provider = makeProvider([{ source: { pointer: '/data/attributes/title' } }] as never, 422);
+
+    // nothing to say about a field which no error names: the answer of the
+    // server stays the message, and the form shows no invented field error
+    const error = await provider.create('WebMapService', { data: { title: 'x' } })
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 422, message: 'Request failed with status code 422' });
+    expect((error as { body: { errors: unknown } }).body.errors).toEqual({});
+    expect(error).toMatchObject({ response: { data: { errors: [{ source: { pointer: '/data/attributes/title' } }] } } });
+  });
+
   it.each([
     ['an html gateway page', '<html><body>502 Bad Gateway</body></html>'],
     ['errors which are no array', { errors: 'upstream failed' }],
@@ -401,9 +440,10 @@ describe('a refused create names the server answer', () => {
 
     // a body which only looks like a json:api error document must not be
     // iterated as one; the status the server answered survives, because
-    // authProvider.checkError decides the session on it
+    // authProvider.checkError decides the session on it - and with it the
+    // answered document, which is where that check reads the json:api code
     await expect(provider.create('WebMapService', { data: { title: 'x' } }))
-      .rejects.toMatchObject({ status: 502 });
+      .rejects.toMatchObject({ status: 502, response: { data } });
   });
 });
 

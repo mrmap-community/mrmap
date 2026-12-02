@@ -76,6 +76,12 @@ DEFAULT_SAMPLE_RATE = 0.01
 #: sampler's rate, and which no caller of the application can write to.
 SERVICE_NAME_ENV_VAR = "OTEL_SERVICE_NAME"
 
+#: The attribute which carries the status code of a response. Three parts of the
+#: projection name it -- the keep-list below, the View of the request-duration
+#: histogram and the value check of :func:`_is_safe_attribute` -- and one constant
+#: keeps the three from drifting apart.
+HTTP_STATUS_CODE_ATTRIBUTE = "http.response.status_code"
+
 #: The attribute names which may leave this process, whatever instrumentor wrote
 #: them. A keep-list, because the SDK has no switch which omits what the upstream
 #: instrumentors collect: ``url.full`` and ``url.query`` carry the query string,
@@ -88,7 +94,7 @@ SERVICE_NAME_ENV_VAR = "OTEL_SERVICE_NAME"
 #: What the policy cannot name, it drops -- so an instrumentor of a later release
 #: cannot widen what is exported by adding a name of its own.
 SAFE_ATTRIBUTES = (
-    "http.request.method", "http.response.status_code",
+    "http.request.method", HTTP_STATUS_CODE_ATTRIBUTE,
     "celery.action", "celery.task_name",
 )
 
@@ -180,7 +186,7 @@ HTTP_DURATION_BOUNDARIES = (
 #: (``FORWARDED_ALLOW_IPS``), so it is not positively server-set on the pinned
 #: release. A failed request stays identifiable by its status code.
 HTTP_DURATION_ATTRIBUTE_KEYS = frozenset({
-    "http.route", "http.response.status_code"})
+    "http.route", HTTP_STATUS_CODE_ATTRIBUTE})
 
 #: The cardinality bound of the pinned SDK is *not* configured here on purpose:
 #: ``PeriodicExportingMetricReader`` takes it as a ``cardinality_limits`` argument
@@ -289,7 +295,7 @@ def setup_telemetry(process: str):
     a start sets :data:`_install_failed` and every later call in the same process is
     a logged no-op: the process runs without telemetry until it is restarted.
     """
-    global _installed_process, _install_failed  # noqa: PLW0603 - one set per process
+    global _installed_process  # noqa: PLW0603 - one set per process
     if not is_enabled():
         return None
     if process not in PROCESS_INSTRUMENTORS:
@@ -365,20 +371,7 @@ def setup_telemetry(process: str):
         logger.exception("%s is set but telemetry could not be installed in this "
                          "process; it stays off here and the process carries on "
                          "without it", ENABLE_ENV_VAR)
-        if globals_set:
-            # The drained providers stay as this process' globals -- the SDK's
-            # setters are write-once and no shutdown undoes them -- so a second
-            # attempt here would build a set nothing uses. Say so once, and mean
-            # it. Before the two calls above nothing was installed, so only such a
-            # failure ends the retries of this process.
-            _install_failed = True
-        _uninstrument_quietly()
-        for created in (provider, meter_provider):
-            if created is not None:
-                try:
-                    created.shutdown()
-                except Exception:  # noqa: BLE001 - teardown of a failed start
-                    pass
+        _discard_failed_install(globals_set, provider, meter_provider)
         return None
 
     _installed_process = process
@@ -391,6 +384,31 @@ def setup_telemetry(process: str):
     }
     logger.info("opentelemetry enabled for '%s': %s", process, applied)
     return applied
+
+
+def _discard_failed_install(globals_set: bool, *providers) -> None:
+    """Undo everything a failed installation can still be made to undo.
+
+    Where the failure happened decides what is left: before the two ``set_*``
+    calls of :func:`setup_telemetry` nothing was installed and a later call may
+    try again, after them the drained providers stay as this process' globals --
+    the SDK's setters are write-once and no shutdown undoes them -- so a second
+    attempt here would build a set nothing uses, and the process says so once
+    instead of building one. Either way the instrumentors are unpatched and
+    every pipeline which was built is drained, so a failed start keeps no
+    exporter thread the process cannot stop.
+    """
+    global _install_failed  # noqa: PLW0603 - one set per process
+    if globals_set:
+        # Only such a failure ends the retries of this process.
+        _install_failed = True
+    _uninstrument_quietly()
+    for created in providers:
+        if created is not None:
+            try:
+                created.shutdown()
+            except Exception:  # noqa: BLE001 - teardown of a failed start
+                pass
 
 
 def _diagnostics_keep_working() -> None:
@@ -663,7 +681,7 @@ def _is_safe_attribute(key, value) -> bool:
     """
     if key == "http.request.method":
         return value in SAFE_HTTP_METHODS
-    if key == "http.response.status_code":
+    if key == HTTP_STATUS_CODE_ATTRIBUTE:
         return (isinstance(value, int) and not isinstance(value, bool)
                 and 100 <= value <= 599)
     if key == "celery.action":
@@ -716,7 +734,7 @@ def _verified_route_templates():
     startup, and read on the export thread. A span whose route is not in this set is
     not a resolved request of this application.
     """
-    global _verified_routes  # noqa: PLW0603 - built once, the URLconf is static
+    global _verified_routes  # noqa: PLW0603 - built once; the URLconf is static
     if _verified_routes is None:
         from django.urls import get_resolver
         from django.urls.resolvers import URLPattern

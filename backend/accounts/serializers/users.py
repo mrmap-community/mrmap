@@ -7,13 +7,15 @@ from accounts.serializers.roles import RoleSerializer
 from django.contrib.auth import password_validation
 from django.contrib.auth.models import Group
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from extras.serializers import (StringRepresentationSerializer,
                                 SystemInfoSerializerMixin)
 from rest_framework.relations import (HyperlinkedIdentityField,
                                       PrimaryKeyRelatedField)
 from rest_framework_json_api.relations import (ResourceRelatedField,
                                                SerializerMethodResourceRelatedField)
-from rest_framework_json_api.serializers import (ModelSerializer, Serializer)
+from rest_framework_json_api.serializers import (ModelSerializer, Serializer,
+                                                 SerializerMethodField)
 
 
 class UserSerializer(
@@ -121,6 +123,35 @@ class UserSerializer(
         allowed = set(allowed) | set(self.RELATIONSHIP_FIELDS)
         return {name: value for name, value in answered.items()
                 if name in allowed}
+
+
+class CurrentUserSerializer(UserSerializer):
+    """The caller's own account, as ``who-am-i`` answers it (#1911).
+
+    ``model_add_permissions`` is not a statement about a person: it names what
+    the *caller* may register, answered from the very expression the endpoint's
+    ``POST`` gate uses (:func:`extras.permissions.model_add_permissions`), so a
+    screen offers a form exactly where that endpoint would accept it. The
+    endpoint stays authoritative for every request either way.
+
+    It is therefore declared here and not on :class:`UserSerializer`, which is
+    the representation every other resource embeds a person in - ``createdBy``
+    and ``lastModifiedBy`` of #738, ``historyUser`` of the changelogs of #741,
+    the members of an organization. There the answer would be the caller's own
+    grants travelling inside somebody else's audit trail, and DRF would
+    evaluate it for every embedded row: the whole ``add`` catalogue read once
+    per changelog whose author happens to be the caller, for a value the field
+    guard of :meth:`UserSerializer.to_representation` throws away.
+    """
+
+    # the ``add`` permissions the create gate answers yes to, in the
+    # vocabulary the catalogue of #731 writes (``registry.add_webmapservice``)
+    model_add_permissions = SerializerMethodField()
+
+    @extend_schema_field({"type": "array", "items": {"type": "string"}})
+    def get_model_add_permissions(self, instance) -> list:
+        from extras.permissions import model_add_permissions
+        return model_add_permissions(instance)
 
 
 class OrganizationMemberAddSerializer(Serializer):

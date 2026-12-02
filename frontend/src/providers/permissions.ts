@@ -30,12 +30,21 @@ export interface PermissionSnapshot {
    * Django's `is_superuser`, which the current `who-am-i` already answers as
    * `isSuperuser` - the break-glass signal beside the #736 roles.
    */
-  isSuperuser: boolean
+  isSuperuser: boolean,
+  /**
+   * The `app_label.add_<model>` names the caller may use to register
+   * something - the create gate of #1911, answered by the backend on
+   * `who-am-i` from the very expression the endpoint's `POST` gate uses
+   * (`extras.permissions.model_add_permissions`). An answer without them
+   * says nothing about grants, which denies every registration rather than
+   * offering one the server would refuse.
+   */
+  modelAddPermissions: string[]
 }
 
 /** The snapshot a request without a session is judged against. */
 export const ANONYMOUS_SNAPSHOT: PermissionSnapshot = {
-  roles: [], administeredOrganizationIds: [], isSuperuser: false
+  roles: [], administeredOrganizationIds: [], isSuperuser: false, modelAddPermissions: []
 }
 
 /**
@@ -110,6 +119,37 @@ const RECORD_ACTION_NAMES: Record<string, string> = {
   delete: "delete",
 }
 
+/**
+ * The permission the api's `POST` gate asks of a registration, per resource
+ * (#1911). Django names a permission row `app_label.add_<model>` and the
+ * backend answers the caller's grants in exactly that vocabulary, so this
+ * table spells the whole identifier: a codename alone would let
+ * `accounts.add_webmapservice` authorize a registration the registry
+ * endpoint refuses. A resource which is not named keeps its behavior of
+ * before the issue - any signed-in user may open its create form and the
+ * endpoint decides the request.
+ */
+const CREATE_PERMISSIONS: Readonly<Record<string, string>> = {
+  WebMapService: "registry.add_webmapservice",
+}
+
+/**
+ * Whether the caller may register one more of `resource`. The names are the
+ * set the backend computed for the very expression its `POST` gate uses
+ * (`extras.permissions.model_add_permissions`), so a screen offers a
+ * registration exactly when the endpoint would accept it - in both
+ * directions: a role which holds no `add` is no longer walked into a 403,
+ * and a caller the server would accept keeps its button.
+ */
+export const mayRegister = (
+  snapshot: PermissionSnapshot,
+  resource: string
+): boolean => {
+  const required = CREATE_PERMISSIONS[resource]
+  return required === undefined
+    || snapshot.modelAddPermissions.includes(required)
+}
+
 export const hasAdministration = (
   snapshot: PermissionSnapshot,
   administrationRoles: ReadonlySet<string> = ADMINISTRATION_ROLES
@@ -132,6 +172,8 @@ export const isPlatformAdministration = (snapshot: PermissionSnapshot): boolean 
  * module's tables name, and the authProvider resolves them through the role
  * API of #736 (`resolveAdministrationFromRoles`). Until that resolution ran,
  * `roles` stays empty and only `isSuperuser` answers administration.
+ * `modelAddPermissions` is answered verbatim by the backend for the caller's
+ * own account; anything that is not a list of strings reads as no grant.
  * `who-am-i` camelizes its member names (settings.py
  * JSON_API_FORMAT_FIELD_NAMES).
  */
@@ -151,10 +193,16 @@ export const permissionSnapshotFromWhoAmI = (body: unknown): PermissionSnapshot 
       )
       .filter((name): name is string => typeof name === "string")
     : []
+  const rawModelAddPermissions = attributes.modelAddPermissions
+  const modelAddPermissions = Array.isArray(rawModelAddPermissions)
+    ? rawModelAddPermissions
+      .filter((perm): perm is string => typeof perm === "string")
+    : []
   return {
     roles,
     administeredOrganizationIds: [],
-    isSuperuser: attributes.isSuperuser === true
+    isSuperuser: attributes.isSuperuser === true,
+    modelAddPermissions
   }
 }
 
@@ -265,7 +313,9 @@ export interface AccessCheck {
  * accepted with #738: a record carrying the backend's `allowedActions` is
  * judged by that field alone - it already reflects publication, scoped roles
  * and ownership -; otherwise the decision is the resource table's, which is
- * also where anonymous requests are denied outside #833's public set.
+ * also where anonymous requests are denied outside #833's public set. A
+ * `create` has no record to ask that field of, so it is decided by the model
+ * gate of the endpoint.
  */
 export const canAccessFromSnapshot = ({
   action,
@@ -287,6 +337,13 @@ export const canAccessFromSnapshot = ({
   }
   if (!authenticated) {
     return PUBLIC_READ_RESOURCES.has(resource) && READ_ACTIONS.has(action)
+  }
+  // the right to register is a decision over the model, not over a row: the
+  // backend answered which creates its own `POST` gate would let through, and
+  // the screen offers nothing beyond that. The administration resources above
+  // stay decided by the role table, which is what gates their screens.
+  if (action === "create") {
+    return mayRegister(snapshot, resource)
   }
   return true
 }

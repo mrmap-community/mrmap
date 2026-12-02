@@ -63,7 +63,11 @@ const ACCEPTED = "The registration was accepted and runs in the background. The 
  *  which will bring the service into the world */
 const acceptedProcess = { id: "79907", status: "pending", processType: "registration" };
 
-const renderList = (resource: string, List: typeof CatalogueServiceList, path = `/${resource}`) => render(
+const renderList = (
+  resource: string,
+  List: typeof CatalogueServiceList,
+  path = `/${resource}`,
+) => render(
   <MemoryRouter initialEntries={[path]}>
     <AdminContext
       i18nProvider={polyglotI18nProvider(() => en, "en")}

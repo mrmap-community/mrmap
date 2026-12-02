@@ -414,7 +414,13 @@ describe('authProvider.canAccess', () => {
   });
 
   it('answers a batch of resource checks from one who-am-i fetch, not one per check', async () => {
-    const backend = mockBackend();
+    // the who-am-i answer names the WMS registration right, because the create
+    // of this batch is decided by it since #1911: an answer without the grant
+    // would deny that fifth action and the count below would measure the gate
+    // instead of the caching this test is about
+    const backend = mockBackend({
+      attributes: { modelAddPermissions: ['registry.add_webmapservice'] },
+    });
     const canAccess = canAccessOf(sessionAuthProvider());
 
     const checks: Promise<boolean>[] = [];

@@ -201,10 +201,29 @@ def test_workflow_wiring():
         check(f"{job} keeps its event condition only",
               re.search(r"(?m)^ {4}if: github\.event_name", block) is not None, block[:200])
 
-    for job in ("backend-dev-publish", "frontend-dev-publish"):
+    check("develop and master pushes trigger publication",
+          re.search(r"(?m)^  push:\n    branches: \[develop, master\]$", text) is not None)
+    for image in ("backend", "frontend"):
+        job = f"{image}-dev-publish"
         block = job_slice(text, job) or ""
-        check(f"{job} still publishes unconditionally",
-              "push: true" in block and "dev_image_gate" not in block, block[:200])
+        check(f"{job} retains push and manual dispatch publication",
+              "    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'" in block
+              and "push: true" in block)
+        check(f"{job} gates only develop pushes, not master or manual dispatch",
+              re.search(r"(?m)^        id: gate\n"
+                        r"        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'\n"
+                        rf"        run: python3 scripts/dev_image_gate.py --image {image}$", block) is not None)
+        for step in ("set up buildx", "log in to ghcr.io"):
+            check(f"{job} gates {step}",
+                  f"      - name: {step}\n        if: steps.gate.outputs.needs_build != 'false'" in block)
+        check(f"{job} gates the actual publication, building on missing output",
+              re.search(r"(?m)^      - name: build and publish .*\n"
+                        r"        if: steps\.gate\.outputs\.needs_build != 'false'$", block) is not None)
+        check(f"{job} keeps mutable main exclusive to master",
+              'if [ "$GITHUB_REF" = "refs/heads/master" ]; then' in block
+              and f':main"' in block)
+        check(f"{job} does not gate the entire job",
+              not re.search(r"(?m)^ {4}if:.*needs_build", block))
 
 
 def test_default_probe_path(tmp):

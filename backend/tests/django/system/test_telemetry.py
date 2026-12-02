@@ -716,38 +716,26 @@ class TelemetryEnabledTests(SimpleTestCase):
                   for span in self.exported_spans()]
         self.assertEqual(scopes, [DJANGO_SCOPE])
 
-    def test_the_resource_of_the_provider_carries_nothing_unreviewed(self):
-        """The resource is filtered, not only the span.
+    def test_the_resource_of_either_signal_is_the_reviewed_one(self):
+        """One safe resource on both signals, read off what a store is handed.
 
-        The exporter adapter rebuilds the resource of every span, which covers a
-        span against a mistake in ``OTEL_RESOURCE_ATTRIBUTES``; what this asserts
-        is the other half — that the objects *inside* the process do not carry the
-        host, OS and process attributes either. They are the default of the pinned
-        SDK, which the documented resource options invite an operator to extend,
-        and an in-process reader or a future second exporter would see them.
+        The adapter rebuilds the resource of every span, and the metric reader was
+        handed the very same object; neither is taken on trust here. OTLP writes the
+        resource of the provider into every request of either signal, so the two
+        assertions below come from the finished span and the collected metric
+        export — asserting them on the providers instead would reach into
+        ``MeterProvider._sdk_config``, which is private, and the providers of the
+        pinned SDK do not expose their resource the same way.
+
+        * nothing the detectors or an operator's ``OTEL_RESOURCE_ATTRIBUTES`` put
+          there leaves with a name the table in the documentation does not name —
+          the ``host.*``/``os.*``/``process.*`` set is what the pinned SDK adds by
+          default and the documented resource options invite an operator to extend;
+        * and it is *one* identity: a metric provider left without the resource
+          would report the SDK's own ``unknown_service`` while the spans of the same
+          process say ``mrmap-http``, which no store can join (#1778).
         """
-        from opentelemetry import metrics, trace
-
-        unsafe_prefixes = ("host.", "os.", "process.", "container.")
-        for name, attributes in (
-                ("tracer", dict(trace.get_tracer_provider().resource.attributes)),
-                ("meter", dict(metrics.get_meter_provider().resource.attributes))):
-            with self.subTest(provider=name):
-                for attribute in attributes:
-                    self.assertFalse(attribute.startswith(unsafe_prefixes),
-                                     "%s leaked %s" % (name, attribute))
-                self.assertEqual(attributes["service.name"], "mrmap-http")
-        self.assertIn("telemetry.sdk.name", attributes)
-
-    def test_both_signals_carry_the_identity_of_the_same_process(self):
-        """The metric request is identified like the span request.
-
-        OTLP writes the resource of the provider into every request of either
-        signal, so a missing resource would leave the metrics of a worker at the
-        SDK's own ``unknown_service`` while its spans say ``mrmap-worker`` -- two
-        series of one process which no store can join.
-        """
-        from opentelemetry import metrics, trace
+        from opentelemetry import metrics
 
         metrics.get_meter(DJANGO_SCOPE).create_histogram(
             name=telemetry.HTTP_SERVER_DURATION, unit="s",
@@ -758,19 +746,29 @@ class TelemetryEnabledTests(SimpleTestCase):
                             for collected in self.exporters[1].exported
                             for resource_metrics in collected.resource_metrics]
         self.assertTrue(metric_resources)
-        span_attributes = dict(self.exported_spans()[-1].resource.attributes)
+        span_resources = [dict(span.resource.attributes)
+                          for span in self.exported_spans()]
+        self.assertTrue(span_resources)
+
+        for name, attributes in (("span", span_resources[-1]),
+                                 ("metric", metric_resources[0])):
+            with self.subTest(signal=name):
+                for attribute in attributes:
+                    self.assertFalse(
+                        attribute.startswith(("host.", "os.", "process.",
+                                              "container.")),
+                        "%s resource leaked %s" % (name, attribute))
+                # the role marker of #1778's stores, which is what the dashboards
+                # filter on
+                self.assertEqual(attributes["service.name"], "mrmap-http")
+                self.assertIn("telemetry.sdk.name", attributes)
         for attribute in ("service.name", "service.instance.id",
                           "telemetry.sdk.name"):
             with self.subTest(attribute=attribute):
                 self.assertEqual({resource[attribute]
                                   for resource in metric_resources},
-                                 {span_attributes[attribute]})
-        self.assertEqual(metric_resources[0]["service.name"], "mrmap-http")
-        # the role marker of #1778's stores, which is what the dashboards filter on
-        self.assertEqual(span_attributes["service.name"], "mrmap-http")
-        self.assertEqual(trace.get_tracer_provider().resource.attributes
-                         ["service.instance.id"],
-                         metric_resources[0]["service.instance.id"])
+                                 {span_attributes[attribute]
+                                  for span_attributes in span_resources})
 
     def test_the_encoded_requests_carry_nothing_of_what_was_dropped(self):
         """The privacy reading is taken off the bytes, not off the SDK objects.

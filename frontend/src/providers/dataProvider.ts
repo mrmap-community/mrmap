@@ -244,7 +244,18 @@ const checkOperationExists = (api: OpenAPIClientAxios, operationId: string): Ope
   return operation
 }
 
-const handleBadRequest = (error: AxiosError) => {
+/** Turns an answered request which failed into the `HttpError` react-admin
+ * reads: the json:api error objects become the per-field messages of the form,
+ * and the message of the error itself is what the server said.
+ *
+ * The message matters: react-admin notifies `error.message` when a mutation
+ * fails, and axios' own text is "Request failed with status code 403" - which
+ * told a user nothing while the body of that very answer named the reason
+ * (#1910). The answered response rides along on the error because
+ * `authProvider.checkError` reads the json:api `code` off it, which is how a
+ * dead credential is told apart from a refused action (#834). */
+const handleJsonApiError = (error: AxiosError): never => {
+  const status = error.status ?? 400
   if (error.response?.data && Object.hasOwn(error.response.data, "errors")){
 
     const jsonApiResponse = error.response.data as JsonApiDocument
@@ -280,9 +291,17 @@ const handleBadRequest = (error: AxiosError) => {
         }
       } 
     })
-    throw new HttpError(error.message, 400, raErrorPayload)
+    const details = jsonApiErrors
+      ?.map(jsonApiError => jsonApiError.detail)
+      .filter(detail => Boolean(detail))
+    const httpError = new HttpError(
+      details && details.length > 0 ? details.join('\n') : error.message,
+      status,
+      raErrorPayload,
+    )
+    throw Object.assign(httpError, { response: error.response })
   } else {
-    throw new HttpError(error.message, 400)
+    throw new HttpError(error.message, status)
   }
 }
 
@@ -314,6 +333,29 @@ const attachHeaders = (config: AxiosRequestConfig): AxiosRequestConfig =>
  *  for would walk that collection in steps of a handful. The records a page
  *  answers that were not asked for are dropped from its result. */
 const GET_MANY_MIN_PAGE_SIZE = 1000
+
+/** The json:api type of the answer a create gets when the work behind it runs
+ *  in the background: `AsyncCreateMixin` of `backend/extras/viewsets.py`
+ *  answers `202 Accepted` with the `BackgroundProcess` which is now asked to
+ *  do the work - the services of the registry are created by their task, not
+ *  by the request, so the record the POST asked for does not exist yet. */
+const BACKGROUND_PROCESS_TYPE = 'BackgroundProcess'
+
+/** The id a create answers for such an acceptance.
+ *
+ *  react-admin insists that a create returns the record with its id and merges
+ *  what it returns into the `getOne` cache of that id (`updateCache` of
+ *  `useCreate` throws "Invalid dataProvider response for create: missing id"
+ *  without one). The process's own id may not be used as it stands: a process
+ *  numbered 79907 would overwrite the cached record of the service numbered
+ *  79907. The prefix keeps the two id spaces apart - no record of a resource
+ *  ever has an id of this shape - and the acceptance stays what it is: no
+ *  record, only the work which will make one (the job center of #1205 is what
+ *  follows it, #1910). */
+const acceptedRecordId = (processId?: string | number | null): string =>
+  processId === undefined || processId === null
+    ? BACKGROUND_PROCESS_TYPE
+    : `${BACKGROUND_PROCESS_TYPE}:${processId}`
 
 const dataProvider = ({
   total = '/meta/pagination/count',
@@ -350,7 +392,7 @@ const dataProvider = ({
         }
       }).catch((error) => {
         if (axios.isAxiosError(error) && error.status === 400) {
-          handleBadRequest(error)
+          handleJsonApiError(error)
         }
         throw error
       }) 
@@ -519,14 +561,24 @@ const dataProvider = ({
       return await httpClient.client.request(conf).then((response) => {
         const jsonApiDocument = response.data as JsonApiDocument
         const jsonApiResource = jsonApiDocument.data as JsonApiPrimaryData
+        if (response.status === 202 && jsonApiResource?.type === BACKGROUND_PROCESS_TYPE) {
+          // the registration was accepted, nothing was created yet: the answer
+          // names the process which does the work, not a record of this
+          // resource. Handing that back as the new record would answer a
+          // `getOne` of the resource with the attributes of a process, so the
+          // acceptance is translated into the record the caller submitted,
+          // under an id no record of this resource can have (#1910)
+          return { data: { ...params.data, id: acceptedRecordId(jsonApiResource.id) } }
+        }
         return { data: encapsulateJsonApiPrimaryData(jsonApiDocument, jsonApiResource) }
       }).catch(error => {
-        // only an answered 400 carries the json:api errors to map; a request
-        // which never got an answer - a network error, a timeout - has no
-        // response to read and travels on as it is, like update and custom
-        // already do (#1463)
-        if (axios.isAxiosError(error) && error.status === 400) {
-          handleBadRequest(error)
+        // every answered failure carries json:api errors to map - the 403 of a
+        // CSRF rejection among them, whose reason the user has to be able to
+        // read (#1910); a request which never got an answer - a network error,
+        // a timeout - has no response to read and travels on as it is, like
+        // update and custom already do (#1463)
+        if (axios.isAxiosError(error) && error.response !== undefined) {
+          handleJsonApiError(error)
         }
         throw error
       })
@@ -598,7 +650,7 @@ const dataProvider = ({
         }
       }).catch(error => {
         if (axios.isAxiosError(error) && error.status === 400) {
-          handleBadRequest(error)
+          handleJsonApiError(error)
         }
         throw error
       })

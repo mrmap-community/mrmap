@@ -447,17 +447,24 @@ if not CORS_ALLOWED_ORIGINS:
 
 USE_X_FORWARDED_HOST = True
 # What makes both of the following trust the reverse proxy rather than the
-# client: this exact pair. ``USE_X_FORWARDED_HOST`` makes the ``Host`` header
-# of the proxy authoritative, ``SECURE_PROXY_SSL_HEADER`` makes the protocol
-# of the *proxy* authoritative - and only when the named header carries the
-# named value, so a client which forges ``X-Forwarded-Proto`` on a direct
+# client: this exact pair. ``USE_X_FORWARDED_HOST`` makes the
+# ``X-Forwarded-Host`` header of the proxy authoritative for ``get_host()`` -
+# the ``Host`` header is only the fallback for a request which carries no
+# ``X-Forwarded-Host`` at all - and ``SECURE_PROXY_SSL_HEADER`` makes the
+# protocol of the *proxy* authoritative, but only when the named header carries
+# the named value, so a client which forges ``X-Forwarded-Proto`` on a direct
 # connection gets no say. Both of them are only honest while the edge really
 # sets what it forwards: the nginx of ``docker/nginx/mrmap.conf`` normalizes
-# ``X-Forwarded-Proto`` with a ``map`` instead of passing the client value
-# through verbatim, and a deployment with another edge in front owes the same
-# normalization, or it reads its own https traffic as plain http and the SSL
-# redirect below 301s it in a loop. See
-# docs/source/development/environment.rst, ``DJANGO_SECURE_SSL_REDIRECT``.
+# ``X-Forwarded-Proto`` with a ``map`` and names ``X-Forwarded-Host`` itself
+# from ``$http_host``, instead of passing the client value through verbatim, and
+# a deployment with another edge in front owes the same normalization - or it
+# reads its own https traffic as plain http and the SSL redirect below 301s it
+# in a loop. The forwarded host is what the CSRF same-origin check of #1910
+# reads: django compares the ``Origin`` of a state-changing request against
+# ``get_host()``, so an edge which drops the port from the host it forwards
+# rejects every write of its own page on a non-default port. See
+# docs/source/development/environment.rst, ``DJANGO_SECURE_SSL_REDIRECT`` and
+# ``DJANGO_CSRF_TRUSTED_ORIGINS``.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 ################################################################

@@ -228,14 +228,22 @@ credentials, because that frontend authenticates with the session of this backen
 *******************************
 
 The origins whose same-origin ``POST`` may carry this site's CSRF token: a
-``;``/``,` separated list of full origins including the scheme, and every scheme
-named is honoured, so a deployment which serves plain https spells out exactly
-that. This used to be derived from the host allow-list -- every
+``;``/``,` separated list of full origins including the scheme **and the port**,
+and every scheme named is honoured, so a deployment which serves plain https
+spells out exactly that. This used to be derived from the host allow-list -- every
 ``DJANGO_ALLOWED_HOSTS`` entry contributed ``http://`` **and** ``https://`` of
 itself, which turned an internal host name meant for a machine into an origin a
 browser could be lured to. Now the variable is the only source in production, and
 an unset value means django's own same-origin check and nothing else, which is
-what the same-origin topology needs. Outside production the two vite origins join
+what the same-origin topology needs: django compares the ``Origin`` of a
+state-changing request against ``get_host()``, and ``get_host()`` reads the
+``X-Forwarded-Host`` the edge of ``docker/nginx/mrmap.conf`` sets from the address
+it was reached on -- port included. A deployment served by that edge on any port
+is covered by the same-origin check alone and owes nothing here. One behind
+another edge, or behind a TLS terminator which rewrites the host, must name its
+own public origin here, or every write of the UI is answered ``403`` with
+``CSRF Failed: Origin checking failed`` while the login -- a form submit, which
+sends no ``Origin`` -- still works. Outside production the two vite origins join
 automatically. Give up nothing by naming them: an origin which is not listed here
 cannot make a state-changing request of a logged-in browser, it is answered
 ``403 Forbidden`` by the CSRF middleware.

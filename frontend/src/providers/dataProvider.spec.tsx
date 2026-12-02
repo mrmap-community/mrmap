@@ -19,9 +19,9 @@ vi.mock('../jsonapi/utils', () => ({
 const globalMessage = 'There is an existing harvesting job for this service.';
 type ApiError = { detail: string; source?: { pointer?: string }; status?: string; code?: string };
 
-const makeProvider = (errors: ApiError[]) => {
-  const error = new AxiosError('Request failed with status code 400', 'ERR_BAD_REQUEST', undefined, undefined, {
-    data: { errors }, status: 400, statusText: 'Bad Request', headers: {},
+const makeProvider = (errors: ApiError[], status = 400) => {
+  const error = new AxiosError(`Request failed with status code ${status}`, 'ERR_BAD_REQUEST', undefined, undefined, {
+    data: { errors }, status, statusText: '', headers: {},
     config: { headers: new AxiosHeaders() },
   });
   const request = vi.fn().mockRejectedValue(error);
@@ -225,6 +225,129 @@ describe('a request which never got an answer', () => {
     const { provider } = makeRejectingProvider(timeout);
 
     await expect(provider.create('HarvestingJob', { data: {} })).rejects.toBe(timeout);
+  });
+});
+
+/** The provider of a create whose request was answered with `status`. */
+const makeAnsweringProvider = (status: number, data: unknown) => {
+  const request = vi.fn().mockResolvedValue({ status, data });
+  const getAxiosConfigForOperation = vi.fn(() => ({}));
+  const httpClient = {
+    getOperation: vi.fn(() => ({})),
+    getAxiosConfigForOperation,
+    axiosConfigDefaults: {},
+    client: { request, api: { getAxiosConfigForOperation } },
+  } as unknown as OpenAPIClientAxios;
+  return { provider: dataProvider({ httpClient }), request };
+};
+
+/**
+ * The create of the three service resources is answered `202 Accepted` with the
+ * `BackgroundProcess` which was asked to do the work (`AsyncCreateMixin` of
+ * `backend/extras/viewsets.py`): the service row comes into the world in the
+ * task, so the answer of the POST carries no id of the new record at all - only
+ * the id of the process. react-admin insists on an id, and the old answer
+ * handed the process back as if it were the service (#1910).
+ */
+describe('create accepted for background processing', () => {
+  const acceptance = {
+    data: {
+      type: 'BackgroundProcess',
+      id: '79907',
+      attributes: { stringRepresentation: 'registering None' },
+    },
+  };
+
+  it('answers a record with an id, which is what react-admin requires of a create', async () => {
+    const { provider } = makeAnsweringProvider(202, acceptance);
+
+    const { data } = await provider.create('WebMapService', {
+      data: { title: 'x', getCapabilitiesUrl: 'https://example.org/wms' },
+    });
+
+    expect(data.id).toBeTruthy();
+  });
+
+  it('answers the submitted record and never the attributes of the process', async () => {
+    const { provider } = makeAnsweringProvider(202, acceptance);
+
+    const { data } = await provider.create('WebMapService', {
+      data: { title: 'x', getCapabilitiesUrl: 'https://example.org/wms' },
+    });
+
+    // react-admin merges the returned record into the `getOne` cache of its id:
+    // the attributes of a process must not become the cached service of a number
+    expect(data).toMatchObject({ title: 'x', getCapabilitiesUrl: 'https://example.org/wms' });
+    expect(data).not.toHaveProperty('stringRepresentation');
+    expect(data).not.toHaveProperty('type');
+  });
+
+  it('keeps the id of the acceptance out of the id space of the resource', async () => {
+    const { provider } = makeAnsweringProvider(202, acceptance);
+
+    const { data } = await provider.create('WebMapService', { data: { title: 'x' } });
+
+    // a plain "79907" would collide with the service numbered 79907
+    expect(data.id).toBe('BackgroundProcess:79907');
+  });
+
+  it('answers an id even when the acceptance names no process id', async () => {
+    // the case the issue measured: an answer whose primary data carries the
+    // process and nothing of a record - no id at all
+    const { provider } = makeAnsweringProvider(202, {
+      data: { type: 'BackgroundProcess', attributes: { status: 'queued' } },
+    });
+
+    const { data } = await provider.create('WebMapService', { data: { title: 'x' } });
+
+    expect(data.id).toBe('BackgroundProcess');
+  });
+
+  it('leaves a create which answered a record of its own alone', async () => {
+    const { provider } = makeAnsweringProvider(201, {
+      data: { type: 'User', id: 'u9', attributes: { username: 'ada' } },
+    });
+
+    const { data } = await provider.create('User', { data: { username: 'ada' } });
+
+    // the mocked encapsulate is the identity, so this is the document's own data
+    expect(data).toEqual({ type: 'User', id: 'u9', attributes: { username: 'ada' } });
+  });
+});
+
+/**
+ * The reason of a refused write has to reach the user: the CSRF rejection of
+ * #1910 answered 403 with the reason in its body and the UI repeated nothing but
+ * a status line, because only an answered 400 was ever read.
+ */
+describe('a refused create names the server answer', () => {
+  const csrfFailure = {
+    errors: [{
+      detail: 'CSRF Failed: Origin checking failed - http://127.0.0.1:18081 does not match any trusted origins.',
+      status: '403',
+      code: 'permission_denied',
+    }],
+  };
+
+  it('notifies what the server said, with the status the server answered', async () => {
+    const provider = makeProvider(csrfFailure.errors, 403);
+
+    await expect(provider.create('WebMapService', { data: { title: 'x' } }))
+      .rejects.toMatchObject({
+        message: csrfFailure.errors[0].detail,
+        status: 403,
+        body: { errors: { root: { serverError: csrfFailure.errors[0].detail } } },
+      });
+  });
+
+  it('keeps the answered document reachable for the auth contract of #834', async () => {
+    const provider = makeProvider(csrfFailure.errors, 403);
+
+    // authProvider.checkError reads the json:api code off the response body to
+    // tell a dead credential from a refused action; a mapped error which lost
+    // the document would log a live session out or keep a dead one
+    await expect(provider.create('WebMapService', { data: { title: 'x' } }))
+      .rejects.toMatchObject({ response: { data: csrfFailure } });
   });
 });
 

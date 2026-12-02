@@ -129,6 +129,75 @@ class CsrfTrustedOriginsTests(SimpleTestCase):
             [*VITE, "https://geo.example"])
 
 
+class EdgeForwardedHostTests(SimpleTestCase):
+    """The edge must name the host django derives its own origin from (#1910).
+
+    ``USE_X_FORWARDED_HOST`` makes ``X-Forwarded-Host`` the host of
+    ``get_host()``, and the CSRF same-origin check compares the ``Origin`` of a
+    state-changing request against ``scheme://get_host()``. An edge which
+    forwards no host at all - or one which forwards ``$host``, the hostname
+    *without* the port - makes django answer its own origin without the port,
+    and every ``POST`` of the page it serves is then rejected on any port but
+    the default one. Nothing in the answer says so: the campaign measured
+    ``CSRF Failed: Origin checking failed - http://127.0.0.1:18081 does not
+    match any trusted origins`` for every write of the UI of the shipped compose
+    stack, while the login - a form submit, which sends no ``Origin`` - worked.
+    """
+
+    # the two locations which proxy to django: the api mounts and the websockets
+    DJANGO_LOCATIONS = (
+        "location ~ ^/(api|csw|django-admin|mrmap-proxy|media)/",
+        "location ^~ /ws/",
+    )
+
+    def setUp(self):
+        if not EDGE_CONF.is_file():
+            # the QA container binds ./backend only, so the edge of the
+            # frontend is not inside the image which runs this suite; on a
+            # checkout the file is there and the check is real
+            self.skipTest(f"no {EDGE_CONF} on this runner")
+        self.conf = EDGE_CONF.read_text(encoding="utf-8")
+
+    def _location_block(self, header: str) -> str:
+        """The body of one location of the shipped server.
+
+        No location of that server is nested, so the body ends with the first
+        line which is nothing but the closing brace. Enough to ask one location
+        about its own forwarded headers without a nginx parser - and line based
+        on purpose: the word ``location`` appears in the comments above these
+        blocks too, and a comment is not the end of one.
+        """
+        lines = self.conf.splitlines()
+        for index, line in enumerate(lines):
+            if header not in line:
+                continue
+            body = []
+            for inner in lines[index + 1:]:
+                if inner.strip() == "}":
+                    return "\n".join(body)
+                body.append(inner)
+            self.fail(f"the {header!r} location of the edge is never closed")
+        self.fail(f"the edge has no {header!r} location")
+
+    def test_every_django_location_names_the_forwarded_host_with_its_port(self):
+        self.assertTrue(
+            settings.USE_X_FORWARDED_HOST,
+            "the pairing below only matters while django trusts X-Forwarded-Host")
+        for location in self.DJANGO_LOCATIONS:
+            with self.subTest(location=location):
+                self.assertEqual(
+                    re.findall(r"proxy_set_header\s+X-Forwarded-Host\s+(\S+)\s*;",
+                               self._location_block(location)),
+                    ["$http_host"],
+                    "the location forwards no host, or one without the port: "
+                    "django then builds its own origin without the port and "
+                    "rejects every write of the page it serves")
+
+    def test_the_requester_never_names_the_host_itself(self):
+        """Whoever names the host names the origin the CSRF check accepts."""
+        self.assertNotIn("$http_x_forwarded_host", self.conf)
+
+
 class CorsDecisionTests(SimpleTestCase):
     def test_production_without_a_list_allows_no_origin_at_all(self):
         """The removed fallback was CORS_ALLOW_ALL_ORIGINS = True."""

@@ -36,10 +36,17 @@ no route, and no existing setting is read or rewritten.
 
 A failed start never fails the process. A missing package, a missing endpoint, a
 malformed value or a constructor which raises leaves telemetry off in that process
-with one logged error; both providers are constructed completely before either
-becomes a process global, and a failure after that point shuts both providers down
-and undoes the instrumentor patching again, so no half pipeline and no orphaned
-exporter thread is left behind.
+with one logged error - the missing packages are named, anything else is logged
+with its traceback. What such a start leaves behind is bounded by the SDK, not by
+this integration: both providers are constructed completely before either becomes a
+process global, so a failure up to that point installs nothing at all and a later
+call may try again. A failure after the two ``set_*`` calls of the SDK drains both
+providers and undoes the instrumentor patching again, so no half pipeline and no
+orphaned exporter thread is left behind - but those setters are write-once and the
+integration never resets their private state, so the drained providers stay as this
+process' globals. Such a start is therefore marked and *not* retried in the same
+process, where a second attempt would only build a provider set nothing would use:
+the process runs without telemetry until it is restarted.
 
 A deployment enables it with the values ADR-0003 proposes as a *starting
 hypothesis* - they are a starting point, not measured tuning:
@@ -147,27 +154,26 @@ own default. Defaults below are those of the pinned release, not of MrMap.
        starting value. The sampler itself is fixed by the integration and
        ``OTEL_TRACES_SAMPLER`` is deliberately not passed through: a deployment
        which could select ``always_on`` could select 100 % of its public traffic.
-   * - ``OTEL_SERVICE_NAME``, ``OTEL_RESOURCE_ATTRIBUTES``
-     - The resource of the process. The integration supplies only
-       ``service.name`` (``mrmap-http`` / ``mrmap-worker`` / ``mrmap-beat``) and
-       only when the operator names neither: an explicit ``OTEL_SERVICE_NAME``
-       wins over the role name, which is what a fleet that prefers one name has
-       to set. What leaves is then *rebuilt* from an allowlist of names —
-       ``service.name``, ``service.instance.id`` and the three
-       ``telemetry.sdk.*`` names of the SDK's own detector — because a resource
-       rides on every span and every metric point: whatever else the SDK's
-       detectors produce, or whatever an operator writes into
-       ``OTEL_RESOURCE_ATTRIBUTES``, ``host.*``, ``process.*`` and ``os.*`` do not
-       reach a store. A surviving value must match ``SAFE_RESOURCE_VALUE`` in
-       full — a short, flat, printable token — so a URL, a credential shape or
-       any other text the policy cannot read is dropped rather than examined.
-       ``service.instance.id`` is never taken from the environment but generated
-       fresh per process (a UUID4, the native shape of the SDK's own detector):
-       it is what keeps the cumulative streams of the several workers of one
-       deployment apart at the store (#1778 reads it), and one constant shared
-       through a fleet-wide ``OTEL_RESOURCE_ATTRIBUTES`` — or a provider built
-       before a fork — would silently merge them. No host, cloud, container or
-       process detector is enabled.
+   * - ``OTEL_SERVICE_NAME``
+     - The one operator input the resource takes. The integration supplies
+       ``service.name`` itself (``mrmap-http`` / ``mrmap-worker`` / ``mrmap-beat``)
+       and an explicit ``OTEL_SERVICE_NAME`` wins over the role name, which is what
+       a fleet that prefers one name has to set. That name is operator content of
+       this process' own environment, and that is its trust boundary: the same
+       environment chooses the two endpoints and the sampler's rate, and no caller
+       of the application can write to it. ``OTEL_RESOURCE_ATTRIBUTES`` is
+       deliberately *not* read and no detector runs at all — the resource is
+       written attribute by attribute, so neither a ``host.*``, ``process.*`` or
+       ``os.*`` of a detector nor an attribute which would override the SDK
+       metadata can reach a store. What leaves is exactly six names:
+       ``service.name``, ``service.instance.id``, ``service.version`` (the generated
+       projection of the root ``VERSION`` file, #1579) and the three
+       ``telemetry.sdk.*`` of the installed SDK. ``service.instance.id`` is never
+       taken from the environment but generated fresh per process (a UUID4, the
+       native shape of the SDK's own detector): it is what keeps the cumulative
+       streams of the several workers of one deployment apart at the store (#1778
+       reads it), and one constant shared through a fleet-wide variable — or a
+       provider built before a fork — would silently merge them.
    * - ``OTEL_BSP_MAX_QUEUE_SIZE``, ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE``,
        ``OTEL_BSP_SCHEDULE_DELAY``
      - The bounds of the batch span processor: 2048, 512 and 5000 ms by default,
@@ -286,27 +292,32 @@ the integration.
        matched on a prefix. Spans of any other instrumentation scope are dropped
        outright.
    * - Resource
-     - Rebuilt from the allowlisted names with values in the flat-token grammar:
-       ``telemetry.sdk.*``, the role name of ``service.name`` (or the operator's
-       ``OTEL_SERVICE_NAME`` / ``OTEL_RESOURCE_ATTRIBUTES`` name), and a
-       ``service.instance.id`` generated fresh per process - never inherited, so
-       no shared constant can merge the cumulative streams of several workers.
-       No address, container id or user name, because no detector is enabled and
-       nothing else survives the rebuild.
+     - Written attribute by attribute rather than filtered from what a detector
+       assembled: the ``telemetry.sdk.*`` of the installed SDK, the
+       ``service.version`` of the application, the role name of
+       ``service.name`` (or the operator's ``OTEL_SERVICE_NAME``, the one
+       environment value it takes), and a ``service.instance.id`` generated fresh
+       per process - never inherited, so no shared constant can merge the
+       cumulative streams of several workers. No address, container id or user
+       name, because no detector runs, ``OTEL_RESOURCE_ATTRIBUTES`` is not read
+       and no other name can reach a store.
    * - Metric dimensions
      - The HTTP duration histogram is projected by a native View to
-       ``url.scheme``, ``http.route`` and ``http.response.status_code``, with the
+       ``http.route`` and ``http.response.status_code``, with the
        explicit buckets of ``HTTP_DURATION_BOUNDARIES`` including the **0.4 s**
        boundary the slow-request comparison of #1781 reads. The choice is by
-       *value*, because a ``View`` filters attribute keys and cannot constrain
+       *provenance*, because a ``View`` filters attribute keys and cannot constrain
        values: ``http.route`` is a template of the URLconf (the instrumentor
-       takes it from the resolver match, never from the path), the status code is
-       an integer and the scheme is set by the WSGI server.
+       takes it from the resolver match, never from the path) and the status code
+       is the integer of the response.
        ``http.request.method`` is off the list although the semantic convention
        names it - its value is the method token of the request line, text a
-       caller chooses - and so is ``error.type``, the qualname of whatever the
-       application raised; a failed request stays identifiable by its status
-       code. The projection happens before
+       caller chooses - so is ``error.type``, the qualname of whatever the
+       application raised, and so is ``url.scheme``: the instrumentor reads it
+       from ``environ["wsgi.url_scheme"]``, which gunicorn overwrites with the
+       ``X-Forwarded-Proto`` of a peer it trusts through ``FORWARDED_ALLOW_IPS``,
+       so it is not positively server-set on the pinned release. A failed request
+       stays identifiable by its status code. The projection happens before
        aggregation, which is where the memory a View saves is saved. It is also
        the only cardinality bound this integration configures: the pinned SDK caps
        each instrument at 2000 series through the ``cardinality_limits`` argument
@@ -316,10 +327,12 @@ the integration.
        not from a limit which discards what is left. The legacy millisecond twin
        ``http.server.duration`` - the stream the instrumentor records when
        ``OTEL_SEMCONV_STABILITY_OPT_IN`` is not ``http`` - has a View of its own
-       onto the two names of its own convention whose values identify nothing
-       (``http.status_code``, ``http.scheme`` - not ``http.method``, for the same
-       reason as the stable stream) and the same
-       buckets scaled to milliseconds, so a deployment which leaves that variable
+       onto the one name of that convention the instrumentor fills with an integer
+       (``http.status_code``; the whitelist of that convention also offers
+       ``http.method``, ``http.url``, ``http.target``, ``http.host``,
+       ``http.server_name``, ``http.scheme`` and ``net.host.port``, all of them
+       caller- or host-derived text) and the same buckets scaled to milliseconds, so
+       a deployment which leaves that variable
        unset neither loses its request durations nor exports a host name.
 
        - What may leave the process is an allowlist: the two duration histograms
@@ -430,11 +443,13 @@ flag and of the deferred instrumentors from both the pins and the configuration.
 
 What they cannot assert from inside a test container is the shape of a real
 process: one provider and one export pipeline per enabled gunicorn worker and
-worker child, one server span per sampled request, and behaviour while a store is
-unreachable. That evidence belongs to #1780, which measures it on the real pinned
-Compose stack; at the time of writing no authorized run of that stack has been
-reported, so it is **BLOCKED**, not passed - treat any statement about overhead,
-parity or store-side content here as unmeasured until #1780 reports. There is no
-separate probe script: what a probe once collected is asserted by the focused
-decoded-payload tests above, and the stack run belongs to #1780 rather than to a
-second harness.
+worker child, one server span per sampled request, the trace id of an HTTP request
+really arriving on the worker child which runs its task, and behaviour while a
+store is unreachable. That is the acceptance evidence of #1779 itself, measured on
+the real pinned Compose stack; no authorized run of that stack has been possible on
+the runners available so far, so it is **BLOCKED**, not passed. The overhead and
+parity measurement against the authoritative collectors is the separate work of
+#1780. Treat any statement about overhead, parity or store-side content here as
+unmeasured until those runs report. There is no separate probe script: what a probe
+once collected is asserted by the focused decoded-payload tests above and by the
+stack run of #1779, not by a second harness.

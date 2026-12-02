@@ -22,11 +22,16 @@ x-otel-env: &otel-env
   # proposes as a starting point rather than as tuning, is documented in
   # docs/source/development/observability-integration.rst.
   MRMAP_OTEL_ENABLED:
-  # identity: OTEL_SERVICE_NAME is overridden per role by the integration
-  # (mrmap-http / mrmap-worker / mrmap-beat), so this is for a deployment which
-  # wants one name for the whole fleet.
+  # identity. OTEL_SERVICE_NAME is the operator's one lever over the resource: the
+  # integration names the role itself (mrmap-http / mrmap-worker / mrmap-beat)
+  # unless this says otherwise, and the value is trusted as operator content of
+  # this file - the same environment which chooses the two endpoints and the
+  # sampler's rate, and which no caller of the application can write to.
+  # OTEL_RESOURCE_ATTRIBUTES is deliberately not listed: system/telemetry.py writes
+  # the resource attribute by attribute, so a variable which names any attribute -
+  # the SDK metadata and the per-process instance id included - would ask for
+  # something the integration does not read.
   OTEL_SERVICE_NAME:
-  OTEL_RESOURCE_ATTRIBUTES:
   # the two complete URLs of the receiving stores; no exporter is created for a
   # signal which has none, and there is no third endpoint: OTLP logs are deferred
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:

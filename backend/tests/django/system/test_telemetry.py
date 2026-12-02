@@ -16,6 +16,7 @@ classes only call functions.
 
 import builtins
 import importlib
+import os
 import pathlib
 import re
 from unittest import skipUnless
@@ -129,20 +130,25 @@ class TelemetryPolicyTests(SimpleTestCase):
         self.assertIn(0.4, boundaries)
 
     def test_the_http_dimensions_are_the_reviewed_safe_ones(self):
-        # a View projects attribute *keys*; it cannot constrain their values. So
-        # a dimension survives only when its value is structurally safe: a
-        # template of the URLconf (the instrumentor takes http.route from the
-        # resolver match, never from the path), an integer, or a scheme the WSGI
-        # server set. ``http.request.method`` and the legacy ``http.method`` are
-        # off the list although the semantic convention names them: their value
-        # is the method token of the request line, text a caller chooses.
-        # ``error.type`` is off it too - the qualname of whatever the application
-        # raised. A failed request stays identifiable by its status code.
+        # a View projects attribute *keys*; it cannot constrain their values. So a
+        # dimension survives only when the pinned instrumentor can write nothing but
+        # a structurally safe value into it: ``http.route`` comes from the resolver
+        # match of the middleware's ``process_view`` - a template of this project's
+        # URLconf, never the request path - and ``http.response.status_code`` is the
+        # integer of the response. Off the list although the semantic convention
+        # names them: ``http.request.method`` (the method token of the request line,
+        # text a caller chooses), ``error.type`` (the qualname of whatever the
+        # application raised) and ``url.scheme``, which the instrumentor reads from
+        # ``environ["wsgi.url_scheme"]`` - a value the WSGI server sets, but one
+        # gunicorn overwrites with the ``X-Forwarded-Proto`` of a peer it trusts via
+        # ``FORWARDED_ALLOW_IPS``, so it is not positively server-set. A failed
+        # request stays identifiable by its status code.
         self.assertEqual(set(telemetry.HTTP_DURATION_ATTRIBUTE_KEYS),
-                         {"url.scheme", "http.route", "http.response.status_code"})
+                         {"http.route", "http.response.status_code"})
         self.assertNotIn("http.request.method",
                          telemetry.HTTP_DURATION_ATTRIBUTE_KEYS)
         self.assertNotIn("error.type", telemetry.HTTP_DURATION_ATTRIBUTE_KEYS)
+        self.assertNotIn("url.scheme", telemetry.HTTP_DURATION_ATTRIBUTE_KEYS)
 
     def test_the_unsafe_streams_are_dropped_and_not_replaced(self):
         # an allowlist of what may leave the process, not a denylist of today's
@@ -155,12 +161,16 @@ class TelemetryPolicyTests(SimpleTestCase):
                 self.assertNotIn(name, telemetry.SELECTED_METRICS)
         # the legacy twin of the duration histogram is *projected*, not dropped, so
         # the safe request-duration stream survives whichever way the native
-        # semantic-convention opt-in of the deployment is set; its projection keeps
-        # only the two names of that convention whose values identify nothing
+        # semantic-convention opt-in of the deployment is set. Of the names that
+        # convention's whitelist offers, only the integer status code identifies
+        # nothing: the method, the URL, the target, the host, the server name, the
+        # scheme and the port are all caller- or host-derived text.
         self.assertEqual(set(telemetry.LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS),
-                         {"http.status_code", "http.scheme"})
-        self.assertNotIn("http.method",
-                         telemetry.LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS)
+                         {"http.status_code"})
+        for name in ("http.method", "http.url", "http.target", "http.host",
+                     "http.server_name", "http.scheme", "net.host.port"):
+            with self.subTest(name=name):
+                self.assertNotIn(name, telemetry.LEGACY_HTTP_DURATION_ATTRIBUTE_KEYS)
         self.assertEqual(list(telemetry.LEGACY_HTTP_DURATION_BOUNDARIES),
                          [boundary * 1000
                           for boundary in telemetry.HTTP_DURATION_BOUNDARIES])
@@ -260,39 +270,80 @@ class TelemetryPolicyTests(SimpleTestCase):
             with self.subTest(key=key, value=value):
                 self.assertEqual(telemetry._is_safe_attribute(key, value), safe)
 
-    def test_the_resource_identity_is_generated_per_process(self):
-        """A shared ``service.instance.id`` never collapses the cumulative streams.
+    def test_the_resource_is_written_attribute_by_attribute(self):
+        """No detector runs, so no name this module does not write can travel.
 
-        The name is allowlisted but its value is never taken from the
-        environment: an operator who pins one ``service.instance.id`` in a
-        fleet-wide ``OTEL_RESOURCE_ATTRIBUTES`` - or a provider built before a
-        fork - would otherwise merge the cumulative points of every process
-        which carries it (#1778 reads this identity to keep the writers apart).
+        The resource rides on *every* span and every metric point of the process, so
+        it is built here rather than filtered from what ``Resource.create`` and the
+        SDK's entry point detectors assembled: neither a ``host.name``, ``process.*``
+        or ``os.*`` of a detector nor anything a later release of one invents can
+        reach a store, and the SDK metadata cannot be forged from the environment.
         """
         import uuid as uuid_module
 
-        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.version import __version__ as sdk_version
 
-        common = {"service.name": "mrmap-worker",
-                  "service.instance.id": "one-shared-constant"}
-        first = telemetry._safe_resource(Resource(attributes=common))
-        second = telemetry._safe_resource(Resource(attributes=common))
-        self.assertNotEqual(first.attributes["service.instance.id"],
-                            "one-shared-constant")
-        self.assertNotEqual(first.attributes["service.instance.id"],
-                            second.attributes["service.instance.id"])
-        # the native shape of the SDK's own detector, so a store cannot tell
-        # the two apart
+        with patch.dict(os.environ, {}, clear=True):
+            attributes = dict(telemetry._resource("worker").attributes)
         self.assertEqual(
-            uuid_module.UUID(first.attributes["service.instance.id"]).version, 4)
-        self.assertEqual(first.attributes["service.name"], "mrmap-worker")
-        # a value outside the flat-token grammar is dropped, not exported
-        sneaky = telemetry._safe_resource(Resource(attributes={
-            "service.name": "http://user:token@secret.host/x",
-            "telemetry.sdk.name": "opentelemetry"}))
-        self.assertNotIn("service.name", sneaky.attributes)
-        self.assertEqual(sneaky.attributes["telemetry.sdk.name"],
-                         "opentelemetry")
+            set(attributes),
+            {"service.name", "service.instance.id", "service.version",
+             "telemetry.sdk.name", "telemetry.sdk.language",
+             "telemetry.sdk.version"})
+        self.assertEqual(attributes["service.name"], "mrmap-worker")
+        self.assertEqual(attributes["telemetry.sdk.name"], "opentelemetry")
+        self.assertEqual(attributes["telemetry.sdk.language"], "python")
+        self.assertEqual(attributes["telemetry.sdk.version"], sdk_version)
+        # the application's own version, from the generated projection of the root
+        # VERSION file - not from a variable a deployment could set
+        from MrMap.version import VERSION
+
+        self.assertEqual(attributes["service.version"], VERSION)
+        # the native shape of the SDK's own detector, so a store cannot tell the
+        # two apart
+        self.assertEqual(uuid_module.UUID(attributes["service.instance.id"]).version,
+                         4)
+
+    def test_the_instance_id_is_generated_here_and_never_inherited(self):
+        """A shared ``service.instance.id`` would collapse the cumulative streams.
+
+        #1778 reads this identity to keep the writers of one role apart - the forked
+        gunicorn children, the worker pool, the beat scheduler. A value read from the
+        environment, or one provider shared by a fork, would silently merge their
+        cumulative points, so the name is generated per call and per process.
+        """
+        import uuid as uuid_module
+
+        with patch.dict(os.environ, {}, clear=True):
+            first = telemetry._resource("worker").attributes
+            second = telemetry._resource("worker").attributes
+        self.assertNotEqual(first["service.instance.id"],
+                            second["service.instance.id"])
+        for attributes in (first, second):
+            self.assertEqual(
+                uuid_module.UUID(attributes["service.instance.id"]).version, 4)
+
+    def test_the_operators_service_name_is_the_only_input_it_takes(self):
+        """The one lever over the identity of the telemetry, and its boundary.
+
+        ``OTEL_SERVICE_NAME`` is operator content of this process' own environment -
+        the same environment which chooses the two endpoints and the sampler's rate,
+        and which no caller of the application can write to. The SDK's
+        ``OTEL_RESOURCE_ATTRIBUTES`` is deliberately *not* read: it names any
+        attribute, so honouring it would let the environment override the SDK
+        metadata and the instance id.
+        """
+        with patch.dict(os.environ, {
+                telemetry.SERVICE_NAME_ENV_VAR: "  mrmap-fleet-a  ",
+                "OTEL_RESOURCE_ATTRIBUTES": "service.name=from.attributes,"
+                                            "telemetry.sdk.name=other,"
+                                            "host.name=worker-7"}):
+            attributes = dict(telemetry._resource("worker").attributes)
+        self.assertEqual(attributes["service.name"], "mrmap-fleet-a")
+        self.assertEqual(attributes["telemetry.sdk.name"], "opentelemetry")
+        self.assertNotIn("host.name", attributes)
+        with patch.dict(os.environ, {telemetry.SERVICE_NAME_ENV_VAR: "   "}):
+            self.assertEqual(telemetry._service_name("beat"), "mrmap-beat")
 
     def test_no_request_is_instrumented_twice(self):
         # one role table, and no role for the ASGI server: it answers only /ws/,
@@ -438,9 +489,11 @@ class TelemetryDisabledTests(SimpleTestCase):
     def setUp(self):
         # every test here starts from "this process installed nothing"
         telemetry._installed_process = None
+        telemetry._install_failed = False
 
     def tearDown(self):
         telemetry._installed_process = None
+        telemetry._install_failed = False
 
     @patch.dict("os.environ", DISABLED, clear=True)
     def test_setup_returns_none_and_patches_nothing(self):
@@ -518,9 +571,11 @@ class TelemetryStartupFailureTests(SimpleTestCase):
 
     def setUp(self):
         telemetry._installed_process = None
+        telemetry._install_failed = False
 
     def tearDown(self):
         telemetry._installed_process = None
+        telemetry._install_failed = False
 
     def _enabled(self):
         return patch.dict("os.environ", dict(
@@ -545,6 +600,8 @@ class TelemetryStartupFailureTests(SimpleTestCase):
         self.assertEqual(installed, [],
                          "a failed start installed a process global")
         self.assertIsNone(telemetry._installed_process)
+        self.assertFalse(telemetry._install_failed,
+                         "nothing was installed, so a later call may try again")
         undone.assert_called_once()
 
     def test_a_failure_after_the_installs_shuts_both_providers_down(self):
@@ -575,6 +632,59 @@ class TelemetryStartupFailureTests(SimpleTestCase):
                         "the span pipeline of the failed start was not drained")
         self.assertTrue(exporters[1].shutdown_called,
                         "the metric pipeline of the failed start was not drained")
+        self.assertTrue(telemetry._install_failed,
+                        "the drained providers stay as the process globals")
+
+    def test_an_exporter_which_raises_for_another_reason_still_fails_open(self):
+        """The promise covers more than a missing package.
+
+        ``_native_exporters`` is where the two OTLP/HTTP constructors run, and a
+        constructor can fail for reasons which are not an ``ImportError``: a change
+        of the pinned exporter, a value its own environment validation rejects. None
+        of them may reach the process which asked for telemetry, and none of them
+        happens after a global was written, so this start is still retryable.
+        """
+        with self._enabled(), \
+                patch("system.telemetry._native_exporters",
+                      side_effect=RuntimeError("simulated exporter change")), \
+                patch("opentelemetry.trace.set_tracer_provider") as set_traces, \
+                patch("opentelemetry.metrics.set_meter_provider") as set_metrics, \
+                self.assertLogs("system.telemetry", level="ERROR") as logs:
+            self.assertIsNone(telemetry.setup_telemetry("http"))
+        set_traces.assert_not_called()
+        set_metrics.assert_not_called()
+        self.assertIsNone(telemetry._installed_process)
+        self.assertFalse(telemetry._install_failed,
+                         "nothing was installed, so a later call may try again")
+        # the operator sees what broke, not just that something did
+        self.assertIn("Traceback", "\n".join(logs.output))
+
+    def test_a_start_which_failed_after_the_installs_is_not_retried(self):
+        """What the write-once globals leave a process after a late failure.
+
+        The drained providers stay as this process' globals and the SDK will never
+        replace them, so a second call must not build a set nothing would use: it is
+        a logged no-op and the process runs without telemetry until it is restarted.
+        """
+        exporters = _collecting_exporters()
+        with self._enabled(), \
+                patch("system.telemetry._native_exporters",
+                      return_value=exporters), \
+                patch("opentelemetry.trace.set_tracer_provider"), \
+                patch("opentelemetry.metrics.set_meter_provider"), \
+                patch("system.telemetry._instrument",
+                      side_effect=RuntimeError("simulated instrumentor change")), \
+                patch("system.telemetry._uninstrument_quietly"), \
+                self.assertLogs("system.telemetry", level="ERROR"):
+            self.assertIsNone(telemetry.setup_telemetry("http"))
+        self.assertTrue(telemetry._install_failed)
+
+        with self._enabled(), \
+                patch("system.telemetry._native_exporters") as native, \
+                self.assertLogs("system.telemetry", level="WARNING") as logs:
+            self.assertIsNone(telemetry.setup_telemetry("http"))
+        native.assert_not_called()
+        self.assertIn("write-once", "\n".join(logs.output))
 
 
 @skipUnless(OTEL_INSTALLED, "the pinned OpenTelemetry packages are not installed")
@@ -595,6 +705,9 @@ class TelemetryEnabledTests(SimpleTestCase):
             OTEL_ENDPOINTS, **{
                 telemetry.ENABLE_ENV_VAR: "true",
                 telemetry.SAMPLER_ARG_ENV_VAR: "1.0",
+                # the role name, not a name of a deployment which happens to
+                # share its environment with this test runner
+                telemetry.SERVICE_NAME_ENV_VAR: "",
                 # the reader thread is not what these tests observe; the metric
                 # data is collected explicitly through force_flush()
                 "OTEL_METRIC_EXPORT_INTERVAL": "3600000"}))
@@ -603,6 +716,7 @@ class TelemetryEnabledTests(SimpleTestCase):
                             return_value=cls.exporters)
         cls._native.start()
         telemetry._installed_process = None
+        telemetry._install_failed = False
         cls.applied = telemetry.setup_telemetry("http")
 
     @classmethod
@@ -630,6 +744,7 @@ class TelemetryEnabledTests(SimpleTestCase):
         cls._native.stop()
         cls._environment.stop()
         telemetry._installed_process = None
+        telemetry._install_failed = False
         super().tearDownClass()
 
     def exported_spans(self):
@@ -860,6 +975,7 @@ class TelemetryEnabledTests(SimpleTestCase):
             name=telemetry.HTTP_SERVER_DURATION, unit="s",
             description="Duration of HTTP server requests.").record(0.4, {
                 "http.request.method": "GET", "url.scheme": "http",
+                "error.type": "django.exceptions.NotFound",
                 "http.route": "api/schema",
                 "http.response.status_code": 200,
                 "client.address": "10.0.0.5",
@@ -878,14 +994,19 @@ class TelemetryEnabledTests(SimpleTestCase):
                   for point in metric.data.data_points]
         self.assertTrue(points)
         point = points[-1]
-        # the method is projected away with the caller-identifying names: a
-        # View filters keys and cannot bound the value of the request line
+        # what survives is what the pinned instrumentor can only fill with a value
+        # this module can name: the route of the resolver match and the integer
+        # status. The rest of the semantic convention is projected away - the method
+        # token a caller chooses, the qualname behind ``error.type``, the scheme the
+        # instrumentor reads from ``wsgi.url_scheme`` after gunicorn may have let a
+        # trusted proxy overwrite it, and every caller-identifying name.
         self.assertEqual(set(point.attributes),
-                         {"url.scheme", "http.route",
-                          "http.response.status_code"})
+                         {"http.route", "http.response.status_code"})
         self.assertEqual(list(point.explicit_bounds),
                          list(telemetry.HTTP_DURATION_BOUNDARIES))
         self.assertNotIn("10.0.0.5", str(point.attributes))
+        self.assertNotIn("django.exceptions", str(point.attributes))
+        self.assertNotIn("/api/v3/services", str(point.attributes))
         # 0.4 s is counted in the bucket above the 0.4 boundary, which is the
         # reading the slow-request comparison of #1781 takes
         self.assertEqual(sum(point.bucket_counts), 1)
@@ -897,10 +1018,12 @@ class TelemetryEnabledTests(SimpleTestCase):
         """The safe stream survives the semantic convention a deployment picks.
 
         With ``OTEL_SEMCONV_STABILITY_OPT_IN`` unset the instrumentor records the
-        legacy millisecond histogram instead of the stable one, and its own
-        attribute set offers ``http.host``, ``http.server_name`` and
-        ``net.host.port``: the second View is what keeps a deployment which makes
-        that choice from losing request durations or exporting a host name.
+        legacy millisecond histogram instead of the stable one, and the whitelist of
+        that convention is host- and caller-derived almost throughout: ``http.method``,
+        ``http.url``, ``http.target``, ``http.host``, ``http.server_name``,
+        ``http.scheme`` and ``net.host.port``. The second View keeps the stream and
+        projects it onto the one name of that set the instrumentor fills with an
+        integer of its own.
         """
         from opentelemetry import metrics
 
@@ -922,8 +1045,7 @@ class TelemetryEnabledTests(SimpleTestCase):
                   for point in metric.data.data_points]
         self.assertTrue(points, "the legacy duration stream was dropped")
         point = points[-1]
-        self.assertEqual(set(point.attributes),
-                         {"http.status_code", "http.scheme"})
+        self.assertEqual(set(point.attributes), {"http.status_code"})
         self.assertEqual(list(point.explicit_bounds),
                          list(telemetry.LEGACY_HTTP_DURATION_BOUNDARIES))
         self.assertNotIn("42", str(point.attributes))
@@ -1042,15 +1164,18 @@ class TelemetryEnabledTests(SimpleTestCase):
         for name, attributes in (("span", span_resources[-1]),
                                  ("metric", metric_resources[0])):
             with self.subTest(signal=name):
-                for attribute in attributes:
-                    self.assertFalse(
-                        attribute.startswith(("host.", "os.", "process.",
-                                              "container.")),
-                        "%s resource leaked %s" % (name, attribute))
+                # the whole table, not a denylist of what the pinned SDK adds by
+                # default: no ``host.*``, ``os.*``, ``process.*`` or ``container.*``
+                # of a detector, and nothing an operator's
+                # ``OTEL_RESOURCE_ATTRIBUTES`` could have put there
+                self.assertEqual(
+                    set(attributes),
+                    {"service.name", "service.instance.id", "service.version",
+                     "telemetry.sdk.name", "telemetry.sdk.language",
+                     "telemetry.sdk.version"})
                 # the role marker of #1778's stores, which is what the dashboards
                 # filter on
                 self.assertEqual(attributes["service.name"], "mrmap-http")
-                self.assertIn("telemetry.sdk.name", attributes)
         for attribute in ("service.name", "service.instance.id",
                           "telemetry.sdk.name"):
             with self.subTest(attribute=attribute):

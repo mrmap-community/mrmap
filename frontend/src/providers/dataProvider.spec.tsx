@@ -246,8 +246,10 @@ const makeAnsweringProvider = (status: number, data: unknown) => {
  * `BackgroundProcess` which was asked to do the work (`AsyncCreateMixin` of
  * `backend/extras/viewsets.py`): the service row comes into the world in the
  * task, so the answer of the POST carries no id of the new record at all - only
- * the id of the process. react-admin insists on an id, and the old answer
- * handed the process back as if it were the service (#1910).
+ * the id of the process. The provider must not turn that answer into a record
+ * of the service resource: react-admin merges whatever a create answers into
+ * the `getOne` cache of the resource, and a cached service which the worker has
+ * not created yet is a lie the whole UI then believes (#1910).
  */
 describe('create accepted for background processing', () => {
   const acceptance = {
@@ -258,58 +260,61 @@ describe('create accepted for background processing', () => {
     },
   };
 
-  it('answers a record with an id, which is what react-admin requires of a create', async () => {
+  it('refuses to answer a 202 as a created record', async () => {
     const { provider } = makeAnsweringProvider(202, acceptance);
 
-    const { data } = await provider.create('WebMapService', {
+    // no fabricated id, no record of the resource - the standard create has no
+    // honest answer for an acceptance and says so instead of caching one
+    await expect(
+      provider.create('WebMapService', { data: { title: 'x', getCapabilitiesUrl: 'https://example.org/wms' } }),
+    ).rejects.toBeInstanceOf(HttpError);
+  });
+
+  it('answers the accepted registration with the real process and nothing invented', async () => {
+    const { provider } = makeAnsweringProvider(202, acceptance);
+
+    const { data, accepted } = await provider.createAccepted('WebMapService', {
       data: { title: 'x', getCapabilitiesUrl: 'https://example.org/wms' },
     });
 
-    expect(data.id).toBeTruthy();
+    // the process keeps its own identity; the submitted service is not echoed
+    // back as if it existed
+    expect(accepted).toBe(true);
+    expect(data.id).toBe('79907');
+    expect(data).not.toHaveProperty('title');
+    expect(data).not.toHaveProperty('getCapabilitiesUrl');
   });
 
-  it('answers the submitted record and never the attributes of the process', async () => {
-    const { provider } = makeAnsweringProvider(202, acceptance);
-
-    const { data } = await provider.create('WebMapService', {
-      data: { title: 'x', getCapabilitiesUrl: 'https://example.org/wms' },
-    });
-
-    // react-admin merges the returned record into the `getOne` cache of its id:
-    // the attributes of a process must not become the cached service of a number
-    expect(data).toMatchObject({ title: 'x', getCapabilitiesUrl: 'https://example.org/wms' });
-    expect(data).not.toHaveProperty('stringRepresentation');
-    expect(data).not.toHaveProperty('type');
-  });
-
-  it('keeps the id of the acceptance out of the id space of the resource', async () => {
-    const { provider } = makeAnsweringProvider(202, acceptance);
-
-    const { data } = await provider.create('WebMapService', { data: { title: 'x' } });
-
-    // a plain "79907" would collide with the service numbered 79907
-    expect(data.id).toBe('BackgroundProcess:79907');
-  });
-
-  it('answers an id even when the acceptance names no process id', async () => {
+  it('refuses an acceptance which names no process instead of inventing an id', async () => {
     // the case the issue measured: an answer whose primary data carries the
     // process and nothing of a record - no id at all
     const { provider } = makeAnsweringProvider(202, {
       data: { type: 'BackgroundProcess', attributes: { status: 'queued' } },
     });
 
-    const { data } = await provider.create('WebMapService', { data: { title: 'x' } });
-
-    expect(data.id).toBe('BackgroundProcess');
+    await expect(
+      provider.createAccepted('WebMapService', { data: { title: 'x' } }),
+    ).rejects.toMatchObject({ status: 202 });
   });
 
-  it('leaves a create which answered a record of its own alone', async () => {
+  it('refuses a 202 whose primary data is not a background process', async () => {
+    const { provider } = makeAnsweringProvider(202, {
+      data: { type: 'WebMapService', id: '12', attributes: { title: 'x' } },
+    });
+
+    await expect(
+      provider.createAccepted('WebMapService', { data: { title: 'x' } }),
+    ).rejects.toMatchObject({ status: 202 });
+  });
+
+  it('leaves an accepted create which answered a record of its own alone', async () => {
     const { provider } = makeAnsweringProvider(201, {
       data: { type: 'User', id: 'u9', attributes: { username: 'ada' } },
     });
 
-    const { data } = await provider.create('User', { data: { username: 'ada' } });
+    const { data, accepted } = await provider.createAccepted('User', { data: { username: 'ada' } });
 
+    expect(accepted).toBe(false);
     // the mocked encapsulate is the identity, so this is the document's own data
     expect(data).toEqual({ type: 'User', id: 'u9', attributes: { username: 'ada' } });
   });
@@ -348,6 +353,57 @@ describe('a refused create names the server answer', () => {
     // the document would log a live session out or keep a dead one
     await expect(provider.create('WebMapService', { data: { title: 'x' } }))
       .rejects.toMatchObject({ response: { data: csrfFailure } });
+  });
+
+  it('maps the same refusal of an accepted registration', async () => {
+    const provider = makeProvider(csrfFailure.errors, 403);
+
+    await expect(provider.createAccepted('WebMapService', { data: { title: 'x' } }))
+      .rejects.toMatchObject({
+        message: csrfFailure.errors[0].detail,
+        status: 403,
+        response: { data: csrfFailure },
+      });
+  });
+
+  it('keeps the authentication code of a dead credential readable', async () => {
+    const deadSession = {
+      errors: [{ detail: 'Session not found.', status: '403', code: 'not_authenticated' }],
+    };
+    const provider = makeProvider(deadSession.errors, 403);
+
+    // authProvider.checkError logs out on this code alone - the status is the
+    // same as a refused action, so losing the code keeps a dead session alive
+    await expect(provider.create('WebMapService', { data: { title: 'x' } }))
+      .rejects.toMatchObject({
+        status: 403,
+        response: { data: { errors: [{ code: 'not_authenticated' }] } },
+      });
+  });
+
+  it.each([
+    ['an html gateway page', '<html><body>502 Bad Gateway</body></html>'],
+    ['errors which are no array', { errors: 'upstream failed' }],
+    ['a body without errors', { detail: 'upstream failed' }],
+  ])('keeps %s on the plain error path with its own status', async (_name, data) => {
+    const error = new AxiosError('Request failed with status code 502', 'ERR_BAD_RESPONSE', undefined, undefined, {
+      data, status: 502, statusText: '', headers: {}, config: { headers: new AxiosHeaders() },
+    });
+    const request = vi.fn().mockRejectedValue(error);
+    const getAxiosConfigForOperation = vi.fn(() => ({}));
+    const httpClient = {
+      getOperation: vi.fn(() => ({})),
+      getAxiosConfigForOperation,
+      axiosConfigDefaults: {},
+      client: { request, api: { getAxiosConfigForOperation } },
+    } as unknown as OpenAPIClientAxios;
+    const provider = dataProvider({ httpClient });
+
+    // a body which only looks like a json:api error document must not be
+    // iterated as one; the status the server answered survives, because
+    // authProvider.checkError decides the session on it
+    await expect(provider.create('WebMapService', { data: { title: 'x' } }))
+      .rejects.toMatchObject({ status: 502 });
   });
 });
 

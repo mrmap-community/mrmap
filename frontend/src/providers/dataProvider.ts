@@ -255,12 +255,16 @@ const checkOperationExists = (api: OpenAPIClientAxios, operationId: string): Ope
  * `authProvider.checkError` reads the json:api `code` off it, which is how a
  * dead credential is told apart from a refused action (#834). */
 const handleJsonApiError = (error: AxiosError): never => {
-  const status = error.status ?? 400
-  if (error.response?.data && Object.hasOwn(error.response.data, "errors")){
+  // the status the server answered is the contract: `authProvider.checkError`
+  // decides on it whether a credential died or an action was refused (#834)
+  const status = error.response?.status ?? error.status ?? 400
+  const jsonApiErrors = (error.response?.data as JsonApiDocument | undefined)?.errors
 
-    const jsonApiResponse = error.response.data as JsonApiDocument
-    const jsonApiErrors = jsonApiResponse.errors
-    
+  // a body which merely has an `errors` key is not yet a json:api error
+  // document: an html gateway page or a malformed body keeps the plain error
+  // path below instead of being iterated as if it were one (#1910)
+  if (Array.isArray(jsonApiErrors)) {
+
     // the mapped `errors` object feeds react-admin's per-field messages; the
     // untouched json:api error objects ride along so the record editor's
     // findings rail can show rule id, severity and ISO family (#1245)
@@ -269,11 +273,11 @@ const handleJsonApiError = (error: AxiosError): never => {
       jsonApiErrors?: unknown[]
     } = {
       errors: {},
-      jsonApiErrors: jsonApiErrors as unknown[] | undefined,
+      jsonApiErrors: jsonApiErrors as unknown[],
     }
 
-    jsonApiErrors?.forEach(jsonApiError => {
-      const pointer = jsonApiError.source?.pointer
+    jsonApiErrors.forEach(jsonApiError => {
+      const pointer = jsonApiError?.source?.pointer
       if (pointer === undefined || pointer === '' || pointer === '/data') {
         const previousError = raErrorPayload.errors.root
         const serverError = typeof previousError === 'object'
@@ -292,7 +296,7 @@ const handleJsonApiError = (error: AxiosError): never => {
       } 
     })
     const details = jsonApiErrors
-      ?.map(jsonApiError => jsonApiError.detail)
+      .map(jsonApiError => jsonApiError?.detail)
       .filter(Boolean)
     const httpError = new HttpError(
       details && details.length > 0 ? details.join('\n') : error.message,
@@ -341,21 +345,18 @@ const GET_MANY_MIN_PAGE_SIZE = 1000
  *  by the request, so the record the POST asked for does not exist yet. */
 const BACKGROUND_PROCESS_TYPE = 'BackgroundProcess'
 
-/** The id a create answers for such an acceptance.
- *
- *  react-admin insists that a create returns the record with its id and merges
- *  what it returns into the `getOne` cache of that id (`updateCache` of
- *  `useCreate` throws "Invalid dataProvider response for create: missing id"
- *  without one). The process's own id may not be used as it stands: a process
- *  numbered 79907 would overwrite the cached record of the service numbered
- *  79907. The prefix keeps the two id spaces apart - no record of a resource
- *  ever has an id of this shape - and the acceptance stays what it is: no
- *  record, only the work which will make one (the job center of #1205 is what
- *  follows it, #1910). */
-const acceptedRecordId = (processId?: string | number | null): string =>
-  processId === undefined || processId === null
-    ? BACKGROUND_PROCESS_TYPE
-    : `${BACKGROUND_PROCESS_TYPE}:${processId}`
+/** Answer of `createAccepted`: the record the api answered, with the identity
+ *  it really has, and whether that answer was the `202` of work a background
+ *  process still has to finish. */
+export interface AcceptedCreateResult {
+  data: RaRecord
+  accepted: boolean
+}
+
+/** The signature of the provider's `createAccepted`; named the way
+ *  `CustomMethod` names `custom`, because react-admin types the provider with
+ *  an open index signature instead of this member. */
+export type CreateAcceptedMethod = (resource: string, params: CreateParams) => Promise<AcceptedCreateResult>
 
 const dataProvider = ({
   total = '/meta/pagination/count',
@@ -561,14 +562,15 @@ const dataProvider = ({
       return await httpClient.client.request(conf).then((response) => {
         const jsonApiDocument = response.data as JsonApiDocument
         const jsonApiResource = jsonApiDocument.data as JsonApiPrimaryData
-        if (response.status === 202 && jsonApiResource?.type === BACKGROUND_PROCESS_TYPE) {
-          // the registration was accepted, nothing was created yet: the answer
-          // names the process which does the work, not a record of this
-          // resource. Handing that back as the new record would answer a
-          // `getOne` of the resource with the attributes of a process, so the
-          // acceptance is translated into the record the caller submitted,
-          // under an id no record of this resource can have (#1910)
-          return { data: { ...params.data, id: acceptedRecordId(jsonApiResource.id) } }
+        if (response.status === 202) {
+          // the record of this resource comes into the world in a background
+          // process, so the answer carries no id of it - handing the process
+          // back would let react-admin cache a record which does not exist.
+          // Such a create belongs in `createAccepted` (#1910)
+          throw new HttpError(
+            `The create of '${resource}' is answered by a background process and must be submitted as an accepted create.`,
+            response.status,
+          )
         }
         return { data: encapsulateJsonApiPrimaryData(jsonApiDocument, jsonApiResource) }
       }).catch(error => {
@@ -577,6 +579,49 @@ const dataProvider = ({
         // read (#1910); a request which never got an answer - a network error,
         // a timeout - has no response to read and travels on as it is, like
         // update and custom already do (#1463)
+        if (axios.isAxiosError(error) && error.response !== undefined) {
+          handleJsonApiError(error)
+        }
+        throw error
+      })
+    },
+
+    /** The create of a resource whose record a background process brings into
+     *  the world (`AsyncCreateMixin` of `backend/extras/viewsets.py`): the POST
+     *  is answered `202` with the `BackgroundProcess`, not with a record of
+     *  `resource`. react-admin's create merges whatever it answers into the
+     *  `getOne` cache of the resource, so those screens submit through this
+     *  method instead - it answers the truth, the process with its real id and
+     *  that nothing exists yet, and refuses an acceptance which names no
+     *  process instead of inventing one (#1910). */
+    createAccepted: async (resource: string, params: CreateParams): Promise<AcceptedCreateResult> => {
+      const operationId = `create_${resource}`
+      const operation = checkOperationExists(httpClient, operationId)
+      const conf = httpClient.getAxiosConfigForOperation(operationId, [undefined, { data: capsulateJsonApiPrimaryData(params.data, resource, operation) }, attachHeaders(httpClient.axiosConfigDefaults)])
+
+      return await httpClient.client.request(conf).then((response) => {
+        const jsonApiDocument = response.data as JsonApiDocument
+        const jsonApiResource = jsonApiDocument.data as JsonApiPrimaryData
+        if (response.status === 202) {
+          if (jsonApiResource?.type !== BACKGROUND_PROCESS_TYPE
+            || jsonApiResource.id === undefined || jsonApiResource.id === null || jsonApiResource.id === '') {
+            throw new HttpError(
+              `The accepted registration of '${resource}' named no background process.`,
+              response.status,
+            )
+          }
+          return {
+            data: encapsulateJsonApiPrimaryData(jsonApiDocument, jsonApiResource),
+            accepted: true,
+          }
+        }
+        return {
+          data: encapsulateJsonApiPrimaryData(jsonApiDocument, jsonApiResource),
+          accepted: false,
+        }
+      }).catch(error => {
+        // the same answered-failure mapping `create` gives: a refused
+        // registration has to name the reason the server said (#1910)
         if (axios.isAxiosError(error) && error.response !== undefined) {
           handleJsonApiError(error)
         }

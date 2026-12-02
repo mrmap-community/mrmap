@@ -1,25 +1,18 @@
 import { expect, test } from '@playwright/test';
 
-// Issue #1910 - a state-changing request from the shipped browser session was
-// refused by the CSRF middleware before it ever reached the API.
+// Issue #1910 - the CSRF middleware refused every state-changing request of the
+// shipped browser session: the edge forwarded `Host: $host` (no port) and no
+// `X-Forwarded-Host`, so django compared the browser's `Origin` against
+// `http://127.0.0.1` and rejected the very page it had been served on. Only the
+// shipped image runs behind the edge, which is why the vite server never hit it.
 //
-// The original failure, on the stack of the production compose files reached at
-// `http://127.0.0.1:18081`: every POST answered 403 with
-// "Origin checking failed - http://127.0.0.1:18081 does not match any trusted
-// origins.", so no service could be registered and no form could save. Nothing
-// was misconfigured in Django: `USE_X_FORWARDED_HOST` makes the edge's
-// `X-Forwarded-Host` authoritative for `get_host()`, and docker/nginx/mrmap.conf
-// sent only `Host: $host` - `$host` without the port. Django therefore compared
-// the browser's `Origin` against `http://127.0.0.1` and refused a request from
-// the very page it had been served. The Vite development server was never
-// affected, which is why no earlier check noticed: it is the edge that carries
-// the host, and only the shipped image runs behind it.
-//
-// The check has to be a real browser request: `page.request` sends no `Origin`,
-// so it walks through the middleware without ever testing it. This is the same
-// `fetch` the dataProvider makes - same origin, same cookie jar of the login
-// state, same CSRF header - and it posts a body which cannot create anything
-// (`get_capabilities_url` is required), so the run leaves no service behind.
+// This is a real browser `fetch` - same origin, session cookies and CSRF header
+// of the dataProvider - because `page.request` sends no `Origin` and would walk
+// through the middleware untested. The body is incomplete on purpose: the answer
+// must come from the serializer, so the run leaves no service behind. It pins
+// the CSRF gate only; a successful registration (the 202 and its job center) is
+// not established here. The suite runs against a built stack
+// (`frontend/e2e`, not part of the QA workflow) - see the run report.
 
 const WMS_COLLECTION = '/api/registry/wms';
 

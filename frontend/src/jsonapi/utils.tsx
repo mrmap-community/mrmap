@@ -1,10 +1,30 @@
-import { ArrayField, ArrayInput, AutocompleteArrayInput, BooleanField, BooleanInput, ChipField, DateField, DateInput, DateTimeInput, EmailField, NumberField, NumberInput, SelectField, SelectInput, SingleFieldList, SortPayload, TextField, TextInput, TimeInput, UrlField, type RaRecord } from 'react-admin'
 import {
+  ArrayField,
+  ArrayInput,
+  AutocompleteArrayInput,
+  BooleanField,
+  BooleanInput,
+  ChipField,
+  DateField,
+  DateInput,
+  DateTimeInput,
+  EmailField,
+  NumberField,
+  NumberInput,
+  SelectField,
+  SelectInput,
+  SingleFieldList,
+  SortPayload,
+  TextField,
+  TextInput,
+  TimeInput,
+  UrlField,
   email,
   maxLength,
   minLength,
   regex,
-  type GetValidationMessage
+  type GetValidationMessage,
+  type RaRecord
 } from 'react-admin'
 
 import OpenAPIClientAxios, { type OpenAPIV3, type Operation, type ParameterObject } from 'openapi-client-axios'
@@ -408,12 +428,9 @@ const regexMessage: GetValidationMessage = ({ args }) => ({
 });
 
 /**
- * The regex validator of a schema-driven field, with a message that survives
- * the way react-admin delivers it.
- *
- * What a field requires is what its schema already says, so the validator
- * says that; where the schema says nothing, react-admin's translated
- * `ra.validation.regex` stays and names the pattern as text (#1911).
+ * The regex validator of a schema-driven field: what the schema requires is
+ * what its description already says, so the validator says that; where the
+ * schema says nothing, react-admin's translated `ra.validation.regex` stays.
  */
 const patternValidator = (pattern: RegExp, description?: string) =>
   regex(pattern, description ?? regexMessage);

@@ -173,8 +173,8 @@ export const isPlatformAdministration = (snapshot: PermissionSnapshot): boolean 
  * API of #736 (`resolveAdministrationFromRoles`). Until that resolution ran,
  * `roles` stays empty and only `isSuperuser` answers administration.
  * `modelAddPermissions` is answered verbatim by the backend for the caller's
- * own account (#1911); anything that is not a list of strings reads as no
- * grant. `who-am-i` camelizes its member names (settings.py
+ * own account; anything that is not a list of strings reads as no grant.
+ * `who-am-i` camelizes its member names (settings.py
  * JSON_API_FORMAT_FIELD_NAMES).
  */
 export const permissionSnapshotFromWhoAmI = (body: unknown): PermissionSnapshot => {
@@ -315,7 +315,7 @@ export interface AccessCheck {
  * and ownership -; otherwise the decision is the resource table's, which is
  * also where anonymous requests are denied outside #833's public set. A
  * `create` has no record to ask that field of, so it is decided by the model
- * gate of the endpoint (#1911).
+ * gate of the endpoint.
  */
 export const canAccessFromSnapshot = ({
   action,

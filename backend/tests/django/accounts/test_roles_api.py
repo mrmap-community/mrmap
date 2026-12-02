@@ -22,6 +22,7 @@ from rest_framework.test import APIClient
 from accounts.models.guardian import OrganizationGroupObjectPermission
 from accounts.models.groups import Organization
 from accounts.models.roles import Role, RoleDefinition, RoleMembership
+from registry.models import WebMapService
 
 JSONAPI = "application/vnd.api+json"
 
@@ -557,6 +558,38 @@ class NestedRoleReadsTest(RoleAPITestCaseMixin, TestCase):
         names = {row["attributes"]["stringRepresentation"]
                  for row in self.json_body(response)["data"]}
         self.assertIn(f"Role API Org: {EDITOR_SLUG}", names)
+
+
+class CreateGateEndpointTests(RoleAPITestCaseMixin, TestCase):
+    """The endpoint half of the #1911 answer: the POST stays authoritative.
+
+    ``NestedRoleReadsTest`` pins the read the create gate of the frontend
+    reads; this pins the decision the screen can never replace - the
+    persona of the issue POSTs the registration its button once offered and
+    the refusal arrives before a row, a task or a capabilities request
+    exists. The two halves are one decision (``extras.permissions``), so a
+    screen which offered more than this answer would be answered here, not
+    by the client.
+    """
+
+    def test_the_viewer_post_is_answered_403_before_anything_is_written(self):
+        self.outsider.groups.add(self.organization)
+        self.viewer_role.add_member(self.outsider)
+        self.login(self.outsider)
+        response = self.api.post("/api/registry/wms", {
+            "data": {
+                "type": "WebMapService",
+                "attributes": {
+                    "get_capabilities_url":
+                        "https://example.com/wms?SERVICE=WMS&VERSION=1.3.0"
+                        "&REQUEST=GetCapabilities",
+                    "collect_metadata_records": False,
+                },
+            }
+        }, format="vnd.api+json")
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(self.error_code(response), "permission_denied")
+        self.assertEqual(WebMapService.objects.count(), 0)
 
 
 class OrganizationMembersTest(RoleAPITestCaseMixin, TestCase):

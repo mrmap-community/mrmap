@@ -144,7 +144,7 @@ class CurrentUserSerializer(UserSerializer):
     guard of :meth:`UserSerializer.to_representation` throws away.
     """
 
-    # the ``add`` permissions the create gate of #1911 answers yes to, in the
+    # the ``add`` permissions the create gate answers yes to, in the
     # vocabulary the catalogue of #731 writes (``registry.add_webmapservice``)
     model_add_permissions = SerializerMethodField()
 

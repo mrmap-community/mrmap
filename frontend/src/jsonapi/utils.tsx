@@ -1,9 +1,30 @@
-import { ArrayField, ArrayInput, AutocompleteArrayInput, BooleanField, BooleanInput, ChipField, DateField, DateInput, DateTimeInput, EmailField, NumberField, NumberInput, SelectField, SelectInput, SingleFieldList, SortPayload, TextField, TextInput, TimeInput, UrlField, type RaRecord } from 'react-admin'
 import {
+  ArrayField,
+  ArrayInput,
+  AutocompleteArrayInput,
+  BooleanField,
+  BooleanInput,
+  ChipField,
+  DateField,
+  DateInput,
+  DateTimeInput,
+  EmailField,
+  NumberField,
+  NumberInput,
+  SelectField,
+  SelectInput,
+  SingleFieldList,
+  SortPayload,
+  TextField,
+  TextInput,
+  TimeInput,
+  UrlField,
   email,
   maxLength,
   minLength,
-  regex
+  regex,
+  type GetValidationMessage,
+  type RaRecord
 } from 'react-admin'
 
 import OpenAPIClientAxios, { type OpenAPIV3, type Operation, type ParameterObject } from 'openapi-client-axios'
@@ -397,6 +418,23 @@ export const getArrayInput = (
   return definition;
 }
 
+/** react-admin's own regex message with the pattern as text: `useInput`
+ *  JSON-serializes a validator's error on its way to the helper text, a RegExp
+ *  has no JSON representation and the field read "[object Object]" where the
+ *  format belonged (#1911) */
+const regexMessage: GetValidationMessage = ({ args }) => ({
+  message: "ra.validation.regex",
+  args: { ...args, pattern: String(args.pattern) },
+});
+
+/**
+ * The regex validator of a schema-driven field: what the schema requires is
+ * what its description already says, so the validator says that; where the
+ * schema says nothing, react-admin's translated `ra.validation.regex` stays.
+ */
+const patternValidator = (pattern: RegExp, description?: string) =>
+  regex(pattern, description ?? regexMessage);
+
 /** the text field a schema maps to before its format or type say more about it */
 const textFieldDefinition = (
   source: string,
@@ -408,7 +446,7 @@ const textFieldDefinition = (
   const validate = [
     ... schema.maxLength ? [maxLength(schema.maxLength)] : [],
     ... schema.minLength ? [minLength(schema.minLength)] : [],
-    ... schema.pattern ? [regex(new RegExp(schema.pattern))] : []
+    ... schema.pattern ? [patternValidator(new RegExp(schema.pattern), schema.description)] : []
   ]
 
   return {
@@ -434,7 +472,7 @@ const formatFields: Record<string, {
   input: () => import("react").ElementType,
   display: () => import("react").ElementType,
   showTime?: boolean,
-  validators?: () => import("react-admin").Validator[]
+  validators?: (schema: OpenAPIV3.SchemaObject) => import("react-admin").Validator[]
 }> = {
   'date-time': { input: () => DateTimeInput, display: () => DateField, showTime: true },
   'date': { input: () => DateInput, display: () => DateField },
@@ -443,7 +481,7 @@ const formatFields: Record<string, {
   'uri': {
     input: () => TextInput,
     display: () => UrlField,
-    validators: () => [regex(/^(http(s?):\/\/.)[-a-zA-Z0-9@:%._+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_+.~#?&/=]*)$/)]
+    validators: (schema) => [patternValidator(/^(http(s?):\/\/.)[-a-zA-Z0-9@:%._+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_+.~#?&/=]*)$/, schema.description)]
   },
   'email': { input: () => TextInput, display: () => EmailField, validators: () => [email()] },
   'geojson': { input: () => GeoJsonInput, display: () => GeoJsonField },
@@ -466,7 +504,7 @@ export const getFieldForFormat = (
   if (format.showTime) definition.props.showTime = true
   if (format.validators !== undefined) definition.props.validate = [
     ...(definition.props.validate ?? []),
-    ...format.validators()
+    ...format.validators(schema)
   ]
   return definition
 }

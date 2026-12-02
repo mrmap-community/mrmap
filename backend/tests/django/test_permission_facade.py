@@ -29,6 +29,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group, Permission
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
@@ -43,7 +44,7 @@ from accounts.models.groups import Organization
 from accounts.models.roles import Role, RoleDefinition, RoleScope
 from extras.permissions import (DjangoObjectPermissionsOrAnonReadOnly,
                                 allowed, allowed_actions, allowed_model_scope,
-                                model_scope_permissions, objects_for_user)
+                                model_add_permissions, objects_for_user)
 from registry.models import WebMapService
 from registry.models.guardian import WebMapServiceGroupObjectPermission
 from registry.serializers.service import ExplorerAttributesSerializer
@@ -391,20 +392,20 @@ class EndpointGateTests(FacadeTestCaseMixin, TestCase):
         return user
 
 
-class ModelScopeGrantsTests(FacadeTestCaseMixin, TestCase):
-    """The who-am-i answer of #1911 is the endpoint's POST gate, per codename.
+class ModelAddPermissionsTests(FacadeTestCaseMixin, TestCase):
+    """The who-am-i answer of #1911 is the endpoint's POST gate, per name.
 
-    ``model_scope_permissions`` is what the frontend is told about a caller;
-    the create gate of ``permissions.ts`` reads it. It must name exactly the
-    codenames whose ``POST`` the API gate of the same user accepts: a grant
-    the endpoint honors but the answer hides removes a Create button the
-    server would have honored, and the other way round the button promises a
-    403. Every case therefore asks both halves of one decision.
+    ``model_add_permissions`` is what a caller is told about itself; the
+    create gate of the frontend's ``permissions.ts`` reads it. It must name
+    exactly the ``add`` permissions whose ``POST`` the API gate of the same
+    user accepts: a grant the endpoint honors but the answer hides removes a
+    Create button the server would have honored, and the other way round the
+    button promises a 403. Every case therefore asks both halves of the one
+    decision - and none of them may answer a name which is not an ``add``.
     """
 
     ADD = "registry.add_webmapservice"
     DELETE = "registry.delete_webmapservice"
-    VIEW = "registry.view_webmapservice"
 
     def post_gate(self, user):
         """The endpoint's answer to this user's POST of a new WMS."""
@@ -413,13 +414,17 @@ class ModelScopeGrantsTests(FacadeTestCaseMixin, TestCase):
             _ViewStub(WebMapService.objects))
 
     def assert_create_answer(self, user, may_create):
-        grants = model_scope_permissions(user)
+        grants = model_add_permissions(user)
         self.assertEqual(
             self.ADD in grants, may_create,
             "the who-am-i answer disagrees with the shipped catalogue")
         self.assertEqual(
             self.post_gate(user), may_create,
             "the who-am-i answer disagrees with the POST gate")
+        self.assertFalse(
+            [grant for grant in grants
+             if not grant.split(".", 1)[1].startswith("add_")],
+            f"the create answer names more than a create: {grants}")
 
     def test_a_user_without_grants_is_answered_no_create(self):
         self.assert_create_answer(self.new_user("grants-nothing"), False)
@@ -429,19 +434,26 @@ class ModelScopeGrantsTests(FacadeTestCaseMixin, TestCase):
         self.editor_a.add_member(user)
         self.assert_create_answer(user, True)
         self.assertNotIn(
-            self.DELETE, model_scope_permissions(user),
+            self.DELETE, model_add_permissions(user),
             "the editor deletes nothing - the catalogue of #731 scopes this")
 
-    def test_the_viewer_role_answers_reads_but_no_create(self):
-        """The issue's actor: reads everything of the registry, registers nothing."""
+    def test_the_platform_role_answers_its_add(self):
+        """The other role axis: a platform role grants the create anywhere."""
+        user = self.new_user("grants-platform")
+        self.platform_account_role().add_member(user)
+        self.assert_create_answer(user, True)
+
+    def test_the_viewer_role_answers_no_create(self):
+        """The issue's actor: the read-only role is offered no registration."""
         viewer = Role.objects.for_org(
             self.organization_a).with_definition("viewer").get()
         user = self.new_user("grants-viewer")
         viewer.add_member(user)
         self.assert_create_answer(user, False)
-        self.assertIn(
-            self.VIEW, model_scope_permissions(user),
-            "the answer is not simply empty - the viewer reads")
+        self.assertEqual(
+            model_add_permissions(user), [],
+            "a viewer holds no add in the catalogue of #731 - the answer "
+            "must not offer one, and must not pad with reads either")
 
     def test_the_legacy_global_add_is_answered_as_a_create(self):
         """The half no role table knows about: the gate ORs ``has_perm``."""
@@ -461,12 +473,17 @@ class ModelScopeGrantsTests(FacadeTestCaseMixin, TestCase):
         user.is_superuser = True
         user.save()
         self.assert_create_answer(user, True)
-        self.assertIn(self.DELETE, model_scope_permissions(user),
-                      "the break-glass of Q6=A holds every row")
+        self.assertEqual(
+            model_add_permissions(user),
+            sorted(
+                f"{content_type.app_label}.add_{content_type.model}"
+                for content_type in ContentType.objects.filter(
+                    permission__codename__startswith="add_").distinct()),
+            "the break-glass of Q6=A may register anything")
 
     def test_anonymous_is_answered_no_create(self):
         self.assert_create_answer(AnonymousUser(), False)
-        self.assertEqual(model_scope_permissions(AnonymousUser()), [])
+        self.assertEqual(model_add_permissions(AnonymousUser()), [])
 
 
 class EntryPointsAgreeTests(FacadeTestCaseMixin, TestCase):

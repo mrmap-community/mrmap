@@ -3,7 +3,8 @@ import {
   email,
   maxLength,
   minLength,
-  regex
+  regex,
+  type GetValidationMessage
 } from 'react-admin'
 
 import OpenAPIClientAxios, { type OpenAPIV3, type Operation, type ParameterObject } from 'openapi-client-axios'
@@ -397,26 +398,25 @@ export const getArrayInput = (
   return definition;
 }
 
-/** the message a pattern validator shows when the schema describes nothing
- *  that could be shown instead of the pattern */
-const PATTERN_MESSAGE = "ra.validation.pattern";
+/** react-admin's own regex message with the pattern as text: `useInput`
+ *  JSON-serializes a validator's error on its way to the helper text, a RegExp
+ *  has no JSON representation and the field read "[object Object]" where the
+ *  format belonged (#1911) */
+const regexMessage: GetValidationMessage = ({ args }) => ({
+  message: "ra.validation.regex",
+  args: { ...args, pattern: String(args.pattern) },
+});
 
 /**
  * The regex validator of a schema-driven field, with a message that survives
  * the way react-admin delivers it.
  *
- * react-admin's `regex` hands its pattern to the translator as the `pattern`
- * argument of `ra.validation.regex`, and `useInput` JSON-serializes the whole
- * error on its way to the helper text (ra-core prefixes it with
- * `@@react-admin@@` and the helper parses it back). A RegExp has no JSON
- * representation: it arrives as `{}` and the field read "Must match a specific
- * format (regexp): [object Object]" under the value the user just typed
- * (#1911). What the field requires is what its schema already says, so the
- * validator says that; the catalog message is the fallback for a field which
- * says nothing.
+ * What a field requires is what its schema already says, so the validator
+ * says that; where the schema says nothing, react-admin's translated
+ * `ra.validation.regex` stays and names the pattern as text (#1911).
  */
 const patternValidator = (pattern: RegExp, description?: string) =>
-  regex(pattern, description ?? PATTERN_MESSAGE);
+  regex(pattern, description ?? regexMessage);
 
 /** the text field a schema maps to before its format or type say more about it */
 const textFieldDefinition = (

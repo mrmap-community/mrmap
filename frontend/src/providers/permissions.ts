@@ -32,19 +32,19 @@ export interface PermissionSnapshot {
    */
   isSuperuser: boolean,
   /**
-   * The `app_label.codename` pairs the caller may exercise where no object
-   * exists yet - the create gate of #1911, answered by the backend on
+   * The `app_label.add_<model>` names the caller may use to register
+   * something - the create gate of #1911, answered by the backend on
    * `who-am-i` from the very expression the endpoint's `POST` gate uses
-   * (`extras.permissions.model_scope_permissions`). An answer without them
+   * (`extras.permissions.model_add_permissions`). An answer without them
    * says nothing about grants, which denies every registration rather than
    * offering one the server would refuse.
    */
-  modelPermissions: string[]
+  modelAddPermissions: string[]
 }
 
 /** The snapshot a request without a session is judged against. */
 export const ANONYMOUS_SNAPSHOT: PermissionSnapshot = {
-  roles: [], administeredOrganizationIds: [], isSuperuser: false, modelPermissions: []
+  roles: [], administeredOrganizationIds: [], isSuperuser: false, modelAddPermissions: []
 }
 
 /**
@@ -120,33 +120,34 @@ const RECORD_ACTION_NAMES: Record<string, string> = {
 }
 
 /**
- * The codename the create gate of the api asks of a resource (#1911). A
- * JSON:API type IS the model name - the derivation `rest_framework_json_api`
- * applies when it names a resource type - and Django names the permission row
- * of a verb after the model, so the right to register a `WebMapService` is
- * `add_webmapservice`. The app label is no part of the match: the snapshot
- * names a grant as `app_label.codename`, the vocabulary the shipped catalogue
- * of #731 is written in, and the codename alone names verb and model.
+ * The permission the api's `POST` gate asks of a registration, per resource
+ * (#1911). Django names a permission row `app_label.add_<model>` and the
+ * backend answers the caller's grants in exactly that vocabulary, so this
+ * table spells the whole identifier: a codename alone would let
+ * `accounts.add_webmapservice` authorize a registration the registry
+ * endpoint refuses. A resource which is not named keeps its behavior of
+ * before the issue - any signed-in user may open its create form and the
+ * endpoint decides the request.
  */
-const createGrantOf = (resource: string): string =>
-  `add_${resource.toLowerCase()}`
+const CREATE_PERMISSIONS: Readonly<Record<string, string>> = {
+  WebMapService: "registry.add_webmapservice",
+}
 
 /**
- * Whether the caller may register one more of ``resource``. The answer is the
+ * Whether the caller may register one more of `resource`. The names are the
  * set the backend computed for the very expression its `POST` gate uses
- * (`extras.permissions.model_scope_permissions`), so a screen offers a
+ * (`extras.permissions.model_add_permissions`), so a screen offers a
  * registration exactly when the endpoint would accept it - in both
- * directions: a role which holds no `add` is no longer walked into a 403
- * (#1911), and a caller the server would accept keeps its button.
+ * directions: a role which holds no `add` is no longer walked into a 403,
+ * and a caller the server would accept keeps its button.
  */
 export const mayRegister = (
   snapshot: PermissionSnapshot,
   resource: string
 ): boolean => {
-  const wanted = createGrantOf(resource)
-  return snapshot.modelPermissions.some(
-    permission => permission.split(".").pop() === wanted
-  )
+  const required = CREATE_PERMISSIONS[resource]
+  return required === undefined
+    || snapshot.modelAddPermissions.includes(required)
 }
 
 export const hasAdministration = (
@@ -171,9 +172,9 @@ export const isPlatformAdministration = (snapshot: PermissionSnapshot): boolean 
  * module's tables name, and the authProvider resolves them through the role
  * API of #736 (`resolveAdministrationFromRoles`). Until that resolution ran,
  * `roles` stays empty and only `isSuperuser` answers administration.
- * `modelPermissions` is answered verbatim by the backend for the caller's own
- * account (#1911); anything that is not a list of strings reads as no grant.
- * `who-am-i` camelizes its member names (settings.py
+ * `modelAddPermissions` is answered verbatim by the backend for the caller's
+ * own account (#1911); anything that is not a list of strings reads as no
+ * grant. `who-am-i` camelizes its member names (settings.py
  * JSON_API_FORMAT_FIELD_NAMES).
  */
 export const permissionSnapshotFromWhoAmI = (body: unknown): PermissionSnapshot => {
@@ -192,16 +193,16 @@ export const permissionSnapshotFromWhoAmI = (body: unknown): PermissionSnapshot 
       )
       .filter((name): name is string => typeof name === "string")
     : []
-  const rawModelPermissions = attributes.modelPermissions
-  const modelPermissions = Array.isArray(rawModelPermissions)
-    ? rawModelPermissions
+  const rawModelAddPermissions = attributes.modelAddPermissions
+  const modelAddPermissions = Array.isArray(rawModelAddPermissions)
+    ? rawModelAddPermissions
       .filter((perm): perm is string => typeof perm === "string")
     : []
   return {
     roles,
     administeredOrganizationIds: [],
     isSuperuser: attributes.isSuperuser === true,
-    modelPermissions
+    modelAddPermissions
   }
 }
 

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { DeleteButton, RecordRepresentation, SaveButton, useCanAccess, useRedirect, useResourceContext, useResourceDefinition, useTranslate } from "react-admin";
+import { DeleteButton, RecordRepresentation, SaveButton, useRedirect, useResourceContext, useResourceDefinition, useTranslate } from "react-admin";
 import { Route, Routes, useParams, useLocation } from 'react-router-dom';
 
 import { DialogProps } from "@mui/material";
@@ -119,39 +119,6 @@ export interface ListWithDialogsProps {
   createGuesserProps?: CreateGuesserProps
 }
 
-/**
- * The create dialog of the list's own route (`<Resource>/create`).
- *
- * The route is the very availability the list's Create button offers, so it
- * is decided by the very same check: a role which may not register a service
- * must not reach the full form by typing its address either (#1911 - the
- * server refused the POST, the screen had walked the user into it). Rendered
- * as the `element` of the route rather than around it, because `Routes`
- * accepts only `Route` children; the check therefore runs once the route
- * matched, inside the resource context.
- */
-const CreateRouteElement = ({
-  createGuesserProps,
-}: {
-  createGuesserProps?: CreateGuesserProps;
-}) => {
-  const { canAccess } = useCanAccess({ action: "create" })
-  if (canAccess !== true) {
-    return null
-  }
-  return (
-    <CreateGuesser
-      simpleFormProps={
-        {
-          component: DialogRoute,
-          toolbar: false
-        }
-      }
-      {...createGuesserProps}
-    />
-  )
-}
-
 const ListWithDialogs = (
   {
     listGuesserProps,
@@ -183,7 +150,16 @@ const ListWithDialogs = (
           hasCreate ?
           <Route
             path={`create`}
-            element={<CreateRouteElement createGuesserProps={createGuesserProps} />}
+            element={
+            <CreateGuesser
+              simpleFormProps={
+                {
+                  component: DialogRoute,
+                  toolbar: false
+                }
+              }
+              {...createGuesserProps}
+            />}
           />:
           null
         }

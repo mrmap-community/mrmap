@@ -1,9 +1,13 @@
 import type { JsonApiDocument, JsonApiPrimaryData } from "./types/jsonapi";
 
-import { ArrayField, TextField, TextInput } from "react-admin";
+import { createElement, useEffect } from "react";
+import { ArrayField, I18nContext, TextField, TextInput } from "react-admin";
+import { FormProvider, useForm } from "react-hook-form";
 
+import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import i18nProvider from "../providers/i18nProvider";
 import {
   capsulateJsonApiPrimaryData,
   encapsulateJsonApiDocumentData,
@@ -35,7 +39,7 @@ const resources: JsonApiPrimaryData[] = [1, 2].map((id) => ({
     nullable: { data: null },
   },
 }));
-const document: JsonApiDocument = {
+const jsonApiDocument: JsonApiDocument = {
   data: resources,
   included: [
     {
@@ -49,7 +53,7 @@ const document: JsonApiDocument = {
 };
 describe("JSON:API response conversion", () => {
   it("resolves included relationships and keeps nested cycles as id-only references", () => {
-    const result = encapsulateJsonApiDocumentData(document, resources);
+    const result = encapsulateJsonApiDocumentData(jsonApiDocument, resources);
     expect(result[0]).toEqual({
       id: 1,
       title: "Service 1",
@@ -78,8 +82,8 @@ describe("JSON:API response conversion", () => {
       encapsulateJsonApiPrimaryData(undefined, resources[0]).owner,
     ).toEqual({ id: 3 });
     const both = {
-      ...document,
-      included: [...document.included!, resources[0]],
+      ...jsonApiDocument,
+      included: [...jsonApiDocument.included!, resources[0]],
     };
     const result = encapsulateJsonApiDocumentData(both, resources);
     expect(result[0].owner.name).toBe("Owner");
@@ -101,32 +105,67 @@ describe("formatted field validation", () => {
     expect(validate("invalid-value").some(Boolean)).toBe(true);
     expect(validate(format === "email" ? "person@example.com" : "https://example.com").every(value => value === undefined)).toBe(true);
   });
+});
 
-  // #1911: react-admin's regex validator answers the `ra.validation.regex`
-  // key with the pattern itself as the `pattern` argument, and that argument
-  // is JSON-serialized on its way to the helper text - a RegExp has no JSON
-  // form, arrives as `{}` and the field read "Must match a specific format
-  // (regexp): [object Object]" under the value the user just typed. The
-  // schema-driven fields therefore never answer that key: they name what the
-  // field requires - the schema's description, or the catalog key.
-  it("answers a uri violation with a message that shows no pattern", () => {
-    const field = getFieldForFormat("url", { type: "string", format: "uri" }, true);
-    const [error] = (field.props.validate ?? []).map(validator =>
-      validator("not-a-url", {}, { source: "url" }),
-    );
-    expect(error).toMatchObject({ message: "ra.validation.pattern" });
+/**
+ * The helper text of a schema-driven field, rendered the way `SchemaFormFields`
+ * renders it: the component and the props the schema mapping answers, inside a
+ * form which validated the value. `useInput` hands a validator's error to
+ * react-hook-form as JSON and `ValidationError` translates what comes back, so
+ * this is the only place where a pattern which does not survive that trip
+ * shows itself (#1911).
+ */
+const InvalidField = ({ source, schema, value }: {
+  source: string
+  schema: Parameters<typeof getFieldForFormat>[1]
+  value: string
+}) => {
+  const methods = useForm({ defaultValues: { [source]: value } });
+  // a helper text only follows a validation, which react-hook-form runs when
+  // the form is submitted - the SAVE button of the dialog does that for a user
+  useEffect(() => { void methods.trigger(); }, [methods]);
+  const field = getFieldForFormat(source, schema, true, false, true);
+  return (
+    <I18nContext.Provider value={i18nProvider}>
+      <FormProvider {...methods}>
+        {createElement(field.component, field.props)}
+      </FormProvider>
+    </I18nContext.Provider>
+  );
+};
+
+/** the helper text MUI links to an input by `aria-describedby` */
+const helperTextOf = (input: HTMLElement) =>
+  document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent;
+
+describe("the helper text of a pattern field (#1911)", () => {
+  it("shows what the schema requires under an invalid getCapabilitiesUrl", async () => {
+    render(<InvalidField
+      source="getCapabilitiesUrl"
+      schema={{ type: "string", format: "uri", description: "a valid get capabilities url." }}
+      value="not-a-url"
+    />);
+
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
+
+    expect(helperTextOf(input)).toBe("a valid get capabilities url.");
   });
 
-  it("answers a pattern violation with the description of the schema", () => {
-    const field = getFieldForFormat(
-      "title",
-      { type: "string", pattern: "^[A-Z].*$", description: "Starts with a capital letter." },
-      true,
-    );
-    const error = (field.props.validate ?? [])
-      .map(validator => validator("lowercase", {}, { source: "title" }))
-      .find(Boolean);
-    expect(error).toMatchObject({ message: "Starts with a capital letter." });
+  it("names the pattern as text where the schema says nothing", async () => {
+    render(<InvalidField
+      source="title"
+      schema={{ type: "string", pattern: "^[A-Z].*$" }}
+      value="lowercase"
+    />);
+
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
+
+    // the react-admin message of a field which describes nothing: the pattern
+    // arrives as text, never as the "[object Object]" of a RegExp
+    expect(helperTextOf(input)).toBe(
+      "Must match a specific format (regexp): /^[A-Z].*$/");
   });
 });
 

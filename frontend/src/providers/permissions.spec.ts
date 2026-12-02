@@ -42,19 +42,18 @@ import {
 } from "./permissions";
 
 const PLAIN: PermissionSnapshot = {
-  roles: [], administeredOrganizationIds: [], isSuperuser: false, modelPermissions: [],
+  roles: [], administeredOrganizationIds: [], isSuperuser: false, modelAddPermissions: [],
 };
 const SUPERUSER: PermissionSnapshot = {
-  roles: [], administeredOrganizationIds: [], isSuperuser: true, modelPermissions: [],
+  roles: [], administeredOrganizationIds: [], isSuperuser: true, modelAddPermissions: [],
 };
 /** The snapshot of the shipped `resource_editor` of #731, as `who-am-i`
- * answers it: the catalogue's own `app_label.codename` vocabulary. */
+ * answers it: the catalogue's own `app_label.add_<model>` vocabulary. */
 const EDITOR: PermissionSnapshot = {
   roles: ["resource_editor"], administeredOrganizationIds: [], isSuperuser: false,
-  modelPermissions: [
-    "registry.view_webmapservice",
+  modelAddPermissions: [
     "registry.add_webmapservice",
-    "registry.change_webmapservice",
+    "registry.add_webfeatureservice",
   ],
 };
 
@@ -76,28 +75,28 @@ describe("who-am-i permission parsing", () => {
         data: { id: "1", attributes: { username: "ada", isSuperuser: true } },
       })
     ).toEqual({
-      roles: [], administeredOrganizationIds: [], isSuperuser: true, modelPermissions: [],
+      roles: [], administeredOrganizationIds: [], isSuperuser: true, modelAddPermissions: [],
     });
   });
 
-  it("reads the model grants #1911 gates a create by", () => {
+  it("reads the create permissions #1911 gates a create by", () => {
     // the backend answers the create gate of its own POST for the caller's
-    // own account, in the catalogue's `app_label.codename` vocabulary
+    // own account, in the catalogue's `app_label.add_<model>` vocabulary
     expect(
       permissionSnapshotFromWhoAmI({
         data: {
           attributes: {
             isSuperuser: false,
-            modelPermissions: ["registry.view_webmapservice", "registry.add_webmapservice", 7],
+            modelAddPermissions: ["registry.add_webmapservice", "registry.add_webfeatureservice", 7],
           },
         },
-      }).modelPermissions
-    ).toEqual(["registry.view_webmapservice", "registry.add_webmapservice"]);
+      }).modelAddPermissions
+    ).toEqual(["registry.add_webmapservice", "registry.add_webfeatureservice"]);
     // an answer which is no list at all says nothing about grants
     expect(
       permissionSnapshotFromWhoAmI({
-        data: { attributes: { modelPermissions: "registry.add_webmapservice" } },
-      }).modelPermissions
+        data: { attributes: { modelAddPermissions: "registry.add_webmapservice" } },
+      }).modelAddPermissions
     ).toEqual([]);
   });
 
@@ -324,12 +323,12 @@ describe("resource checks for a logged-in user", () => {
     // themselves by the administered organizations
     expect(
       asUser("list", "User", {
-        roles: ["organization_admin"], administeredOrganizationIds: ["7"], isSuperuser: false, modelPermissions: [],
+        roles: ["organization_admin"], administeredOrganizationIds: ["7"], isSuperuser: false, modelAddPermissions: [],
       })
     ).toBe(true);
     expect(
       asUser("list", "RoleDefinition", {
-        roles: ["platform_admin"], administeredOrganizationIds: [], isSuperuser: false, modelPermissions: [],
+        roles: ["platform_admin"], administeredOrganizationIds: [], isSuperuser: false, modelAddPermissions: [],
       })
     ).toBe(true);
     // and the injected table still overrules nothing, it only replaces
@@ -454,9 +453,6 @@ describe("the create gate of #1911", () => {
 
   it("denies a registration to a snapshot without the model's add grant", () => {
     expect(asCreate("WebMapService", PLAIN)).toBe(false);
-    expect(asCreate("WebFeatureService", PLAIN)).toBe(false);
-    // a grant for another model opens nothing else
-    expect(asCreate("WebFeatureService", EDITOR)).toBe(false);
     // reads stay reads: the same snapshot keeps the list open
     expect(
       canAccessFromSnapshot({
@@ -465,19 +461,30 @@ describe("the create gate of #1911", () => {
     ).toBe(true);
   });
 
-  it("offers the registration to the holder of the add grant, whatever app it is from", () => {
+  it("offers the registration to the holder of the grant the table names", () => {
     expect(asCreate("WebMapService", EDITOR)).toBe(true);
-    // the codename names verb and model; the app label is not matched
+  });
+
+  it("denies a grant of the wrong app - a codename alone is no permission", () => {
+    // Django names a permission `app_label.codename`, so a row of another
+    // app which reads like the grant names something else entirely; the
+    // registry endpoint would answer its POST with 403
     expect(
       asCreate("WebMapService", {
-        ...PLAIN, modelPermissions: ["accounts.add_webmapservice"],
+        ...PLAIN, modelAddPermissions: ["accounts.add_webmapservice"],
       })
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  it("leaves the create of a resource it names no grant for as it was", () => {
+    // the issue is about the registration its persona walked into; any other
+    // resource keeps offering its form to a signed-in caller, which is what
+    // the endpoint decided before - it still decides the request itself
+    expect(asCreate("CatalogueService", PLAIN)).toBe(true);
   });
 
   it("names the grant the way the catalogue of #731 and the api do", () => {
     expect(mayRegister(EDITOR, "WebMapService")).toBe(true);
-    expect(mayRegister(EDITOR, "CatalogueService")).toBe(false);
     expect(mayRegister(PLAIN, "WebMapService")).toBe(false);
   });
 

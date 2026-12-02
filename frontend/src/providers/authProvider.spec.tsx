@@ -742,7 +742,7 @@ describe('role slug resolution of #736 behind the snapshot', () => {
       roles: ['organization_admin', 'platform_admin'],
       administeredOrganizationIds: ['7'],
       isSuperuser: false,
-      modelPermissions: [],
+      modelAddPermissions: [],
     });
     // one resolution per session: the seam answers from the same snapshot
     await getPermissionSnapshot();
@@ -768,7 +768,7 @@ describe('role slug resolution of #736 behind the snapshot', () => {
     expect(backend.emptyDefinitionReads()).toHaveLength(0);
     expect(await getPermissionSnapshot()).toEqual({
       roles: [], administeredOrganizationIds: [], isSuperuser: false,
-      modelPermissions: [],
+      modelAddPermissions: [],
     });
   });
 
@@ -779,7 +779,7 @@ describe('role slug resolution of #736 behind the snapshot', () => {
     expect(await canAccessUser(provider)).toBe(false);
     expect(await getPermissionSnapshot()).toEqual({
       roles: [], administeredOrganizationIds: [], isSuperuser: false,
-      modelPermissions: [],
+      modelAddPermissions: [],
     });
   });
 
@@ -790,12 +790,12 @@ describe('role slug resolution of #736 behind the snapshot', () => {
     expect(await canAccessUser(provider)).toBe(false);
     expect(await getPermissionSnapshot()).toEqual({
       roles: [], administeredOrganizationIds: [], isSuperuser: false,
-      modelPermissions: [],
+      modelAddPermissions: [],
     });
   });
 
-  it('carries the model grants of the who-am-i answer into the snapshot (#1911)', async () => {
-    // the create gate reads `modelPermissions`; a who-am-i answer naming a
+  it('carries the create permissions of the who-am-i answer into the snapshot (#1911)', async () => {
+    // the create gate reads `modelAddPermissions`; a who-am-i answer naming a
     // grant must reach the snapshot verbatim, and an answer without the
     // attribute must leave it empty rather than open
     vi.stubGlobal('fetch', vi.fn(async (request: Request) =>
@@ -805,7 +805,7 @@ describe('role slug resolution of #736 behind the snapshot', () => {
             id: '1',
             attributes: {
               username: 'ada',
-              modelPermissions: ['registry.add_webmapservice'],
+              modelAddPermissions: ['registry.add_webmapservice'],
             },
             relationships: { roles: { data: [] } },
           },
@@ -816,7 +816,7 @@ describe('role slug resolution of #736 behind the snapshot', () => {
     expect(await canAccessUser(provider)).toBe(false);
     expect(await getPermissionSnapshot()).toEqual({
       roles: [], administeredOrganizationIds: [], isSuperuser: false,
-      modelPermissions: ['registry.add_webmapservice'],
+      modelAddPermissions: ['registry.add_webmapservice'],
     });
   });
 

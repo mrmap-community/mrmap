@@ -56,19 +56,12 @@ class UserSerializer(
         related_link_url_kwarg='parent_lookup_memberships__user',
     )
 
-    #: the permissions this account may exercise where no object exists yet -
-    #: the create gate of #1911, in the very vocabulary the catalogue of #731
-    #: is written in (``registry.add_webmapservice``). A screen offers a
-    #: registration only when the endpoint behind it would accept it, and this
-    #: is the one answer that tells it so; the backend stays authoritative.
-    model_permissions = SerializerMethodField(
-        label=_("model permissions"),
-        help_text=_(
-            "the permissions this account may exercise where no object "
-            "exists yet, as 'app_label.codename'; answered for the caller's "
-            "own account only"),
-        read_only=True,
-    )
+    # the registrations this account may offer: the ``add`` permissions the
+    # create gate of #1911 answers yes to, in the vocabulary the catalogue of
+    # #731 writes (``registry.add_webmapservice``). A screen offers a form
+    # only where the endpoint behind it would accept it; the endpoint stays
+    # authoritative for every request.
+    model_add_permissions = SerializerMethodField()
 
     related_serializers = {
         "groups": GroupSerializer,
@@ -98,21 +91,21 @@ class UserSerializer(
         return Role.objects.filter(memberships__user=user).distinct()
 
     @extend_schema_field({"type": "array", "items": {"type": "string"}})
-    def get_model_permissions(self, instance) -> list:
-        """What the account may register - answered for its own row only.
+    def get_model_add_permissions(self, instance) -> list:
+        """The registrations this account may offer - for its own row only.
 
-        Whose rights are asked here is who-holds-what, so the answer belongs
-        to the person it is about and to nobody else: a platform reader of
-        another account's row is not told what that account may register
-        (#1807's field surface answers the *person*, the grants are the
-        caller's own). Without a request there is no caller to answer for,
-        and a process which reads a user is not a screen offering a button.
+        Whose rights are answered here is who-holds-what, so the answer
+        belongs to the person it is about and to nobody else: a platform
+        reader of another account's row is not told what that account may
+        register (#1807 answers the *person*, the grants are the caller's
+        own). Without a request there is no caller to answer for, and a
+        process which reads a user is not a screen offering a button.
         """
         request = self._request()
         if request is None or getattr(request, "user", None) != instance:
             return []
-        from extras.permissions import model_scope_permissions
-        return model_scope_permissions(instance)
+        from extras.permissions import model_add_permissions
+        return model_add_permissions(instance)
 
     #: the keys which survive the field filter because their own answer is
     #: guarded: ``url`` and ``id`` are the resource identifier a relation needs,

@@ -177,6 +177,33 @@ jobs:
           ref: ${{ inputs.sha }}
           persist-credentials: false
 
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` —
+      # a called workflow is granted its caller's whole ``github`` context, so
+      # a hand-dispatched promotion reports ``workflow_dispatch`` here and an
+      # assertion gated on the trigger would silently skip (#1800). The image
+      # label below is derived from this checkout, so proving the tree is what
+      # makes the revision the registry answers for mean anything.
+      - name: Assert the build is of the reviewed revision
+        if: inputs.sha != ''
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release build requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release build requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release build requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
+
       - name: plan the references of this build
         id: plan
         env:
@@ -287,6 +314,28 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
+
+      # Same proof as the backend job: what the registry answers for must be the
+      # tree this runner actually holds, and the gate is the input, never the
+      # inherited github.event_name (#1800).
+      - name: Assert the build is of the reviewed revision
+        if: inputs.sha != ''
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release build requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release build requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release build requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: plan the references of this build
         id: plan

@@ -1514,6 +1514,20 @@ def release_only_assertions_are_the_gate(text):
             proc, _ = w.run_step(workflow, job, step, dict(dispatch, INPUT_SHA="0" * 39))
             check(f"{label} refuses a malformed candidate instead of guessing one",
                   proc.returncode == 1, (proc.stdout + proc.stderr)[-250:])
+            # A blank input is what a dispatch of a `required: false` input
+            # carries, and it must be refused by name rather than by the shape of
+            # the pattern - `grep -Eq` of an empty string finds nothing anyway.
+            proc, _ = w.run_step(workflow, job, step, dict(dispatch, INPUT_SHA=""))
+            check(f"{label} refuses a blank candidate instead of describing the caller",
+                  proc.returncode == 1 and "blank" in proc.stdout + proc.stderr,
+                  (proc.stdout + proc.stderr)[-250:])
+            # A multi-line value satisfies a line-based `^..$`, because each of its
+            # lines is anchored on its own. The comparison must see one token.
+            proc, _ = w.run_step(
+                workflow, job, step,
+                dict(dispatch, INPUT_SHA=f"{candidate}\nnot-a-sha"))
+            check(f"{label} refuses a multi-line candidate rather than matching one line of it",
+                  proc.returncode == 1, (proc.stdout + proc.stderr)[-250:])
     finally:
         shutil.rmtree(w.dir, ignore_errors=True)
 

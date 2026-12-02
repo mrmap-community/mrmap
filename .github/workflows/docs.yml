@@ -92,7 +92,15 @@ jobs:
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
-          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release build requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release build requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
             || { echo "a release build requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
           head="$(git rev-parse HEAD)"
           [ "$head" = "$INPUT_SHA" ] \

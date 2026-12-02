@@ -1,18 +1,20 @@
 import { test, expect } from "../support/fixtures";
+import { RESOURCE_SCREEN, type ResourceScreen } from "../support/paths";
 
 // The selector contract of #1690, isolated from the application.
 //
 // What these tests prove is the *failure* behaviour of the adapter, which the
 // seeded SPA cannot show while its screens are healthy: a control that is
-// absent, of the wrong accessible role, outside the row, or of another record
-// must be red — never a pass, never a silent pick. Each case is driven against
-// DOM shaped like the output of the pinned components the adapter is written
-// against (`DatagridBody`'s `<tbody class="RaDatagrid-tbody">`, the `<a>` with
-// the action's `aria-label` that react-admin 5.15's `ShowButton`/`EditButton`
-// render through `LinkBase`, the explorer's `ListItemButton` div and its
-// `Mui-selected` state, the `ListWithDialogs` dialog whose title carries the
-// action, the record and the close button) — and no assertion here runs
-// against MrMap.
+// absent, of the wrong accessible role, of another row, outside the region of
+// the list, or of another record must be red — never a pass, never a silent
+// pick. Each case is driven against DOM shaped like the output of the pinned
+// components the adapter is written against (`ListView`'s `RaList-main`,
+// `DatagridBody`'s `<tbody class="RaDatagrid-tbody">` and the `column-<source>`
+// cells of `DatagridRow`, the `<a>` with the action's `aria-label` that
+// react-admin 5.15's `ShowButton`/`EditButton` render through `LinkBase`, the
+// explorer's `ListItemButton` and its `Mui-selected` state, the `ListWithDialogs`
+// dialog whose `aria-labelledby` names the title of `DialogHeader`) — and no
+// assertion here runs against MrMap.
 //
 // The happy paths of these same locators are not duplicated here: they are the
 // scenarios of `features/resource-screens.feature`, which run them against the
@@ -23,58 +25,115 @@ import { test, expect } from "../support/fixtures";
 // to arrive so that the test can assert it. No step of the Gherkin layer passes
 // a timeout.
 
-/** One datagrid row as `ListGuesser` renders it: exact-text cells and the
- *  show/edit links of `ShowButton`/`EditButton` (role link, aria-label). */
+/** One datagrid row as `DatagridRow` renders it: one `column-<source>` cell per
+ *  field and the show/edit links of `ShowButton`/`EditButton` (role link,
+ *  `aria-label` of the translated action word) in the actions cell. */
 const row = (title: string, pk: string, abstract = "A seeded service") => `
-  <tr>
-    <td class="RaDatagrid-cell column-title">${title}</td>
-    <td class="RaDatagrid-cell column-abstract">${abstract}</td>
-    <td class="RaDatagrid-cell column-id">${pk}</td>
-    <td class="RaDatagrid-cell column-actions">
-      <a href="/WebMapService/${pk}/show" aria-label="Show"><svg aria-hidden="true"></svg></a>
-      <a href="/WebMapService/${pk}/edit" aria-label="Edit"><svg aria-hidden="true"></svg></a>
+  <tr class="RaDatagrid-row">
+    <td class="column-title RaDatagrid-rowCell"><span>${title}</span></td>
+    <td class="column-abstract RaDatagrid-rowCell"><span>${abstract}</span></td>
+    <td class="column-id RaDatagrid-rowCell"><span>${pk}</span></td>
+    <td class="column-undefined RaDatagrid-rowCell">
+      <a href="/WebMapService/${pk}/show" aria-label="Show"><span>Show</span></a>
+      <a href="/WebMapService/${pk}/edit" aria-label="Edit"><span>Edit</span></a>
     </td>
   </tr>`;
 
-const screen = (rows: string, toolbar = "") => `<!doctype html><html><body>
+/** A term row: the generic list of a resource which declares no columns renders
+ *  the schema's `stringRepresentation` and `id` beside its actions. */
+const termRow = (name: string, pk: string) => `
+  <tr class="RaDatagrid-row">
+    <td class="column-stringRepresentation RaDatagrid-rowCell"><span>${name}</span></td>
+    <td class="column-id RaDatagrid-rowCell"><span>${pk}</span></td>
+    <td class="column-undefined RaDatagrid-rowCell">
+      <a href="/Keyword/${pk}/edit" aria-label="Edit"><span>Edit</span></a>
+    </td>
+  </tr>`;
+
+/**
+ * The list screen as `ListView` renders it: `RaList-main` holds the toolbar
+ * above the card with the records, and the aside of the screen is its
+ * *sibling* — which is what keeps a table of the aside out of the list.
+ */
+const screen = (rows: string, toolbar = "", aside = "") => `<!doctype html><html><body>
   <header><button>english</button></header>
-  <main id="main-content">
-    <div role="toolbar"><button>EXPORT</button>${toolbar}</div>
-    <table><tbody class="RaDatagrid-tbody">${rows}</tbody></table>
+  <main class="RaLayout-contentWithSidebar">
+    <nav><a href="/WebMapService">WMS</a></nav>
+    <div id="main-content" class="RaLayout-content">
+      <div class="RaList-root list-page">
+        <div class="RaList-main">
+          <div class="RaList-actions"><div role="toolbar"><button>EXPORT</button>${toolbar}</div></div>
+          <div class="MuiCard-root RaList-content">
+            <table class="RaDatagrid-table"><tbody class="datagrid-body RaDatagrid-tbody">${rows}</tbody></table>
+          </div>
+        </div>
+        ${aside}
+      </div>
+    </div>
   </main>
 </body></html>`;
 
 /** The same screen while the list request is still in flight: `DatagridLoading`
  *  renders an unclassed `<tbody>` of placeholder rows. */
-const loadingScreen = (rows: string) => screen(rows).replace('<tbody class="RaDatagrid-tbody">', "<tbody>");
+const loadingScreen = (rows: string) =>
+  screen(rows).replace('class="datagrid-body RaDatagrid-tbody"', "");
 
 /** One explorer result as `ExplorerView.tsx` renders it: the app's own
- *  `dataset-result-<pk>` anchor, the selecting `ListItemButton` (a div with
- *  role button, named after the row content) and the show/edit links. */
+ *  `dataset-result-<pk>` anchor, the selecting `ListItemButton` (role button,
+ *  named after the row content — the title first) and the row's show/edit links. */
 const explorerRow = (pk: string, title: string, abstract: string, selected = false) => `
   <li id="dataset-result-${pk}">
     <div role="button" class="MuiButtonBase-root MuiListItemButton-root${selected ? " Mui-selected" : ""}">
-      <p>${title}</p><p>${abstract}</p><span>Has coverage</span>
+      <span>${title}</span><span>${abstract}</span><span><span>Has coverage</span></span>
     </div>
-    <input type="checkbox" aria-label="Select row" />
+    <input type="checkbox" aria-label="Select this record" />
     <a href="/DatasetMetadataRecord/${pk}/show" aria-label="Show"></a>
     <a href="/DatasetMetadataRecord/${pk}/edit" aria-label="Edit"></a>
   </li>`;
 
-/** One dialog as `ListWithDialogs` + `DialogHeader` render it: the accessible
- *  name is the title text *plus* the close button's label. */
-const dialog = (id: string, title: string, action: string) => `
+const explorerScreen = (rows: string) => `<!doctype html><html><body>
+  <header><button>english</button></header>
+  <main class="RaLayout-contentWithSidebar">
+    <div id="main-content" class="RaLayout-content">
+      <div class="RaList-root list-page">
+        <div class="RaList-main"><ul>${rows}</ul></div>
+      </div>
+    </div>
+  </main>
+</body></html>`;
+
+/** One dialog as `ListWithDialogs` + `DialogHeader` render it: `aria-labelledby`
+ *  names the title element, which carries the title text *and* the close
+ *  button — the close control's label is therefore never part of the match. */
+const dialog = (id: string, title: string, body = "") => `
   <div role="dialog" aria-labelledby="${id}-title">
-    <h2 id="${id}-title"><span>${title}</span><button aria-label="Close"></button></h2>
-    <button>${action}</button>
+    <div class="MuiDialogTitle-root" id="${id}-title"><span>${title}</span><button aria-label="Close"></button></div>
+    <div>${body}</div>
   </div>`;
+
+const wms = RESOURCE_SCREEN.wms;
+const keyword = RESOURCE_SCREEN.keyword;
+const dataset = RESOURCE_SCREEN.dataset;
+
+/** The three probes of `features/selector-negatives.feature`, as the mapping
+ *  and the seeded values the scenarios name them with. */
+const PROBES: { screen: ResourceScreen; value: string; action: string; dom: string }[] = [
+  { screen: wms, value: "WMS1", action: "show", dom: screen(row("WMS1", "pk-a")) },
+  { screen: keyword, value: "meteorology", action: "edit", dom: screen(termRow("meteorology", "pk-k")) },
+  {
+    screen: dataset,
+    value: "Niederschlag an RBSN Stationen",
+    action: "select",
+    dom: explorerScreen(explorerRow("pk-1", "Niederschlag an RBSN Stationen", "Regenmesswerte der Stationen")),
+  },
+];
 
 test("an absent control is red and names the control", async ({ world }) => {
   // The failure #1690 must not have: a control which is not there reading as
   // satisfied. The adapter's row locator resolves to nothing, so the native
   // assertion fails — with the resource's own message.
   await world.page.setContent(loadingScreen(row("WMS1", "pk-a")));
-  const missing = world.ui.rowAction("datagrid", "WMS1", "show");
+  const missing = world.ui.rowAction(wms, "WMS1", "show");
   let failure = "";
   try {
     await expect(missing, "the wms record WMS1 offers no show action").toBeVisible({ timeout: 1_500 });
@@ -87,16 +146,40 @@ test("an absent control is red and names the control", async ({ world }) => {
   await expect(world.ui.listRows("datagrid")).toHaveCount(0);
 });
 
+test("a deliberate negative probe is red because the same locator finds the control", async ({ world }) => {
+  // The hole #1690 review, finding 4: `… is missing` asserts `toHaveCount(0)` of
+  // the very locator `… offers the … action` asserts, so a broken locator which
+  // matches nothing would turn the deliberate failure green. Against the DOM of
+  // a healthy screen every probe's locator resolves to exactly one control — the
+  // absence assertion of the probe therefore cannot pass while the screen is
+  // healthy, and the tier of `npm run bdd:demonstrate` stays red.
+  for (const probe of PROBES) {
+    await world.page.setContent(probe.dom);
+    const action = world.ui.rowAction(probe.screen, probe.value, probe.action);
+    await expect(action, `the ${probe.action} of "${probe.value}" is not located`).toHaveCount(1);
+    let failure = "";
+    try {
+      await expect(action, `the ${probe.screen.screen} record unexpectedly offers "${probe.action}"`)
+        .toHaveCount(0, { timeout: 1_500 });
+    } catch (error) {
+      failure = (error as Error).message;
+    }
+    expect(failure, `the negative probe of ${probe.action} passed on a healthy screen`).toContain(
+      `unexpectedly offers "${probe.action}"`,
+    );
+  }
+});
+
 test("a control of the wrong accessible role is not the row action", async ({ world }) => {
   // The pinned `ShowButton`/`EditButton` are links (`component={LinkBase}`),
   // so a `<button>` of the same name is a different control and must not
   // satisfy the step — a button-or-link fallback would hide a screen which
   // stopped rendering the react-admin row action (#1690 review, finding 1).
   await world.page.setContent(
-    screen('<tr><td class="RaDatagrid-cell column-title">WMS1</td><td><button aria-label="Show">show</button></td></tr>')
+    screen('<tr><td class="column-title RaDatagrid-rowCell"><span>WMS1</span></td><td><button aria-label="Show">show</button></td></tr>')
   );
-  await expect(world.ui.listRowContaining("datagrid", "WMS1")).toHaveCount(1);
-  await expect(world.ui.rowAction("datagrid", "WMS1", "show")).toHaveCount(0);
+  await expect(world.ui.listRowContaining(wms, "WMS1")).toHaveCount(1);
+  await expect(world.ui.rowAction(wms, "WMS1", "show")).toHaveCount(0);
 });
 
 test("a prefix of another title does not identify the record", async ({ world }) => {
@@ -104,19 +187,22 @@ test("a prefix of another title does not identify the record", async ({ world })
   // action of WMS1 would be ambiguous or wrong. The exact title cell resolves
   // exactly the one row the scenario named.
   await world.page.setContent(screen(row("WMS1", "pk-a") + row("WMS10", "pk-b")));
-  const action = world.ui.rowAction("datagrid", "WMS1", "show");
+  await expect(world.ui.listRowContaining(wms, "WMS1")).toHaveCount(1);
+  const action = world.ui.rowAction(wms, "WMS1", "show");
   await expect(action).toHaveCount(1);
   await expect(action).toHaveAttribute("href", "/WebMapService/pk-a/show");
 });
 
 test("a title mentioned in another row's abstract does not identify that row", async ({ world }) => {
-  // The abstract of one record quoting another's title must not move the
-  // action lookup into the quoting row (#1690 review, finding 1).
+  // The abstract of one record quoting another's title must not move the action
+  // lookup into the quoting row — not even when the abstract is *exactly* the
+  // sought title, which is what a `getByText` over any descendant of the row
+  // would have accepted (#1690 review, finding 1).
   await world.page.setContent(
-    screen(row("Klimadatensatz", "pk-a", "Copied from WMS1 on 2026-01-01") + row("WMS1", "pk-b"))
+    screen(row("Klimadatensatz", "pk-a", "WMS1") + row("WMS1", "pk-b"))
   );
-  await expect(world.ui.listRowContaining("datagrid", "WMS1")).toHaveCount(1);
-  await expect(world.ui.rowAction("datagrid", "WMS1", "show")).toHaveAttribute("href", "/WebMapService/pk-b/show");
+  await expect(world.ui.listRowContaining(wms, "WMS1")).toHaveCount(1);
+  await expect(world.ui.rowAction(wms, "WMS1", "show")).toHaveAttribute("href", "/WebMapService/pk-b/show");
 });
 
 test("a duplicate name is reported, never silently picked", async ({ world }) => {
@@ -125,8 +211,39 @@ test("a duplicate name is reported, never silently picked", async ({ world }) =>
   // an action click through the duplicate is Playwright's strict-mode error —
   // the adapter has no `first()` which could hide the ambiguity.
   await world.page.setContent(screen(row("WMS1", "pk-a") + row("WMS1", "pk-b")));
-  await expect(world.ui.listRowContaining("datagrid", "WMS1"), "a duplicate name must not read as one row").toHaveCount(2);
-  await expect(world.ui.rowAction("datagrid", "WMS1", "show").click()).rejects.toThrow(/strict mode violation/i);
+  await expect(world.ui.listRowContaining(wms, "WMS1"), "a duplicate name must not read as one row").toHaveCount(2);
+  await expect(world.ui.rowAction(wms, "WMS1", "show").click()).rejects.toThrow(/strict mode violation/i);
+});
+
+test("two equal-name rows do not open the one which happens to render the action", async ({ world }) => {
+  // The case the review names: only one of the two rows of the same title
+  // renders the requested action, so the action locator alone resolves to one
+  // control — of the wrong record. The "exactly one intended row" assertion of
+  // the open-record step is what stops it before the click (#1690 review,
+  // finding 1).
+  await world.page.setContent(screen(
+    '<tr class="RaDatagrid-row"><td class="column-title RaDatagrid-rowCell"><span>WMS1</span></td></tr>'
+    + row("WMS1", "pk-b")
+  ));
+  await expect(world.ui.rowAction(wms, "WMS1", "show"), "the lone action must not read as an identified record")
+    .toHaveCount(1);
+  await expect(world.ui.listRowContaining(wms, "WMS1"), "the open-record step must reject the duplicate row")
+    .toHaveCount(2);
+});
+
+test("a row of another region is not a row of the list", async ({ world }) => {
+  // The aside of a list screen is a sibling of `RaList-main` and holds tables of
+  // its own — the changelog card of every resource list, for one. A row there
+  // is never a record of the list, and the lookup never widens out of the
+  // region to find one (#1690 review, finding 1).
+  const aside = '<div class="aside"><table><tbody class="datagrid-body RaDatagrid-tbody">'
+    + row("WMS1", "pk-aside") + "</tbody></table></div>";
+  await world.page.setContent(screen(row("Other", "pk-a"), "", aside));
+  await expect(world.page.locator("tbody.RaDatagrid-tbody > tr"), "the aside row is in the document")
+    .toHaveCount(2);
+  await expect(world.ui.listRows("datagrid"), "a row of the aside is not a row of the list").toHaveCount(1);
+  await expect(world.ui.listRowContaining(wms, "WMS1")).toHaveCount(0);
+  await expect(world.ui.listRowContaining(wms, "Other")).toHaveCount(1);
 });
 
 test("an action outside the row does not satisfy the record", async ({ world }) => {
@@ -134,11 +251,25 @@ test("an action outside the row does not satisfy the record", async ({ world }) 
   // row-scoped and never widens to the region or the page (#1690 review,
   // finding 1).
   await world.page.setContent(
-    screen('<tr><td class="RaDatagrid-cell column-title">WMS1</td><td><a href="/WebMapService/pk-a/edit" aria-label="Edit"></a></td></tr>',
+    screen('<tr><td class="column-title RaDatagrid-rowCell"><span>WMS1</span></td><td><a href="/WebMapService/pk-a/edit" aria-label="Edit"></a></td></tr>',
       '<a href="/WebMapService/pk-a/show" aria-label="Show">stray</a>')
   );
-  await expect(world.ui.listRowContaining("datagrid", "WMS1")).toHaveCount(1);
-  await expect(world.ui.rowAction("datagrid", "WMS1", "show")).toHaveCount(0);
+  await expect(world.ui.listRowContaining(wms, "WMS1")).toHaveCount(1);
+  await expect(world.ui.rowAction(wms, "WMS1", "show")).toHaveCount(0);
+});
+
+test("a list-level control is found in the list region and not on the page", async ({ world }) => {
+  // `EXPORT` belongs to the toolbar of the list; a same-named control of the
+  // menu or of the app bar is not it, and a screen without the region answers
+  // nothing rather than falling back to the document (#1690 review, finding 2).
+  await world.page.setContent(screen(row("WMS1", "pk-a")));
+  await expect(world.ui.listControl("button", "export")).toHaveCount(1);
+  await expect(world.ui.listControl("button", "EXPORT!")).toHaveCount(0);
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar"><button>EXPORT</button></main>
+  </body></html>`);
+  await expect(world.ui.listControl("button", "export"), "no list region means no list control")
+    .toHaveCount(0);
 });
 
 test("a control which renders late is waited for, not missed", async ({ world }) => {
@@ -149,10 +280,10 @@ test("a control which renders late is waited for, not missed", async ({ world })
   await world.page.setContent(loadingScreen(row("WMS1", "pk-a")));
   await world.page.evaluate(() => {
     window.setTimeout(() => {
-      document.querySelector("tbody")!.className = "RaDatagrid-tbody";
+      document.querySelector("tbody")!.className = "datagrid-body RaDatagrid-tbody";
     }, 800);
   });
-  await expect(world.ui.rowAction("datagrid", "WMS1", "show")).toBeVisible();
+  await expect(world.ui.rowAction(wms, "WMS1", "show")).toBeVisible();
 });
 
 test("the explorer select is the row's own button and its selection is observed", async ({ world }) => {
@@ -160,12 +291,14 @@ test("the explorer select is the row's own button and its selection is observed"
   // row's `ListItemButton`, not the row's show/edit links and not a button of
   // another row whose abstract quotes the title. The selected state is the
   // class the application itself puts on that button.
-  await world.page.setContent(`<!doctype html><html><body><main id="main-content"><ul>
-    ${explorerRow("pk-1", "Niederschlag an RBSN Stationen", "Regenmesswerte der Stationen")}
-    ${explorerRow("pk-2", "Andere Platte", "erwähnt Niederschlag an RBSN Stationen")}
-  </ul></main></body></html>`);
-  const select = world.ui.rowAction("explorer", "Niederschlag an RBSN Stationen", "select");
-  await expect(select).toHaveCount(1);
+  await world.page.setContent(explorerScreen(
+    explorerRow("pk-1", "Niederschlag an RBSN Stationen", "Regenmesswerte der Stationen")
+    + explorerRow("pk-2", "Andere Platte", "Niederschlag an RBSN Stationen")
+    + explorerRow("pk-3", "Niederschlag an RBSN Stationen Ost", "Regenmesswerte")
+  ));
+  const select = world.ui.rowAction(dataset, "Niederschlag an RBSN Stationen", "select");
+  await expect(select, "the abstract of one row and the prefix of another title must not answer")
+    .toHaveCount(1);
   expect(
     await select.evaluate((el) => el.closest("li")?.id),
     "the select resolved to a button of another row"
@@ -179,33 +312,57 @@ test("the explorer select is the row's own button and its selection is observed"
 
 test("the intended dialog is resolved by its title among several", async ({ world }) => {
   // Two dialogs at once — MUI portals both to the end of <body>, so they are
-  // siblings. "a dialog is open" proves nothing about the intended target;
-  // the title which names the action *and* the record does, and a dialog of
-  // another record or of another action is not the intended one (#1690 review,
-  // finding 2).
+  // siblings. "a dialog is open" proves nothing about the intended target; the
+  // title which names the action *and* the record does, and a dialog of another
+  // record or of another action is not the intended one. The close button of
+  // `DialogHeader` sits inside the title element and is never part of the match
+  // (#1690 review, finding 2).
   await world.page.setContent(`<!doctype html><html><body>
-    <main id="main-content"></main>
-    ${dialog("d1", "Edit meteorology", "save")}
-    ${dialog("d2", "Delete confirmation", "delete")}
+    <main class="RaLayout-contentWithSidebar"></main>
+    ${dialog("d1", "Edit meteorology", '<p>the record "meteorology" is being edited</p>')}
+    ${dialog("d2", "Delete confirmation", "")}
   </body></html>`);
   await expect(world.ui.dialogFor("edit", "meteorology")).toHaveCount(1);
   await expect(world.ui.dialogFor("edit", "WMS1")).toHaveCount(0);
   await expect(world.ui.dialogFor("create", "Keyword")).toHaveCount(0);
+  // the close control's accessible name is neither required nor accepted
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar"></main>
+    <div role="dialog"><div id="d3-title"><span>Edit meteorology</span><button aria-label="Schließen"></button></div></div>
+  </body></html>`);
+  await expect(world.ui.dialogFor("edit", "meteorology")).toHaveCount(1);
 });
 
-test("the sole wrong dialog is red for the intended record", async ({ world }) => {
-  // Only the wrong dialog is open: the step's assertion must fail rather than
-  // accept "some dialog is open" — and a regex character in the record name
-  // stays data, never pattern syntax.
+test("a dialog of a longer-named record is not the intended one", async ({ world }) => {
+  // "Edit WMS10" is open: the dialog of "WMS1" is not open, and an action plus
+  // an arbitrary suffix of the identity is exactly the match #1690 review,
+  // finding 2 asks to remove. An unescaped identity stays literal data too.
   await world.page.setContent(`<!doctype html><html><body>
-    <main id="main-content"></main>
-    ${dialog("d2", "Delete confirmation", "delete")}
+    <main class="RaLayout-contentWithSidebar"></main>
+    ${dialog("d1", "Edit WMS10", "")}
+    ${dialog("d2", "Delete confirmation", '<p>Edit WMS1 was mentioned here</p>')}
   </body></html>`);
-  await expect(world.ui.dialogFor("edit", "meteorology")).toHaveCount(0);
-  // An unescaped identity would reach the matcher as syntax: `confirm.mation`
-  // must stay literal data and not match "confirmation" through the dot.
-  await expect(world.ui.dialogFor("delete", "confirm.mation")).toHaveCount(0);
+  await expect(world.ui.dialogFor("edit", "WMS1"), "a prefix of another record's title must not match")
+    .toHaveCount(0);
+  await expect(world.ui.dialogFor("edit", "WMS10")).toHaveCount(1);
   await expect(world.ui.dialogFor("delete", "confirmation")).toHaveCount(1);
+  // a regex character in the identity stays data: `confirm.mation` must not
+  // reach the matcher as syntax and answer "confirmation" through the dot.
+  await expect(world.ui.dialogFor("delete", "confirm.mation")).toHaveCount(0);
+});
+
+test("two dialogs of the same title are reported, never silently picked", async ({ world }) => {
+  // The nested-dialog case: a second dialog above the intended one is
+  // Playwright's strict-mode error, not a `first()` of ours (#1690 review,
+  // finding 2).
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar"></main>
+    ${dialog("d1", "Edit meteorology", '<button>save</button>')}
+    ${dialog("d2", "Edit meteorology", '<button>save</button>')}
+  </body></html>`);
+  await expect(world.ui.dialogFor("edit", "meteorology")).toHaveCount(2);
+  await expect(world.ui.dialogFor("edit", "meteorology").getByRole("button", { name: "save" }).click())
+    .rejects.toThrow(/strict mode violation/i);
 });
 
 test("an action word outside the vocabulary is a typo, reported as one", async ({ world }) => {
@@ -213,7 +370,7 @@ test("an action word outside the vocabulary is a typo, reported as one", async (
   // a misnamed action fails loudly at the step, not as a locator which
   // silently matches nothing.
   await world.page.setContent(screen(row("WMS1", "pk-a")));
-  expect(() => world.ui.rowAction("datagrid", "WMS1", "deletes")).toThrow(/unknown row action "deletes"/);
-  expect(() => world.ui.rowAction("explorer", "WMS1", "drop")).toThrow(/unknown row action/);
+  expect(() => world.ui.rowAction(wms, "WMS1", "deletes")).toThrow(/unknown row action "deletes"/);
+  expect(() => world.ui.rowAction(dataset, "WMS1", "drop")).toThrow(/unknown row action/);
   expect(() => world.ui.dialogFor("remove", "WMS1")).toThrow(/unknown dialog action "remove"/);
 });

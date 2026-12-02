@@ -83,14 +83,21 @@ When("I open the create form of {word}", async ({ world }, resource) => {
 When("I open the record {string} of {word}", async ({ world }, value, resource) => {
   // The row action of the resource (support/paths.ts), scoped to the row which
   // carries the exact title the step names, on the screen the resource names.
-  // `click()` is an actionability wait: a row or a control which renders late
-  // is waited for, and a control present twice is Playwright's own strict-mode
-  // error — no `count()` of ours decides anything and nothing picks `first()`
-  // (#1690 review, finding 1).
+  // The row has to answer *first*, as exactly one row: two rows of the same
+  // title where only one renders the requested action would otherwise let the
+  // click resolve to the right control of the wrong record (#1690 review,
+  // finding 1). `click()` is then an actionability wait: a control which renders
+  // late is waited for, and a control present twice is Playwright's own
+  // strict-mode error — no `count()` of ours decides anything and nothing picks
+  // `first()`.
   const screen = resourceScreen(resource);
   const text = resolveNamedValue(value);
   world.expectOnScreen(screen);
-  await world.ui.rowAction(screen.shape, text, screen.opens).click();
+  await expect(
+    world.ui.listRowContaining(screen, text),
+    `${screen.screen}: the ${resource} list answers no single row named "${text}"`,
+  ).toHaveCount(1, { timeout: 30_000 });
+  await world.ui.rowAction(screen, text, screen.opens).click();
 });
 
 When("I switch the language to {word}", async ({ world }, language) => {

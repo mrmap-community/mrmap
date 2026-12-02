@@ -49,13 +49,15 @@ Then("the list shows the record named {string}", async ({ world }, value) => {
   // screen without a stable business identity can make.
   if (value === "-") return;
   const text = resolveNamedValue(value);
-  // Exactly one row carries the name — the row predicate (exact title cell,
-  // loading skeleton excluded) lives in the adapter alone. A duplicate is an
-  // identity the scenario cannot use, and it is reported as one rather than
-  // picked through with a `first()` (#1690 review, finding 1).
+  const screen = world.screenResource;
+  // Exactly one row carries the name — the row predicate (the exact cell of the
+  // resource's title column, loading skeleton excluded, inside the region of the
+  // list) lives in the adapter alone. A duplicate is an identity the scenario
+  // cannot use, and it is reported as one rather than picked through with a
+  // `first()` (#1690 review, finding 1).
   await expect(
-    world.ui.listRowContaining(world.screenShape, text),
-    `${world.currentScreen} does not answer exactly one row carrying "${text}"`,
+    world.ui.listRowContaining(screen, text),
+    `${screen.screen} does not answer exactly one row carrying "${text}"`,
   ).toHaveCount(1, { timeout: 30_000 });
 });
 
@@ -83,11 +85,11 @@ Then("the record {string} of {word} offers the {string} action", async ({ world 
   const text = resolveNamedValue(value);
   world.expectOnScreen(screen);
   await expect(
-    world.ui.listRowContaining(screen.shape, text),
+    world.ui.listRowContaining(screen, text),
     `${screen.screen}: the ${resource} list answers no single row named "${text}"`,
   ).toHaveCount(1, { timeout: 30_000 });
   await expect(
-    world.ui.rowAction(screen.shape, text, action),
+    world.ui.rowAction(screen, text, action),
     `${screen.screen}: the ${resource} record "${text}" has no "${action}" action`,
   ).toBeVisible({ timeout: 30_000 });
 });
@@ -100,7 +102,7 @@ Then("the record {string} of {word} is selected", async ({ world }, value, resou
   const text = resolveNamedValue(value);
   world.expectOnScreen(screen);
   await expect(
-    world.ui.listRowContaining(screen.shape, text),
+    world.ui.listRowContaining(screen, text),
     `${screen.screen}: the ${resource} list answers no single row named "${text}"`,
   ).toHaveCount(1, { timeout: 30_000 });
   await expect(
@@ -144,11 +146,11 @@ Then("the {string} action of the record {string} of {word} is missing", async ({
   const text = resolveNamedValue(value);
   world.expectOnScreen(screen);
   await expect(
-    world.ui.listRowContaining(screen.shape, text),
+    world.ui.listRowContaining(screen, text),
     `${screen.screen}: the ${resource} list answers no single row named "${text}"`,
   ).toHaveCount(1, { timeout: 30_000 });
   await expect(
-    world.ui.rowAction(screen.shape, text, action),
+    world.ui.rowAction(screen, text, action),
     `the ${resource} record "${text}" unexpectedly offers "${action}"`,
   ).toHaveCount(0);
 });

@@ -36,26 +36,38 @@ export const SCREEN_NAMES = Object.keys(SCREENS);
 export type ListShape = "datagrid" | "explorer";
 
 /**
- * A resource a generic screen step may name: the screen of its list and how a
- * record of it is opened.
+ * A resource a generic screen step may name: the screen of its list, how a
+ * record of it is opened, and where its title renders.
  *
- * Two facts only, because they are the two the steps cannot derive: which route
- * the name of the step stands for, and whether the row of this resource offers
- * the show or the edit action. `components/Resource/Definition.tsx` gives a
- * service a show view, so its row offers the show button; a resource without one
- * is edited in a dialog, so its row offers the edit button. Both are asserted
- * against the running SPA by `features/resource-screens.feature`, not copied
- * from a source file (#1690 review, finding 5) — which is also why no label and
- * no collection lives here: the browser answers those.
+ * Three facts only, because they are the three the steps cannot derive: which
+ * route the name of the step stands for; whether the row of this resource
+ * offers the show, the edit or the select action (`components/Resource/
+ * Definition.tsx` gives a service a show view, so its row offers the show
+ * button; a resource without one is edited in a dialog, so its row offers the
+ * edit button); and which column of the datagrid carries the title the
+ * scenario names — `DatagridRow` renders the cell of a `TextField` as
+ * `column-<source>`, so `titleSource` is the `source` of that column. The
+ * explorer renders no columns at all: `ExplorerView.tsx` puts the title first
+ * into the row's own selecting control, which is why it needs no `titleSource`.
  *
- * The list *region* is not here either: `UiAdapter.screenRegion()` and the row
- * locators find those by the roles and classes the application renders.
+ * All three are asserted against the running SPA by
+ * `features/resource-screens.feature`, not copied from a source file (#1690
+ * review, finding 5) — which is also why no label and no collection lives
+ * here: the browser answers those. The list *region* is not here either:
+ * `UiAdapter.listRegion()` finds it by the element the application names.
  */
-export interface ResourceScreen {
-  readonly screen: Screen;
-  readonly shape: ListShape;
-  readonly opens: "show" | "edit" | "select";
-}
+export type ResourceScreen =
+  | {
+      readonly screen: Screen;
+      readonly shape: "datagrid";
+      readonly opens: "show" | "edit";
+      readonly titleSource: string;
+    }
+  | {
+      readonly screen: Screen;
+      readonly shape: "explorer";
+      readonly opens: "select";
+    };
 
 /**
  * The exercised resources of #1690: three distinct families — a service
@@ -64,11 +76,11 @@ export interface ResourceScreen {
  * matrix. Extend on demand: one row, no new code.
  */
 export const RESOURCE_SCREEN: Record<string, ResourceScreen> = {
-  wms: { screen: "wms_list", shape: "datagrid", opens: "show" },
-  csw: { screen: "csw_list", shape: "datagrid", opens: "show" },
+  wms: { screen: "wms_list", shape: "datagrid", opens: "show", titleSource: "title" },
+  csw: { screen: "csw_list", shape: "datagrid", opens: "show", titleSource: "title" },
   dataset: { screen: "dataset_list", shape: "explorer", opens: "select" },
-  keyword: { screen: "keyword_list", shape: "datagrid", opens: "edit" },
-  language: { screen: "language_list", shape: "datagrid", opens: "edit" },
+  keyword: { screen: "keyword_list", shape: "datagrid", opens: "edit", titleSource: "stringRepresentation" },
+  language: { screen: "language_list", shape: "datagrid", opens: "edit", titleSource: "stringRepresentation" },
 };
 
 /**
@@ -100,12 +112,17 @@ export const screenPath = (screen: string): string => {
   return path;
 };
 
-const resourceOfRoute = (path: string): ResourceScreen | undefined => {
+/**
+ * The resource whose list a route renders, read from the live route rather than
+ * from a step's memory. A screen which is not a record list of the mapping
+ * answers nothing — `undefined`, never a guessed shape.
+ */
+export const resourceAtRoute = (path: string): ResourceScreen | undefined => {
   const route = path.replace(/\/+$/, "") || "/";
   return Object.values(RESOURCE_SCREEN).find((entry) => SCREENS[entry.screen] === route);
 };
 
 /** How the results of a route are rendered; anything without a list is `datagrid`. */
 export const routeShape = (path: string): ListShape =>
-  resourceOfRoute(path)?.shape ?? "datagrid";
+  resourceAtRoute(path)?.shape ?? "datagrid";
 

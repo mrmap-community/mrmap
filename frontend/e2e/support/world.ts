@@ -1,7 +1,7 @@
 import { expect, request as pwRequest, type APIRequestContext, type Page } from "@playwright/test";
 
 import { UiAdapter } from "./adapters/ui";
-import { SCREENS, routeShape, type ListShape, type ResourceScreen } from "./paths";
+import { SCREENS, resourceAtRoute, routeShape, type ListShape, type ResourceScreen } from "./paths";
 
 // The world of one scenario (#1688, "Scenario-state lifetimes" scope 3): the
 // adapters a step may talk to, the response log the API assertions read, and the
@@ -64,6 +64,20 @@ export class E2EWorld {
    */
   get screenShape(): ListShape {
     return routeShape(this.currentScreen);
+  }
+
+  /**
+   * The resource whose list the browser is on, for the assertions which name a
+   * record: they need the shape *and* the column the title of that resource
+   * renders in, and both are the mapping's, never a step's memory. A screen
+   * which is not a record list of the mapping is reported as one rather than
+   * guessed at (#1690 review, finding 1).
+   */
+  get screenResource(): ResourceScreen {
+    const resource = resourceAtRoute(this.currentScreen);
+    if (!resource)
+      throw new Error(`${this.currentScreen} is not a resource list of the mapping in support/paths.ts`);
+    return resource;
   }
 
   /**

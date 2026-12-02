@@ -15,9 +15,16 @@ Feature: An absent control cannot pass
   Four probes which must fail while the screens are healthy.
 
   Scenario Outline: The <resource> record of the seed really does offer <action>
+    # The first assertion is the positive one of `resource-screens.feature`, the
+    # same step and the same adapter method as the probe below it: it has to
+    # locate the control, which is what makes the deliberate failure land on the
+    # absence assertion rather than on a screen which never rendered the row.
+    # `bddgen` fails the run on an undefined step, so "unknown step" cannot be
+    # the reason either (#1690 review, finding 4).
     Given the acceptance stack answers
     When I open the list of <resource>
-    Then the "<action>" action of the record "<record>" of <resource> is missing
+    Then the record "<record>" of <resource> offers the "<action>" action
+    And the "<action>" action of the record "<record>" of <resource> is missing
 
     Examples:
       | resource | record                   | action |

@@ -29,7 +29,8 @@ Django / DRF JSON:API backend; schema-driven React-Admin / MUI frontend; PostGIS
 - Report what changed, reused components, tests actually run and outstanding checks. Never claim unexecuted tests passed.
 
 ## Verification
-- Run targeted checks available in the execution environment. Full CI is authoritative; when the external launcher delegates full suites to CI, write the relevant tests and report them as not run locally.
+- Before publishing code, require successful applicable fast quality checks: backend pre-commit checks (lint, migrations, translation catalogs), frontend lint and type checking, and Git diff validation. Use the existing project commands; an isolated external preflight job may run them before publication. A failed or missing required preflight must block publication.
+- When the external launcher delegates test suites to CI, write the relevant regression tests without running Django, Behave or Vitest suites on the agent runner. Otherwise run targeted tests as the environment permits. Report actual results and omitted tests; never claim an unexecuted check passed.
 - Do not install system dependencies or start services unless the execution environment explicitly permits it.
 - Use isolated Docker projects when local Docker is available; read the [execution reference](docs/agent-reference/root.md) before starting any stack. Never touch another job's resources or globally prune Docker.
 - Set a unique job-owned `COMPOSE_PROJECT_NAME` and pass the exact project with `docker compose -p` for every operation, especially teardown. Verify ownership before removing resources; never use `--remove-orphans` during job cleanup.

@@ -34,7 +34,11 @@ const cases = [
   { resource: "CatalogueService", List: CatalogueServiceList },
 ];
 
-const renderList = (resource: string, List: typeof CatalogueServiceList, path = `/${resource}`) => render(
+const renderList = (
+  resource: string,
+  List: typeof CatalogueServiceList,
+  path = `/${resource}`,
+) => render(
   <MemoryRouter initialEntries={[path]}>
     <AdminContext i18nProvider={polyglotI18nProvider(() => en, "en")} store={memoryStore()} dataProvider={testDataProvider({
       getOne: vi.fn().mockResolvedValue({ data: { id: "service-1" } }),

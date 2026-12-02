@@ -32,6 +32,10 @@ the three entry points of this module and nothing else:
   trio that answered it with expressions which could disagree;
 * ``allowed_model_scope(user, perm)`` - the same decision where no object
   exists yet: the ``add`` gate of a create;
+* ``model_add_permissions(user)`` - the ``add`` permissions the very same
+  decision answers yes to: the bulk form of the create gate of
+  ``DjangoObjectPermissionsOrAnonReadOnly``, so a client learns which
+  registrations it may offer without asking per model;
 * ``objects_for_user(user, perm, klass)`` - the same answer as a queryset:
   the list filters, the visibility scopes of ``notify/`` and the alerts.
 
@@ -117,7 +121,7 @@ cache. The receivers of ``accounts.signals`` and the write paths of
 ``RoleMembership`` call ``invalidate_permission_caches()`` centrally - no
 caller may pop those attributes by hand (that is what #734 replaces).
 """
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.db import models
 from django.db.models import Q
 from django.http import Http404
@@ -289,7 +293,8 @@ def audited_break_glass_superuser(user) -> bool:
                 and getattr(user, "is_superuser", False))
 
 
-def _valid_memberships_queryset(user, app_label, codenames, scope):
+def _valid_memberships_queryset(user, app_label=None, codenames=None,
+                                scope=None):
     """The currently valid memberships through which a role grants any of ``codenames``.
 
     Shared by every role axis so "membership" answers identically everywhere:
@@ -301,9 +306,13 @@ def _valid_memberships_queryset(user, app_label, codenames, scope):
 
     Args:
         user: the user to ask
-        app_label (str): the app the codenames belong to
-        codenames (list): permission codenames, e.g. ``["change_webmapservice"]``
-        scope: the ``RoleScope`` the role's definition must have
+        app_label (str): the app the codenames belong to; ``None`` asks every
+            app, which is what ``model_add_permissions`` seeds both role
+            axes of a caller from
+        codenames (list): permission codenames, e.g. ``["change_webmapservice"]``;
+            ``None`` asks every permission a definition holds
+        scope: the ``RoleScope`` the role's definition must have; ``None``
+            asks both scopes
     """
     from accounts.models.roles import RoleMembership
 
@@ -313,13 +322,24 @@ def _valid_memberships_queryset(user, app_label, codenames, scope):
         return RoleMembership.objects.none()
 
     now = timezone.now()
-    return RoleMembership.objects.filter(
-        user=user,
-        role__is_active=True,
-        role__role_definition__scope=scope,
-        role__role_definition__permissions__content_type__app_label=app_label,
-        role__role_definition__permissions__codename__in=list(codenames),
-    ).filter(Q(valid_until__isnull=True) | Q(valid_until__gt=now))
+    filters = {
+        "user": user,
+        "role__is_active": True,
+        # a definition without any permission joins nothing and would answer
+        # a row with null permission columns; the named filters imply this
+        # already, the broad form of the query needs to say it
+        "role__role_definition__permissions__isnull": False,
+    }
+    if app_label is not None:
+        filters["role__role_definition__permissions"
+                "__content_type__app_label"] = app_label
+    if codenames is not None:
+        filters["role__role_definition__permissions__codename__in"] = \
+            list(codenames)
+    if scope is not None:
+        filters["role__role_definition__scope"] = scope
+    return RoleMembership.objects.filter(**filters).filter(
+        Q(valid_until__isnull=True) | Q(valid_until__gt=now))
 
 
 def _valid_membership_queryset(user, perm, scope):
@@ -969,6 +989,30 @@ def explain(user, perm, obj, checker=None) -> dict:
     return answer(False, DENIED_LAYER)
 
 
+def _model_scope_organization_grant(user, perm, checker=None) -> bool:
+    """Whether a currently valid organization role grants ``perm`` to register.
+
+    The ORGANIZATION axis of :func:`allowed_model_scope`, asked the way
+    ``authorized_platform_scoped_perm`` asks its half: through the memo of the
+    checker, so a caller which asks a whole batch pays one statement per
+    permission and not one per question (#738).
+    """
+    from accounts.models.roles import RoleScope
+
+    app_label, codename = _split_perm(perm)
+    perm_str = f"{app_label}.{codename}"
+    memo = _memo_of(checker) if checker is not None else None
+    if memo is not None:
+        key = ("model_org", perm_str)
+        if key in memo:
+            return memo[key]
+    result = _valid_membership_queryset(
+        user, perm_str, RoleScope.ORGANIZATION).exists()
+    if memo is not None:
+        memo[key] = result
+    return result
+
+
 def allowed_model_scope(user, perm, checker=None) -> bool:
     """The decision where no object exists yet: the right to register.
 
@@ -983,8 +1027,6 @@ def allowed_model_scope(user, perm, checker=None) -> bool:
     only for it: ``GLOBAL_GRANTS_EFFECTIVE`` documents the exception, and a
     global ``add`` opens no object by itself.
     """
-    from accounts.models.roles import RoleScope
-
     if audited_break_glass_superuser(user):
         return True
     if user is None or not getattr(user, "is_authenticated", False):
@@ -995,8 +1037,71 @@ def allowed_model_scope(user, perm, checker=None) -> bool:
     if authorized_platform_scoped_perm(user, perm, checker=checker):
         return True
 
-    return _valid_membership_queryset(
-        user, perm, RoleScope.ORGANIZATION).exists()
+    return _model_scope_organization_grant(user, perm, checker=checker)
+
+
+def model_add_permissions(user) -> list:
+    """The ``app_label.add_<model>`` names ``user`` may use to register something.
+
+    The bulk form of the create gate, not a second policy:
+    :meth:`DjangoObjectPermissionsOrAnonReadOnly.has_permission` answers a
+    ``POST`` from ``user.has_perm(perm) or allowed_model_scope(user, perm)``,
+    and this asks *that* decision of every ``add`` permission the instance
+    knows, so the answer cannot drift from the endpoint. Both of its halves
+    are in the answer - the legacy global ``add`` of
+    ``GLOBAL_GRANTS_EFFECTIVE`` included: a client which offered less than
+    the endpoint accepts would hide a registration the server allows.
+
+    The role axes come from the handful of currently valid memberships of the
+    user, so the list costs no statement per permission. The answer is about
+    the calling account only, in the vocabulary the catalogue of #731 writes
+    (``registry.add_webmapservice``).
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return []
+    adds = sorted(
+        f"{app_label}.{codename}"
+        for app_label, codename in Permission.objects.select_related(
+            "content_type").filter(
+                codename__startswith="add_").values_list(
+                    "content_type__app_label", "codename").distinct())
+    if audited_break_glass_superuser(user):
+        # the create gate lets the break-glass of Q6=A pass without a grant
+        return adds
+
+    checker = ObjectPermissionChecker(user)
+    _seed_model_scope_memos(user, checker, adds)
+    holds = set(user.get_all_permissions())
+    return [perm for perm in adds
+            if perm in holds or allowed_model_scope(user, perm, checker=checker)]
+
+
+def _seed_model_scope_memos(user, checker, perms) -> None:
+    """Seed both role axes of ``allowed_model_scope`` for ``perms`` with two queries.
+
+    The very answers ``authorized_platform_scoped_perm`` and
+    :func:`_model_scope_organization_grant` compute one by one, asked once
+    over the rows ``_valid_memberships_queryset`` defines as currently valid.
+    The batched and the single path read and write the one memo of the
+    checker, so they cannot disagree (#738).
+    """
+    from accounts.models.roles import RoleScope
+
+    memo = _memo_of(checker)
+    for key, scope, platform_scope in (
+            ("platform", RoleScope.PLATFORM, True),
+            ("model_org", RoleScope.ORGANIZATION, False)):
+        memberships = _valid_memberships_queryset(user, scope=scope)
+        if platform_scope:
+            # a platform role belongs to no organization, which is how
+            # _valid_membership_perm_exists asks its half
+            memberships = memberships.filter(role__organization__isnull=True)
+        granted = set(memberships.values_list(
+            "role__role_definition__permissions__content_type__app_label",
+            "role__role_definition__permissions__codename").distinct())
+        for perm in perms:
+            app_label, codename = perm.split(".", 1)
+            memo[(key, perm)] = (app_label, codename) in granted
 
 
 def _action_permissions(obj):

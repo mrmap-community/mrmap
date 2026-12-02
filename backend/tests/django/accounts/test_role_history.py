@@ -15,10 +15,13 @@ catch their loss:
 * an audit row is **not editable**: the changelog answers reads, and the verbs
   which could change one are absent from the endpoint.
 """
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models.groups import Organization
 from accounts.models.roles import Role, RoleDefinition, RoleMembership
@@ -189,6 +192,54 @@ class DefinitionChangelogAPITest(RoleAPITestCaseMixin, TestCase):
         self.assertTrue(answered <= expected,
                         f"rows of another definition in the answer: "
                         f"{answered - expected}")
+
+    def test_the_detail_route_answers_the_row_the_list_answers(self):
+        """One audit row, asked directly, carries what the list carries.
+
+        The list attaches the previous row per page, so ``delta`` was
+        answered there; the detail route attached nothing and the fallback
+        of the serializer raised - every detail route of the changelog
+        answered 500 while its list answered 200 for the very same row
+        (#1809). A row asked both ways must answer the same, the row with
+        a predecessor as well as the first row of a trail.
+        """
+        definition = RoleDefinition(slug="detailed-trail", label="Named once")
+        # the dates are pinned, not left to the clock: two saves which share
+        # a timestamp leave the change row without a predecessor, since a
+        # row only counts as predecessor when it is strictly earlier
+        start = timezone.now()
+        definition._history_date = start
+        definition.save()
+        definition._history_date = start + timedelta(minutes=1)
+        definition.label = "Named twice"
+        definition.save()
+        rows = {row.history_type: row
+                for row in definition.change_logs.all()}
+        self.assertEqual(set(rows), {"+", "~"},
+                         "the trail holds no creation and no change row")
+
+        self.login(self.member)
+        listing = self.api.get(
+            reverse("accounts:roledefinition-historical-list"),
+            {"filter[historyRelation]": definition.pk},
+            content_type=JSONAPI)
+        self.assertEqual(listing.status_code, 200, listing.content)
+        listed = {row["id"]: row["attributes"]
+                  for row in listing.json()["data"]}
+
+        for history_type, row in rows.items():
+            with self.subTest(history_type=history_type):
+                response = self.api.get(
+                    reverse("accounts:roledefinition-historical-detail",
+                            args=[row.pk]),
+                    content_type=JSONAPI)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(response.json()["data"]["attributes"],
+                                 listed[str(row.pk)])
+        self.assertEqual(
+            listed[str(rows["~"].pk)]["delta"],
+            [{"field": "label", "old": "Named once", "new": "Named twice"}])
+        self.assertIsNone(listed[str(rows["+"].pk)]["delta"])
 
     def test_an_audit_row_cannot_be_written(self):
         """The changelog answers reads; the write verbs are not routed.

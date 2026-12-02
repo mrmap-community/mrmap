@@ -1,6 +1,6 @@
 from accounts.models.users import User
 from accounts.serializers.auth import PermissionSerializer
-from accounts.serializers.users import UserSerializer
+from accounts.serializers.users import CurrentUserSerializer
 from accounts.throttling import (LoginAttemptThrottle,
                                  ThrottleLoginAttemptsMixin)
 from django.conf import settings
@@ -155,7 +155,7 @@ class WhoAmIView(generics.GenericAPIView):
     http_method_names = ['get', 'head', 'options']
     resource_name = "CurrentUser"
     queryset = User.objects.all()
-    serializer_class = UserSerializer
+    serializer_class = CurrentUserSerializer
 
     def get(self, *args, **kwargs):
         return self.retrieve(*args, **kwargs)

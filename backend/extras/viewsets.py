@@ -283,6 +283,20 @@ class HistoricalViewSetMixin:
 
         return page
 
+    def get_object(self):
+        """Attach the row this audit row replaced to the object of a detail.
+
+        ``retrieve`` serializes ``get_object()`` directly, so the attribute
+        ``paginate_queryset`` builds for the rows of a page has to be built
+        here too - otherwise the answer of the detail route depends on the
+        serializer's fallback, a path the list never takes, and the same row
+        answered differently on the two routes (#1809). One fetch of the
+        upstream ``prev_record`` is the whole job for a single object.
+        """
+        obj = super().get_object()
+        obj.prev_prefetched_record = obj.prev_record
+        return obj
+
 
 class PermissionVisibilityMixin:
     """Answers the visibility tri-state of the resources a viewset reads.

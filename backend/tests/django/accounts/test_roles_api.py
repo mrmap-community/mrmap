@@ -22,6 +22,7 @@ from rest_framework.test import APIClient
 from accounts.models.guardian import OrganizationGroupObjectPermission
 from accounts.models.groups import Organization
 from accounts.models.roles import Role, RoleDefinition, RoleMembership
+from registry.models import WebMapService
 
 JSONAPI = "application/vnd.api+json"
 
@@ -463,6 +464,65 @@ class NestedRoleReadsTest(RoleAPITestCaseMixin, TestCase):
                body["data"]["relationships"]["roles"]["data"]}
         self.assertEqual(ids, {str(self.editor_role.pk)})
 
+    def test_who_am_i_answers_the_callers_create_permissions(self):
+        """#1911: the create gate of the frontend reads exactly this answer."""
+        self.login(self.member)
+        response = self.api.get(reverse("accounts:whoami"))
+        self.assertEqual(response.status_code, 200, response.content)
+        grants = self.json_body(response)["data"]["attributes"][
+            "modelAddPermissions"]
+        self.assertIn("registry.add_webmapservice", grants,
+                      "resource_editor holds the add in the catalogue of #731")
+        self.assertNotIn(
+            "registry.delete_webmapservice", grants,
+            "the answer names creates, never a name the create gate of the "
+            "endpoint would not have answered")
+
+    def test_who_am_i_of_a_viewer_names_no_create(self):
+        """The issue's actor: the read-only role is offered no registration."""
+        self.outsider.groups.add(self.organization)
+        self.viewer_role.add_member(self.outsider)
+        self.login(self.outsider)
+        response = self.api.get(reverse("accounts:whoami"))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            self.json_body(response)["data"]["attributes"][
+                "modelAddPermissions"],
+            [], "a viewer holds no add in the catalogue of #731, so nothing "
+            "in the answer may offer a create")
+
+    def test_the_user_api_does_not_answer_another_users_create_permissions(self):
+        """The field belongs to the caller; a read of someone else has none."""
+        self.login(self.admin)
+        response = self.api.get(
+            reverse("accounts:user-detail", args=[self.member.pk]))
+        self.assertEqual(response.status_code, 200, response.content)
+        attributes = self.json_body(response)["data"]["attributes"]
+        self.assertNotIn(
+            "modelAddPermissions", attributes,
+            "the editor's add must not travel with a member read")
+
+    def test_the_create_permissions_are_answered_by_who_am_i_only(self):
+        """Not even the caller's own row of the users endpoint answers them.
+
+        ``UserSerializer`` is the person representation every other resource
+        embeds - ``createdBy`` and ``lastModifiedBy`` of #738, ``historyUser``
+        of the changelogs of #741, the members of an organization - so a field
+        declared on it is evaluated for every embedded row. The changelog of a
+        service embeds the person who registered it, which is the caller for
+        their own services: the row which turned the field into the permission
+        reads of the whole ``add`` catalogue on a changelog request (#1911).
+        The who-am-i answer above is the one the create gate reads.
+        """
+        self.login(self.member)
+        response = self.api.get(
+            reverse("accounts:user-detail", args=[self.member.pk]))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertNotIn(
+            "modelAddPermissions",
+            self.json_body(response)["data"]["attributes"],
+            "the own row of the users endpoint is not who-am-i")
+
     def test_a_user_sees_their_own_roles(self):
         self.login(self.member)
         response = self.api.get(
@@ -498,6 +558,38 @@ class NestedRoleReadsTest(RoleAPITestCaseMixin, TestCase):
         names = {row["attributes"]["stringRepresentation"]
                  for row in self.json_body(response)["data"]}
         self.assertIn(f"Role API Org: {EDITOR_SLUG}", names)
+
+
+class CreateGateEndpointTests(RoleAPITestCaseMixin, TestCase):
+    """The endpoint half of the #1911 answer: the POST stays authoritative.
+
+    ``NestedRoleReadsTest`` pins the read the create gate of the frontend
+    reads; this pins the decision the screen can never replace - the
+    persona of the issue POSTs the registration its button once offered and
+    the refusal arrives before a row, a task or a capabilities request
+    exists. The two halves are one decision (``extras.permissions``), so a
+    screen which offered more than this answer would be answered here, not
+    by the client.
+    """
+
+    def test_the_viewer_post_is_answered_403_before_anything_is_written(self):
+        self.outsider.groups.add(self.organization)
+        self.viewer_role.add_member(self.outsider)
+        self.login(self.outsider)
+        response = self.api.post("/api/registry/wms", {
+            "data": {
+                "type": "WebMapService",
+                "attributes": {
+                    "get_capabilities_url":
+                        "https://example.com/wms?SERVICE=WMS&VERSION=1.3.0"
+                        "&REQUEST=GetCapabilities",
+                    "collect_metadata_records": False,
+                },
+            }
+        }, format="vnd.api+json")
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(self.error_code(response), "permission_denied")
+        self.assertEqual(WebMapService.objects.count(), 0)
 
 
 class OrganizationMembersTest(RoleAPITestCaseMixin, TestCase):

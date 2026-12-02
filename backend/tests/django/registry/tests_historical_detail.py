@@ -57,7 +57,12 @@ class HistoricalDetailTests(TestCase):
         told apart by the answer.
         """
         listed = self.listed()
-        self.assertEqual(set(listed), {CREATION, CHANGE})
+        # the list answers every audit row of every service - including the
+        # rows which loading the fixture itself wrote for the live services,
+        # since simple-history audits every save. What both routes are held
+        # against here are the two rows of WMS1 which the fixture names.
+        self.assertIn(CREATION, listed)
+        self.assertIn(CHANGE, listed)
 
         for history_id, delta in ((CREATION, None), (CHANGE, CHANGED)):
             with self.subTest(history_id=history_id):

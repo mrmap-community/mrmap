@@ -30,7 +30,7 @@
         "stable_alias_rule": "a stable version tag never moves once written",
         "stable_alias": false,
         "promotion_mode": "the version tag is written FROM the tested digest with buildx imagetools create; the bytes are never rebuilt for publication",
-        "note": "a build pushes only the content-addressed candidate tag, so re-running one commit is a retry and never a move; the version tag is written by the single publishing job of the promotion, behind the protected release-stable environment and downstream of every gate, which is why there is exactly one approval per release act and why that approval is not in front of a build (#1798, #1800)"
+        "note": "a build pushes only a commit-keyed candidate staging tag, which may carry a new digest on rebuild; the version tag is written by the single publishing job of the promotion, behind the protected release-stable environment and downstream of every gate, which is why there is exactly one approval per release act and why that approval is not in front of a build (#1798, #1800)"
       },
       "documentation_versions": {
         "tool": "sphinx_multiversion",
@@ -57,7 +57,7 @@
     {
       "id": "build-and-gate",
       "actor": "ci",
-      "action": "one dispatch of the release-images workflow builds both first-party images once from the exact reviewed commit with the official Docker actions, pushes only the content-addressed candidate tag, smoke-tests each published image BY DIGEST, keeps the build provenance and verifies it with gh attestation verify, and hands the two digests out as job outputs; the contract, version and upgrade gates judge the same commit",
+      "action": "one dispatch of the release-images workflow builds both first-party images once from the exact reviewed commit with the official Docker actions, pushes only the commit-keyed candidate staging tag, smoke-tests each published image BY DIGEST, keeps the build provenance and verifies it with gh attestation verify, and hands the two digests out as job outputs; the contract, version and upgrade gates judge the same commit",
       "evidence": ".github/workflows/release-images.yml",
       "mechanism": "docker/setup-buildx-action, docker/metadata-action, docker/build-push-action and docker/login-action in the workflow itself, with the digests as Actions job outputs; scripts/test_release_images.py runs the workflow's own steps out of the workflow text, so there is no registry client to drift",
       "docs": "versioned-images"

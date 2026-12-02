@@ -14,6 +14,17 @@ on:
   # secret. The `Guard a release run against a skipped Sonar analysis` step below
   # is what turns that silence into a failed release instead.
   workflow_call:
+    outputs:
+      checked_sha:
+        description: Candidate checked by all required jobs
+        value: >-
+          ${{ jobs.pre-commit-checks.result == 'success' &&
+              jobs.acceptance-tests.result == 'success' &&
+              jobs.unit-tests.result == 'success' &&
+              jobs.frontend-tests.result == 'success' &&
+              jobs.backend-coverage.result == 'success' &&
+              jobs.orm-static-analysis.result == 'success' &&
+              jobs.sonarcloud.result == 'success' && inputs.sha || '' }}
     inputs:
       sha:
         description: >-
@@ -44,7 +55,7 @@ on:
 
 concurrency:
   # Keep speculative merge-group runs independent from PR and branch runs.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: quality-assurance-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -91,7 +102,7 @@ jobs:
       # caller-supplied input, never by the inherited ``github.event_name`` -
       # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -132,7 +143,7 @@ jobs:
       # caller-supplied input, never by the inherited ``github.event_name`` -
       # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -201,7 +212,7 @@ jobs:
       # caller-supplied input, never by the inherited ``github.event_name`` -
       # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -256,7 +267,7 @@ jobs:
       # caller-supplied input, never by the inherited ``github.event_name`` -
       # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -330,7 +341,7 @@ jobs:
       # caller-supplied input, never by the inherited ``github.event_name`` -
       # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -391,7 +402,7 @@ jobs:
       # caller-supplied input, never by the inherited ``github.event_name`` -
       # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -476,7 +487,7 @@ jobs:
       # caller-supplied input, never by the inherited ``github.event_name`` -
       # see the release call notes of the ``sonarcloud`` job.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -575,13 +586,6 @@ jobs:
             || { echo "::error::a release run needs the SONAR_TOKEN secret; the caller must pass it explicitly (a called workflow receives no secret it has not declared)."; exit 1; }
           echo "release run: SonarCloud analysis of $ORGANIZATION/$PROJECT_KEY will decide this gate"
 
-      # The analysis itself runs with the SAME configuration an ordinary push to
-      # master of this commit would use — no branch override, quality gate waited
-      # on — because the candidate of a promotion IS master's tip (#1798's
-      # `verify` refuses any other commit), so this is a re-assertion of the
-      # master analysis for the exact reviewed SHA rather than a mode of its own.
-      # The revision the analysis is about is the one checked out above, and that
-      # checkout was asserted against the caller's `sha` input.
       - name: Analyze code and check the SonarCloud quality gate
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
@@ -593,3 +597,4 @@ jobs:
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
             -Dsonar.externalIssuesReportPaths=reports/orm-lint/orm-issues.json
             -Dsonar.qualitygate.wait=true
+            ${{ inputs.sha != '' && format('-Dsonar.branch.name=master -Dsonar.scm.revision={0}', inputs.sha) || '' }}

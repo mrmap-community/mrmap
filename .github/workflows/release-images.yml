@@ -1,69 +1,5 @@
-# Release images (#1799, epic #1577)
-#
-# The release build: the two first-party images built ONCE from one exact
-# reviewed commit, smoke-tested as the published bytes, and their digests handed
-# onward as Actions job outputs that the promotion consumes.
-#
-# Official Docker actions only — `docker/setup-buildx-action`,
-# `docker/metadata-action`, `docker/build-push-action`, `docker/login-action` —
-# plus `gh attestation verify` to read the result back. There is no custom
-# registry client here: the tool this file replaces re-implemented the login, the
-# tag policy, the OCI labels, `buildx imagetools inspect/create` and its own
-# evidence format, and every one of those is an official action or a plain
-# docker CLI subcommand. So that tool and its suite go away with this file rather
-# than staying behind as a second way to talk to the same registry.
-#
-# PROVENANCE IS ON, AND THAT IS A DESIGN CHOICE WITH A HISTORY
-#
-# `provenance: mode=max` on the build is what records WHO built these bytes from
-# WHICH commit, which is the question a release has to answer. An earlier draft
-# pushed `--provenance=false` so that two independent rebuilds would come out
-# byte-identical; that traded the property a release needs in order to
-# demonstrate one nobody asked for. `sbom: false` stays, because the SBOM is a
-# different question and nothing in the release path reads one yet.
-#
-# WHAT THIS WORKFLOW MAY WRITE
-#
-# A build pushes candidate tags and nothing else: `candidate-<12 hex of the
-# commit>`, in the release repositories (`mrmap-backend`, `mrmap-frontend`) and
-# never the `-dev` dependency repositories of #959, whose prebuilt cache every
-# agent stack resolves through. A candidate tag is staging content — a name
-# nobody deploys — so this workflow can run, be re-run and be dispatched by hand
-# without publishing anything stable.
-#
-# There is no version tag written here any more, and no `publish` input (#1800).
-# The earlier draft carried a `publish-images` job behind its own
-# `release-stable` approval, which meant the stable bytes could be named as soon
-# as the BUILD was green — in parallel with the tests, the gates and the
-# documentation, and even though `verify-provenance` (whose verdict the tag
-# claims to stand on) ran afterwards. An approval is not a dependency edge:
-# GitHub only guarantees ordering through `needs`. So every stable write now sits
-# downstream of every gate, in the one job of `.github/workflows/release-promotion.yml`
-# that publishes, and this file has no path to a stable ref at all — not even a
-# manual dispatch. That removes the alternate publication path rather than
-# guarding it, and it leaves exactly one approval for one release.
-#
-# What this workflow still hands onward is what the promotion writes from: the
-# digests, the candidate tags they were pushed under, the repositories and the
-# registry host, all as job outputs of THIS run.
-#
-# No input here can name a rolling alias, because ADR-0002 approved none and
-# nothing may push `latest`.
-#
-# WHY TWO BUILD JOBS AND NOT ONE MATRIX
-#
-# The digests leave this workflow as trusted job outputs, and Actions does not
-# aggregate a matrix's outputs — one job id, last writer wins. Publishing a
-# release from whichever matrix leg finished last is exactly the artifact swap
-# this file exists to prevent, so the images are two named jobs with two named
-# outputs, mirrored the way dev-images.yml already mirrors its pair.
-#
-# WHY NO SINGLE-IMAGE MODE
-#
-# A release is both images or it is not a release: release-promotion.yml refuses
-# a publication whose body lacks a digest for each. A one-image debug mode would
-# therefore only ever produce an artifact the promotion must reject, so it is
-# omitted rather than built and then explained away.
+# Build candidates once. The promotion publishes only their tested, signed digests.
+# See docs/source/development/versioned-images.rst for the image and tag policy.
 name: Release images
 
 on:
@@ -108,6 +44,9 @@ on:
     # earlier run — which is how an artifact could once be swapped between the
     # build and the release. #1800 binds all of it to the reviewed SHA.
     outputs:
+      checked_sha:
+        description: Candidate checked by all required jobs
+        value: ${{ jobs.smoke.result == 'success' && jobs.verify-provenance.result == 'success' && inputs.sha || '' }}
       backend_digest:
         description: "sha256 manifest digest of the built, smoke-tested backend image"
         value: ${{ jobs.build-backend.outputs.digest }}
@@ -134,8 +73,8 @@ on:
         value: ${{ jobs.build-backend.outputs.registry_host }}
 
 # One build per commit, and a re-dispatch queues behind the run that may already
-# have pushed this candidate rather than racing it. Re-running one commit writes
-# the same content-addressed tag again; two commits can never share one.
+# have pushed this candidate rather than racing it. Candidate tags are keyed by
+# source commit, but are mutable staging refs: a rebuild can produce a new digest.
 concurrency:
   group: release-images-${{ inputs.sha }}
   cancel-in-progress: false
@@ -156,10 +95,7 @@ jobs:
       contents: read
       # The push of the candidate tag.
       packages: write
-      # buildx mints the SLSA provenance of the build it just ran, and signing
-      # it is an OIDC call. This is the upstream-recommended pairing
-      # (docker/build-push-action documents provenance together with this
-      # permission): the statement is about this build, by the builder.
+      attestations: write
       id-token: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -186,7 +122,7 @@ jobs:
       # label below is derived from this checkout, so proving the tree is what
       # makes the revision the registry answers for mean anything.
       - name: Assert the build is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -223,8 +159,8 @@ jobs:
           # The host of the namespace, so a rehearsal against an isolated
           # registry logs into that registry instead of silently into ghcr.io.
           host="${registry%%/*}"
-          # 12 hex of the commit: content-addressed, so a re-run of this commit
-          # writes the same tag — a retry, never a move of a published ref.
+          # 12 hex of the commit keys this staging tag; it is not content-addressed.
+          # A rebuild can replace its digest, so publication uses the digest output.
           {
             echo "repository=${registry}/${REPOSITORY_NAME}"
             echo "registry_host=${host}"
@@ -238,6 +174,8 @@ jobs:
 
       - name: set up buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
 
       - name: log in to the registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -250,6 +188,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
+          context: git
           images: ${{ steps.plan.outputs.repository }}
           tags: type=raw,value=${{ steps.plan.outputs.candidate_tag }}
           labels: |
@@ -270,15 +209,19 @@ jobs:
             MRMAP_PRODUCTION=True
           provenance: mode=max
           sbom: false
-          # Re-running one commit rewrites the same content-addressed tag, which
-          # is a retry and never a move of a ref that stands elsewhere.
-          retry: true
-          retry-delay: 5s
+          # The candidate tag is mutable staging only; release publication uses
+          # this build's digest output and never resolves the candidate tag.
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=release-backend
           cache-to: type=gha,scope=release-backend,mode=min
+
+      - name: Sign the candidate image digest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.plan.outputs.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
 
       - name: report the digest
         env:
@@ -302,6 +245,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
       id-token: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -319,7 +263,7 @@ jobs:
       # tree this runner actually holds, and the gate is the input, never the
       # inherited github.event_name (#1800).
       - name: Assert the build is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -365,6 +309,8 @@ jobs:
 
       - name: set up buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
 
       - name: log in to the registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -377,6 +323,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
+          context: git
           images: ${{ steps.plan.outputs.repository }}
           tags: type=raw,value=${{ steps.plan.outputs.candidate_tag }}
           labels: |
@@ -404,13 +351,17 @@ jobs:
             MRMAP_BUILD_REVISION=${{ inputs.sha }}
           provenance: mode=max
           sbom: false
-          retry: true
-          retry-delay: 5s
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=release-frontend
           cache-to: type=gha,scope=release-frontend,mode=min
+
+      - name: Sign the candidate image digest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.plan.outputs.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
 
       - name: report the digest
         env:
@@ -447,7 +398,6 @@ jobs:
       BACKEND_REPOSITORY: ${{ needs.build-backend.outputs.repository }}
       FRONTEND_REPOSITORY: ${{ needs.build-frontend.outputs.repository }}
       BACKEND_REGISTRY_HOST: ${{ needs.build-backend.outputs.registry_host }}
-      CANDIDATE_SHA: ${{ inputs.sha }}
       # The disposable CI values quality-assurance.yml and release-gates.yml
       # already document; compose interpolates every service, so these also
       # cover the services this job never starts. No deployment secret.
@@ -469,6 +419,7 @@ jobs:
       - name: check out the compose files
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.sha }}
           persist-credentials: false
 
       - name: log in to the registry
@@ -477,40 +428,6 @@ jobs:
           registry: ${{ needs.build-backend.outputs.registry_host }}
           username: ${{ github.actor }}
           password: ${{ github.token }}
-
-      - name: ask the registry what the digest really is
-        run: |
-          set -euo pipefail
-          case "$IMAGE" in
-            backend)  repository="$BACKEND_REPOSITORY";  digest="$BACKEND_DIGEST";;
-            frontend) repository="$FRONTEND_REPOSITORY"; digest="$FRONTEND_DIGEST";;
-            *) echo "::error::unknown image '$IMAGE'"; exit 1;;
-          esac
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
-            || { echo "::error::no digest was handed to the smoke test for $IMAGE"; exit 1; }
-          # Nothing is pulled: the image config is what a registry answers for a
-          # reference, and its labels are where the build recorded which commit
-          # and version the bytes CLAIM to be. Asking the artifact instead of
-          # trusting this run's log is the point of the step. The revision label
-          # is written by build-push-action from the commit it checked out, so a
-          # mismatch means these are not the reviewed bytes.
-          json=$(docker buildx imagetools inspect --format '{{ json .Image }}' \
-                   "${repository}@${digest}")
-          revision=$(printf '%s' "$json" | python3 -c '
-          import json, sys
-          doc = json.load(sys.stdin)
-          docs = [doc] if "config" in doc else [v for v in doc.values() if isinstance(v, dict)]
-          for d in docs:
-              labels = (d.get("config") or {}).get("Labels") or {}
-              if "org.opencontainers.image.revision" in labels:
-                  print(labels["org.opencontainers.image.revision"])
-                  break
-          ')
-          if [ "$revision" != "$CANDIDATE_SHA" ]; then
-            echo "::error::${repository}@${digest} carries revision '${revision:-<none>}', not the reviewed ${CANDIDATE_SHA} — these are not the bytes that were reviewed."
-            exit 1
-          fi
-          echo "$IMAGE@$digest carries org.opencontainers.image.revision=$CANDIDATE_SHA"
 
       - name: run the published image, not the checkout
         run: |
@@ -585,6 +502,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      attestations: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -597,22 +516,38 @@ jobs:
       FRONTEND_REPOSITORY: ${{ needs.build-frontend.outputs.repository }}
       CANDIDATE_SHA: ${{ inputs.sha }}
     steps:
+      - name: set up buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+
+      - name: log in to read the candidate image
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ needs.build-backend.outputs.registry_host }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
       - name: verify the attestation the build published
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNER_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
           case "$IMAGE" in
             backend)  repository="$BACKEND_REPOSITORY";  digest="$BACKEND_DIGEST";;
             frontend) repository="$FRONTEND_REPOSITORY"; digest="$FRONTEND_DIGEST";;
           esac
-          # `gh attestation verify` is the same command an operator and #1800
-          # will use, so this proves the statement is ANSWERABLE rather than
-          # proving it was written: it validates the signature against GitHub's
-          # certificate authority and checks the statement names this repository
-          # and this commit. Provenance nobody can verify is a claim.
-          # `oci://` is required — bare `name@sha256:...` is read as a file path.
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::invalid digest for $IMAGE"; exit 1; }
+          # The signer identifies the workflow revision. The signed subject
+          # covers the image config, whose revision comes from the checked-out Git tree.
           gh attestation verify "oci://${repository}@${digest}" \
-            --owner "$GITHUB_REPOSITORY_OWNER" \
+            --repo "$GITHUB_REPOSITORY" --signer-digest "$SIGNER_SHA" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-images.yml"
-          echo "verified: provable provenance for $IMAGE@$digest"
+          revision=$(docker buildx imagetools inspect "${repository}@${digest}" \
+            --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}')
+          if [ "$revision" != "$CANDIDATE_SHA" ]; then
+            echo "::error::${repository}@${digest} carries revision '${revision:-<none>}', not the reviewed ${CANDIDATE_SHA} — these are not the bytes that were reviewed."
+            exit 1
+          fi
+          echo "$IMAGE@$digest carries org.opencontainers.image.revision=$CANDIDATE_SHA"

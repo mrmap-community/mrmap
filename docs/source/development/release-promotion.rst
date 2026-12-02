@@ -26,7 +26,7 @@ is deliberately not a required job, and :ref:`the section below
 promote, and ``workflow_call`` exposes the same jobs to the consumers of #1609
 and #1800 so nobody maintains a second copy of them. There is no promotion
 script, no subcommand to run host-side, no state file and no journal: the run
-list is the record, and re-dispatching is the retry story.
+list is the record. Retry the failed publication job to reuse the original digests.
 
 Why there is no orchestrator
 ============================
@@ -116,17 +116,10 @@ and a warning is a red build. It publishes nothing; the public documentation of
 a release is the managed service's own build of the approved tag
 (:ref:`docs-hosting-release-gate`).
 
-The required jobs are where #1800 lives, and the rule behind them is that a
-release runs the checks that already exist rather than a second set invented for
-releases. Each is one ``uses:`` line plus the commit; none of them carries a
-copy of a test command, a runner or a credential that its own workflow does not
-already have, so a release cannot pass a check an ordinary change skipped, and a
-change cannot be green on a suite the release never ran. ``publish`` needs all
-of them directly — not a summary of them — because a dependency GitHub itself
-enforces cannot be talked out of by anything the run wrote, and because a
-verdict job is only ever a second answer to a question already answered: a
-summary that could also veto is a verdict able to disagree with the real one, and
-a summary that could not was a step waiting to be edited out.
+The four reusable workflows run on the verified SHA. Each returns that SHA
+when its required terminal jobs succeed. The publishing job checks their native
+outputs because GitHub can report a successful reusable workflow containing a
+skipped job. A missing result or a different SHA stops publication.
 
 What ``publish`` does before it touches a ref is print what the approval is being
 given for: the required jobs and their conclusions from this run's ``needs``
@@ -192,7 +185,10 @@ the tag rather than trusting what ``verify`` saw minutes or hours earlier:
   job's outputs of this run, so a release can name only bytes this run built,
   smoke-tested and had attested (#1799). #1800 removed the ``artifacts`` input
   that used to carry them: text a dispatcher assembles is the one channel
-  through which a digest could name bytes nobody built;
+  through which a digest could name bytes nobody built. Before either stable
+  image tag is written, every image needing a new tag must also be an image
+  index so the pinned Buildx copy preserves its digest; see
+  :ref:`versioned-images`;
 * then the annotated tag ``v<version>`` on the verified commit, peeled for the
   comparison (a tag object's sha is not its commit's), and the
   ``gh release create`` for it **in the same run**: a ``GITHUB_TOKEN`` push of

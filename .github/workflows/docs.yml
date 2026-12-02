@@ -41,6 +41,10 @@ on:
   # rather than defaulted, because a called workflow inherits the caller's
   # revision and would otherwise document the promotion's dispatch commit.
   workflow_call:
+    outputs:
+      checked_sha:
+        description: Candidate checked by all required jobs
+        value: ${{ jobs.portal.result == 'success' && inputs.sha || '' }}
     inputs:
       sha:
         description: >-
@@ -59,7 +63,7 @@ on:
     types: [opened, synchronize, reopened]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: docs-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -88,7 +92,7 @@ jobs:
       # github.event_name, which a called workflow inherits from its caller: a
       # hand-dispatched promotion would otherwise skip the assertion it exists for.
       - name: Assert the build is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |

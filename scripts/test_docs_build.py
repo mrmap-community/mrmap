@@ -719,7 +719,7 @@ def test_the_release_build_names_the_revision_it_builds() -> None:
           "a release build has to be told which revision to document")
     check("the checkout takes no fallback revision",
           "ref: ${{ inputs.sha }}" in workflow
-          and "inputs.sha ||" not in workflow,
+          and not re.search(r"^\s*ref:.*\|\|", workflow, re.MULTILINE),
           "an empty input must not silently become the caller's revision")
     check("a release build asserts the tree it holds before building",
           "if: inputs.sha != ''" in workflow

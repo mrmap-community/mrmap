@@ -73,7 +73,8 @@ Lifecycle
    then writes the annotated tag and the release that quotes them. Before it
    touches a ref it prints the required jobs and their conclusions, the digests
    and the commit, which is what the approval is given for; the run list is the
-   record, and re-dispatching is the retry. See
+   record. Retry a failed publication job in the same run to reuse its tested
+   digests. See
    :ref:`release promotion <release-promotion>` for what it requires and what it
    deliberately does not. The first candidate is the ``0.2.0`` cut.
 4. **Verify on master.** The promotion step re-runs the version upgrade gate

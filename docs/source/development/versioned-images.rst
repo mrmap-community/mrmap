@@ -4,9 +4,9 @@
 Versioned images
 =================
 
-What a released MrMap *is* as an artifact: two image names, one content-addressed
-candidate tag per build, one immutable version tag per release, labels that name
-the commit, and a digest an operator pins a deployment to. Issue #1582 of epic
+What a released MrMap *is* as an artifact: two image names, a candidate tag keyed
+by source commit, one immutable version tag per release, labels that name the
+commit, and a digest an operator pins a deployment to. Issue #1582 of epic
 #1577 defined the names and the policy; #1799 made
 ``.github/workflows/release-images.yml`` the single place that enforces them,
 using nothing but the official Docker actions. The version these names carry is
@@ -95,8 +95,7 @@ write:
      - properties
    * - ``mrmap-backend:candidate-<12 hex of the commit>``
      - ``build-backend`` / ``build-frontend``, no approval
-     - content-addressed. Re-running one commit rewrites the same tag with the
-       same bytes, so a retry is never a move of a ref that stands elsewhere.
+     - staging name. Rebuilding the same commit can produce a new digest.
    * - ``mrmap-backend:0.2.0``
      - ``publish`` of ``release-promotion.yml``, behind ``release-stable`` and
        ``publish=true``
@@ -143,22 +142,18 @@ Every build carries:
 * ``org.opencontainers.image.revision`` - the full commit SHA,
 * ``org.opencontainers.image.source`` and ``.documentation``.
 
-``org.opencontainers.image.revision`` is not decoration: the smoke test asks the
+``org.opencontainers.image.revision`` is not decoration: the provenance verifier asks the
 registry which commit the published digest claims to carry and refuses the release
 when the label does not name the reviewed commit or is absent. An image built from
 a moving ref instead of the dispatched SHA fails there rather than shipping.
 
-SLSA provenance is **on** - ``provenance: mode=max`` on both builds, with
-``id-token: write`` so buildx can sign the statement it mints. That is what
-records *who* built these bytes from *which* commit, which is the question a
-release has to answer, and ``verify-provenance`` reads it back with
-``gh attestation verify --owner mrmap-community --repo mrmap
-oci://<image>@<digest>``. An earlier draft of this build pushed
-``--provenance=false`` so that two independent rebuilds would come out
-byte-identical; that traded the property a release needs in order to demonstrate
-one nobody asked for, and re-introducing it is what the guard suite is
-mutation-tested against. ``sbom: false`` stays - the SBOM is a different question
-and nothing in the release path reads one yet.
+BuildKit includes its build provenance in the candidate image index. Each build
+also signs the resulting digest with GitHub's ``actions/attest``. Before
+publication, ``gh attestation verify`` verifies the digest against the expected
+repository and signing workflow revision. The signature covers the image whose
+checkout-derived revision label the verifier checks against the candidate SHA.
+On a reusable call, the signing workflow and the reviewed source can be at
+different commits.
 
 The frontend image carries no dependency fingerprint. #962's frontend manifest
 describes ``docker/frontend/tests.Dockerfile`` and not the nginx image, so a label
@@ -185,7 +180,7 @@ A release is one promotion dispatch, and the step that writes the version name
 runs no compiler:
 
 #. ``build-backend`` and ``build-frontend`` of ``release-images.yml`` check out
-   the exact reviewed commit, build it once each and push the content-addressed
+   the exact reviewed commit, build it once each and push the commit-keyed
    candidate tag. Each reports its digest as a job output - that output is the
    interface, and the promotion consumes it through ``needs``.
 #. ``smoke`` takes those digests through ``needs``, asks the registry what each
@@ -198,7 +193,7 @@ runs no compiler:
    gate and documentation jobs of its own run before GitHub schedules it - writes
    the version tag behind the protected ``release-stable`` environment and the
    ``publish`` input, with
-   ``docker buildx imagetools create --tag <repo>:<version> <repo>@<digest>``.
+   ``docker buildx imagetools create --prefer-index=false --tag <repo>:<version> <repo>@<digest>``.
 
 The source of that copy is the **digest and never the candidate tag**: a tag could
 have been moved by a later run, a digest cannot. Before writing, the job also
@@ -206,36 +201,18 @@ requires that the digest resolves in the registry host it logged into and that
 the repository belongs to that image - a digest handed to the wrong repository
 would give a version name to somebody else's bytes.
 
-Publication is idempotent, and aiming it at a tag that already holds other content
-is refused:
+Both image references, the current master tip, the Git tag and the reviewed
+release notes are checked before either stable image tag is written. For each
+image that needs a new tag, the publisher also requires an OCI image index or
+Docker manifest list before writing either one. With Buildx pinned to v0.39.1,
+``imagetools create`` passes through the original bytes for a single source
+index when there are no annotations or platform filters; the copy therefore
+retains the tested digest. The digest is still checked after the write, and a
+non-index candidate is refused before any stable image tag is written.
 
-.. code:: console
-
-    # first run  -> published .../mrmap-backend:0.2.0 = identity of sha256:...
-    # re-run     -> ... already carries sha256:... - nothing to write, and a
-    #               re-run stays a re-run.
-    # foreign    -> ::error::...:0.2.0 already carries <other> and not the tested
-    #               <digest>. A published version tag never moves; investigate the
-    #               tag rather than re-running this.
-
-There is no force. Rewriting a published release is a human decision, and #1798
-states the same rule for the git tag. With ``publish=false`` - the default - the
-approved job resolves everything it would need and writes nothing, so the path can
-be rehearsed end to end before a first release.
-
-What "the same content" means had to be measured, because the two digests involved
-are not equal:
-
-``docker buildx build`` pushes a bare ``application/vnd.oci.image.manifest.v1+json``
-while ``imagetools create`` copies those same bytes into a new
-``...image.index.v1+json`` around them, so the released tag carries a **different
-digest for identical content** - measured in an isolated registry: candidate
-``0d24dce2…`` became index ``da504ede…``, whose only child is ``0d24dce2…``. A
-publication comparing manifest digests would therefore report its own second run
-as a conflicting release. Identity here is the **set of child manifests**, falling
-back to the config digest for a bare image manifest: the same image, whichever
-wrapper a publisher happened to choose. The publishing step compares that identity
-after the copy and fails if the tag does not carry the tested bytes.
+An existing version tag must resolve to that exact digest. After an
+interruption, rerun the failed publication job with the successful build jobs'
+original outputs. A fresh build can produce different bytes for the same commit.
 
 Pinning a deployment
 ====================
@@ -344,7 +321,7 @@ that makes a digest a release rather than a venv.
 
 The registry-facing rules need no registry: the fake answers ``imagetools inspect``
 and ``create`` from a state file, so re-publishing identical content reports the
-retry (which is the index re-wrap above, not a digest match), another image's
+retry against the original digest, another image's
 content under a released tag is refused, and an unpublished digest cannot be tagged
 at all.
 

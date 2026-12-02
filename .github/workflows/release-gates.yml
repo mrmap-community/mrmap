@@ -52,6 +52,10 @@ on:
   # the job green or red - there is no evidence file to hand on and no aggregation
   # to trust afterwards, which is why `release_gates.py promote` went away.
   workflow_call:
+    outputs:
+      checked_sha:
+        description: Candidate checked by all required jobs
+        value: ${{ jobs.api-contract.result == 'success' && jobs.release-gates.result == 'success' && inputs.sha || '' }}
     inputs:
       sha:
         description: >-
@@ -70,7 +74,7 @@ on:
     types: [opened, synchronize, reopened]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: release-gates-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -120,7 +124,7 @@ jobs:
       # over: the input is required there, and the promotion's ``verify`` refuses
       # anything that is not 40-hex before any call starts.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -177,6 +181,9 @@ jobs:
     name: version and upgrade gates
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # The first parent is master immediately before the reviewed release merge.
+      GATE_BASE: ${{ inputs.sha != '' && 'HEAD^1' || 'origin/develop' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -199,7 +206,7 @@ jobs:
       # over: the input is required there, and the promotion's ``verify`` refuses
       # anything that is not 40-hex before any call starts.
       - name: Assert the run is of the reviewed revision
-        if: inputs.sha != ''
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -219,11 +226,11 @@ jobs:
 
       - name: Bump policy and migration notes for the range
         run: |
-          python3 scripts/release_gates.py version --report release-version.json
+          python3 scripts/release_gates.py version --base "$GATE_BASE" --report release-version.json
 
       - name: Migration graph, #1180 boundaries, fake and destructive migrations
         run: |
-          python3 scripts/release_gates.py upgrade --report release-upgrade.json
+          python3 scripts/release_gates.py upgrade --base "$GATE_BASE" --report release-upgrade.json
 
       - name: Upload the gate reports
         if: always()

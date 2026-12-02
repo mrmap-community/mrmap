@@ -144,8 +144,8 @@ def main():
     # front of it, so its default - not a description that claims it - is what the
     # lifecycle's "publishing" note depends on.
     publish_input = re.search(r"^      publish:\n(?:^        .*\n)+", wf, re.MULTILINE)
-    check("the promotion writes with gh and git, and nothing is published by default",
-          "gh release create" in wf and "git tag" in wf
+    check("the promotion creates the GitHub release and nothing is published by default",
+          "gh release create" in wf
           and bool(publish_input) and "default: false" in publish_input.group(0),
           (publish_input.group(0)[-80:] if publish_input else "no publish input"))
     check("the phase's declared mechanism names the files that actually decide it",

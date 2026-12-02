@@ -228,13 +228,14 @@ elif argv[:2] == ["release", "view"]:
     tag = argv[2]
     found = next((r for r in state["releases"] if r["tagName"] == tag), None)
     if found:
-        print(json.dumps(found))
+        print(found["body"])
     else:
-        sys.stderr.write("release %s not found\\n" % tag)
+        sys.stderr.write("release not found\\n")
         sys.exit(1)
 elif argv[:2] == ["release", "create"]:
     tag = argv[2]
     state["releases"].append({"tagName": tag,
+                              "body": open(flag("--notes-file"), encoding="utf-8").read(),
                               "url": "https://github.example.test/r/" + tag})
     save()
     print("https://github.example.test/r/" + tag)
@@ -546,13 +547,19 @@ class DryRun:
         # The digests are the build job's outputs, so the walk passes them the
         # way the runner does: two named values, not lines of a typed input.
         digests = dict(IMAGES) if digests is None else dict(digests)
-        return self._step("publish", PUBLISH_STEP, {
+        env = {
+            "CHECKS_COMPLETE": "true",
             "VERSION": verified.get("version", ""),
             "MERGE_COMMIT": verified.get("merge_commit", ""),
             "TAG": verified.get("tag", ""),
             "PUBLISH": "true" if publish else "false",
             "BACKEND_DIGEST": digests.get("mrmap-backend", ""),
-            "FRONTEND_DIGEST": digests.get("mrmap-frontend", "")})
+            "FRONTEND_DIGEST": digests.get("mrmap-frontend", "")}
+        proc, prepared = self._step("publish", "Check release refs and prepare the reviewed notes", env)
+        if proc.returncode:
+            return proc, prepared
+        env.update(STANDING=prepared["standing"], RELEASE_EXISTS=prepared.get("release_exists", ""))
+        return self._step("publish", PUBLISH_STEP, env)
 
     def summary_step(self, verified, results=None, digests=None):
         """The publish job's summary step, driven with Actions' own inputs."""
@@ -1140,7 +1147,7 @@ def scenario_missing_changelog(tmp):
           proc.returncode == 0, f"{proc.stdout} {proc.stderr}")
     proc, _ = w.publish_step(verified)
     check("the release body refuses a candidate whose section was never folded",
-          proc.returncode == 1 and "carries no" in proc.stdout
+          proc.returncode == 1 and "release notes" in proc.stdout
           and w.remote_tags() == [] and w.gh_state()["releases"] == [],
           stdout_head(proc.stdout))
     check("and the refusal wrote nothing an operator could mistake for a release",
@@ -1260,7 +1267,7 @@ def scenario_publication_gates_red(tmp):
                              digests={"mrmap-backend": "",
                                       "mrmap-frontend": FRONTEND_DIGEST})
     check("a build that handed out no mrmap-backend digest stops the release",
-          proc.returncode == 1 and "sha256:<64 hex>"
+          proc.returncode == 1 and "invalid image digest"
           in proc.stdout + proc.stderr
           and w.remote_tags() == [] and w.gh_state()["releases"] == [],
           (proc.stdout + proc.stderr)[:160])
@@ -1310,7 +1317,7 @@ def scenario_publish_red(tmp):
                                        "mrmap-frontend": FRONTEND_DIGEST})
     check("a digest that is not a digest stops the release",
           proc.returncode == 1
-          and "has no sha256:<64 hex> digest" in proc.stdout
+          and "invalid image digest" in proc.stdout
           and w2.remote_tags() == [] and w2.gh_state()["releases"] == [],
           stdout_head(proc.stdout))
 

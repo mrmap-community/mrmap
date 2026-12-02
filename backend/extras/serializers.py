@@ -1,6 +1,6 @@
 import datetime
+import logging
 import zoneinfo
-from logging import Logger
 from operator import itemgetter
 
 from django.conf import settings
@@ -18,6 +18,8 @@ from rest_framework_json_api.relations import \
 from rest_framework_json_api.serializers import (ModelSerializer,
                                                  SerializerMethodField,
                                                  ValidationError)
+
+logger = logging.getLogger(__name__)
 
 
 class StringRepresentationSerializer(ModelSerializer):
@@ -263,7 +265,7 @@ class HistorySerializerMixin(
         if hasattr(obj, "prev_prefetched_record"):
             prev_record = obj.prev_prefetched_record
         else:
-            Logger.warning(
+            logger.warning(
                 "prev_prefetched_record not present, using fallback prev_record"
             )
             prev_record = obj.prev_record

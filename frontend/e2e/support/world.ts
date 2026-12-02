@@ -1,7 +1,7 @@
 import { expect, request as pwRequest, type APIRequestContext, type Page } from "@playwright/test";
 
 import { UiAdapter } from "./adapters/ui";
-import { routeShape, type ListShape } from "./paths";
+import { SCREENS, routeShape, type ListShape, type ResourceScreen } from "./paths";
 
 // The world of one scenario (#1688, "Scenario-state lifetimes" scope 3): the
 // adapters a step may talk to, the response log the API assertions read, and the
@@ -64,6 +64,20 @@ export class E2EWorld {
    */
   get screenShape(): ListShape {
     return routeShape(this.currentScreen);
+  }
+
+  /**
+   * The scenario must be on the screen it names before a row or dialog
+   * assertion runs: an assertion about one resource's list which silently
+   * executes on another screen would report that screen's DOM as a missing
+   * control (#1690 review, finding 1). `under` also accepts the dialog routes
+   * the list mounts below itself (`ListWithDialogs` opens on `<route>/<id>`).
+   */
+  expectOnScreen(resource: ResourceScreen, mode: "list" | "under" = "list") {
+    const path = this.currentScreen;
+    const route = SCREENS[resource.screen];
+    const onScreen = mode === "list" ? path === route : path === route || path.startsWith(`${route}/`);
+    expect(onScreen, `${resource.screen}: expected the browser on ${route}, found ${path}`).toBe(true);
   }
 
   /** Bookkeep a record the scenario created, so a later Then can read it back. */

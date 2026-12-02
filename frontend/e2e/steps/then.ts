@@ -2,7 +2,7 @@ import { expect } from "@playwright/test";
 import { createBdd } from "playwright-bdd";
 
 import { test } from "../support/fixtures";
-import { resourceScreen } from "../support/paths";
+import { SCREENS, resourceScreen } from "../support/paths";
 import type { E2EWorld } from "../support/world";
 import { resolveNamedValue } from "../support/namedValues";
 import { expectBackgroundProcessState } from "../support/waiters";
@@ -13,17 +13,6 @@ import { expectBackgroundProcessState } from "../support/waiters";
 // asynchronous shape carries its interval and deadline in code.
 
 const { Then } = createBdd(test);
-
-/**
- * The operation whose presence `components/MrMapFrontend.tsx` turns into
- * `hasCreate` / `hasEdit` for a resource. The mapping is written down once, next
- * to its only consumer; an unknown action is a typo in a feature file.
- */
-const OPERATION_OF_ACTION: Record<string, string> = {
-  create: "create",
-  edit: "partial_update",
-  delete: "destroy",
-};
 
 const expectRecordsReadBack = async (world: E2EWorld, status: number) => {
   const ids = world.created.flatMap((entry) => entry.ids);
@@ -60,81 +49,106 @@ Then("the list shows the record named {string}", async ({ world }, value) => {
   // screen without a stable business identity can make.
   if (value === "-") return;
   const text = resolveNamedValue(value);
-  // Both branches go through the adapter, so the row predicate of the screen is
-  // defined in exactly one place: the datagrid rows come from datagridRows(),
-  // which excludes the loading skeleton of the react-admin Datagrid (#1689
-  // review, finding 5).
-  const row = world.ui.listRowContaining(world.screenShape, text);
-  await expect(row.first(), `${world.currentScreen} has no row carrying "${text}"`).toBeVisible({ timeout: 30_000 });
+  // Exactly one row carries the name — the row predicate (exact title cell,
+  // loading skeleton excluded) lives in the adapter alone. A duplicate is an
+  // identity the scenario cannot use, and it is reported as one rather than
+  // picked through with a `first()` (#1690 review, finding 1).
+  await expect(
+    world.ui.listRowContaining(world.screenShape, text),
+    `${world.currentScreen} does not answer exactly one row carrying "${text}"`,
+  ).toHaveCount(1, { timeout: 30_000 });
 });
 
-Then("the list of {word} offers the {word} action", async ({ world }, resource, action) => {
+Then("the list of {word} offers the {string} action", async ({ world }, resource, action) => {
   // A list-level control is looked up in the content region of the screen — the
   // toolbar of a list renders outside the table, so a row-scoped lookup cannot
   // reach it — and the records of the same screen stay reachable only through
-  // the row locators (#1690 review, finding 2).
-  const { screen } = resourceScreen(resource);
+  // the row locators (#1690 review, finding 2). The name is matched exactly:
+  // the German scenario names "Exportieren" and the English one "export", and
+  // neither stands in for the other.
+  const screen = resourceScreen(resource);
+  world.expectOnScreen(screen);
   await expect(
-    world.ui.listControl("button", new RegExp(`^${action}$`, "i")),
-    `${screen}: the ${resource} list offers no "${action}" action`,
-  ).toBeVisible();
+    world.ui.listControl("button", action),
+    `${screen.screen}: the ${resource} list offers no "${action}" action`,
+  ).toBeVisible({ timeout: 30_000 });
 });
 
-Then("the record {string} of {word} offers the {word} action", async ({ world }, value, resource, action) => {
-  // The row action, scoped to the row of the named record: a control which the
-  // app renders once per row can only be proven for the row the scenario named.
-  const { shape } = resourceScreen(resource);
+Then("the record {string} of {word} offers the {string} action", async ({ world }, value, resource, action) => {
+  // The row action, scoped to the row which carries the exact title the step
+  // names. The row must answer first — exactly one of it — before its action
+  // is looked for, so neither this step nor its negative counterpart can pass
+  // on a screen which never rendered its rows (#1690 review, finding 1).
+  const screen = resourceScreen(resource);
   const text = resolveNamedValue(value);
+  world.expectOnScreen(screen);
   await expect(
-    world.ui.rowAction(shape, text, action as "show" | "edit" | "select"),
-    `${resourceScreen(resource).screen}: the ${resource} record "${text}" has no "${action}" action`,
-  ).toBeVisible();
+    world.ui.listRowContaining(screen.shape, text),
+    `${screen.screen}: the ${resource} list answers no single row named "${text}"`,
+  ).toHaveCount(1, { timeout: 30_000 });
+  await expect(
+    world.ui.rowAction(screen.shape, text, action),
+    `${screen.screen}: the ${resource} record "${text}" has no "${action}" action`,
+  ).toBeVisible({ timeout: 30_000 });
 });
 
-Then("the {word} dialog of {word} is open", async ({ world }, action, resource) => {
-  // The dialog is identified by its own accessible name, never by being "the last
-  // dialog": a second dialog can open above it, and "some dialog is open" proves
-  // nothing about the intended target (#1690 review, finding 2). MUI portals a
-  // dialog to the end of <body>, so the accessible name is the scoping that
-  // matters — the element is not nested under whatever opened it.
-  //
-  // The title of the create dialog of `jsonapi/components/ListWithDialogs.tsx`
-  // is "<create label> <resource label>", so a prefix match is the name match;
-  // the step names the *action*, not a label, and the same action word decides
-  // which operation the schema is asked about when the dialog stays closed.
-  const { screen } = resourceScreen(resource);
-  const dialog = world.ui.dialog(new RegExp(`^${action}`, "i"));
-  try {
-    await expect(dialog, `${screen}: the ${resource} ${action} dialog never opened`).toBeVisible();
-  } catch (error) {
-    // The one targeted schema read of the harness, asked exactly the way
-    // `components/MrMapFrontend.tsx` asks it — by `operationId` of the resource,
-    // never by a path prefix, so a nested relationship such as
-    // `/api/registry/wms/{id}/operations` cannot stand in for the parent's own
-    // operation (#1690 review, finding 4). It only *explains* the red step: the
-    // UI decides whether a screen has to work, and a missing operation is
-    // reported as a missing operation instead of turning into a skipped
-    // assertion.
-    const operation = `${OPERATION_OF_ACTION[action]}_${screen}`;
-    const offered = await world.ui.hasOperation(operation).catch(() => undefined);
-    const why =
-      offered === undefined
-        ? `/api/schema could not be read`
-        : offered
-          ? `the schema does offer ${operation}, so the screen is not the reason`
-          : `the schema has no ${operation} operation`;
-    throw new Error(`${(error as Error).message} — ${why}`, { cause: error });
-  }
-});
-
-Then("the {word} action of the record {string} of {word} is missing", async ({ world }, action, value, resource) => {
-  // The negative probe of #1690: an absent control must be red. A native locator
-  // asserts absence; a step which counted elements and treated "zero" as a
-  // passable answer would let a screen that never rendered its rows through.
-  const { shape } = resourceScreen(resource);
+Then("the record {string} of {word} is selected", async ({ world }, value, resource) => {
+  // The explorer's own selection: the row the scenario named is the result the
+  // coverage map follows. The rendered fact is the state class the application
+  // puts on the row's ListItemButton — the adapter's documented exception.
+  const screen = resourceScreen(resource);
   const text = resolveNamedValue(value);
+  world.expectOnScreen(screen);
   await expect(
-    world.ui.rowAction(shape, text, action as "show" | "edit" | "select"),
+    world.ui.listRowContaining(screen.shape, text),
+    `${screen.screen}: the ${resource} list answers no single row named "${text}"`,
+  ).toHaveCount(1, { timeout: 30_000 });
+  await expect(
+    world.ui.explorerRowSelected(text),
+    `${screen.screen}: the ${resource} record "${text}" is not the selected result`,
+  ).toBeVisible({ timeout: 30_000 });
+});
+
+Then("the {string} dialog of the record {string} of {word} is open", async ({ world }, action, value, resource) => {
+  // The dialog is identified by its own accessible title — "<action> <record>"
+  // as the application renders it — never by being "a dialog": the sole open
+  // dialog of another record, or a second dialog above the intended one, is
+  // reported rather than accepted (#1690 review, finding 2). The route still
+  // has to be the resource's, so a dialog of another screen cannot answer.
+  const screen = resourceScreen(resource);
+  const text = resolveNamedValue(value);
+  world.expectOnScreen(screen, "under");
+  await expect(
+    world.ui.dialogFor(action, text),
+    `${screen.screen}: the ${resource} ${action} dialog of the record "${text}" never opened`,
+  ).toBeVisible({ timeout: 30_000 });
+});
+
+Then("the {string} dialog of {word} is open", async ({ world }, action, resource) => {
+  // The shape without a record: the create dialog of `ListWithDialogs` titles
+  // itself "<action> <resource label>", so the resource names the identity.
+  const screen = resourceScreen(resource);
+  world.expectOnScreen(screen, "under");
+  await expect(
+    world.ui.dialogFor(action, SCREENS[screen.screen].slice(1)),
+    `${screen.screen}: the ${resource} ${action} dialog never opened`,
+  ).toBeVisible({ timeout: 30_000 });
+});
+
+Then("the {string} action of the record {string} of {word} is missing", async ({ world }, action, value, resource) => {
+  // The negative probe of #1690: an absent control must be red. The row of the
+  // named record has to answer first — an absence assertion below a row which
+  // is not there would pass vacuously, which is exactly the accident this tier
+  // exists to exclude (#1690 review, finding 1).
+  const screen = resourceScreen(resource);
+  const text = resolveNamedValue(value);
+  world.expectOnScreen(screen);
+  await expect(
+    world.ui.listRowContaining(screen.shape, text),
+    `${screen.screen}: the ${resource} list answers no single row named "${text}"`,
+  ).toHaveCount(1, { timeout: 30_000 });
+  await expect(
+    world.ui.rowAction(screen.shape, text, action),
     `the ${resource} record "${text}" unexpectedly offers "${action}"`,
   ).toHaveCount(0);
 });

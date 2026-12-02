@@ -72,20 +72,20 @@ export const RESOURCE_SCREEN: Record<string, ResourceScreen> = {
 };
 
 /**
- * The resource a step named — "wms", "WMS", "WebMapService", "web map service".
- * Resolution only: the facts stay in `RESOURCE_SCREEN`, the aliases are derived
- * from them so a new row cannot be registered inconsistently (#1690 review:
- * no parallel route/alias helpers).
+ * The resource a step named — "wms" or "WebMapService", in any case.
+ * Resolution only: the facts stay in `RESOURCE_SCREEN` and the accepted names
+ * are exactly the table key and the route it stands for, so a new row is one
+ * line and cannot be registered inconsistently. Multi-word spellings are not
+ * accepted: the step grammar names a resource with `{word}`, and an alias no
+ * step can type is a second source of truth for nothing (#1690 review).
  */
 export const resourceScreen = (name: string): ResourceScreen => {
-  const wanted = name.toLowerCase().replace(/[\s_]+/g, "");
+  const normalize = (value: string) => value.toLowerCase().replace(/[\s_]+/g, "");
+  const wanted = normalize(name);
   const known = Object.keys(RESOURCE_SCREEN);
   for (const key of known) {
-    const { screen } = RESOURCE_SCREEN[key];
-    const route = SCREENS[screen].slice(1);
-    const candidates = [key, route, `${route}s`, `${route} list`, `${key} list`];
-    if (candidates.some((candidate) => candidate.toLowerCase().replace(/[\s_]+/g, "") === wanted))
-      return RESOURCE_SCREEN[key];
+    const route = SCREENS[RESOURCE_SCREEN[key].screen].slice(1);
+    if (normalize(key) === wanted || normalize(route) === wanted) return RESOURCE_SCREEN[key];
   }
   throw new Error(`unknown resource "${name}" — known: ${known.join(", ")}`);
 };

@@ -82,13 +82,15 @@ When("I open the create form of {word}", async ({ world }, resource) => {
 
 When("I open the record {string} of {word}", async ({ world }, value, resource) => {
   // The row action of the resource (support/paths.ts), scoped to the row which
-  // carries the value the step named. `click()` is an actionability wait: a row
-  // or a button which renders late is waited for, and a control present twice is
-  // Playwright's own strict-mode error — no `count()` of ours decides anything
-  // and nothing picks `first()` (#1690 review, finding 1).
-  const { shape, opens } = resourceScreen(resource);
+  // carries the exact title the step names, on the screen the resource names.
+  // `click()` is an actionability wait: a row or a control which renders late
+  // is waited for, and a control present twice is Playwright's own strict-mode
+  // error — no `count()` of ours decides anything and nothing picks `first()`
+  // (#1690 review, finding 1).
+  const screen = resourceScreen(resource);
   const text = resolveNamedValue(value);
-  await world.ui.rowAction(shape, text, opens).click();
+  world.expectOnScreen(screen);
+  await world.ui.rowAction(screen.shape, text, screen.opens).click();
 });
 
 When("I switch the language to {word}", async ({ world }, language) => {

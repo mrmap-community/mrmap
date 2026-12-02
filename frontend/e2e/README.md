@@ -153,16 +153,16 @@ attempt asked for exactly that (#1690):
 
 | Module | Owns |
 | --- | --- |
-| `support/paths.ts` | `SCREENS` (route of every screen a feature may name) and `RESOURCE_SCREEN`: for a resource, its screen, its list shape and how a record is opened (`show` / `edit` / `select`). Aliases are *derived* from these facts, so a new resource is one row and cannot be registered inconsistently. |
+| `support/paths.ts` | `SCREENS` (route of every screen a feature may name) and `RESOURCE_SCREEN`: for a resource, its screen, its list shape and how a record is opened (`show` / `edit` / `select`). A resource is addressed by its table key or its route, nothing else — an alias no step can type is a second source of truth for nothing. |
 | `support/adapters/ui.ts` | every locator of the Gherkin layer — the only module of the harness which knows how the SPA renders. |
 
 A label is deliberately in neither module: it is something the app *renders*, so
 the steps read it from the browser (`getByRole` / `getByLabel`) and no copy of a
 translation catalog can drift here. There is no resource registry module, no label
-table and no per-resource adapter class — each was a second source of truth for a
-fact `SCREENS` or the live DOM already answers.
+table, no per-resource adapter class and no schema diagnostic — each was a second
+source of truth for a fact `SCREENS` or the live DOM already answers.
 
-Three rules hold the layer honest:
+Four rules hold the layer honest:
 
 - **No counting of our own.** Every assertion is a native Playwright assertion on
   a strict locator, so a control that renders late is waited for and a control
@@ -170,25 +170,42 @@ Three rules hold the layer honest:
   decide whether to proceed and nothing uses `first()` / `last()` to escape
   ambiguity — those two were the shape of the flakiness this issue exists to
   remove.
-- **A region is the element the application names.** Records only through the row
-  locators (`tbody.RaDatagrid-tbody > tr`, `#dataset-result-<pk>`); list-level
-  controls inside react-admin's `<main id="main-content">`, because the toolbar of
-  a list renders outside the table; dialogs by their own accessible name, because
-  MUI portals them to the end of `<body>` and "the last dialog" proves nothing
-  about the intended target.
-- **The schema is read once, and never to skip.** `UiAdapter.hasOperation()` asks
-  the live `/api/schema` for a single `operationId`, the way
-  `components/MrMapFrontend.tsx` asks it — never by path prefix, so a nested
-  relationship cannot stand in for the parent's operation. It only *explains* a
-  red step ("the schema has no `partial_update_Keyword` operation"); a missing
-  operation never turns an assertion into a skip.
+- **A row is its exact title cell, on the screen the step names.** Records go
+  only through the row locators (`tbody.RaDatagrid-tbody > tr`,
+  `#dataset-result-<pk>`) filtered by a cell whose text *equals* the named value
+  — `hasText` across the row would let "WMS10" answer "WMS1", and an abstract
+  quoting another title would identify the wrong row. The step asserts exactly
+  one named row before looking for its action, so a missing parent never lets an
+  absence assertion pass; the resource's own route is asserted first, so a row
+  assertion never runs on another screen. List-level controls live inside
+  react-admin's `<main id="main-content">`, because the toolbar of a list
+  renders outside the table.
+- **The accessible role is the pinned component's, not a guess.** react-admin
+  5.15's `ShowButton` / `EditButton` render `component={LinkBase}` — role `link`
+  with the translated action word as `aria-label` — so the row action is looked
+  up as a link and a same-named `<button>` is the wrong control. The explorer's
+  row action is its `ListItemButton` (role `button`, named after the row
+  content), kept separate from the row's show/edit links; its selection is the
+  `Mui-selected` state class — the third documented selector exception, because
+  MUI 9.5 answers no ARIA state for it.
+- **A dialog is its own title, and a step word is data.** `dialogFor(action,
+  identity)` matches the accessible name the application gives the dialog — the
+  localized action word, the record representation (the resource label for
+  create) and the close button — never "a dialog is open": the sole dialog of
+  another record, and a second dialog above the intended one, are red. Names
+  are matched escaped and anchored ("export" beside "Exportieren", never one
+  for the other), and the row and dialog action vocabularies are validated at
+  runtime.
 
 The steps of this layer are `When I open the record … of <resource>`,
 `When I switch the language to <language>` and the `Then … offers the … action` /
-`… is missing` / `the <action> dialog of <resource> is open` / `the language
-control of the app bar reads <name>` assertions; the scenarios which exercise them
-are `features/resource-screens.feature` — the service datagrid (WMS), the metadata
-explorer (dataset) and a term list (keyword, language) through one set of steps.
+`… is missing` / `… is selected` / `the "…" dialog of (the record "…" of)
+<resource> is open` / `the language control of the app bar reads <name>`
+assertions — quoted parameters are `{string}`, resource and language names are
+`{word}`; the scenarios which exercise them are
+`features/resource-screens.feature` — the service datagrid (WMS), the metadata
+explorer (dataset, including its selected state) and a term list (keyword,
+language, English and German) through one set of steps.
 
 ### Proving a negative (the tier of #1689, extended)
 
@@ -196,22 +213,29 @@ A harness which can only prove presence lets a missing button pass. Two artifact
 close that gap, and both are red by construction:
 
 - `features/selector-negatives.feature` asserts the *absence* of controls the
-  seeded SPA does render. It carries `@intentional-failure @negative` exactly like
-  the #1689 canary, so it is excluded from `npm test` and `npm run bdd:smoke` and
-  runs only under `npm run bdd:demonstrate`, which must exit nonzero.
-- `specs/selector-contract.spec.ts` is the `contract` project of this config: four
-  browser tests against a DOM shaped like the react-admin output the adapter is
-  written against (`<main id="main-content">`, `tbody.RaDatagrid-tbody`, a dialog
-  portal), covering the failure modes a healthy application cannot produce —
-  absent, ambiguous, late-rendering, and a control inside the *other* of two open
-  dialogs.
+  seeded SPA does render — below a row which has to answer first, so the probe
+  fails at the intended assertion and not on a screen which never rendered. It
+  carries `@intentional-failure @negative` exactly like the #1689 canary, so it
+  is excluded from `npm test` and `npm run bdd:smoke` and runs only under
+  `npm run bdd:demonstrate`, which must exit nonzero.
+- `specs/selector-contract.spec.ts` is the `contract` project of this config:
+  browser tests against a DOM shaped like the output of the pinned components
+  the adapter is written against (the datagrid's links with their `aria-label`,
+  the explorer's `ListItemButton` and its state class, the `ListWithDialogs`
+  dialog title), covering the failure modes a healthy application cannot
+  produce — absent, wrong role, wrong region, a prefix title ("WMS1" beside
+  "WMS10"), a title quoted in another abstract, duplicates, late rendering, the
+  sole wrong dialog, several dialogs at once, and step words outside the
+  vocabulary.
 
 That spec is the harness's own unit test, and it is the only place in the Gherkin
 layer where a DOM is simulated: a mock can prove a failure mode, but it must not
 stand in for proof that a real screen works, so the happy path of every one of
-these locators lives in the scenarios above instead. Its four tests are each
-load-bearing — reverting the fix they cover (a bare `tbody tr`, a `.first()` on the
-row action, `getByRole("dialog").last()`) turns exactly one of them red.
+these locators lives in the scenarios above instead. Its tests are each
+load-bearing — reverting the fix they cover (a `hasText` row filter, a
+`getByRole("button")` row action, a `.first()` on the named row, an unescaped
+name, `getByRole("dialog")` without the record's title) turns exactly one of
+them red.
 
 ```bash
 npm run contract           # playwright test --project=contract — no stack, no login

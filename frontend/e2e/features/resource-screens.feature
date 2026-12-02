@@ -39,14 +39,25 @@ Feature: Resource screens through one generic adapter
     Then I should see "{seed.wms.title}"
     And no error alert appears
 
-  Scenario: A term record opens its edit dialog, identified by its own name
-    # The dialog is found by the accessible name the app gives it, not by being
-    # "the last dialog": a second dialog above it would still leave the intended
-    # target unproven (#1690 review, finding 2).
+  Scenario: A term record opens its edit dialog, identified by its own title
+    # The dialog is found by the accessible title the app gives it — the action
+    # word plus the record the scenario names — not by being "a dialog": the
+    # sole dialog of another record, or a second dialog above it, would still
+    # leave the intended target unproven (#1690 review, finding 2).
     Given the acceptance stack answers
     When I open the list of keyword
     And I open the record "{seed.keyword}" of keyword
-    Then the "edit" dialog of keyword is open
+    Then the "edit" dialog of the record "{seed.keyword}" of keyword is open
+    And no error alert appears
+
+  Scenario: Selecting an explorer result marks that row as the selected one
+    # The explorer opens no record screen: its row action selects the record for
+    # the coverage map, and the assertion observes the state the application
+    # renders for it — through the same generic steps as the datagrid screens.
+    Given the acceptance stack answers
+    When I open the list of dataset
+    And I open the record "{seed.dataset.title}" of dataset
+    Then the record "{seed.dataset.title}" of dataset is selected
     And no error alert appears
 
   Scenario: A list-level action is a control of the screen, not of a row

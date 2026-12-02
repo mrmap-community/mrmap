@@ -293,7 +293,7 @@ const handleJsonApiError = (error: AxiosError): never => {
     })
     const details = jsonApiErrors
       ?.map(jsonApiError => jsonApiError.detail)
-      .filter(detail => Boolean(detail))
+      .filter(Boolean)
     const httpError = new HttpError(
       details && details.length > 0 ? details.join('\n') : error.message,
       status,

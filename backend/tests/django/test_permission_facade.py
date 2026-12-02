@@ -43,7 +43,7 @@ from accounts.models.groups import Organization
 from accounts.models.roles import Role, RoleDefinition, RoleScope
 from extras.permissions import (DjangoObjectPermissionsOrAnonReadOnly,
                                 allowed, allowed_actions, allowed_model_scope,
-                                objects_for_user)
+                                model_scope_permissions, objects_for_user)
 from registry.models import WebMapService
 from registry.models.guardian import WebMapServiceGroupObjectPermission
 from registry.serializers.service import ExplorerAttributesSerializer
@@ -389,6 +389,84 @@ class EndpointGateTests(FacadeTestCaseMixin, TestCase):
         user = self.new_user("gate-editor")
         self.editor_a.add_member(user)
         return user
+
+
+class ModelScopeGrantsTests(FacadeTestCaseMixin, TestCase):
+    """The who-am-i answer of #1911 is the endpoint's POST gate, per codename.
+
+    ``model_scope_permissions`` is what the frontend is told about a caller;
+    the create gate of ``permissions.ts`` reads it. It must name exactly the
+    codenames whose ``POST`` the API gate of the same user accepts: a grant
+    the endpoint honors but the answer hides removes a Create button the
+    server would have honored, and the other way round the button promises a
+    403. Every case therefore asks both halves of one decision.
+    """
+
+    ADD = "registry.add_webmapservice"
+    DELETE = "registry.delete_webmapservice"
+    VIEW = "registry.view_webmapservice"
+
+    def post_gate(self, user):
+        """The endpoint's answer to this user's POST of a new WMS."""
+        return DjangoObjectPermissionsOrAnonReadOnly().has_permission(
+            self.request_as(user, method="post"),
+            _ViewStub(WebMapService.objects))
+
+    def assert_create_answer(self, user, may_create):
+        grants = model_scope_permissions(user)
+        self.assertEqual(
+            self.ADD in grants, may_create,
+            "the who-am-i answer disagrees with the shipped catalogue")
+        self.assertEqual(
+            self.post_gate(user), may_create,
+            "the who-am-i answer disagrees with the POST gate")
+
+    def test_a_user_without_grants_is_answered_no_create(self):
+        self.assert_create_answer(self.new_user("grants-nothing"), False)
+
+    def test_the_editor_role_answers_its_add(self):
+        user = self.new_user("grants-editor")
+        self.editor_a.add_member(user)
+        self.assert_create_answer(user, True)
+        self.assertNotIn(
+            self.DELETE, model_scope_permissions(user),
+            "the editor deletes nothing - the catalogue of #731 scopes this")
+
+    def test_the_viewer_role_answers_reads_but_no_create(self):
+        """The issue's actor: reads everything of the registry, registers nothing."""
+        viewer = Role.objects.for_org(
+            self.organization_a).with_definition("viewer").get()
+        user = self.new_user("grants-viewer")
+        viewer.add_member(user)
+        self.assert_create_answer(user, False)
+        self.assertIn(
+            self.VIEW, model_scope_permissions(user),
+            "the answer is not simply empty - the viewer reads")
+
+    def test_the_legacy_global_add_is_answered_as_a_create(self):
+        """The half no role table knows about: the gate ORs ``has_perm``."""
+        user = self.new_user("grants-legacy-add")
+        assign_perm(self.ADD, user)
+        self.assert_create_answer(user, True)
+
+    def test_an_expired_membership_answers_no_create(self):
+        """Q5's expiry semantics hold for the create answer as for the gate."""
+        user = self.new_user("grants-expired")
+        self.editor_a.add_member(
+            user, valid_until=timezone.now() - timedelta(days=1))
+        self.assert_create_answer(user, False)
+
+    def test_the_superuser_is_answered_every_create(self):
+        user = self.new_user("grants-super")
+        user.is_superuser = True
+        user.save()
+        self.assert_create_answer(user, True)
+        self.assertIn(self.DELETE, model_scope_permissions(user),
+                      "the break-glass of Q6=A holds every row")
+
+    def test_anonymous_is_answered_no_create(self):
+        self.assert_create_answer(AnonymousUser(), False)
+        self.assertEqual(model_scope_permissions(AnonymousUser()), [])
 
 
 class EntryPointsAgreeTests(FacadeTestCaseMixin, TestCase):

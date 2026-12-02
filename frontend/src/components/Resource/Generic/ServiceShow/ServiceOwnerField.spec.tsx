@@ -25,6 +25,7 @@ const SIGNED_IN = Promise.resolve({
   roles: [],
   administeredOrganizationIds: [],
   isSuperuser: false,
+  modelPermissions: [],
 });
 
 const renderOwner = async ({

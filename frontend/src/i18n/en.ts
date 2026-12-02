@@ -1653,6 +1653,13 @@ const en = lodashMerge(
         updated_with_errors: "Element updated, but some related items could not be saved |||| %{smart_count} elements updated, but some related items could not be saved",
         created_with_errors: "Element created, but some related items could not be saved |||| %{smart_count} elements created, but some related items could not be saved",
       },
+      validation: {
+        // the fallback of a schema-driven pattern validator (#1911): react-admin's
+        // own ra.validation.regex interpolates the pattern, and the RegExp does
+        // not survive the JSON round trip the error takes to the helper text, so
+        // the field read "[object Object]" where the format belonged
+        pattern: "The value does not match the format this field requires.",
+      },
     },
     resources: {
 

@@ -742,6 +742,7 @@ describe('role slug resolution of #736 behind the snapshot', () => {
       roles: ['organization_admin', 'platform_admin'],
       administeredOrganizationIds: ['7'],
       isSuperuser: false,
+      modelPermissions: [],
     });
     // one resolution per session: the seam answers from the same snapshot
     await getPermissionSnapshot();
@@ -767,6 +768,7 @@ describe('role slug resolution of #736 behind the snapshot', () => {
     expect(backend.emptyDefinitionReads()).toHaveLength(0);
     expect(await getPermissionSnapshot()).toEqual({
       roles: [], administeredOrganizationIds: [], isSuperuser: false,
+      modelPermissions: [],
     });
   });
 
@@ -777,6 +779,7 @@ describe('role slug resolution of #736 behind the snapshot', () => {
     expect(await canAccessUser(provider)).toBe(false);
     expect(await getPermissionSnapshot()).toEqual({
       roles: [], administeredOrganizationIds: [], isSuperuser: false,
+      modelPermissions: [],
     });
   });
 
@@ -787,6 +790,33 @@ describe('role slug resolution of #736 behind the snapshot', () => {
     expect(await canAccessUser(provider)).toBe(false);
     expect(await getPermissionSnapshot()).toEqual({
       roles: [], administeredOrganizationIds: [], isSuperuser: false,
+      modelPermissions: [],
+    });
+  });
+
+  it('carries the model grants of the who-am-i answer into the snapshot (#1911)', async () => {
+    // the create gate reads `modelPermissions`; a who-am-i answer naming a
+    // grant must reach the snapshot verbatim, and an answer without the
+    // attribute must leave it empty rather than open
+    vi.stubGlobal('fetch', vi.fn(async (request: Request) =>
+      request.url === WHO_AM_I_URL
+        ? new Response(JSON.stringify({
+          data: {
+            id: '1',
+            attributes: {
+              username: 'ada',
+              modelPermissions: ['registry.add_webmapservice'],
+            },
+            relationships: { roles: { data: [] } },
+          },
+        }), { status: 200 })
+        : new Response(null, { status: 204 })));
+    const provider = sessionAuthProvider();
+
+    expect(await canAccessUser(provider)).toBe(false);
+    expect(await getPermissionSnapshot()).toEqual({
+      roles: [], administeredOrganizationIds: [], isSuperuser: false,
+      modelPermissions: ['registry.add_webmapservice'],
     });
   });
 

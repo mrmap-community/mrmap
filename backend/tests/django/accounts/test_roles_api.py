@@ -463,6 +463,45 @@ class NestedRoleReadsTest(RoleAPITestCaseMixin, TestCase):
                body["data"]["relationships"]["roles"]["data"]}
         self.assertEqual(ids, {str(self.editor_role.pk)})
 
+    def test_who_am_i_answers_the_callers_model_grants(self):
+        """#1911: the create gate of the frontend reads exactly this answer."""
+        self.login(self.member)
+        response = self.api.get(reverse("accounts:whoami"))
+        self.assertEqual(response.status_code, 200, response.content)
+        grants = self.json_body(response)["data"]["attributes"][
+            "modelPermissions"]
+        self.assertIn("registry.add_webmapservice", grants,
+                      "resource_editor holds the add in the catalogue of #731")
+        self.assertNotIn(
+            "registry.delete_webmapservice", grants,
+            "the editor deletes nothing - the answer must not offer it")
+
+    def test_who_am_i_of_a_viewer_names_no_create(self):
+        """The issue's actor: the answer carries no add_* for a viewer."""
+        self.outsider.groups.add(self.organization)
+        self.viewer_role.add_member(self.outsider)
+        self.login(self.outsider)
+        response = self.api.get(reverse("accounts:whoami"))
+        self.assertEqual(response.status_code, 200, response.content)
+        grants = self.json_body(response)["data"]["attributes"][
+            "modelPermissions"]
+        self.assertFalse(
+            [grant for grant in grants if grant.split(".")[1].startswith("add_")],
+            f"a viewer is offered a create: {grants}")
+        self.assertIn("registry.view_webmapservice", grants,
+                      "the viewer still reads - the answer is not empty")
+
+    def test_the_user_api_does_not_answer_another_users_model_grants(self):
+        """The field belongs to the caller; a read of someone else is empty."""
+        self.login(self.admin)
+        response = self.api.get(
+            reverse("accounts:user-detail", args=[self.member.pk]))
+        self.assertEqual(response.status_code, 200, response.content)
+        attributes = self.json_body(response)["data"]["attributes"]
+        self.assertEqual(
+            attributes.get("modelPermissions", []), [],
+            "the editor's add must not leak through a member read")
+
     def test_a_user_sees_their_own_roles(self):
         self.login(self.member)
         response = self.api.get(

@@ -32,6 +32,10 @@ the three entry points of this module and nothing else:
   trio that answered it with expressions which could disagree;
 * ``allowed_model_scope(user, perm)`` - the same decision where no object
   exists yet: the ``add`` gate of a create;
+* ``model_scope_permissions(user)`` - the same decision as the set of
+  permissions it answers yes to: the bulk form the create gate of
+  ``DjangoObjectPermissionsOrAnonReadOnly`` is read by, so a client learns
+  which registrations it may offer without asking per model;
 * ``objects_for_user(user, perm, klass)`` - the same answer as a queryset:
   the list filters, the visibility scopes of ``notify/`` and the alerts.
 
@@ -117,7 +121,7 @@ cache. The receivers of ``accounts.signals`` and the write paths of
 ``RoleMembership`` call ``invalidate_permission_caches()`` centrally - no
 caller may pop those attributes by hand (that is what #734 replaces).
 """
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.db import models
 from django.db.models import Q
 from django.http import Http404
@@ -289,7 +293,8 @@ def audited_break_glass_superuser(user) -> bool:
                 and getattr(user, "is_superuser", False))
 
 
-def _valid_memberships_queryset(user, app_label, codenames, scope):
+def _valid_memberships_queryset(user, app_label=None, codenames=None,
+                                scope=None):
     """The currently valid memberships through which a role grants any of ``codenames``.
 
     Shared by every role axis so "membership" answers identically everywhere:
@@ -301,9 +306,13 @@ def _valid_memberships_queryset(user, app_label, codenames, scope):
 
     Args:
         user: the user to ask
-        app_label (str): the app the codenames belong to
-        codenames (list): permission codenames, e.g. ``["change_webmapservice"]``
-        scope: the ``RoleScope`` the role's definition must have
+        app_label (str): the app the codenames belong to; ``None`` asks every
+            app, which is what ``model_scope_permissions`` reads the whole
+            answer of a caller from
+        codenames (list): permission codenames, e.g. ``["change_webmapservice"]``;
+            ``None`` asks every permission a definition holds
+        scope: the ``RoleScope`` the role's definition must have; ``None``
+            asks both scopes
     """
     from accounts.models.roles import RoleMembership
 
@@ -313,13 +322,24 @@ def _valid_memberships_queryset(user, app_label, codenames, scope):
         return RoleMembership.objects.none()
 
     now = timezone.now()
-    return RoleMembership.objects.filter(
-        user=user,
-        role__is_active=True,
-        role__role_definition__scope=scope,
-        role__role_definition__permissions__content_type__app_label=app_label,
-        role__role_definition__permissions__codename__in=list(codenames),
-    ).filter(Q(valid_until__isnull=True) | Q(valid_until__gt=now))
+    filters = {
+        "user": user,
+        "role__is_active": True,
+        # a definition without any permission joins nothing and would answer
+        # a row with null permission columns; the named filters imply this
+        # already, the broad form of the query needs to say it
+        "role__role_definition__permissions__isnull": False,
+    }
+    if app_label is not None:
+        filters["role__role_definition__permissions"
+                "__content_type__app_label"] = app_label
+    if codenames is not None:
+        filters["role__role_definition__permissions__codename__in"] = \
+            list(codenames)
+    if scope is not None:
+        filters["role__role_definition__scope"] = scope
+    return RoleMembership.objects.filter(**filters).filter(
+        Q(valid_until__isnull=True) | Q(valid_until__gt=now))
 
 
 def _valid_membership_queryset(user, perm, scope):
@@ -997,6 +1017,46 @@ def allowed_model_scope(user, perm, checker=None) -> bool:
 
     return _valid_membership_queryset(
         user, perm, RoleScope.ORGANIZATION).exists()
+
+
+def model_scope_permissions(user) -> list:
+    """Every ``app_label.codename`` ``user`` may exercise with no object yet.
+
+    The bulk form of :func:`allowed_model_scope`: exactly the permissions its
+    create gate answers ``True`` for, named once instead of asked one by one.
+    ``DjangoObjectPermissionsOrAnonReadOnly.has_permission`` decides a
+    ``POST`` from ``user.has_perm(perm) or allowed_model_scope(user, perm)``,
+    so both halves are in the answer - the legacy global grant included,
+    even though ``GLOBAL_GRANTS_EFFECTIVE`` keeps it out of ``allowed()``:
+    a client that offered less than the endpoint accepts would commit the
+    mirror-image bug of #1911, hiding a registration the server allows.
+
+    The role axes come from one query over the handful of currently valid
+    memberships of *both* scopes - the same rows ``_valid_memberships_queryset``
+    defines as valid - and the global half from Django's own cached answer,
+    so the whole list costs no per-permission statement. The break-glass of
+    Q6=A holds everything the instance has a permission row for.
+
+    The answer is about the calling account only; it is the vocabulary the
+    shipped catalogue of #731 is written in (``registry.add_webmapservice``).
+    """
+    if audited_break_glass_superuser(user):
+        return sorted(
+            f"{app_label}.{codename}"
+            for app_label, codename in Permission.objects.select_related(
+                "content_type").values_list(
+                    "content_type__app_label", "codename"))
+    if user is None or not getattr(user, "is_authenticated", False):
+        return []
+
+    holds = set(user.get_all_permissions())
+    holds.update(
+        f"{app_label}.{codename}"
+        for app_label, codename in _valid_memberships_queryset(
+            user).values_list(
+                "role__role_definition__permissions__content_type__app_label",
+                "role__role_definition__permissions__codename").distinct())
+    return sorted(holds)
 
 
 def _action_permissions(obj):

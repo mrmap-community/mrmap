@@ -7,6 +7,10 @@
  *   table (specs also inject their sets to pin the wiring);
  * - everything else stays as it is today: every logged-in user may reach it,
  *   the backend keeps enforcing the records;
+ * - a `create` is offered only to a caller whose snapshot holds the model's
+ *   `add` grant (#1911) - the set the backend computed for the very
+ *   expression its `POST` gate uses, so a read-only role is no longer walked
+ *   into a button and a route that end in a 403;
  * - anonymous requests reach only #833's public set - the `list` and `show`
  *   of the published kinds of service - and are denied every write and every
  *   other resource;
@@ -30,6 +34,7 @@ import {
   canAccessFromSnapshot,
   hasAdministration,
   isPlatformAdministration,
+  mayRegister,
   permissionSnapshotFromWhoAmI,
   resolveAdministrationFromRoles,
   roleDefinitionIdsOf,
@@ -37,10 +42,20 @@ import {
 } from "./permissions";
 
 const PLAIN: PermissionSnapshot = {
-  roles: [], administeredOrganizationIds: [], isSuperuser: false,
+  roles: [], administeredOrganizationIds: [], isSuperuser: false, modelPermissions: [],
 };
 const SUPERUSER: PermissionSnapshot = {
-  roles: [], administeredOrganizationIds: [], isSuperuser: true,
+  roles: [], administeredOrganizationIds: [], isSuperuser: true, modelPermissions: [],
+};
+/** The snapshot of the shipped `resource_editor` of #731, as `who-am-i`
+ * answers it: the catalogue's own `app_label.codename` vocabulary. */
+const EDITOR: PermissionSnapshot = {
+  roles: ["resource_editor"], administeredOrganizationIds: [], isSuperuser: false,
+  modelPermissions: [
+    "registry.view_webmapservice",
+    "registry.add_webmapservice",
+    "registry.change_webmapservice",
+  ],
 };
 
 /** The #736 shape is not fixed yet; the wiring test names one and injects it. */
@@ -61,8 +76,29 @@ describe("who-am-i permission parsing", () => {
         data: { id: "1", attributes: { username: "ada", isSuperuser: true } },
       })
     ).toEqual({
-      roles: [], administeredOrganizationIds: [], isSuperuser: true,
+      roles: [], administeredOrganizationIds: [], isSuperuser: true, modelPermissions: [],
     });
+  });
+
+  it("reads the model grants #1911 gates a create by", () => {
+    // the backend answers the create gate of its own POST for the caller's
+    // own account, in the catalogue's `app_label.codename` vocabulary
+    expect(
+      permissionSnapshotFromWhoAmI({
+        data: {
+          attributes: {
+            isSuperuser: false,
+            modelPermissions: ["registry.view_webmapservice", "registry.add_webmapservice", 7],
+          },
+        },
+      }).modelPermissions
+    ).toEqual(["registry.view_webmapservice", "registry.add_webmapservice"]);
+    // an answer which is no list at all says nothing about grants
+    expect(
+      permissionSnapshotFromWhoAmI({
+        data: { attributes: { modelPermissions: "registry.add_webmapservice" } },
+      }).modelPermissions
+    ).toEqual([]);
   });
 
   it("accepts the #736 roles as attribute names, as role objects, or as a relationship", () => {
@@ -219,7 +255,7 @@ describe("administration", () => {
   it("is answered by any name the injected table carries", () => {
     expect(
       hasAdministration(
-        { roles: ["organization_admin"], administeredOrganizationIds: [], isSuperuser: false },
+        { ...PLAIN, roles: ["organization_admin"], administeredOrganizationIds: [] },
         ORGANIZATION_ADMIN
       )
     ).toBe(true);
@@ -257,7 +293,9 @@ describe("resource checks for a logged-in user", () => {
     canAccessFromSnapshot({ action, resource, authenticated: true, snapshot });
 
   it("keeps ordinary resources open to every user, as before #836", () => {
-    for (const action of ["list", "show", "create", "edit", "delete"]) {
+    // `create` is the one action a snapshot of grants decides (#1911), so it
+    // is not part of what every logged-in user keeps
+    for (const action of ["list", "show", "edit", "delete"]) {
       expect(asUser(action, "WebMapService")).toBe(true);
     }
   });
@@ -286,12 +324,12 @@ describe("resource checks for a logged-in user", () => {
     // themselves by the administered organizations
     expect(
       asUser("list", "User", {
-        roles: ["organization_admin"], administeredOrganizationIds: ["7"], isSuperuser: false,
+        roles: ["organization_admin"], administeredOrganizationIds: ["7"], isSuperuser: false, modelPermissions: [],
       })
     ).toBe(true);
     expect(
       asUser("list", "RoleDefinition", {
-        roles: ["platform_admin"], administeredOrganizationIds: [], isSuperuser: false,
+        roles: ["platform_admin"], administeredOrganizationIds: [], isSuperuser: false, modelPermissions: [],
       })
     ).toBe(true);
     // and the injected table still overrules nothing, it only replaces
@@ -384,15 +422,68 @@ describe("records carrying #738's allowedActions", () => {
   it("falls back to the resource table when the field is absent, never guessing", () => {
     expect(asRecord("edit", "WebMapService")).toBe(true);
     expect(asRecord("edit", "User")).toBe(false);
-    // an action with no record-level spelling stays a resource-level decision
+    // an action with no record-level spelling stays a resource-level decision:
+    // `allowedActions` names view/change/delete, never the right to register,
+    // so it cannot deny a create the snapshot's grants answer (#1911)
     expect(
       canAccessFromSnapshot({
         action: "create",
         resource: "WebMapService",
         record: { id: "1", allowedActions: [] },
         authenticated: true,
-        snapshot: PLAIN,
+        snapshot: EDITOR,
       })
     ).toBe(true);
+  });
+});
+
+/**
+ * The create gate of #1911: the persona with the shipped read-only `viewer`
+ * role saw a Create button and a full registration form for services, and the
+ * server answered its POST with 403. The button and the route are decided by
+ * `canAccess`, so the table must answer the model gate the endpoint answers.
+ */
+describe("the create gate of #1911", () => {
+  const asCreate = (resource: string, snapshot: PermissionSnapshot) =>
+    canAccessFromSnapshot({
+      action: "create",
+      resource,
+      authenticated: true,
+      snapshot,
+    });
+
+  it("denies a registration to a snapshot without the model's add grant", () => {
+    expect(asCreate("WebMapService", PLAIN)).toBe(false);
+    expect(asCreate("WebFeatureService", PLAIN)).toBe(false);
+    // a grant for another model opens nothing else
+    expect(asCreate("WebFeatureService", EDITOR)).toBe(false);
+    // reads stay reads: the same snapshot keeps the list open
+    expect(
+      canAccessFromSnapshot({
+        action: "list", resource: "WebMapService", authenticated: true, snapshot: PLAIN,
+      })
+    ).toBe(true);
+  });
+
+  it("offers the registration to the holder of the add grant, whatever app it is from", () => {
+    expect(asCreate("WebMapService", EDITOR)).toBe(true);
+    // the codename names verb and model; the app label is not matched
+    expect(
+      asCreate("WebMapService", {
+        ...PLAIN, modelPermissions: ["accounts.add_webmapservice"],
+      })
+    ).toBe(true);
+  });
+
+  it("names the grant the way the catalogue of #731 and the api do", () => {
+    expect(mayRegister(EDITOR, "WebMapService")).toBe(true);
+    expect(mayRegister(EDITOR, "CatalogueService")).toBe(false);
+    expect(mayRegister(PLAIN, "WebMapService")).toBe(false);
+  });
+
+  it("denies every registration when the api answered nothing about grants", () => {
+    // fail closed: an answer without the grants says nothing, and offering a
+    // form the endpoint refuses is the bug this gate retires
+    expect(asCreate("WebMapService", ANONYMOUS_SNAPSHOT)).toBe(false);
   });
 });

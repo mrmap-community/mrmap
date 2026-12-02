@@ -397,6 +397,27 @@ export const getArrayInput = (
   return definition;
 }
 
+/** the message a pattern validator shows when the schema describes nothing
+ *  that could be shown instead of the pattern */
+const PATTERN_MESSAGE = "ra.validation.pattern";
+
+/**
+ * The regex validator of a schema-driven field, with a message that survives
+ * the way react-admin delivers it.
+ *
+ * react-admin's `regex` hands its pattern to the translator as the `pattern`
+ * argument of `ra.validation.regex`, and `useInput` JSON-serializes the whole
+ * error on its way to the helper text (ra-core prefixes it with
+ * `@@react-admin@@` and the helper parses it back). A RegExp has no JSON
+ * representation: it arrives as `{}` and the field read "Must match a specific
+ * format (regexp): [object Object]" under the value the user just typed
+ * (#1911). What the field requires is what its schema already says, so the
+ * validator says that; the catalog message is the fallback for a field which
+ * says nothing.
+ */
+const patternValidator = (pattern: RegExp, description?: string) =>
+  regex(pattern, description ?? PATTERN_MESSAGE);
+
 /** the text field a schema maps to before its format or type say more about it */
 const textFieldDefinition = (
   source: string,
@@ -408,7 +429,7 @@ const textFieldDefinition = (
   const validate = [
     ... schema.maxLength ? [maxLength(schema.maxLength)] : [],
     ... schema.minLength ? [minLength(schema.minLength)] : [],
-    ... schema.pattern ? [regex(new RegExp(schema.pattern))] : []
+    ... schema.pattern ? [patternValidator(new RegExp(schema.pattern), schema.description)] : []
   ]
 
   return {
@@ -434,7 +455,7 @@ const formatFields: Record<string, {
   input: () => import("react").ElementType,
   display: () => import("react").ElementType,
   showTime?: boolean,
-  validators?: () => import("react-admin").Validator[]
+  validators?: (schema: OpenAPIV3.SchemaObject) => import("react-admin").Validator[]
 }> = {
   'date-time': { input: () => DateTimeInput, display: () => DateField, showTime: true },
   'date': { input: () => DateInput, display: () => DateField },
@@ -443,7 +464,7 @@ const formatFields: Record<string, {
   'uri': {
     input: () => TextInput,
     display: () => UrlField,
-    validators: () => [regex(/^(http(s?):\/\/.)[-a-zA-Z0-9@:%._+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_+.~#?&/=]*)$/)]
+    validators: (schema) => [patternValidator(/^(http(s?):\/\/.)[-a-zA-Z0-9@:%._+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_+.~#?&/=]*)$/, schema.description)]
   },
   'email': { input: () => TextInput, display: () => EmailField, validators: () => [email()] },
   'geojson': { input: () => GeoJsonInput, display: () => GeoJsonField },
@@ -466,7 +487,7 @@ export const getFieldForFormat = (
   if (format.showTime) definition.props.showTime = true
   if (format.validators !== undefined) definition.props.validate = [
     ...(definition.props.validate ?? []),
-    ...format.validators()
+    ...format.validators(schema)
   ]
   return definition
 }

@@ -1963,6 +1963,11 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       email: "Muss eine gültige E-Mail sein",
       oneOf: "Muss eine der folgenden Optionen sein: %{options}",
       regex: "Muss einem gewissen Format entsprechen (regexp): %{pattern}",
+      // der Rückfall des musterprüfenden Feldes aus #1911: react-admins eigenes
+      // ra.validation.regex interpoliert das Muster, und das RegExp übersteht
+      // den JSON-Umweg der Fehlermeldung nicht, so stand statt des Formats
+      // "[object Object]" unter dem Feld
+      pattern: "Der Wert entspricht nicht dem von diesem Feld verlangten Format.",
       unique: "Muss eindeutig sein"
     },
     saved_queries: {

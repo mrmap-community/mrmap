@@ -101,6 +101,33 @@ describe("formatted field validation", () => {
     expect(validate("invalid-value").some(Boolean)).toBe(true);
     expect(validate(format === "email" ? "person@example.com" : "https://example.com").every(value => value === undefined)).toBe(true);
   });
+
+  // #1911: react-admin's regex validator answers the `ra.validation.regex`
+  // key with the pattern itself as the `pattern` argument, and that argument
+  // is JSON-serialized on its way to the helper text - a RegExp has no JSON
+  // form, arrives as `{}` and the field read "Must match a specific format
+  // (regexp): [object Object]" under the value the user just typed. The
+  // schema-driven fields therefore never answer that key: they name what the
+  // field requires - the schema's description, or the catalog key.
+  it("answers a uri violation with a message that shows no pattern", () => {
+    const field = getFieldForFormat("url", { type: "string", format: "uri" }, true);
+    const [error] = (field.props.validate ?? []).map(validator =>
+      validator("not-a-url", {}, { source: "url" }),
+    );
+    expect(error).toMatchObject({ message: "ra.validation.pattern" });
+  });
+
+  it("answers a pattern violation with the description of the schema", () => {
+    const field = getFieldForFormat(
+      "title",
+      { type: "string", pattern: "^[A-Z].*$", description: "Starts with a capital letter." },
+      true,
+    );
+    const error = (field.props.validate ?? [])
+      .map(validator => validator("lowercase", {}, { source: "title" }))
+      .find(Boolean);
+    expect(error).toMatchObject({ message: "Starts with a capital letter." });
+  });
 });
 
 /**

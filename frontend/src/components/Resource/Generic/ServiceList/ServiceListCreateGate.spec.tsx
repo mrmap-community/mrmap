@@ -3,9 +3,9 @@
  * saw a Create button on this list and the full registration form on
  * `/create`, while the server answered its POST with 403. Both are
  * react-admin's own `canAccess` decision - the native `CreateButton` hides
- * itself, the create route of `ListWithDialogs` is guarded by the native
- * `<Create>` - and the answer is the permission table of #836, which the
- * authProvider of the app fills from the `who-am-i` snapshot.
+ * itself, the create route of `ListWithDialogs` mounts its dialog only on a
+ * completed `useCanAccess` grant - and the answer is the permission table of
+ * #836, which the authProvider of the app fills from the `who-am-i` snapshot.
  *
  * The list data stays isolated (the mocked `ListGuesser` keeps the native
  * button and a probe of the very `useCanAccess` the button judges); the

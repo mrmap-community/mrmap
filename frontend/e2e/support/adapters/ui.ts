@@ -14,8 +14,11 @@ import type { ListShape, ResourceScreen } from "../paths";
 // (the region of a list), `RaDatagrid-tbody` of `DatagridBody` and
 // `column-<source>` of `DatagridRow` (the rows of a datagrid and the cell of a
 // field), the `dataset-result-<pk>` anchor `ExplorerView` gives its own result
-// rows, and the `Mui-selected` state class which is the only rendered fact of an
-// explorer row's selection (`explorerRowSelected`).
+// rows, the `MuiTypography-subtitle1` title element `ExplorerView` renders in
+// the row's `ListItemButton` (`explorerRowContaining`), the `Mui-selected` state
+// class which is the only rendered fact of an explorer row's selection
+// (`explorerRowSelected`), and the element a dialog's `aria-labelledby` names
+// (`dialogFor`) — an ARIA reference rather than a class.
 
 /**
  * The two languages the application offers — `getLocales()` of
@@ -40,12 +43,11 @@ const exactName = (name: string) => new RegExp(`^${escapeRegExp(name)}$`, "i");
 
 /**
  * An accessible name which *begins* with the business value the scenario names,
- * on a word boundary. The metadata explorer names the selecting control of a
- * result after the whole content of its row — title, abstract, coverage chip,
- * date — so the title is the beginning of that name and nothing which merely
- * mentions the value later can answer it: an abstract quoting another record's
- * title stays the abstract it is, and "WMS10" is not "WMS1" (#1690 review,
- * finding 1).
+ * on a word boundary. The metadata explorer names the selecting `ListItemButton`
+ * of a result after the whole content of its row — title, abstract, coverage
+ * chip, date — so the title is the beginning of that name. The row itself is
+ * identified by its title element (`explorerRowContaining`); this keeps the
+ * select on the row's own selecting control (#1690 review, finding 1).
  */
 const beginsWithName = (name: string) => new RegExp(`^${escapeRegExp(name)}(?:\\s|$)`, "i");
 
@@ -135,26 +137,28 @@ export class UiAdapter {
   }
 
   /**
-   * An explorer result row whose title carries exactly `text`.
+   * An explorer result row whose *title element* carries exactly `text`.
    *
-   * `ExplorerView` renders the title first inside the row's `ListItemButton`,
-   * followed by the abstract, the coverage chip and the date, so two facts
-   * together single the row out (#1690 review, finding 1):
+   * `ExplorerView` renders the title as a `Typography variant="subtitle1"`
+   * inside the row's selecting `ListItemButton`, before the abstract, the
+   * coverage chip and the date. Matching that one element by exact text is
+   * what singles the row out (#1690 review): the button name of the row is
+   * its whole content, so a name prefix combined with an exact text anywhere
+   * in the row lets a row titled "WMS1 Ost" whose abstract reads "WMS1"
+   * answer "WMS1" — its name begins with the value and the row holds the
+   * value exactly, yet its title is neither. The abstract is a
+   * `MuiTypography-body2` element and cannot answer a title lookup.
    *
-   * - the row's own selecting control is named *beginning with* the value — a
-   *   row which only quotes it in its abstract is named after its own title and
-   *   is excluded;
-   * - an element of the row carries the value *exactly* — a row whose title
-   *   merely begins with it ("… Stationen Ost" beside "… Stationen") has no
-   *   such element and is excluded too.
-   *
-   * Neither fact alone is enough: the first accepts the prefix, the second
-   * accepts the quoting abstract.
+   * Documented exception (explorer title): `MuiTypography-subtitle1` is the
+   * literal class of the pinned MUI `Typography` which `ExplorerView` gives
+   * the title, scoped to the `ListItemButton` it renders inside.
    */
   explorerRowContaining(text: string): Locator {
-    return this.explorerRows()
-      .filter({ has: this.page.getByRole("button", { name: beginsWithName(text) }) })
-      .filter({ has: this.page.getByText(exactName(text)) });
+    return this.explorerRows().filter({
+      has: this.page.locator(".MuiListItemButton-root .MuiTypography-subtitle1", {
+        hasText: exactName(text),
+      }),
+    });
   }
 
   /** A row of the screen's shape whose title carries `text`. */
@@ -266,10 +270,10 @@ export class UiAdapter {
    *   the wrong control and must not resolve.
    * - `select`: the metadata explorer opens no record screen — its row is one
    *   MUI `ListItemButton` (role `button`) which selects the record for the
-   *   coverage map, named after the content of the row. Matching that name
-   *   against the record value anchors on the title the row renders first
-   *   (`beginsWithName`), so the row of a record which only quotes the value in
-   *   its abstract cannot answer; the coverage chips are spans and the row's own
+   *   coverage map, named after the content of the row. The row is identified
+   *   by its title element (`explorerRowContaining`); matching the control's
+   *   name against the record value (`beginsWithName`) keeps the lookup on that
+   *   selecting control — the coverage chips are spans and the row's own
    *   show/edit actions are links, so neither can answer this lookup either.
    */
   rowAction(screen: ResourceScreen, text: string, opens: string): Locator {
@@ -289,22 +293,26 @@ export class UiAdapter {
    * title themselves "<action> <identity>" — the create dialog names the
    * resource label, the edit dialog the record representation — and
    * `components/Dialog/DialogHeader.tsx` renders that text in the element the
-   * dialog's `aria-labelledby` names, beside its close button. Matching the
-   * *title element* rather than the dialog's accessible name keeps the close
-   * control's label out of the match, and anchoring both ends keeps a dialog of
-   * a longer-named record out of it: "Edit WMS10" is not the dialog of "WMS1",
-   * and no arbitrary suffix of the identity is accepted (#1690 review, finding
-   * 2). A dialog which names another record, or no record at all, is not the
+   * dialog's `aria-labelledby` names, beside its close button. The exact text
+   * is matched on *that element alone*: matching any descendant would let a
+   * dialog headed "Edit WMS10" whose body reads "Edit WMS1" answer "WMS1",
+   * and matching the dialog's accessible name would pull the close control's
+   * label into the match. Anchoring both ends keeps a dialog of a longer-named
+   * record out of it: "Edit WMS10" is not the dialog of "WMS1", and no
+   * arbitrary suffix of the identity is accepted (#1690 review, finding 2). A
+   * dialog which names another record, or no record at all, is not the
    * intended one, and two open dialogs of the same title are Playwright's
-   * strict-mode error rather than a silent pick. MUI portals dialogs to the end
-   * of `<body>`, so the lookup is page-scoped by role — the scoping that matters
-   * is the title (#1690 review, finding 2).
+   * strict-mode error rather than a silent pick. MUI portals dialogs to the
+   * end of `<body>`, so the lookup is page-scoped by role — the scoping that
+   * matters is the title.
    */
   dialogFor(action: string, identity: string): Locator {
     if (!(DIALOG_ACTIONS as readonly string[]).includes(action))
       throw new Error(`unknown dialog action "${action}" — known: ${DIALOG_ACTIONS.join(", ")}`);
     return this.page.getByRole("dialog").filter({
-      has: this.page.getByText(exactName(`${action} ${identity}`)),
+      has: this.page.locator("xpath=./*[@id = ../@aria-labelledby]", {
+        hasText: exactName(`${action} ${identity}`),
+      }),
     });
   }
 

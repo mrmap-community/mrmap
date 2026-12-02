@@ -12,8 +12,9 @@ import { RESOURCE_SCREEN, type ResourceScreen } from "../support/paths";
 // `DatagridBody`'s `<tbody class="RaDatagrid-tbody">` and the `column-<source>`
 // cells of `DatagridRow`, the `<a>` with the action's `aria-label` that
 // react-admin 5.15's `ShowButton`/`EditButton` render through `LinkBase`, the
-// explorer's `ListItemButton` and its `Mui-selected` state, the `ListWithDialogs`
-// dialog whose `aria-labelledby` names the title of `DialogHeader`) — and no
+// explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
+// `Mui-selected` state, the `ListWithDialogs` dialog whose `aria-labelledby`
+// names the title of `DialogHeader`) — and no
 // assertion here runs against MrMap.
 //
 // The happy paths of these same locators are not duplicated here: they are the
@@ -80,11 +81,13 @@ const loadingScreen = (rows: string) =>
 
 /** One explorer result as `ExplorerView.tsx` renders it: the app's own
  *  `dataset-result-<pk>` anchor, the selecting `ListItemButton` (role button,
- *  named after the row content — the title first) and the row's show/edit links. */
+ *  named after the row content) holding the title as its `subtitle1`
+ *  `Typography` element and the abstract as `body2`, and the row's show/edit
+ *  links. */
 const explorerRow = (pk: string, title: string, abstract: string, selected = false) => `
   <li id="dataset-result-${pk}">
     <div role="button" class="MuiButtonBase-root MuiListItemButton-root${selected ? " Mui-selected" : ""}">
-      <span>${title}</span><span>${abstract}</span><span><span>Has coverage</span></span>
+      <p class="MuiTypography-root MuiTypography-subtitle1">${title}</p><p class="MuiTypography-root MuiTypography-body2">${abstract}</p><span><span>Has coverage</span></span>
     </div>
     <input type="checkbox" aria-label="Select this record" />
     <a href="/DatasetMetadataRecord/${pk}/show" aria-label="Show"></a>
@@ -310,6 +313,28 @@ test("the explorer select is the row's own button and its selection is observed"
   await expect(world.ui.explorerRowSelected("Niederschlag an RBSN Stationen")).toBeVisible();
 });
 
+test("an explorer row quoting the title in its abstract is not the record", async ({ world }) => {
+  // The combined counterexample of #1690 review: this row satisfied *both* old
+  // filters of `explorerRowContaining` for "WMS1" — its button name begins with
+  // "WMS1" (the title is "WMS1 Ost") and the row holds the exact text "WMS1"
+  // (the abstract). Only the title element decides: the row is titled
+  // "WMS1 Ost", so the record "WMS1" is the other one.
+  await world.page.setContent(explorerScreen(
+    explorerRow("pk-1", "WMS1 Ost", "WMS1")
+    + explorerRow("pk-2", "WMS1", "Regenmesswerte")
+  ));
+  await expect(world.ui.listRowContaining(dataset, "WMS1"), "the quoting row must not answer")
+    .toHaveCount(1);
+  const select = world.ui.rowAction(dataset, "WMS1", "select");
+  await expect(select, "the select must resolve to the row titled WMS1").toHaveCount(1);
+  expect(
+    await select.evaluate((el) => el.closest("li")?.id),
+    "the select resolved to a button of another row"
+  ).toBe("dataset-result-pk-2");
+  await expect(world.ui.listRowContaining(dataset, "WMS1 Ost"), "the prefix row keeps its own title")
+    .toHaveCount(1);
+});
+
 test("the intended dialog is resolved by its title among several", async ({ world }) => {
   // Two dialogs at once — MUI portals both to the end of <body>, so they are
   // siblings. "a dialog is open" proves nothing about the intended target; the
@@ -328,21 +353,23 @@ test("the intended dialog is resolved by its title among several", async ({ worl
   // the close control's accessible name is neither required nor accepted
   await world.page.setContent(`<!doctype html><html><body>
     <main class="RaLayout-contentWithSidebar"></main>
-    <div role="dialog"><div id="d3-title"><span>Edit meteorology</span><button aria-label="Schließen"></button></div></div>
+    <div role="dialog" aria-labelledby="d3-title"><div id="d3-title"><span>Edit meteorology</span><button aria-label="Schließen"></button></div></div>
   </body></html>`);
   await expect(world.ui.dialogFor("edit", "meteorology")).toHaveCount(1);
 });
 
 test("a dialog of a longer-named record is not the intended one", async ({ world }) => {
-  // "Edit WMS10" is open: the dialog of "WMS1" is not open, and an action plus
-  // an arbitrary suffix of the identity is exactly the match #1690 review,
-  // finding 2 asks to remove. An unescaped identity stays literal data too.
+  // "Edit WMS10" is open and its body happens to read exactly "Edit WMS1": the
+  // dialog of "WMS1" is not open, and neither the prefix of the heading nor
+  // the exact text of the body may identify it — only the title element named
+  // by `aria-labelledby` decides (#1690 review, finding 2). An unescaped
+  // identity stays literal data too.
   await world.page.setContent(`<!doctype html><html><body>
     <main class="RaLayout-contentWithSidebar"></main>
-    ${dialog("d1", "Edit WMS10", "")}
-    ${dialog("d2", "Delete confirmation", '<p>Edit WMS1 was mentioned here</p>')}
+    ${dialog("d1", "Edit WMS10", '<p>Edit WMS1</p>')}
+    ${dialog("d2", "Delete confirmation", "")}
   </body></html>`);
-  await expect(world.ui.dialogFor("edit", "WMS1"), "a prefix of another record's title must not match")
+  await expect(world.ui.dialogFor("edit", "WMS1"), "neither a prefix of the heading nor body text may match")
     .toHaveCount(0);
   await expect(world.ui.dialogFor("edit", "WMS10")).toHaveCount(1);
   await expect(world.ui.dialogFor("delete", "confirmation")).toHaveCount(1);

@@ -177,10 +177,12 @@ Four rules hold the layer honest:
   the row is singled out by the cell of the column the resource renders its
   title in (`titleSource` of the mapping, rendered by `DatagridRow` as
   `column-<source>`) whose text *equals* the named value. The explorer renders no
-  columns: its row is the one whose own selecting control is named beginning with
-  the value *and* which holds an element carrying the value exactly. `hasText`
-  across the row would let "WMS10" answer "WMS1", and a `getByText` over any
-  descendant would let an abstract quoting another title identify the wrong row.
+  columns: its row is the one whose *title element* — the `subtitle1` `Typography`
+  which `ExplorerView` renders inside the row's `ListItemButton` — reads exactly
+  the named value. `hasText` across the row would let "WMS10" answer "WMS1", and
+  a button-name prefix combined with an exact text anywhere in the row would let
+  a row titled "WMS1 Ost" whose abstract reads "WMS1" answer "WMS1" — the title
+  element alone decides both.
   The step asserts exactly one named row before looking for its action — also in
   `When I open the record …`, where two rows of one title of which only one
   renders the action would otherwise open the wrong record — and the resource's
@@ -200,12 +202,13 @@ Four rules hold the layer honest:
   `aria-labelledby` names, rendered by `DialogHeader` — reads exactly
   `"<action> <identity>"`: the localized action word and the record
   representation (the resource label for create), with the close button's label
-  outside the match and no arbitrary suffix of the identity accepted. "Edit
-  WMS10" is therefore not the dialog of "WMS1", the sole dialog of another
-  record is red, and a second dialog of the same title is Playwright's
-  strict-mode error. Names are matched escaped and anchored ("export" beside
-  "Exportieren", never one for the other), and the row and dialog action
-  vocabularies are validated at runtime.
+  outside the match and no arbitrary suffix of the identity accepted. The exact
+  text is matched on that element alone, never on the body: a dialog headed
+  "Edit WMS10" whose body reads "Edit WMS1" is not the dialog of "WMS1", the
+  sole dialog of another record is red, and a second dialog of the same title
+  is Playwright's strict-mode error. Names are matched escaped and anchored
+  ("export" beside "Exportieren", never one for the other), and the row and
+  dialog action vocabularies are validated at runtime.
 
 The steps of this layer are `When I open the record … of <resource>`,
 `When I switch the language to <language>` and the `Then … offers the … action` /
@@ -235,17 +238,20 @@ close that gap, and both are red by construction:
   browser tests against a DOM shaped like the output of the pinned components
   the adapter is written against (`ListView`'s `RaList-main`, the `column-<source>`
   cells of `DatagridRow`, the datagrid's links with their `aria-label`, the
-  explorer's `ListItemButton` and its state class, the `ListWithDialogs` dialog
-  whose `aria-labelledby` names the title of `DialogHeader`), covering the failure
-  modes a healthy application cannot produce — absent, wrong role, a row of the
-  aside rather than of the list region, a prefix title ("WMS1" beside "WMS10"), an
-  abstract *exactly* equal to another title, two equal-name rows of which only one
-  renders the action, duplicates, late rendering, the sole wrong dialog, a dialog
-  of a longer-named record, two dialogs of one title, and step words outside the
-  vocabulary. One of them runs every probe of the negative feature against the
-  DOM of a healthy screen and asserts that the very locator whose absence the
-  probe claims resolves to exactly one control there: a locator which matched
-  nothing could otherwise turn a deliberate failure green.
+  explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
+  state class, the `ListWithDialogs` dialog whose `aria-labelledby` names the
+  title of `DialogHeader`), covering the failure modes a healthy application
+  cannot produce — absent, wrong role, a row of the aside rather than of the
+  list region, a prefix title ("WMS1" beside "WMS10"), an abstract *exactly*
+  equal to another title, an explorer row titled "WMS1 Ost" quoting "WMS1" in
+  its abstract, two equal-name rows of which only one renders the action,
+  duplicates, late rendering, the sole wrong dialog, a dialog of a longer-named
+  record whose body reads the intended title exactly, two dialogs of one title,
+  and step words outside the vocabulary. One of them runs every probe of the
+  negative feature against the DOM of a healthy screen and asserts that the very
+  locator whose absence the probe claims resolves to exactly one control there:
+  a locator which matched nothing could otherwise turn a deliberate failure
+  green.
 
 That spec is the harness's own unit test, and it is the only place in the Gherkin
 layer where a DOM is simulated: a mock can prove a failure mode, but it must not
@@ -253,9 +259,11 @@ stand in for proof that a real screen works, so the happy path of every one of
 these locators lives in the scenarios above instead. Its tests are each
 load-bearing — reverting the fix they cover (a `hasText` row filter, a `getByText`
 over any descendant of the row, a page-scoped row locator, a `getByRole("button")`
-row action, a `.first()` on the named row, an unescaped name, `getByRole("dialog")`
-matched by accessible name instead of by its exact title) turns exactly one of
-them red.
+row action, a `.first()` on the named row, an unescaped name, an explorer row
+identified by a button-name prefix combined with an exact text anywhere in the
+row, `getByRole("dialog")` matched by accessible name or by any descendant
+instead of by the exact title of the element its `aria-labelledby` names) turns
+exactly one of them red.
 
 ```bash
 npm run contract           # playwright test --project=contract — no stack, no login

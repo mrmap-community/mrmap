@@ -47,8 +47,9 @@ export type ListShape = "datagrid" | "explorer";
  * edit button); and which column of the datagrid carries the title the
  * scenario names — `DatagridRow` renders the cell of a `TextField` as
  * `column-<source>`, so `titleSource` is the `source` of that column. The
- * explorer renders no columns at all: `ExplorerView.tsx` puts the title first
- * into the row's own selecting control, which is why it needs no `titleSource`.
+ * explorer renders no columns at all: `ExplorerView.tsx` renders the title as
+ * its own `Typography` element inside the row's selecting control, which is
+ * why it needs no `titleSource`.
  *
  * All three are asserted against the running SPA by
  * `features/resource-screens.feature`, not copied from a source file (#1690

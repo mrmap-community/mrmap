@@ -1,5 +1,5 @@
 import type { HttpError as RaHttpError, RaRecord } from 'react-admin';
-import { AdminContext, Notification, SaveButton, TextInput, Toolbar } from 'react-admin';
+import { AdminContext, Notification, ResourceDefinitionContextProvider, SaveButton, TextInput, Toolbar } from 'react-admin';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
@@ -68,7 +68,14 @@ const renderCreate = (props: Parameters<typeof CreateGuesser>[0] = {}) =>
         dataProvider={makeProvider()}
         i18nProvider={polyglotI18nProvider(() => en, 'en')}
       >
-        <CreateGuesser resource="WebMapService" {...props} />
+        {/* the app registers every resource of the openapi document, and the
+            guesser reads the name and the json:api type of its create from
+            that definition - without it there is no create operation to post */}
+        <ResourceDefinitionContextProvider definitions={{
+          WebMapService: { name: 'WebMapService', hasList: true, hasCreate: true, hasEdit: true, hasShow: true, options: { label: 'WebMapService', type: 'WebMapService' } },
+        }}>
+          <CreateGuesser resource="WebMapService" {...props} />
+        </ResourceDefinitionContextProvider>
         {/* the toasts of the app: without this component the answer of a
             submission is queued but never told to the user */}
         <Notification />

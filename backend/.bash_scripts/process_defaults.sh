@@ -24,6 +24,12 @@
 #       websocket server is deliberately not preloaded - it runs one worker
 #       anyway (there is nothing to share) and the acceptance of #1617 names
 #       stuck websockets as the failure mode to avoid.
+#       It is refused while telemetry is enabled (#1779): MrMap.wsgi installs the
+#       OpenTelemetry providers before it builds the WSGI application, so a
+#       preloading master would create the exporter threads and then fork them
+#       into children which cannot drive them. Enforcing the supported
+#       combination here, where both readings live, beats letting the master own
+#       a provider set nobody can use.
 #
 # Outputs: GUNICORN_WORKERS, GUNICORN_THREADS, GUNICORN_WS_WORKERS (exported,
 # always a number), and GUNICORN_PRELOAD_FLAG ("" or "--preload").
@@ -53,6 +59,16 @@ export GUNICORN_WS_WORKERS="${GUNICORN_WS_WORKERS:-1}"
 
 GUNICORN_PRELOAD_FLAG=""
 if mrm_process_is_on "${GUNICORN_PRELOAD:-}"; then
+    if mrm_process_is_on "${MRMAP_OTEL_ENABLED:-}"; then
+        # Refused rather than ignored, and refused here where both readings
+        # live: MrMap.wsgi installs the providers before it builds the WSGI
+        # application, so a preloading master would create the batch span
+        # processor's and the metric reader's threads and then fork children
+        # which can never drive them. The worker would boot with a dead export
+        # pipeline and say nothing about it (#1779).
+        printf 'GUNICORN_PRELOAD cannot be combined with MRMAP_OTEL_ENABLED: the telemetry providers must be created in each forked worker, not in the preloading master (#1779)\n' >&2
+        exit 1
+    fi
     GUNICORN_PRELOAD_FLAG="--preload"
 fi
 export GUNICORN_PRELOAD_FLAG

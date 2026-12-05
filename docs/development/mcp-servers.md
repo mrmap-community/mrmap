@@ -12,10 +12,8 @@ Updated 2026-11-19 (the local override is merged, not rewritten — #1637).
 | Server | Version | Transport | Config scope | Purpose |
 |--------|---------|-----------|--------------|---------|
 | `playwright` | `@playwright/mcp@0.0.85` | stdio (npx) | global + repo base | Browser automation: UI smoke tests, console/network inspection |
-| `django-docs` | GitMCP, repo pinned `django/django@6.0.8` | remote HTTPS | repo base (committed) | Django 6.0.8 docs + source search |
-| `react-admin-docs` | GitMCP, repo pinned `marmelab/react-admin@5.15.5` | remote HTTPS | repo base (committed) | React-Admin 5.15.5 docs + source search |
-| `mui-docs` | GitMCP, repo pinned `mui/material-ui@v9.5.0` | remote HTTPS | repo base (committed) | Material UI 9.5.0 docs + source search |
-| `mui-x-docs` | GitMCP, repo pinned `mui/mui-x@v9.16.0` | remote HTTPS | repo base (committed) | MUI X (DataGrid, Charts, TreeView) 9.16.0 docs |
+| `context7` | hosted Context7 | remote HTTPS | repo base | Version-aware library documentation; authentication may be required |
+| `mui-mcp` | `@mui/mcp@0.1.11` | stdio (npx) | repo base | Official MUI and MUI X documentation |
 | `orm-lens` | `orm-lens[mcp]==1.18.0` | stdio (venv) | repo base + local venv | Static Django ORM analysis: models, relations, N+1, indexes — no DB, no Django boot |
 | `github` | official `github-mcp-server` `v2.2.0` (GHCR image) | stdio (Docker) | repo base (committed) | GitHub issues, PRs, commits, code search, releases; auth via the local `gh` CLI token |
 | `postgres` | `@yawlabs/postgres-mcp@0.13.13` | stdio (npx) | local override (DSN) | Dev-database schema inspection, read-only SQL, EXPLAIN, index/health checks |
@@ -29,7 +27,7 @@ Pinned versions match the installed stack: `backend/.requirements/base.txt`
 ## Configuration locations (two-tier model)
 
 - **Committed base — `opencode.json` (repo root)**: every secret-free server:
-  the four GitMCP doc servers, the hosted `sonarqube` integration (its entry
+  Context7 and the official MUI MCP, the hosted `sonarqube` integration (its entry
   only *references* `~/.config/opencode/sonar-token` through `{file:…}`, the
   token itself is not in the file), the `github` server, `orm-lens`,
   `playwright`, and a *disabled*
@@ -139,8 +137,7 @@ servers and `orm-lens` work without any of that except python3/venv.
 <summary>What the script does, step by step (manual reproduction)</summary>
 
 ```bash
-# 1. Docs servers: nothing to install (hosted GitMCP endpoints, version-
-#    pinned URLs — see opencode.json). The github server likewise needs no
+# 1. Docs servers: Context7 is hosted; MUI MCP starts via npx (see opencode.json). The github server likewise needs no
 #    install: Docker image ghcr.io/github/github-mcp-server:v2.2.0 is pulled
 #    on first use and needs only `gh auth login` on the host.
 
@@ -560,3 +557,7 @@ The SonarQube Cloud-hosted MCP is configured in the committed `opencode.json`:
    replace two GitMCP endpoints with one official tool.
 6. Consider `--caps=testing` for playwright (assertion tools) once UI smoke
    tests move into CI; keep the MCP out of CI, use plain Playwright there.
+
+## Documentation MCP rollout
+
+Context7 replaces the four GitMCP documentation endpoints. MUI MCP is pinned to 0.1.11; use documentation tools only, not external code generation. Context7 may require a per-host API key via an untracked override using the Authorization header. Never commit keys. The official React Admin skill is vendored at `.agents/skills/react-admin/SKILL.md` (upstream blob `bb76b33d9c5026f4d29b193e62ca3bf8196ac280`, https://github.com/marmelab/react-admin/blob/master/.agents/skills/react-admin/SKILL.md). Project-specific instructions and installed dependency versions take precedence. Before rollout, verify server connectivity and actual documentation calls from a runner worktree, skill discovery, and fallback when a server is unavailable. Do not run the database provisioning script on shared runners.

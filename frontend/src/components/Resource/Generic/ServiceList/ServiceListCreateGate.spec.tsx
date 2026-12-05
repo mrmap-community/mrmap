@@ -25,6 +25,11 @@ import en from "../../../../i18n/en";
 import { canAccessFromSnapshot, type PermissionSnapshot } from "../../../../providers/permissions";
 import ListWebMapService from "../../WebMapService/List/ListWebMapService";
 
+const state = vi.hoisted(() => ({
+  setOpen: vi.fn(),
+  track: vi.fn(),
+}));
+
 // Keep the real resource screen, routing, form and dialog; isolate list data.
 vi.mock("../../../../jsonapi/components/ListGuesser", () => ({
   default: () => {
@@ -35,6 +40,22 @@ vi.mock("../../../../jsonapi/components/ListGuesser", () => ({
       <CreateAccessProbe />
     </>;
   },
+}));
+// The create form asks the openapi document whether the backend answers the
+// registration with a background process, which is the decision of #1910.
+// `AsyncCreateMixin` declares the 202 of the `BackgroundProcess` on exactly
+// `create_WebMapService`, so that is what this spec answers.
+vi.mock("../../../../context/HttpClientContext", () => ({
+  useHttpClientContext: () => ({
+    api: {
+      getOperation: (operationId: string) =>
+        operationId === "create_WebMapService" ? { responses: { "201": {}, "202": {} } } : undefined,
+    },
+  }),
+}));
+// the job center is mounted by the layout, which a list screen spec does not render
+vi.mock("../../../../components/Resource/BackgroundProcess/JobCenter/BackgroundJobCenterContext", () => ({
+  useBackgroundJobCenter: () => ({ setOpen: state.setOpen, track: state.track }),
 }));
 
 // The create operation's fields as the api documents them: the required
@@ -104,12 +125,24 @@ const persona = (snapshot: PermissionSnapshot) => {
   return { authProvider, answered };
 };
 
-const renderList = (path: string, authProvider?: AuthProvider, create = vi.fn().mockResolvedValue({ data: { id: "wms-new" } })) => render(
+/** the process the `202` of the registration answers with: the record the POST
+ *  asked for does not exist yet, only the process which brings it (#1910) */
+const acceptedProcess = { id: "79907", status: "pending", processType: "registration" };
+
+const renderList = (
+  path: string,
+  authProvider?: AuthProvider,
+  create = vi.fn().mockResolvedValue({ data: { id: "wms-new" } }),
+  createAccepted = vi.fn().mockResolvedValue({ data: acceptedProcess, accepted: true }),
+) => render(
   <MemoryRouter initialEntries={[path]}>
-    <AdminContext authProvider={authProvider} i18nProvider={polyglotI18nProvider(() => en, "en")} store={memoryStore()} dataProvider={testDataProvider({
-      getOne: vi.fn().mockResolvedValue({ data: { id: "service-1" } }),
-      create,
-    })}>
+    <AdminContext authProvider={authProvider} i18nProvider={polyglotI18nProvider(() => en, "en")} store={memoryStore()} dataProvider={Object.assign(
+      testDataProvider({
+        getOne: vi.fn().mockResolvedValue({ data: { id: "service-1" } }),
+        create,
+      }),
+      { createAccepted },
+    )}>
       <ResourceDefinitionContextProvider definitions={{
         WebMapService: { name: "WebMapService", hasList: true, hasCreate: true, hasEdit: true, hasShow: true, options: { label: "WebMapService" } },
       }}>
@@ -177,8 +210,9 @@ describe("the create gate of #1911 on the WMS list", () => {
 
   it("lets the editor open the real registration form and save from it", async () => {
     const { authProvider, answered } = persona(EDITOR);
-    const create = vi.fn().mockResolvedValue({ data: { id: "wms-new" } });
-    renderList("/WebMapService", authProvider, create);
+    const create = vi.fn();
+    const createAccepted = vi.fn().mockResolvedValue({ data: acceptedProcess, accepted: true });
+    renderList("/WebMapService", authProvider, create, createAccepted);
 
     expect(await answered("create", "WebMapService")).toBe(true);
     await settledCreateAccess("true");
@@ -192,15 +226,21 @@ describe("the create gate of #1911 on the WMS list", () => {
 
     fireEvent.change(url, { target: { value: "https://example.com/wms" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith("WebMapService", expect.objectContaining({
+    // the schema names the 202 for this create, so the registration is
+    // accepted and followed as a process rather than answered as a record
+    await waitFor(() => expect(createAccepted).toHaveBeenCalledWith("WebMapService", expect.objectContaining({
       data: expect.objectContaining({ getCapabilitiesUrl: "https://example.com/wms" }),
     })));
+    expect(create).not.toHaveBeenCalled();
+    // the drawer follows the process this registration started
+    await waitFor(() => expect(state.track).toHaveBeenCalledWith(expect.objectContaining({ id: "79907" })));
   });
 
   it("renders the schema's own words under an invalid getCapabilitiesUrl, never an object", async () => {
     const { authProvider, answered } = persona(EDITOR);
-    const create = vi.fn().mockResolvedValue({ data: { id: "wms-new" } });
-    renderList("/WebMapService/create", authProvider, create);
+    const create = vi.fn();
+    const createAccepted = vi.fn();
+    renderList("/WebMapService/create", authProvider, create, createAccepted);
 
     expect(await answered("create", "WebMapService")).toBe(true);
     await settledCreateAccess("true");
@@ -217,5 +257,6 @@ describe("the create gate of #1911 on the WMS list", () => {
     expect(helperTextOf(url)).toBe("a valid get capabilities url.");
     expect(helperTextOf(url)).not.toContain("[object Object]");
     expect(create).not.toHaveBeenCalled();
+    expect(createAccepted).not.toHaveBeenCalled();
   });
 });

@@ -88,6 +88,15 @@ export interface BackgroundJobCenterContextValue {
    * the store owns the subscriptions, a subscriber only reads its transitions.
    */
   subscribeFailed: (listener: (records: BackgroundJobRecord[]) => void) => () => void;
+  /**
+   * follows a process the caller already knows by identity - the
+   * `BackgroundProcess` a `202` create answered (#1910). It goes through the
+   * same ingestion as a bus message, so its row is in the store at once and
+   * its own topic is subscribed even when the `created` message was missed or
+   * the bus is down; the api read of the two windows which follows answers
+   * what happened to it in the meantime.
+   */
+  track: (record: BackgroundJobRecord) => void;
 }
 
 const BackgroundJobCenterContext = createContext<
@@ -258,6 +267,19 @@ export const BackgroundJobCenterProvider = ({
   useEffect(() => {
     ingest(recentTerminal.data ?? [], false);
   }, [recentTerminal.data, ingest]);
+
+  // a process the caller holds already - the answer of an accepted create - is
+  // ingested like a bus message and confirmed by the api: the store subscribes
+  // to its own topic from then on, and the two window reads answer what
+  // happened while the caller was still waiting for its POST (#1910)
+  const track = useCallback(
+    (record: BackgroundJobRecord) => {
+      ingest([record], false);
+      void refetchActiveProcesses();
+      void refetchRecentTerminal();
+    },
+    [ingest, refetchActiveProcesses, refetchRecentTerminal],
+  );
 
   // reconnect recovery: the state of processes which moved while the socket
   // was gone is answered by the api, not by the missed messages
@@ -453,6 +475,7 @@ export const BackgroundJobCenterProvider = ({
       setOpen,
       clearCompleted,
       subscribeFailed,
+      track,
     }),
     [
       state,
@@ -462,6 +485,7 @@ export const BackgroundJobCenterProvider = ({
       open,
       clearCompleted,
       subscribeFailed,
+      track,
     ],
   );
 

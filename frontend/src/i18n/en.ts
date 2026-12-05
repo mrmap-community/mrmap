@@ -852,6 +852,9 @@ const en = lodashMerge(
       recent: "10 most recent processes",
       empty: "No background processes yet.",
       loadError: "Unable to load background activity.",
+    // the answer of a create the backend took over: the registration is queued
+    // as a process, the record itself comes later (#1910)
+    registrationAccepted: "The registration was accepted and runs in the background. The job center follows its progress.",
       process: "Process #%{id}",
       progress: "Workflow progress",
       steps: "%{done} of %{total} steps",

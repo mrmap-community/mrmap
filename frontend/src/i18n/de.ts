@@ -835,6 +835,9 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     recent: "Die 10 neuesten Prozesse",
     empty: "Noch keine Hintergrundprozesse vorhanden.",
     loadError: "Hintergrundaktivität konnte nicht geladen werden.",
+    // the answer of a create the backend took over: the registration is queued
+    // as a process, the record itself comes later (#1910)
+    registrationAccepted: "Die Registrierung wurde angenommen und im Hintergrund gestartet. Der Fortschritt ist in den Hintergrundjobs sichtbar.",
     process: "Prozess #%{id}",
     progress: "Fortschritt des Prozesses",
     steps: "%{done} von %{total} Schritten",

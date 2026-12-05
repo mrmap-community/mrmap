@@ -1,4 +1,4 @@
-import { DATASET_TITLE_ABSENT, DATASET_TITLE_EMPTY, DATASET_TITLE_VALID, SEARCH_TERM, WMS_TITLE } from "../helpers/fixtures";
+import { DATASET_TITLE_ABSENT, DATASET_TITLE_EMPTY, DATASET_TITLE_VALID, KEYWORD_NAME, SEARCH_TERM, WMS_TITLE } from "../helpers/fixtures";
 
 // Named values of the step grammar (#1688, "Directory layout"): a feature file
 // names a value, never a uuid or a string a fixture happens to carry. The seeded
@@ -12,6 +12,7 @@ export const NAMED_VALUES: Record<string, string> = {
   "{seed.dataset.title.absent}": DATASET_TITLE_ABSENT,
   "{seed.dataset.searchterm}": SEARCH_TERM,
   "{seed.wms.title}": WMS_TITLE,
+  "{seed.keyword}": KEYWORD_NAME,
 };
 
 export const NAMED_VALUE_NAMES = Object.keys(NAMED_VALUES);

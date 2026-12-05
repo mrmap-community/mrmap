@@ -118,16 +118,18 @@ npm run type-check         # the package's own tsc gate, no application imports
 npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
-npm run bdd:demonstrate    # the canary alone: must exit nonzero (#1689 AC)
+npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
+npm run contract           # the selector contract of #1690 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
 ```
 
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
 gate that stays green when `.features-gen/` is missing would not gate the
 Gherkin layer at all: Playwright finds no `bdd` project and reports success. It
-also excludes `@intentional-failure`: that scenario asserts text the
-application never renders, which is the proof that a red scenario fails the run
-loudly and leaves a trace. It is opt-in by name, never part of a green tier.
+also excludes `@intentional-failure`: those scenarios assert something the
+application never renders or never omits, which is the proof that a red scenario
+fails the run loudly and leaves a trace. They are opt-in by name, never part of a
+green tier.
 
 Every run also writes the Cucumber-compatible reports of the Gherkin layer into
 `cucumber-report/` (gitignored): `cucumber.json` for machine consumers and
@@ -141,3 +143,129 @@ Where to put a scenario, and what a step may say, is specified by #1688 (step
 grammar) and #1687 (waiting and assertion invariants): a step is one of
 `Given/When/Then` of the grammar, all UI knowledge lives in
 `support/adapters/`, and no step waits on a timeout or a CSS selector.
+
+## 5. The generic screen layer (issue #1690)
+
+A step names a **resource** and a **business action**; nothing in a feature file
+names a route, a class or an index (contract "Selector policy"). Two modules turn
+the name into a locator, and both are small on purpose — the review of the first
+attempt asked for exactly that (#1690):
+
+| Module | Owns |
+| --- | --- |
+| `support/paths.ts` | `SCREENS` (route of every screen a feature may name) and `RESOURCE_SCREEN`: for a resource, its screen, its list shape, how a record is opened (`show` / `edit` / `select`) and, for a datagrid, the `titleSource` — the `source` of the column whose cell carries the title. A resource is addressed by its table key or its route, nothing else — an alias no step can type is a second source of truth for nothing. |
+| `support/adapters/ui.ts` | every locator of the Gherkin layer — the only module of the harness which knows how the SPA renders. |
+
+A label is deliberately in neither module: it is something the app *renders*, so
+the steps read it from the browser (`getByRole` / `getByLabel`) and no copy of a
+translation catalog can drift here. There is no resource registry module, no label
+table, no per-resource adapter class and no schema diagnostic — each was a second
+source of truth for a fact `SCREENS` or the live DOM already answers.
+
+Four rules hold the layer honest:
+
+- **No counting of our own.** Every assertion is a native Playwright assertion on
+  a strict locator, so a control that renders late is waited for and a control
+  present twice is Playwright's own strict-mode error. Nothing calls `count()` to
+  decide whether to proceed and nothing uses `first()` / `last()` to escape
+  ambiguity — those two were the shape of the flakiness this issue exists to
+  remove.
+- **A row is its title cell, inside the region of the list, on the screen the
+  step names.** Records go only through the row locators — `tbody.RaDatagrid-tbody
+  > tr` and `[id^=dataset-result-]`, both scoped to `RaList-main`, the region
+  `ListView` puts around the list and *not* around the aside of the screen — and
+  the row is singled out by the cell of the column the resource renders its
+  title in (`titleSource` of the mapping, rendered by `DatagridRow` as
+  `column-<source>`) whose text *equals* the named value. The explorer renders no
+  columns: its row is the one whose *title element* — the `subtitle1` `Typography`
+  which `ExplorerView` renders inside the row's `ListItemButton` — reads exactly
+  the named value. `hasText` across the row would let "WMS10" answer "WMS1", and
+  a button-name prefix combined with an exact text anywhere in the row would let
+  a row titled "WMS1 Ost" whose abstract reads "WMS1" answer "WMS1" — the title
+  element alone decides both.
+  The step asserts exactly one named row before looking for its action — also in
+  `When I open the record …`, where two rows of one title of which only one
+  renders the action would otherwise open the wrong record — and the resource's
+  own route is asserted first, so a row assertion never runs on another screen.
+  List-level controls live in the same region, because the toolbar of a list
+  renders above the table.
+- **The accessible role is the pinned component's, not a guess.** react-admin
+  5.15's `ShowButton` / `EditButton` render `component={LinkBase}` — role `link`
+  with the translated action word as `aria-label` — so the row action is looked
+  up as a link and a same-named `<button>` is the wrong control. The explorer's
+  row action is its `ListItemButton` (role `button`, named after the row
+  content), kept separate from the row's show/edit links; its selection is the
+  `Mui-selected` state class — a documented selector exception, because MUI 9.5
+  answers no ARIA state for it.
+- **A dialog is its own title, and a step word is data.** `dialogFor(action,
+  identity)` matches the dialog whose *title element* — the one its
+  `aria-labelledby` names, rendered by `DialogHeader` — reads exactly
+  `"<action> <identity>"`: the localized action word and the record
+  representation (the resource label for create), with the close button's label
+  outside the match and no arbitrary suffix of the identity accepted. The exact
+  text is matched on that element alone, never on the body: a dialog headed
+  "Edit WMS10" whose body reads "Edit WMS1" is not the dialog of "WMS1", the
+  sole dialog of another record is red, and a second dialog of the same title
+  is Playwright's strict-mode error. Names are matched escaped and anchored
+  ("export" beside "Exportieren", never one for the other), and the row and
+  dialog action vocabularies are validated at runtime.
+
+The steps of this layer are `When I open the record … of <resource>`,
+`When I switch the language to <language>` and the `Then … offers the … action` /
+`… is missing` / `… is selected` / `the "…" dialog of (the record "…" of)
+<resource> is open` / `the language control of the app bar reads <name>`
+assertions — quoted parameters are `{string}`, resource and language names are
+`{word}`; the scenarios which exercise them are
+`features/resource-screens.feature` — the service datagrid (WMS), the metadata
+explorer (dataset, including its selected state) and a term list (keyword,
+language, English and German) through one set of steps.
+
+### Proving a negative (the tier of #1689, extended)
+
+A harness which can only prove presence lets a missing button pass. Two artifacts
+close that gap, and both are red by construction:
+
+- `features/selector-negatives.feature` asserts the *absence* of controls the
+  seeded SPA does render. Each probe begins with the positive assertion of the
+  same control — the same step and the same adapter method as
+  `resource-screens.feature` — so the deliberate failure lands on the absence
+  assertion, not on a screen which never rendered the row, and `bddgen` already
+  fails the run on an undefined step, so "unknown step" cannot be the reason
+  either. It carries `@intentional-failure @negative` exactly like the #1689
+  canary, so it is excluded from `npm test` and `npm run bdd:smoke` and runs only
+  under `npm run bdd:demonstrate`, which must exit nonzero.
+- `specs/selector-contract.spec.ts` is the `contract` project of this config:
+  browser tests against a DOM shaped like the output of the pinned components
+  the adapter is written against (`ListView`'s `RaList-main`, the `column-<source>`
+  cells of `DatagridRow`, the datagrid's links with their `aria-label`, the
+  explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
+  state class, the `ListWithDialogs` dialog whose `aria-labelledby` names the
+  title of `DialogHeader`), covering the failure modes a healthy application
+  cannot produce — absent, wrong role, a row of the aside rather than of the
+  list region, a prefix title ("WMS1" beside "WMS10"), an abstract *exactly*
+  equal to another title, an explorer row titled "WMS1 Ost" quoting "WMS1" in
+  its abstract, two equal-name rows of which only one renders the action,
+  duplicates, late rendering, the sole wrong dialog, a dialog of a longer-named
+  record whose body reads the intended title exactly, two dialogs of one title,
+  and step words outside the vocabulary. One of them runs every probe of the
+  negative feature against the DOM of a healthy screen and asserts that the very
+  locator whose absence the probe claims resolves to exactly one control there:
+  a locator which matched nothing could otherwise turn a deliberate failure
+  green.
+
+That spec is the harness's own unit test, and it is the only place in the Gherkin
+layer where a DOM is simulated: a mock can prove a failure mode, but it must not
+stand in for proof that a real screen works, so the happy path of every one of
+these locators lives in the scenarios above instead. Its tests are each
+load-bearing — reverting the fix they cover (a `hasText` row filter, a `getByText`
+over any descendant of the row, a page-scoped row locator, a `getByRole("button")`
+row action, a `.first()` on the named row, an unescaped name, an explorer row
+identified by a button-name prefix combined with an exact text anywhere in the
+row, `getByRole("dialog")` matched by accessible name or by any descendant
+instead of by the exact title of the element its `aria-labelledby` names) turns
+exactly one of them red.
+
+```bash
+npm run contract           # playwright test --project=contract — no stack, no login
+npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero
+```

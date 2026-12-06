@@ -20,6 +20,11 @@ Django / DRF JSON:API backend; schema-driven React-Admin / MUI frontend; PostGIS
 4. Verify uncertain assumptions against installed dependencies, source or upstream documentation. If scope remains materially uncertain, stop and request a decision.
 5. For a nontrivial new dependency or architectural component, document existing alternatives, upstream evidence, compatibility, security, maintenance and why custom code is necessary.
 
+## Framework documentation
+- For unfamiliar framework APIs, consult Context7 with the installed dependency version; use official upstream documentation or installed source if the MCP is unavailable. Never send secrets or private project data to documentation services.
+- For MUI and MUI X, prefer the official MUI documentation MCP when available. Verify examples against the installed package version.
+- Prefer React Admin components and hooks over raw MUI implementations, and MUI components over custom UI primitives. Prefer native Django and DRF features over custom equivalents.
+
 ## Implementation and review
 - Write concise idiomatic code; comments explain non-obvious reasons, not the issue history or what the code already says.
 - Avoid single-use abstractions and speculative generalization; retain useful existing abstractions.

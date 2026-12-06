@@ -12,10 +12,8 @@ Updated 2026-11-19 (the local override is merged, not rewritten — #1637).
 | Server | Version | Transport | Config scope | Purpose |
 |--------|---------|-----------|--------------|---------|
 | `playwright` | `@playwright/mcp@0.0.85` | stdio (npx) | global + repo base | Browser automation: UI smoke tests, console/network inspection |
-| `django-docs` | GitMCP, repo pinned `django/django@6.0.8` | remote HTTPS | repo base (committed) | Django 6.0.8 docs + source search |
-| `react-admin-docs` | GitMCP, repo pinned `marmelab/react-admin@5.15.5` | remote HTTPS | repo base (committed) | React-Admin 5.15.5 docs + source search |
-| `mui-docs` | GitMCP, repo pinned `mui/material-ui@v9.5.0` | remote HTTPS | repo base (committed) | Material UI 9.5.0 docs + source search |
-| `mui-x-docs` | GitMCP, repo pinned `mui/mui-x@v9.16.0` | remote HTTPS | repo base (committed) | MUI X (DataGrid, Charts, TreeView) 9.16.0 docs |
+| `context7` | hosted Context7 | remote HTTPS | repo base | Version-aware library documentation; authentication may be required |
+| `mui-mcp` | `@mui/mcp@0.1.11` | stdio (npx) | repo base | Official MUI and MUI X documentation |
 | `orm-lens` | `orm-lens[mcp]==1.18.0` | stdio (venv) | repo base + local venv | Static Django ORM analysis: models, relations, N+1, indexes — no DB, no Django boot |
 | `github` | official `github-mcp-server` `v2.2.0` (GHCR image) | stdio (Docker) | repo base (committed) | GitHub issues, PRs, commits, code search, releases; auth via the local `gh` CLI token |
 | `postgres` | `@yawlabs/postgres-mcp@0.13.13` | stdio (npx) | local override (DSN) | Dev-database schema inspection, read-only SQL, EXPLAIN, index/health checks |
@@ -29,13 +27,13 @@ Pinned versions match the installed stack: `backend/.requirements/base.txt`
 ## Configuration locations (two-tier model)
 
 - **Committed base — `opencode.json` (repo root)**: every secret-free server:
-  the four GitMCP doc servers, the hosted `sonarqube` integration (its entry
+  Context7 and the official MUI MCP, the hosted `sonarqube` integration (its entry
   only *references* `~/.config/opencode/sonar-token` through `{file:…}`, the
   token itself is not in the file), the `github` server, `orm-lens`,
   `playwright`, and a *disabled*
   `postgres` stub that reads `{env:MRMAP_MCP_DATABASE_URL}`. Because it is a
   tracked file, **every clone, worktree and host gets these servers
-  automatically** — including AO agents working in worktrees.
+  automatically** — including OpenCode agents working in worktrees.
 - **Local per-host override — `.opencode/opencode.json`**: mode 600, matched by
   the committed `.gitignore` (`/.opencode/`), and *the host's own file*: model
   and provider selection, the context and output limits of a locally served
@@ -139,8 +137,7 @@ servers and `orm-lens` work without any of that except python3/venv.
 <summary>What the script does, step by step (manual reproduction)</summary>
 
 ```bash
-# 1. Docs servers: nothing to install (hosted GitMCP endpoints, version-
-#    pinned URLs — see opencode.json). The github server likewise needs no
+# 1. Docs servers: Context7 is hosted; MUI MCP starts via npx (see opencode.json). The github server likewise needs no
 #    install: Docker image ghcr.io/github/github-mcp-server:v2.2.0 is pulled
 #    on first use and needs only `gh auth login` on the host.
 
@@ -294,7 +291,7 @@ and authenticated and prints a note if it is not.
   `mrmap-mcp-dbproxy` (node, ~64 MB limit, restartable by docker). Remove it
   with `docker rm -f mrmap-mcp-dbproxy` when the postgres MCP is not needed;
   the MCP server then simply fails its connection until the proxy is back.
-- The four GitMCP servers and hosted SonarQube Cloud MCP are remote endpoints: nothing to start locally;
+- Context7 and hosted SonarQube Cloud MCP are remote endpoints: nothing to start locally;
   each OpenCode directory keeps one HTTPS connection.
 
 ## Available tools (verified counts)
@@ -303,16 +300,8 @@ and authenticated and prints a note if it is not.
   screenshots, clicks/typing, `--caps=network` adds network request
   inspection + routing; console messages returned per navigation/action
   (`--console-level=warning`).
-- `django-docs`: `fetch_django_documentation`, `search_django_documentation`,
-  `search_django_code`, `fetch_generic_url_content`.
-- `react-admin-docs`: `fetch_react_admin_documentation`,
-  `search_react_admin_documentation`, `search_react_admin_code`,
-  `fetch_generic_url_content`.
-- `mui-docs`: `fetch_material_ui_documentation`,
-  `search_material_ui_documentation`, `search_material_ui_code`,
-  `fetch_generic_url_content`.
-- `mui-x-docs`: `fetch_mui_x_documentation`, `search_mui_x_documentation`,
-  `search_mui_x_code`, `fetch_generic_url_content`.
+- `context7`: `resolve-library-id`, `query-docs` (request the installed version).
+- `mui-mcp`: `useMuiDocs`, `fetchDocs` (verify the returned version).
 - `orm-lens` (14, all read-only): `list_apps`, `list_models`,
   `describe_model`, `find_relations`, `cascade_preview`, `er_diagram`,
   `describe_migration_dependency`, `suggest_indexes`, `signal_graph`,
@@ -353,9 +342,7 @@ and authenticated and prints a note if it is not.
   `--headless --isolated`, keep its default file-access restriction (workspace
   roots only), and its output files (`.playwright-mcp/`, screenshots) land in
   the workspace — clean them up (they are untracked repo noise).
-- **GitMCP (gitmcp.io)** is a GitLab-operated hosted service. It indexes the
-  *public* pinned repo tag only; no local code, no credentials, no secrets
-  leave the machine except your search queries. Read-only tools.
+- **Documentation services**: queries leave the host. Send public framework questions only; never send credentials, private code or user data. Do not use external code generation.
 - **SonarQube Cloud** is Sonar's hosted service; only the tool calls and their
   queries leave the machine, no source is uploaded through this connection. It
   authenticates with a **user** token, so its reach is that user's Cloud
@@ -383,7 +370,7 @@ and authenticated and prints a note if it is not.
 - Python servers are pinned inside an isolated venv (`~/.venvs/orm-lens`);
   the repo's `.venv` is untouched.
 
-## Test results (2026-11-16)
+## Historical test results (2026-11-16, before documentation MCP replacement)
 
 The original seven servers below were verified by **real MCP tool invocations through
 OpenCode** (`opencode run` sessions in this project directory), not by HTTP
@@ -443,12 +430,12 @@ Cline/AO via its own MCP settings file if you choose to mirror the entries
 
 | Agent / task | Servers | Permission pattern |
 |--------------|---------|--------------------|
-| Backend development | django-docs, orm-lens | `django_docs_*`, `orm_lens_*` allow |
-| Frontend development | react-admin-docs, mui-docs, mui-x-docs | `react_admin_docs_*`, `mui_docs_*`, `mui_x_docs_*` |
+| Backend development | context7, orm-lens | `context7`, `orm_lens_*` allow |
+| Frontend development | context7, mui-mcp, react-admin skill | documentation tools only |
 | ORM performance | orm-lens, postgres | `orm_lens_*`, `postgres_*` (never set `ALLOW_WRITES`) |
 | UI testing | playwright | `playwright_*` |
-| Integration testing | django-docs, react-admin-docs, playwright | combined allow |
-| Code quality audit | sonarqube, django-docs, react-admin-docs | `sonarqube_*` (server keeps it read-only via `SONARQUBE_READ_ONLY`) |
+| Integration testing | context7, react-admin skill, playwright | combined allow |
+| Code quality audit | sonarqube, context7, react-admin skill | `sonarqube_*` (server keeps it read-only via `SONARQUBE_READ_ONLY`) |
 
 Example (add under an entry in `agents` in the respective config):
 
@@ -470,7 +457,6 @@ Example (add under an entry in `agents` in the respective config):
 
 | Candidate | Reason |
 |-----------|--------|
-| `@mui/mcp` (official npm MUI MCP) | Published build (checked 0.1.8/0.1.9/0.1.10) exposes only `generateReactCode` (requires paid `MUI_RECIPES_API_KEY`) and `fetchDocs` (plain URL fetcher, redundant with OpenCode's webfetch). The documented `useMuiDocs` docs-catalog tool is **not present** in the published package. GitMCP's version-pinned Material UI endpoints provide the real doc search/fetch. Re-check on a future release. |
 | `crystaldba/postgres-mcp` (Postgres MCP Pro) | `uvx postgres-mcp` uninstallable since 2026-10 (yanked `pglast` pin, upstream #237); maintained fork (`postgres-mcp2`) adds indirection; index advisor needs `hypopg`/`pg_stat_statements` extensions not present in the MrMap image. YawLabs server covers schema/EXPLAIN/health read-only-first out of the box. Re-evaluate if workload-based index tuning becomes a regular need. |
 | `@microsoft/postgres-mcp` | Microsoft-official but "Preview"; lacks first-class EXPLAIN/index tooling we require. Valid alternative; revisit at GA. |
 | `modelcontextprotocol/server-postgres` | Archived/unmaintained reference server. |
@@ -526,14 +512,7 @@ The SonarQube Cloud-hosted MCP is configured in the committed `opencode.json`:
   before that step did anything (`python3 -m json.tool` on it names the line).
   Fix it or move it aside and re-run — see "The local override is merged, not
   rewritten" above. It is a refusal, not a partial write: nothing is truncated.
-- **gitmcp timeout / 4xx / ECONNRESET**: GitMCP is a free hosted service; the
-  server log occasionally shows `ECONNRESET` / rejected concurrent calls
-  (observed during this audit when 4 queries ran concurrently, sequential
-  retry succeeded) — call GitMCP tools sequentially rather than in parallel
-  bursts, and simply retry. Health check:
-  `curl -s https://gitmcp.io/<owner>/<repo>/mcp`. Version URLs
-  (`.../<repo>/<tag>/mcp`) pin docs to the installed version; if a tag is
-  removed upstream, the endpoint 404s — bump the pin.
+- **Documentation MCP unavailable**: retry once after startup, then use official versioned documentation or installed source. Never infer availability solely from `opencode mcp list` or resource listings.
 - **playwright browser not found**: `npx -y playwright@<bundled> install
   chromium` or use system Chrome via `--browser chrome` (chrome binary
   exists here). `--isolated` prevents profile locks between parallel agents.
@@ -541,7 +520,7 @@ The SonarQube Cloud-hosted MCP is configured in the committed `opencode.json`:
   global `mcp.timeout.startup` is raised to 90 s. Check `~/.npm/_npx`.
 - **Proxy**: this environment uses no HTTP(S) proxy (`NO_PROXY` set for
   docker-internal hosts only). If a corporate proxy is enabled later, pass it
-  to Playwright via `--proxy-server` and ensure npm/GitMCP TLS goes through it.
+  to Playwright via `--proxy-server` and ensure npm/documentation service TLS goes through it.
 - **Repo pollution from playwright**: delete `.playwright-mcp/` and stray
   `*.png` in the workspace root after sessions (untracked; never commit).
 
@@ -556,7 +535,9 @@ The SonarQube Cloud-hosted MCP is configured in the committed `opencode.json`:
 4. If upstream `crystaldba/postgres-mcp` releases again, evaluate switching
    for workload index tuning (`hypopg` + `pg_stat_statements`), adding those
    extensions to the dev PostGIS image.
-5. Re-evaluate `@mui/mcp` when a published build ships `useMuiDocs`; it would
-   replace two GitMCP endpoints with one official tool.
-6. Consider `--caps=testing` for playwright (assertion tools) once UI smoke
+5. Consider `--caps=testing` for playwright (assertion tools) once UI smoke
    tests move into CI; keep the MCP out of CI, use plain Playwright there.
+
+## Documentation MCP rollout
+
+Context7 replaces the four GitMCP documentation endpoints. MUI MCP is pinned to 0.1.11; use documentation tools only, not external code generation. Context7 may require a per-host API key via an untracked override using `Authorization: Bearer <key>` (see https://context7.com/docs/resources/troubleshooting). Never commit keys. The official React Admin skill is vendored at `.agents/skills/react-admin/SKILL.md` (upstream blob `bb76b33d9c5026f4d29b193e62ca3bf8196ac280`, https://github.com/marmelab/react-admin/blob/master/.agents/skills/react-admin/SKILL.md). Project-specific instructions and installed dependency versions take precedence. The pilot and issue #745 A/B run (mrmap-agent Actions run 47630541442) exercised actual documentation calls and skill discovery on runner01/runner02. MUI startup sometimes required a retry; returned MUI 9.6.0 documentation did not match installed 9.5.0. Treat installed source as authoritative. Node.js 24 was used in the pilot; provision it for every regular work and repair job before rollout. The other three runners still need a smoke test. Do not give delegated runners authenticated GitHub CLI credentials or database credentials; publication belongs to the trusted workflow. Do not run the database provisioning script on shared runners.

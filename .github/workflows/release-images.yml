@@ -188,12 +188,13 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          context: git
+          context: workflow
           images: ${{ steps.plan.outputs.repository }}
           tags: type=raw,value=${{ steps.plan.outputs.candidate_tag }}
           labels: |
             org.opencontainers.image.title=MrMap backend (Django and Celery)
             org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ inputs.sha }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.documentation=https://mrmap.readthedocs.io
 
@@ -323,12 +324,13 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          context: git
+          context: workflow
           images: ${{ steps.plan.outputs.repository }}
           tags: type=raw,value=${{ steps.plan.outputs.candidate_tag }}
           labels: |
             org.opencontainers.image.title=MrMap frontend (SPA and nginx)
             org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ inputs.sha }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.documentation=https://mrmap.readthedocs.io
 

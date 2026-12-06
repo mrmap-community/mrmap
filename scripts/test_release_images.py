@@ -739,6 +739,15 @@ def provenance_checks() -> None:
     check("verification binds the expected repository and signing workflow revision",
           call[3:] == ["--repo", "mrmap-community/mrmap", "--signer-digest", "1" * 40,
                        "--signer-workflow", "mrmap-community/mrmap/.github/workflows/release-images.yml"], str(call))
+    # run_step hands SIGNER_SHA to the step as data, so the expression that
+    # fills it is unpinned by everything above. It must read the JOB context:
+    # the github context resolves to the caller's workflow revision, and the
+    # provenance would then attest a signer revision that never ran.
+    block = workflow_steps.job_block(read(WORKFLOW), "verify-provenance")
+    check("the signer digest is the running workflow's own revision, not the caller's",
+          "SIGNER_SHA: ${{ job.workflow_sha }}" in block
+          and "github.workflow_sha" not in block,
+          [line.strip() for line in block.splitlines() if "SIGNER" in line])
     missing = run_step(
         "verify-provenance", "verify the attestation the build published",
         env=env, served=served, extra={"FAKE_ATTEST_MISSING": "1"})

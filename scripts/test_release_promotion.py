@@ -364,6 +364,9 @@ QA_JOBS = ["pre-commit-checks", "acceptance-tests", "unit-tests", "frontend-test
            "backend-coverage", "orm-static-analysis", "sonarcloud"]
 GATES_JOBS = ["api-contract", "release-gates"]
 DOCS_JOBS = ["portal"]
+# The jobs whose success the images workflow admits as "the candidate was
+# checked": the builds themselves are not verdicts, their consumers are.
+IMAGES_JOBS = ["smoke", "verify-provenance"]
 # The release-only assertion of each called workflow: the step that binds
 # the runner to the exact candidate its caller was asked to release.
 RUN_REVISION_STEP = "Assert the run is of the reviewed revision"
@@ -864,8 +867,7 @@ def shape_checks(text):
           str(images_perms))
     # ...and the workflow it calls still asks per job, so the grant above is a
     # ceiling and not the thing that actually scopes each step.
-    images_workflow = (REPO / ".github" / "workflows" / "release-images.yml").read_text(
-        encoding="utf-8")
+    images_workflow = IMAGES_WORKFLOW.read_text(encoding="utf-8")
     images_jobs = workflow_steps.keys(
         workflow_steps.region(images_workflow, "jobs", 0), 2)
     check("the build workflow still scopes each of its jobs on its own",
@@ -906,6 +908,36 @@ def shape_checks(text):
               for job in QA_JOBS)
           and "inputs.sha" in qa_checked_sha,
           qa_checked_sha)
+    # #1800 review: the same pin for the other three called workflows. publish
+    # admits a release only when each of them echoes the candidate back, so the
+    # conjunction that produces that echo - every required job of the called
+    # workflow AND the pinned input - is part of the release contract, not an
+    # implementation detail of the called file. Unpinned, dropping a job from
+    # the conjunction silently widens what publish will accept.
+    for label, called_path, required in (
+            ("release-gates.yml", GATES_WORKFLOW, GATES_JOBS),
+            ("docs.yml", DOCS_WORKFLOW, DOCS_JOBS),
+            ("release-images.yml", IMAGES_WORKFLOW, IMAGES_JOBS)):
+        called = called_path.read_text(encoding="utf-8")
+        called_outputs = workflow_steps.region(
+            workflow_steps.region(called, "workflow_call", 2), "outputs", 4)
+        checked_sha = "\n".join(
+            workflow_steps.region(called_outputs, "checked_sha", 6))
+        check(f"{label} reports the candidate only when every required job succeeds",
+              all(f"jobs.{job}.result == 'success'" in checked_sha
+                  for job in required)
+              and "inputs.sha" in checked_sha,
+              checked_sha)
+    # And the seam on this side: the four comparisons that decide CHECKS_COMPLETE.
+    # A renamed output fails closed ('' != merge_commit), but a comparison that
+    # is simply dropped fails OPEN for that workflow, so all four are named.
+    for job in REQUIRED_JOBS:
+        check(f"publish admits the candidate only if {job} echoed the verified "
+              "merge commit back",
+              f"needs.{job}.outputs.checked_sha == needs.verify.outputs.merge_commit"
+              in blocks["publish"],
+              [line.strip() for line in blocks["publish"].splitlines()
+               if "checked_sha" in line])
     # The Sonar job's own `if` can only skip a release run on its two variables
     # (workflow_call is not a pull_request and its actor is not Dependabot), so a
     # step that replicates those two plus the token refuses every state in which
@@ -1064,6 +1096,19 @@ def version_mismatch(text):
               proc.stderr[:220])
         check("so a reviewed version cannot be published under another name",
               w.tags() == [] and w.gh_state()["releases"] == [])
+        # #1800 review: the dispatch version is the only name the release ever
+        # gets, so its SHAPE is refused by the verify step itself, before any
+        # GitHub or git query. A blank, half or prerelease version must die at
+        # the regex, not reach the tag logic with an empty or partial name.
+        for bad in ("", "0.2", "0.2.0-rc.1"):
+            proc, _ = w.verify(text, version=bad)
+            check(f"verify refuses the dispatch version {bad!r} on its shape alone",
+                  proc.returncode == 1
+                  and "not a reviewed MAJOR.MINOR.PATCH version"
+                  in proc.stderr + proc.stdout,
+                  (proc.stderr + proc.stdout)[:220])
+        check("the refused dispatches wrote nothing",
+              w.tags() == [] and w.gh_state()["releases"] == [])
     finally:
         shutil.rmtree(w.dir, ignore_errors=True)
 
@@ -1106,6 +1151,42 @@ def immutable_tag(text):
         check("and it did not move it", w.tag_commit("v0.2.0") == foreign)
         check("a re-run refuses too, so retrying cannot smuggle it through",
               w.verify(text)[0].returncode == 1)
+    finally:
+        shutil.rmtree(w.dir, ignore_errors=True)
+
+
+def tag_race(text):
+    """The window between verify and prepare (#1800 review).
+
+    verify's conflict check sees the tag as it is when the release is admitted;
+    prepare re-reads it seconds later, because anything may push a tag in that
+    window - a person, a rerun of an older dispatch, another repository job.
+    immutable_tag() covers verify's half; nothing covered prepare's until now.
+    """
+    w = World(tempfile.mkdtemp(prefix="mrmap-1798-tag-race-"))
+    try:
+        w.prepare_release_pr()
+        merge = w.merge_to_master()
+        proc, out = w.verify(text)
+        check("the release is admitted while no version tag exists",
+              proc.returncode == 0 and out.get("merge_commit") == merge,
+              proc.stderr[-200:])
+        git_ok("checkout", "-q", "-B", "elsewhere", merge + "^1", cwd=w.repo)
+        (w.repo / "other.txt").write_text("a competing release\n", encoding="utf-8")
+        git_ok("add", "-A", cwd=w.repo)
+        git_ok("commit", "-q", "-m", "chore: an unrelated commit", cwd=w.repo)
+        foreign = git_ok("rev-parse", "HEAD", cwd=w.repo)
+        git_ok("tag", "-a", "-m", "v0.2.0", "v0.2.0", cwd=w.repo)
+        git_ok("push", "-q", "origin", "refs/tags/v0.2.0", cwd=w.repo)
+        proc, _ = w.publish(text)
+        check("prepare refuses the release when the tag appeared after verify",
+              proc.returncode == 1 and "already stands on" in proc.stderr + proc.stdout,
+              (proc.stderr + proc.stdout)[:220])
+        check("and the foreign tag keeps its commit: a published tag is never moved",
+              w.tag_commit("v0.2.0") == foreign, w.tag_commit("v0.2.0"))
+        check("the refused publish wrote nothing - no image tag, no release",
+              w.gh_state()["releases"] == [] and w.docker_calls() == [],
+              str(w.docker_calls()))
     finally:
         shutil.rmtree(w.dir, ignore_errors=True)
 
@@ -1686,6 +1767,7 @@ def main():
                      ("version mismatch", version_mismatch),
                      ("malformed merge commit", malformed_merge_commit),
                      ("immutable tag conflict", immutable_tag),
+                     ("tag pushed between verify and prepare", tag_race),
                      ("green publish, rehearsal and rerun", green_publish),
                      ("a summary that names the evidence without gating", summary_names_evidence),
                      ("image tags downstream of every gate", image_tagging),

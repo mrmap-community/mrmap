@@ -475,6 +475,26 @@ def shape_checks() -> None:
                   or "org.opencontainers.image.version" in line
                   for line in version_lines),
           str(version_lines))
+    # #1800 review, isolated rehearsal run 47513284094: the exact-SHA checkout
+    # deliberately detaches HEAD, and metadata-action's `context: git` inspects
+    # that tree for a ref and dies with "Cannot infer ref from detached HEAD" —
+    # which failed BOTH image jobs of an otherwise green rehearsal. The workflow
+    # context reads the run, not a ref; but there the revision label it derives
+    # is the dispatch commit, so the label is overwritten from the same input
+    # the checkout HEAD equality check compares against (upstream: the `context`
+    # input and "Overwrite labels and annotations"). Pin the settings, not the
+    # prose: a reverted `context: git` or a dropped override must go red here.
+    for job in ("build-backend", "build-frontend"):
+        meta = meta_step(job)
+        check(f"{job}: metadata reads the workflow context, never the detached tree",
+              "context: workflow" in meta and "context: git" not in meta, meta)
+        check(f"{job}: the revision label names the reviewed sha, not the dispatch sha",
+              "org.opencontainers.image.revision=${{ inputs.sha }}" in meta, meta)
+        built = workflow_steps.job_block(read(WORKFLOW), job)
+        gate = built.find("Assert the build is of the reviewed revision")
+        check(f"{job}: the revision is only trusted after the checkout was proven equal",
+              0 <= gate < built.find("docker/metadata-action@"),
+              f"assertion at {gate}, metadata at {built.find('docker/metadata-action@')}")
     check("no job reads a deployment or registry secret",
           not any("secrets." in b for b in blocks.values()),
           [j for j, b in blocks.items() if "secrets." in b])
@@ -509,6 +529,24 @@ def needs_of(block: str) -> list:
         return []
     return [line.strip().lstrip("-").strip() for line in region
             if line.strip().startswith("- ")]
+
+
+def meta_step(job: str) -> str:
+    """The docker/metadata-action step of a build job, or "" when it has none.
+
+    From its `uses:` line to the next `- name:`, so the check reads the step's
+    own `with:` inputs — the same lines that decide what the runner hands the
+    action — and nothing a neighbouring step happens to write.
+    """
+    lines = workflow_steps.job_block(read(WORKFLOW), job).splitlines()
+    try:
+        start = next(i for i, line in enumerate(lines)
+                     if "docker/metadata-action@" in line)
+    except StopIteration:
+        return ""
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i].strip().startswith("- name:")), len(lines))
+    return "\n".join(lines[start:end])
 
 
 # --------------------------------------------------------------------------

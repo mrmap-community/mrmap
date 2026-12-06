@@ -151,9 +151,17 @@ BuildKit includes its build provenance in the candidate image index. Each build
 also signs the resulting digest with GitHub's ``actions/attest``. Before
 publication, ``gh attestation verify`` verifies the digest against the expected
 repository and signing workflow revision. The signature covers the image whose
-checkout-derived revision label the verifier checks against the candidate SHA.
+revision label the verifier checks against the candidate SHA.
 On a reusable call, the signing workflow and the reviewed source can be at
 different commits.
+
+The revision label is not git-derived. The exact-SHA checkout deliberately
+detaches HEAD, and metadata-action's ``git`` context inspects the tree for a
+ref and fails with "Cannot infer ref from detached HEAD" — which is how both
+image jobs of the first isolated rehearsal died. The build therefore runs the
+action on its ``workflow`` context and overwrites the revision label with the
+dispatched SHA, the same value its own assertion step has just compared
+against ``git rev-parse HEAD``.
 
 The frontend image carries no dependency fingerprint. #962's frontend manifest
 describes ``docker/frontend/tests.Dockerfile`` and not the nginx image, so a label

@@ -8,6 +8,60 @@ x-proxy-env: &proxy-env
   no_proxy: ${no_proxy:-localhost},backend,celery-worker,flower,pgadmin,docker-api,grafana,victoria-logs,victoria-metrics,victoria-traces
   NO_PROXY: ${NO_PROXY:-localhost},backend,celery-worker,flower,pgadmin,docker-api,grafana,victoria-logs,victoria-metrics,victoria-traces
 
+x-otel-env: &otel-env
+  # The environment of the optional OpenTelemetry integration of #1779, listed
+  # for the three services which own a serving process: the web tier, the Celery
+  # worker children and Beat. Compose interpolates .env only into entries this
+  # file names, so a knob which is not listed here never reaches the container -
+  # the same reason #1473 lists its transport-security block and #1617 its
+  # process shape. Names carry **no value** on purpose: unset stays unset, the
+  # OpenTelemetry SDK sees nothing and keeps its own default, and a deployment
+  # which sets none of them runs with telemetry off, which is the shipped shape
+  # (system/telemetry.py returns before it imports anything when
+  # MRMAP_OTEL_ENABLED is unset). What each of them does, and the values the ADR
+  # proposes as a starting point rather than as tuning, is documented in
+  # docs/source/development/observability-integration.rst.
+  MRMAP_OTEL_ENABLED:
+  # identity. OTEL_SERVICE_NAME is the operator's one lever over the resource: the
+  # integration names the role itself (mrmap-http / mrmap-worker / mrmap-beat)
+  # unless this says otherwise, and the value is trusted as operator content of
+  # this file - the same environment which chooses the two endpoints and the
+  # sampler's rate, and which no caller of the application can write to.
+  # OTEL_RESOURCE_ATTRIBUTES is deliberately not listed: system/telemetry.py writes
+  # the resource attribute by attribute, so a variable which names any attribute -
+  # the SDK metadata and the per-process instance id included - would ask for
+  # something the integration does not read.
+  OTEL_SERVICE_NAME:
+  # the two complete URLs of the receiving stores; no exporter is created for a
+  # signal which has none, and there is no third endpoint: OTLP logs are deferred
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:
+  OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:
+  OTEL_EXPORTER_OTLP_TIMEOUT:
+  # the rate of the parent-based head sampler, which decides the local roots and
+  # keeps a trusted internal producer's decision (the sampler itself is fixed by
+  # system/telemetry.py, so OTEL_TRACES_SAMPLER is deliberately not listed)
+  OTEL_TRACES_SAMPLER_ARG:
+  # the bounds of the batch processor and of the periodic metric reader
+  OTEL_BSP_MAX_QUEUE_SIZE:
+  OTEL_BSP_MAX_EXPORT_BATCH_SIZE:
+  OTEL_BSP_SCHEDULE_DELAY:
+  OTEL_METRIC_EXPORT_INTERVAL:
+  # the stable HTTP semantic conventions, and cumulative export so a restart of
+  # one writer does not read as a counter reset of the fleet
+  OTEL_SEMCONV_STABILITY_OPT_IN:
+  OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE:
+  # the span budget of ADR-0003; exception text is dropped outright, so these
+  # bound only the attributes which survive the privacy policy
+  OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT:
+  OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT:
+  OTEL_SPAN_EVENT_COUNT_LIMIT:
+  OTEL_SPAN_LINK_COUNT_LIMIT:
+  # A policy, not a knob, and therefore a value: only the W3C trace context is
+  # propagated. Baggage (the default of this variable alongside tracecontext)
+  # would let whoever publishes a task name a key that travels on to the worker
+  # and back into the response headers, and nothing in MrMap needs that.
+  OTEL_PROPAGATORS: tracecontext
+
 services:
 
   postgis:
@@ -160,7 +214,15 @@ services:
       - mrmap-internal
       - docker-status
     environment:
-      <<: *proxy-env
+      # the optional OpenTelemetry integration of #1779 (see x-otel-env); the web
+      # tier owns the HTTP instrumentation, so its one extra name is the native
+      # list of URLs that instrumentation stays out of. Left unset on purpose: the
+      # upstream Django instrumentor reads this variable itself and matches it
+      # against the absolute URL of the request, and the reference deployment runs
+      # no HTTP healthcheck against the web tier, so there is nothing to exclude by
+      # default. A deployment which adds one names its probe path here.
+      <<: [*proxy-env, *otel-env]
+      OTEL_PYTHON_DJANGO_EXCLUDED_URLS:
       SYSTEM_STATUS_DOCKER_PROJECT: "${COMPOSE_PROJECT_NAME}"
       SYSTEM_STATUS_DOCKER_URL: "http://docker-api:2375"
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
@@ -295,7 +357,10 @@ services:
     networks:
       - mrmap-internal
     environment:
-      <<: *proxy-env
+      # the optional OpenTelemetry integration of #1779 (see x-otel-env): the
+      # worker children and the Beat scheduler are the other two processes which
+      # own an export pipeline of their own
+      <<: [*proxy-env, *otel-env]
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
       # deployer knob of Django's host allow-list (#949), ";"/"," separated, empty = presets only
       DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-}"
@@ -427,6 +492,10 @@ services:
     networks:
       - mrmap-internal
     environment:
+      # the optional OpenTelemetry integration of #1779 (see x-otel-env): the
+      # Beat scheduler is one of the three processes which own an export
+      # pipeline of its own
+      <<: *otel-env
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
       # deployer knob of Django's host allow-list (#949), ";"/"," separated, empty = presets only
       DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-}"
@@ -677,7 +746,7 @@ services:
       # datasource is built in. Both VictoriaMetrics plugins are signed by their
       # vendor and not by Grafana Labs, which is the state of the upstream
       # catalog, not a local exception to signature verification.
-      GF_PLUGINS_PREINSTALL: "${GRAFANA_PLUGINS_PREINSTALL:-victoriametrics-logs-datasource@0.34.0,victoriametrics-metrics-datasource@1.0.1}"
+      GF_PLUGINS_PREINSTALL_SYNC: "${GRAFANA_PLUGINS_PREINSTALL:-victoriametrics-logs-datasource@0.34.0,victoriametrics-metrics-datasource@1.0.1}"
       GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: "${GRAFANA_PLUGINS_UNSIGNED:-victoriametrics-logs-datasource,victoriametrics-metrics-datasource}"
     volumes:
       - grafana-data:/var/lib/grafana

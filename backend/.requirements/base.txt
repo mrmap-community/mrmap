@@ -62,3 +62,7 @@ autobahn>=26.10.2,<27.0.0
 pygeofilter==0.4.0
 pygml==0.3.2
 django-epsg-cache==0.2.1
+# the optional OpenTelemetry integration of #1779; with MRMAP_OTEL_ENABLED unset
+# nothing of it is imported, patched or started (see the file for why it ships
+# installed so that the switch is an operator decision and not a rebuild)
+-r observability.txt

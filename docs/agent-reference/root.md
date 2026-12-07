@@ -173,6 +173,20 @@ Backend paths are relative to `backend/`, frontend paths to `frontend/src/`.
   the reproducible evidence the issue asks for. Requests are issued from a container of the
   check's own on `mrmap-internal`, never from a host socket, because the deployment publishes no
   port for either store and the check must work against a remote or rootless Docker daemon.
+  `scripts/otel_runtime_smoke.py` asserts the #1779 telemetry of the running application against
+  ADR-0003: that the gunicorn, Celery and Celery Beat processes of the pinned Compose stack really
+  install the SDK and export OTLP/HTTP, and that one request and one scheduled job stay traceable
+  end to end - HTTP span to broker publish to worker span to the worker's own log lines - through a
+  shared trace id, with exemplars on the HTTP duration histogram and the OGC stand-in's failure
+  recorded on the run span. The offline half checks the composition, the environment and the
+  assertions the live half makes; `--live` boots one disposable project of the pinned base file with
+  the sampling matrix on, a test-only capture-and-forward sink and a job-local override, and writes
+  the evidence JSON the acceptance gate is reported with (`python3 scripts/otel_runtime_smoke.py
+  --live --json evidence.json`; it needs the built backend image and the same host ports the dev
+  stack uses, so run it under `flock -x /tmp/mrmap-test.lock` beside the other suites). It reports
+  `not yet passed` until that evidence exists - see
+  `docs/source/development/observability-integration.rst`. `python3 scripts/test_otel_runtime_smoke.py`
+  runs its offline suite; both are part of `scripts/check_repo_tooling.sh`.
   `scripts/release_gates.py` decides what a release candidate may claim (#1583, epic #1577): the
   OpenAPI/JSON:API contract diff against the committed baseline (today `pre-baseline`, measured 0
   tags, with the reviewed 0.x reading declared in the manifest), the version bump and the

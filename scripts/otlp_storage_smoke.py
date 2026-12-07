@@ -142,7 +142,7 @@ GRAFANA_DATASOURCES = "docker/grafana/provisioning/datasources"
 STORES = {
     "victoria-metrics": {
         "signal": "metrics",
-        "image": "victoriametrics/victoria-metrics:v1.157.0",
+        "image": "victoriametrics/victoria-metrics:v1.158.0",
         "port": 8428,
         "otlp_path": "/opentelemetry/v1/metrics",
         "volume": ("vm-data", "/vm-data"),
@@ -202,7 +202,7 @@ SERVICE_NAME = "mrmap-otlp-smoke"
 # the image the live half issues its HTTP requests from: the metrics store's
 # own, because it ships busybox `nc` and `printf` and is already a pin of this
 # deployment, so the check adds no image of its own to pull
-PROBE_IMAGE = "victoriametrics/victoria-metrics:v1.157.0"
+PROBE_IMAGE = "victoriametrics/victoria-metrics:v1.158.0"
 PROBE_SERVICE = "otlp-storage-smoke-probe"
 # the alphabet of the base64 the probe prints, so that stray text on stdout
 # cannot corrupt the response it carries
@@ -371,13 +371,13 @@ def parse_size(value):
 
 
 def preinstall_plugins(environment):
-    """``{plugin_id: version_or_None}`` of a Grafana ``GF_PLUGINS_PREINSTALL``.
+    """``{plugin_id: version_or_None}`` of a Grafana ``GF_PLUGINS_PREINSTALL_SYNC``.
 
     ``plugin@version`` is the pinning syntax of the Grafana catalog; a bare id
     installs whatever the catalog serves today, which is the
     irreproducibility ADR-0003 refuses to accept.
     """
-    raw = default_value(environment.get("GF_PLUGINS_PREINSTALL")) or ""
+    raw = default_value(environment.get("GF_PLUGINS_PREINSTALL_SYNC")) or ""
     plugins = {}
     for piece in raw.split(","):
         item = piece.strip()
@@ -554,7 +554,7 @@ def grafana_checks(config):
         for plugin in contract["plugins"]:
             check(f"the {plugin} plugin is pinned to an exact version",
                   plugins.get(plugin) not in (None, ""),
-                  f"GF_PLUGINS_PREINSTALL={environment.get('GF_PLUGINS_PREINSTALL')!r}")
+                  f"GF_PLUGINS_PREINSTALL_SYNC={environment.get('GF_PLUGINS_PREINSTALL_SYNC')!r}")
     unpinned = {plugin: version for plugin, version in plugins.items()
                 if not version}
     check("every preinstalled Grafana plugin of the deployment is pinned",

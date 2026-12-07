@@ -106,9 +106,11 @@ into ``docker/backend/.mrmap.env``: a name declared without a value in the
     front owes the same normalization, or Django reads its own https traffic as
     plain http and answers every request with a ``301`` to the https origin it
     just arrived on -- the loop a deployment in this situation reports.
-    ``EXTERNAL_SCHEME`` is the deployment's own statement of that protocol and
-    reaches the frontend bundle as ``VITE_API_SCHEMA``; it does **not** tell the
-    backend anything. So: a deployment whose TLS really terminates in front and
+    ``EXTERNAL_SCHEME`` is the deployment's own statement of that protocol. It
+    tells the backend nothing, and it tells the SPA nothing either: the bundle
+    takes its api origin -- and with it the ``ws``/``wss`` of its socket -- from
+    the page it was loaded from, not from a build argument (``#1873``). So: a
+    deployment whose TLS really terminates in front and
     which names itself ``MRMAP_PRODUCTION=True`` gets the block and is fine; a
     deployment which answers plain http -- the ``http://localhost`` quickstart of
     the installation page, or anything behind a terminator which forwards plain
@@ -226,14 +228,22 @@ credentials, because that frontend authenticates with the session of this backen
 *******************************
 
 The origins whose same-origin ``POST`` may carry this site's CSRF token: a
-``;``/``,` separated list of full origins including the scheme, and every scheme
-named is honoured, so a deployment which serves plain https spells out exactly
-that. This used to be derived from the host allow-list -- every
+``;``/``,` separated list of full origins including the scheme **and the port**,
+and every scheme named is honoured, so a deployment which serves plain https
+spells out exactly that. This used to be derived from the host allow-list -- every
 ``DJANGO_ALLOWED_HOSTS`` entry contributed ``http://`` **and** ``https://`` of
 itself, which turned an internal host name meant for a machine into an origin a
 browser could be lured to. Now the variable is the only source in production, and
 an unset value means django's own same-origin check and nothing else, which is
-what the same-origin topology needs. Outside production the two vite origins join
+what the same-origin topology needs: django compares the ``Origin`` of a
+state-changing request against ``get_host()``, and ``get_host()`` reads the
+``X-Forwarded-Host`` the edge of ``docker/nginx/mrmap.conf`` sets from the address
+it was reached on -- port included. A deployment served by that edge on any port
+is covered by the same-origin check alone and owes nothing here. One behind
+another edge, or behind a TLS terminator which rewrites the host, must name its
+own public origin here, or every write of the UI is answered ``403`` with
+``CSRF Failed: Origin checking failed`` while the login -- a form submit, which
+sends no ``Origin`` -- still works. Outside production the two vite origins join
 automatically. Give up nothing by naming them: an origin which is not listed here
 cannot make a state-changing request of a logged-in browser, it is answered
 ``403 Forbidden`` by the CSRF middleware.

@@ -29,9 +29,6 @@ and it is deliberately short.
       os: ubuntu-24.04
       tools:
         python: "3.13"
-      jobs:
-        pre_build:
-          - python -m sphinx -b linkcheck -E --keep-going docs/source _build/linkcheck
     python:
       install:
         - requirements: backend/.requirements/docs.txt
@@ -40,7 +37,7 @@ and it is deliberately short.
       configuration: docs/source/conf.py
       fail_on_warning: true
 
-Four things about it are load-bearing rather than taste.
+Five things about it are load-bearing rather than taste.
 
 - **One pin file.** ``backend/.requirements/docs.txt`` is the same file the docs
   image and ``.github/workflows/docs.yml`` install, so the hosted site, the
@@ -56,6 +53,19 @@ Four things about it are load-bearing rather than taste.
   stopping at the first); the hosted build uses Sphinx's own flag for the same
   rule. A site that publishes a broken cross reference because a warning was
   tolerated is not reviewable.
+- **No link check here.** The hosted build writes and publishes HTML; it does
+  not repeat the network-dependent validation the repository already runs.
+  ``linkcheck`` is reported by ``.github/workflows/docs.yml`` and is a condition
+  of ``docker/docs/entrypoint.sh`` - both places where a red result is
+  information for whoever owns the page rather than a refusal to publish. As a
+  ``pre_build`` job of the deployment it was neither: the isolated rehearsal of
+  #1800 lost its first stable version that way, to ``HTTP 404`` for release-note
+  links a disposable repository cannot carry - issue numbers it never opened and
+  a ``compare/v0.1.0...v0.2.0`` range whose baseline ref it had not seeded - while
+  the gate that decides the release reported the same links and stayed green.
+  Publication must not depend on an external host answering, and a generated
+  release note quotes a tag that exists only after the promotion has run; see
+  :ref:`docs-portal-links` for what is checked where.
 - **Which revisions exist is not decided here either.** The service keeps its own
   activation list; the ``smv_tag_whitelist`` and ``smv_branch_whitelist`` in
   ``docs/source/conf.py`` are what the *other* consumer - the docs image, which
@@ -70,185 +80,101 @@ Four things about it are load-bearing rather than taste.
 Versions, and what builds on what
 =================================
 
-The service creates **every** Git tag and branch as an *inactive* version, and an
-inactive version has no content and cannot be built. Nothing is public until a
-rule or an administrator activates it, which is what makes "publish only what a
-release approved" a property of the platform rather than of a script: a branch
-cannot leak a page, only an activation can.
+Read the Docs manages version activation and builds. GitHub's protected release
+workflow is responsible for allowing only reviewed stable release tags to be
+created. Read the Docs is responsible for building and serving those versions.
 
-Two versions are managed by the service itself and cannot be renamed.
-
-- ``latest`` follows the repository's **default branch**, which is ``develop``.
-  That is the version answering ``https://mrmap.readthedocs.io/`` today, so a
-  reader at the root is reading *development* documentation.
-- ``stable`` tracks the greatest stable semantic version **tag** the repository
-  has, with tags taking preference over branches of the same name. The
-  repository has no tags yet, which is why ``/en/stable/`` does not exist.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 18 24 30 28
-
-   * - Version
-     - Source
-     - How it comes into being
-     - Public?
-   * - ``stable``
-     - the greatest stable SemVer tag, e.g. ``v0.2.0``
-     - managed by the service; activated by rule 1 below when the tag appears
-     - yes - the site readers should get
-   * - ``vX.Y.Z``
-     - an approved release tag; the historical two-component ``v0.2`` names
-       count as SemVer too
-     - rule 1 activates and builds it on the tag push
-     - yes - the switcher lists it
-   * - ``master``
-     - the promotion branch of the #1577 flow
-     - no rule activates it; a push there is the promotion of an already
-       published tag, whose documentation rule 1 already built
-     - no - leave it inactive
-   * - ``latest``
-     - the default branch, ``develop``
-     - exists by default and is the current default version
-     - **no** - hide it and set the default version to ``stable``, or readers
-       keep landing on development documentation
-   * - ``develop``
-     - the pull-request branch
-     - nothing automatic; build it on demand from the Versions page, or opt in
-       with rule 2
-     - hidden preview only, if enabled at all
-   * - a pull request
-     - an open pull request
-     - pull-request builds are a separate feature and stay off for ordinary
-       traffic
-     - no
-
-Because a push to an *active* version builds it automatically, the way ordinary
-branch and pull-request traffic stops spending a build is to declare what may
-build: as soon as one rule with the **Trigger build for version** action is
-enabled, builds are gated by the rules, and an incoming event that matches none
-triggers nothing.
+- ``latest`` follows the project's recorded default branch, configured as
+  ``develop``. Keep it available until the first stable release documentation
+  has been published successfully. An explicit manual build remains possible.
+- ``stable`` is the service-managed stable version. Verify that it tracks the
+  approved release tag and that the version's build used the expected commit.
+- Approved ``vX.Y.Z`` tags are activated and built automatically. No branch or
+  pull request is eligible for an automatic documentation build under the
+  intended tag-only rules. Do not remove historical public URLs while the
+  replacement is being validated.
 
 .. _docs-hosting-automation-rules:
 
 Automation rules
 ----------------
 
-Three rules under **Admin → Automation Rules** express the table above. Rules are
-evaluated in list order; every matching *version* action runs, but only the
-**first** matching *build* rule triggers a build - so a build rule that is meant
-to be the gate has to be the only one, and version actions belong above it.
+Configure these two rules in **Settings → Automation Rules**, in this order.
+Use the custom regular expression ``^v[0-9]+\.[0-9]+\.[0-9]+$`` for both
+rules, matching the release policy's stable tag names (not prereleases).
 
 .. list-table::
    :header-rows: 1
-   :widths: 8 24 22 46
+   :widths: 8 30 18 44
 
    * - #
-     - Match
-     - Type / Action
-     - Why
+     - Description
+     - Version type
+     - Action
    * - 1
-     - **SemVer versions**
-     - | Type: ``Tag``
-       | Action: **Activate version**
-     - The row that publishes a release without a human pressing a button. A tag
-       is only reachable after the exact master SHA passed the pre-release
-       Sphinx gate (#1798), so activating on the tag cannot publish something
-       untested.
+     - Activate stable releases
+     - Tag
+     - Activate version
    * - 2
-     - **Custom match** ``^develop$``
-     - | Type: ``Branch``
-       | Action: **Hide version**
-     - Optional, and off by default. ``Hide version`` activates and builds the
-       version but keeps it out of the flyout, which is what "develop preview
-       explicit only" means here. Delete the rule to spend nothing on it.
-   * - 3
-     - **Any version**
-     - | Types: ``Tag``, ``Branch``, ``Pull request``
-       | Action: **Trigger build for version**
-       | Changed files: ``docs/*``, ``docs/**``,
-         ``.readthedocs.yaml``, ``backend/.requirements/docs.txt``
-     - The gate. With a changed-files filter it builds only when documentation
-       actually changed, which is the criterion "ordinary branch and PR events do
-       not trigger full builds" stated as configuration.
+     - Build stable releases only
+     - Tag
+     - Trigger build for version
 
-Set **Default version** to ``stable`` (**Admin → Versions**) once rule 1 has
-produced it, and keep **Pre-build version** (Advanced settings) on ``stable``
-rather than ``latest``: a release builds its documentation against the
-documentation an operator is actually running.
+Do not configure a **Changed files** filter: a release tag must build even
+when no documentation file changed. Do not add a branch **Hide version** rule
+or any general branch/PR build rule. Disable pull request builds separately.
+Read the Docs evaluates version actions in order and gates incoming automatic
+build events when a build-trigger rule is enabled; verify these behaviors in
+the isolated rehearsal (#1610).
 
-Webhook filters - the changed-files and commit-message conditions of rule 3 -
-are only evaluated for a project connected through the **GitHub App
-integration**, which is the connection the issue asks to validate; a webhook
-from a legacy OAuth integration delivers no file list, so the filter would
-silently never match and no rule would ever fire.
+See the official `Read the Docs automation rules
+<https://docs.readthedocs.com/platform/stable/automation-rules.html>`_ for the
+native configuration.
+
+.. _docs-hosting-release-gate:
+
+The gate that runs before any of this
+-------------------------------------
+
+The protected promotion must run the strict Sphinx build of the exact reviewed
+commit before any stable publication. The release workflow calls
+``.github/workflows/docs.yml`` with that SHA; the actual checkout and the
+native job result must be verified (#1800). HTML existing on disk is not a
+successful build: Sphinx can generate pages and still exit nonzero. Read the
+Docs builds from the approved tag using its own native integration, not a
+repository-owned publisher.
 
 Manual setup an administrator has to do
 =======================================
 
-None of this is reachable from a pull request, and none of it is scripted here
-on purpose - it is a handful of settings in the service's own administration,
-and the repository's job is to keep them few and to say what they must be.
+#. Connect the existing Read the Docs project to ``mrmap-community/mrmap``
+   using the GitHub App integration. Disable the manually configured repository
+   URL, set the default branch to ``develop``, and keep the configuration
+   file at the repository root.
+#. Configure the two tag-only rules above and disable pull request builds.
+   Verify the rule order, regular expressions and actual build history.
+#. Keep ``latest`` as the default until a successful stable release build
+   exists. Then set the default version to ``stable`` and review whether
+   to hide old branch versions and add native redirects, without breaking
+   existing documentation URLs prematurely.
+#. Keep the public domain ``https://mrmap.readthedocs.io`` consistent with
+   the image documentation label.
 
-#. **Confirm the connection is the GitHub App integration**, not a legacy
-   service hook. The project already exists, so nothing re-imports it; this is a
-   check, and it is a precondition for the changed-files filter of rule 3 rather
-   than a preference - without the App integration no file list is delivered and
-   the gate never fires.
-#. **Create rule 1** of :ref:`docs-hosting-automation-rules` (SemVer tag →
-   Activate version). This is the one rule publication depends on, and nothing
-   in the repository can observe it.
-#. **Create rule 3**, the changed-files build gate. Leave rule 2 out until a
-   candidate preview is actually wanted.
-#. **Hide** ``latest`` **and leave** ``master`` **inactive** (**Admin →
-   Versions**), so the only public documentation is release documentation.
-   ``latest`` is the default version today, so until the next step the root of
-   the site serves development documentation.
-#. **Set the default version to** ``stable``. This can only be done once a
-   SemVer tag exists, which the repository does not have yet: ``VERSION`` is
-   ``0.1.0`` and no tag has been cut, so ``/en/stable/`` answers *Documentation
-   version not found* and rule 1 has nothing to activate. This is the one step
-   that waits for the first release rather than for an administrator.
-#. **Add one native redirect**, ``/en/latest/`` to ``/en/stable/`` (**Admin →
-   Redirects**). A hidden version is still served to anyone holding a bookmark or
-   a link, and a link written before this decision points at development
-   documentation; a redirect is a row in the service rather than a rewrite rule
-   in a publisher, which is the whole point of not owning one.
-#. **Confirm the domain** is ``https://mrmap.readthedocs.io``, the URL the image
-   metadata of ``scripts/image_release.py`` already publishes; a rename there and
-   here has to be one change, not two.
-
-The first approved release tag is then the first real publication, and it needs
-no action from a human beyond the tag itself.
+The maintainer confirmed the repository connection, default branch
+``develop``, default version ``latest``, creation of two automation rules
+and a correct published version on 2026-11-30. These observations do not
+establish the exact hosted SHA, the detailed rule configuration or the
+behavior of stable-tag builds. Record those in #1610 during the isolated
+release rehearsal.
 
 Compatibility of what is already published
 ------------------------------------------
 
-Two sites answer today, and the measured state of both matters here because the
-checklist above is what closes the gap between them.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 26 40 34
-
-   * - Site
-     - Measured state (2026-11-26)
-     - Consequence
-   * - GitHub Pages
-     - ``build_type: legacy``, source branch ``gh-pages``, no custom domain; the
-       branch holds ``master/``, ``develop/`` and ``feature/`` directories, each
-       a full Sphinx tree, served under
-       ``https://mrmap-community.github.io/mrmap/<branch>/<section>/<page>.html``
-     - the artifact of the force-push script; still live, and untouched by this
-       change
-   * - Read the Docs
-     - ``https://mrmap.readthedocs.io/`` redirects to ``/en/latest/``, which
-       serves a built portal - and ``latest`` follows the **default branch**,
-       ``develop``, so the public root is development documentation;
-       ``/en/stable/`` answers *Documentation version not found*
-     - the project exists and builds, but **no stable version exists yet** - the
-       tag that would create it has not been cut, and rules 1 and 3 above are not
-       configured
+Read the Docs is the selected hosting service. The existing GitHub Pages
+publication and historical links remain untouched until their retirement or
+redirects are explicitly decided by a maintainer. Historical observations
+about stale builds and the old Pages layout are recorded in #1610 and #1884;
+they are not the current configuration contract.
 
 Within a hosted site the corpus keeps its addresses: ``docs/source/index.rst`` is
 the root document and no page is renamed or moved by this change, so
@@ -273,17 +199,32 @@ Evidence from a non-production check
 What is checkable without touching either site is held by
 ``scripts/test_docs_build.py``, which asserts this file exists and names the
 automation rules, that ``.readthedocs.yaml`` still builds from the one pin file
-with ``fail_on_warning``, that no workflow force-pushes a Pages branch, and that
-no Pages deployment job has appeared beside the service. Run it with:
+with ``fail_on_warning`` and publishes HTML without gating on a link check, that
+no workflow force-pushes a Pages branch, and that no Pages deployment job has
+appeared beside the service. Run it with:
 
 .. code-block:: bash
 
     python3 scripts/test_docs_build.py
 
-The remaining acceptance criteria are visible only in the service, so the
-evidence for them is the two HTTP facts in the table above plus the settings an
-administrator confirms; they are stated as observed rather than asserted so that
-the first release tag (#1609) is the moment they become provable.
+The prior strict Sphinx success and deliberate missing-toctree failure are
+recorded in #1610, together with the successful ordinary Actions run
+``46439480626``. They are baseline evidence, not proof of the reusable
+release gate or native tag publication. The first isolated promotion did reach
+a published tag and images while its hosted documentation build was refused by
+the ``pre_build`` link check of #1800 - run ``47775757512``, build ``36447955`` -
+which is the measurement behind removing that job rather than a guess about it.
+
+Complete the documentation checkpoint of the shared isolated release
+rehearsal (#1610 and #1801) after #1800 is merged and the disposable repository,
+registry and Read the Docs project are explicitly authorized. Verify the
+exact reviewed merge SHA, failed gate blocking publication, approved test-tag
+publication, native retry and no ordinary branch or PR builds - and, for the
+hosted site, a successful HTML build of the corrected commit followed by the
+automatic ``stable`` build of a *new* reviewed test version: a published tag is
+never moved or rebuilt to prove this. Record exact SHAs, version and run/build
+URLs in the issue. No production tags or additional publisher/test framework are
+needed.
 
 What is deliberately absent
 ===========================
@@ -310,5 +251,4 @@ What is deliberately absent
   ``sphinx-multiversion`` directly, which is what it exists for.
 - **Publishing from this change.** Nothing here is live. What is checkable from
   the repository is held by ``scripts/test_docs_build.py``; what is only visible
-  in the service is the checklist above, and the first release tag is the first
-  publication (#1609 owns that step).
+  in the service is the checklist above, and the isolated release-tag rehearsal is the remaining acceptance step (#1610).

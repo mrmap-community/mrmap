@@ -3,6 +3,21 @@
 ##############################################################
 FROM node:26-alpine3.24 AS frontend-compile-image
 
+# The three args below are the *optional* override for a deployment whose api
+# is on another origin than the page. The shipped stack passes none of them
+# (#1873): the bundle asks the origin the browser opened it under, which is the
+# origin the nginx of this image proxies /api, /ws and /mrmap-proxy from, so
+# EXTERNAL_BASE_URL / EXTERNAL_PORT / EXTERNAL_SCHEME decide only which name the
+# edge answers - never which name the bundle calls. An address baked in here is
+# what made the app unreachable under every other hostname: CSP connect-src
+# 'self' of docker/nginx/mrmap.conf is evaluated against the URL in the
+# browser's address bar, so the absolute schema URL of a page opened as
+# localhost on a stack baked for 127.0.0.1 died before it left the browser.
+# Nothing reads them except vite, which takes them from this RUN's environment;
+# naming them in the echo is what keeps them in the cache key of the build
+# instruction below (#1027), so an operator who does pass one still gets the
+# bundle built against it. frontend/.env.development is the other caller, for
+# the vite dev server of `npm run dev`.
 ARG VITE_API_BASE_URL
 ARG VITE_API_PORT
 ARG VITE_API_SCHEMA
@@ -20,15 +35,16 @@ COPY ./frontend/ .
 # learned for the API address args below.
 COPY ./VERSION /VERSION
 
-# The VITE_API_* args (docker-compose.yml derives them from EXTERNAL_BASE_URL /
-# EXTERNAL_PORT / EXTERNAL_SCHEME) are baked into the bundle by `vite build`,
-# which reads them from this RUN's environment. Echoing them in the command is
-# not decoration: a build ARG is only guaranteed to be part of the cache key of
-# the instruction that references it, so naming them here is what makes a
-# changed address in .env rebuild the bundle on every builder (#1027). Before
+# The VITE_API_* args are optional (#1873): with none passed - what
+# docker-compose.yml and .github/workflows/release-images.yml do - the bundle
+# takes its api from the origin of the page. Echoing them in the command is not
+# decoration: a build ARG is only guaranteed to be part of the cache key of the
+# instruction that references it, so naming them here is what makes an operator
+# who does pass one re-run the bundle build on every builder (#1027). Before
 # #922 removed the frontend-static volume no rebuild reached the browser at
 # all; that the volume is gone is guarded by scripts/static_mounts_smoke.py.
-RUN echo "building the SPA against ${VITE_API_SCHEMA}://${VITE_API_BASE_URL}:${VITE_API_PORT} (version $(tr -d '[:space:]' < /VERSION), revision ${MRMAP_BUILD_REVISION:-dev})" && \
+RUN API_ORIGIN="${VITE_API_SCHEMA:+${VITE_API_SCHEMA}://${VITE_API_BASE_URL}:${VITE_API_PORT}}" && \
+  echo "building the SPA against ${API_ORIGIN:-the origin of the page} (version $(tr -d '[:space:]' < /VERSION), revision ${MRMAP_BUILD_REVISION:-dev})" && \
   npm install
 
 # The build is its own instruction so that a version or revision change busts

@@ -8,14 +8,17 @@ by functions of ``MrMap.settings`` which take the environment as an argument, so
 the decision is testable without a database and without re-importing the module.
 """
 
+import base64
+import json
 import pathlib
 import re
 from urllib.parse import unquote
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
-from django.test import RequestFactory, SimpleTestCase
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase
 
 from MrMap.middleware import ContentSecurityPolicyMiddleware
 from MrMap.settings import (
@@ -129,6 +132,149 @@ class CsrfTrustedOriginsTests(SimpleTestCase):
             [*VITE, "https://geo.example"])
 
 
+class CsrfSameOriginGateTests(TestCase):
+    """The same-origin gate of the shipped topology, measured on the middleware.
+
+    The campaign of #1910 refused **every** write of the UI with ``Origin
+    checking failed`` while the login worked, because the edge forwarded a host
+    without its port. ``EdgeForwardedHostTests`` pins the edge; these tests pin
+    the other half on django itself, with the settings of the shipped
+    deployment (``USE_X_FORWARDED_HOST``, empty ``CSRF_TRUSTED_ORIGINS``): the
+    origin the page is served from - port included - passes, and a foreign one
+    does not. The login is a Basic request without a session and is not
+    session-authenticated, so only the writes carry the gate.
+    """
+
+    WMS_COLLECTION = "/api/registry/wms"
+    PASSWORD = "not-a-secret-pw1"
+    SERVED_HOST = "127.0.0.1:18081"
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="write-probe", password=self.PASSWORD)
+        # own address: the logins below pay into the per-address login budget
+        # of #1450 on their own key (the convention of test_knox_token_limit)
+        self.client = Client(enforce_csrf_checks=True, REMOTE_ADDR="10.191.0.10")
+        login = self.client.post(
+            "/api/auth/session",
+            HTTP_AUTHORIZATION="Basic " + base64.b64encode(
+                f"{self.user.username}:{self.PASSWORD}".encode()).decode(),
+            HTTP_ACCEPT="application/json")
+        self.assertEqual(login.status_code, 200, login.content)
+
+    def _post_write(self, origin, forwarded_host):
+        """The POST of the create form, as the browser of the deployment sends
+        it: session cookie, CSRF header and its own ``Origin``."""
+        return self.client.post(
+            self.WMS_COLLECTION,
+            data=json.dumps({"data": {"type": "WebMapService", "attributes": {}}}),
+            content_type="application/vnd.api+json",
+            HTTP_ACCEPT="application/vnd.api+json",
+            HTTP_ORIGIN=origin,
+            HTTP_X_FORWARDED_HOST=forwarded_host,
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+
+    def test_the_origin_the_page_is_served_from_passes_the_gate(self):
+        """The very request the campaign measured as 403: same origin, non-default
+        port, host forwarded by the edge with the port."""
+        response = self._post_write(f"http://{self.SERVED_HOST}", self.SERVED_HOST)
+
+        # the gate is passed altogether - whatever the api answers, it is not a
+        # CSRF refusal
+        self.assertNotIn("CSRF Failed", response.content.decode())
+
+    def test_a_foreign_origin_is_refused(self):
+        response = self._post_write("http://evil.example", self.SERVED_HOST)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Origin checking failed", response.content.decode())
+
+    def test_a_forged_forwarded_host_does_not_open_the_gate(self):
+        """``USE_X_FORWARDED_HOST`` makes the header authoritative - which is why
+        the edge overwrites it. A client which forges it still gets no foreign
+        origin through: the origin has to match the host django ends up with,
+        and a host outside ``ALLOWED_HOSTS`` is refused outright."""
+        forged = self.client.post(
+            self.WMS_COLLECTION,
+            data=json.dumps({"data": {"type": "WebMapService", "attributes": {}}}),
+            content_type="application/vnd.api+json",
+            HTTP_ACCEPT="application/vnd.api+json",
+            HTTP_ORIGIN="http://evil.example",
+            HTTP_X_FORWARDED_HOST="evil.example",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+
+        self.assertIn(forged.status_code, (400, 403), forged.content)
+        self.assertNotEqual(forged.status_code, 202)
+        if forged.status_code == 403:
+            self.assertIn("Origin checking failed", forged.content.decode())
+
+
+class EdgeForwardedHostTests(SimpleTestCase):
+    """The edge must name the host django derives its own origin from (#1910).
+
+    ``USE_X_FORWARDED_HOST`` makes ``X-Forwarded-Host`` the host of
+    ``get_host()``, which the CSRF same-origin check compares the ``Origin``
+    against. An edge which forwards no host - or ``$host``, the hostname
+    *without* the port - makes django answer its own origin without the port,
+    and every ``POST`` of the page it serves is rejected on any port but the
+    default one. ``CsrfSameOriginGateTests`` measures the consequence on the
+    middleware; this class pins the edge's own lines.
+    """
+
+    # the two locations which proxy to django: the api mounts and the websockets
+    DJANGO_LOCATIONS = (
+        "location ~ ^/(api|csw|django-admin|mrmap-proxy|media)/",
+        "location ^~ /ws/",
+    )
+
+    def setUp(self):
+        if not EDGE_CONF.is_file():
+            # the QA container binds ./backend only, so the edge of the
+            # frontend is not inside the image which runs this suite; on a
+            # checkout the file is there and the check is real
+            self.skipTest(f"no {EDGE_CONF} on this runner")
+        self.conf = EDGE_CONF.read_text(encoding="utf-8")
+
+    def _location_block(self, header: str) -> str:
+        """The body of one location of the shipped server.
+
+        No location of that server is nested, so the body ends with the first
+        line which is nothing but the closing brace. Enough to ask one location
+        about its own forwarded headers without a nginx parser - and line based
+        on purpose: the word ``location`` appears in the comments above these
+        blocks too, and a comment is not the end of one.
+        """
+        lines = self.conf.splitlines()
+        for index, line in enumerate(lines):
+            if header not in line:
+                continue
+            body = []
+            for inner in lines[index + 1:]:
+                if inner.strip() == "}":
+                    return "\n".join(body)
+                body.append(inner)
+            self.fail(f"the {header!r} location of the edge is never closed")
+        self.fail(f"the edge has no {header!r} location")
+
+    def test_every_django_location_names_the_forwarded_host_with_its_port(self):
+        self.assertTrue(
+            settings.USE_X_FORWARDED_HOST,
+            "the pairing below only matters while django trusts X-Forwarded-Host")
+        for location in self.DJANGO_LOCATIONS:
+            with self.subTest(location=location):
+                self.assertEqual(
+                    re.findall(r"proxy_set_header\s+X-Forwarded-Host\s+(\S+)\s*;",
+                               self._location_block(location)),
+                    ["$http_host"],
+                    "the location forwards no host, or one without the port: "
+                    "django then builds its own origin without the port and "
+                    "rejects every write of the page it serves")
+
+    def test_the_requester_never_names_the_host_itself(self):
+        """Whoever names the host names the origin the CSRF check accepts."""
+        self.assertNotIn("$http_x_forwarded_host", self.conf)
+
+
 class CorsDecisionTests(SimpleTestCase):
     def test_production_without_a_list_allows_no_origin_at_all(self):
         """The removed fallback was CORS_ALLOW_ALL_ORIGINS = True."""
@@ -210,12 +356,12 @@ class ContentSecurityPolicyTests(SimpleTestCase):
     def test_production_connect_src_names_no_socket_but_the_own_origin(self):
         """The socket of the shipped SPA is same-origin, so it needs no source.
 
-        ``RealtimeBus.tsx`` builds it from ``VITE_API_BASE_URL``/``VITE_API_PORT``,
-        which ``docker-compose.yml`` feeds from ``EXTERNAL_BASE_URL``/
-        ``EXTERNAL_PORT`` - the host and port the SPA was loaded from, which the
-        edge also serves ``/ws/`` on. CSP normalizes ``wss`` to ``https`` when it
+        ``RealtimeBus.tsx`` builds it from the origin the page was loaded from
+        (#1873), which is the origin the edge of ``docker/nginx/mrmap.conf``
+        serves ``/ws/`` on too. CSP normalizes ``wss`` to ``https`` when it
         matches a source, so ``'self'`` covers it and a source of its own would
-        only be breadth.
+        only be breadth - and would break the socket for every hostname but the
+        one named at build time, which is what #1873 was.
         """
         policy = _content_security_policy_from_env({}, True)
         connect = [d for d in _directives(policy) if d.startswith("connect-src")]

@@ -55,16 +55,28 @@ Lifecycle
    human approves and merges it. The merge produces the ``vX.Y.Z`` tag and
    advances master; release notes and ``CHANGELOG.md`` are maintained by that
    PR, never by hand.
-3. **Build and promote.** The tagged commit's images are built and their
-   digests attested; the compatibility gates
-   (:ref:`release gates <release-compatibility-gates>`) judge the candidate.
-   Promotion itself runs by digest through ``scripts/image_release.py
-   --promote`` - the tested bytes get the stable tag, never a rebuild - and is
-   dispatched manually - see
-   :ref:`release promotion <release-promotion>` for the gate's evidence
-   requirements. Until a publisher workflow is wired (deliberately open,
-   #1581), no tag has attestable digests, so no promotion can pass its gate;
-   the first candidate is the ``0.2.0`` cut.
+3. **Build and promote.** ``.github/workflows/release-images.yml`` builds both
+   first-party images once from the exact reviewed commit with the official
+   Docker actions, smoke-tests each published image **by digest**, keeps the
+   build provenance and verifies it with ``gh attestation verify``; the
+   compatibility gates
+   (:ref:`release gates <release-compatibility-gates>`) judge the candidate. A
+   build pushes candidate tags only - it has no path to a released name, and no
+   approval of its own (#1800).
+
+   The one "Release promotion" dispatch then runs the QA suite, the gates, the
+   image build and the documentation build for the verified commit and publishes
+   from their results. Its single writing job - behind the protected
+   ``release-stable`` environment and only with ``publish=true`` - first names
+   the two tested digests, **by digest** with ``docker buildx imagetools
+   create``, so the tested bytes get the stable name and never a rebuild, and
+   then writes the annotated tag and the release that quotes them. Before it
+   touches a ref it prints the required jobs and their conclusions, the digests
+   and the commit, which is what the approval is given for; the run list is the
+   record. Retry a failed publication job in the same run to reuse its tested
+   digests. See
+   :ref:`release promotion <release-promotion>` for what it requires and what it
+   deliberately does not. The first candidate is the ``0.2.0`` cut.
 4. **Verify on master.** The promotion step re-runs the version upgrade gate
    against master with the candidate's migrations before anything is called
    stable, and records a machine- and human-readable report as a run

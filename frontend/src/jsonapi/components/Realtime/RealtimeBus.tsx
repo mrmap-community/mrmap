@@ -2,10 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useAuthState, useDataProvider } from "react-admin";
 import useWebSocket, { ReadyState } from "react-use-websocket";
 
-import { useHttpClientContext } from "../../../context/HttpClientContext";
-
-
-const { VITE_API_SCHEMA, VITE_API_BASE_URL, VITE_API_PORT } = import.meta.env;
+import { API_BASE_URL, useHttpClientContext } from "../../../context/HttpClientContext";
 
 
 const RealtimeBus = () => {
@@ -20,7 +17,7 @@ const RealtimeBus = () => {
   // browser history and every referer the page hands on - the path the backend
   // still accepts for old clients only, and deprecates in `notify/auth.py`.
   const websocketUrl = useMemo(()=>{
-      return `${VITE_API_SCHEMA === "https" ? "wss": "ws"}://${VITE_API_BASE_URL}:${VITE_API_PORT}/ws/default/`
+      return `${API_BASE_URL.replace(/^http/, "ws")}/ws/default/`
     },[])
 
   const { readyState, getWebSocket } = useWebSocket(

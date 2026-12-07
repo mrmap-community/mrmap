@@ -262,9 +262,9 @@ Fields that carry weight:
   as durable. Nothing requires review to publish; review is what promotes a
   claim so later runs preserve it verbatim instead of rewriting it.
 
-The evidence store is committed on the release branch, not on `develop`. It is
-part of the release artifact set (section 6), which satisfies both the
-no-manifest rule and the immutability rule from the epic.
+The evidence store is committed on the release branch, not on `develop`. It
+travels with that branch rather than with a build artifact, which satisfies both
+the no-manifest rule and the immutability rule from the epic.
 
 ### 5. Source-to-output invalidation is a content-addressed graph, not a manifest
 
@@ -309,35 +309,24 @@ toctree today; the gate treats an output with no producer and an input with no
 consumer as a failure, which is how the current gap and every future one gets
 caught by a machine.
 
-### 6. Release candidate identity is the #1577 promotion identity, unchanged
+### 6. A release is gated by the native build of its own revision
 
-The docs must be attributable to one exact revision, and there is already one
-authority for that: the release promotion path of #1577
-(`.github/workflows/release-promotion.yml` as reconciled by #1798,
-`scripts/release_gates.py`, the `release-stable` environment). Documentation
-does not mint its own identity.
+A release documents the revision it ships, and the gate for that is the
+documentation job of the promotion run: `.github/workflows/release-promotion.yml`
+calls `.github/workflows/docs.yml` with the merge commit its `verify` job proved,
+and `publish` needs that job. GitHub Actions job success and `needs` are the gate;
+the build is the one strict Sphinx build the ordinary workflow already runs, so a
+release is never published over a portal that did not build.
 
-A documentation run is parameterised by the same tuple #1577 already produces:
-
-| Field | Source | Pinned by this record |
-| --- | --- | --- |
-| `version` | root `VERSION`, projected by the release tooling | yes — the same value as the release |
-| `candidate_sha` | the merge commit of the reviewed release pull request, as `verify` reports it | yes — the documented revision of a develop preview |
-| `release_sha` | the master commit the tag points at | yes — for stable publication |
-| `artifact_digests` | CI uploads of the tests/Sonar/dependency jobs | consumed, not recomputed |
-| `docs_manifest` | `sha256` over (version, tree, dependency lockfiles, locales, generator version, model id, evidence store digest) | yes |
-
-`docs_manifest` is the reuse key. The #1577 promotion attestation gains one
-field naming it; a candidate may reuse a documentation artifact only when that
-digest matches, so a locale edit, a `package-lock.json` change or a generator
-bump all force regeneration, and a rerun of an identical candidate costs
-nothing. This is the compatibility with #1577 the epic asks for: **the docs gate
-is one more attested artifact in an existing attestation, and one more
-promotion gate in an existing gate list** — not a parallel release process.
-
-Because #1577 has not yet shipped its callable contract, this record fixes the
-interface and leaves the wiring to #1609. Until then no gate here blocks a
-release, which is the negative-case dry run the epic's definition of done names.
+No documentation-specific identity, manifest, attestation or artifact store is
+minted for this. The earlier contract in this record — a `docs_manifest` digest
+reusing a documentation artifact across runs, added as an attested artifact of the
+#1577 promotion — is **withdrawn**: it was a second mechanism for what a job
+output and a dependency edge already answer, and the maintainer reset of #1589
+(2026-11-26) excludes custom provenance, manifests and orchestration from this
+issue. A build is attributable by the revision its job checked out; publication
+and versioning belong to the managed service's native build of the approved tag
+(section 12).
 
 ### 7. Artifact and cache schema
 

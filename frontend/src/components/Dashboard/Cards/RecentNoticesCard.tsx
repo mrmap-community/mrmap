@@ -317,13 +317,16 @@ const RecentNoticesCard = ({ resources, now }: {
         </Stack>
       }
       subheader={subheader}
-      cardProps={{ variant: "outlined", sx: { minWidth: 0, boxShadow: "none", borderRadius: 2 } }}
-      headerProps={{ sx: { alignItems: "flex-start", px: 1.5, pt: 1, pb: 0.5 } }}
-      contentProps={{ sx: { p: 0, "&:last-child": { pb: 0 } } }}
+      cardProps={{ variant: "elevation", elevation: 1, sx: { minWidth: 0 } }}
+      headerProps={{ sx: { alignItems: "flex-start", px: 1.5, pt: 0.25, pb: 0.25 } }}
+      contentProps={{ sx: { p: 0, "&:last-child": { pb: 0 }, "& td": { py: 0.25 } } }}
       footer={notices.status === "unsupported"
         ? undefined
         : <NoticeLinks sources={sources} />}
-      footerProps={{ sx: { flexWrap: "wrap", px: 1, py: 0.5, rowGap: 0.25 } }}
+      footerProps={{ sx: {
+        flexWrap: "wrap", px: 1, py: 0.25, rowGap: 0.25,
+        "& .MuiButton-root": { fontSize: "0.6875rem", textTransform: "none", py: 0.25 },
+      } }}
       divider={false}
     >
       {notices.status !== "ready" || notices.rows.length === 0 ? (

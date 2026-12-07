@@ -7,8 +7,11 @@ Release compatibility and upgrade gates
 .. sidebar:: Issue #1583
 
    Part of epic #1577 (release management), issue #1583: the quality gates a
-   release candidate passes on its public contract, its migrations and its
-   promotion evidence. The gate tool is ``scripts/release_gates.py``; the
+   release candidate passes on its public contract and its migrations. #1800
+   removed the tool's fourth gate - the hand-written promotion attestation -
+   because the promotion now reads its evidence from GitHub's own record of the
+   jobs that ran; see :ref:`release-promotion`. The gate tool is
+   ``scripts/release_gates.py``; the
    baseline audit it builds on is :ref:`release-versioning-baseline` (#1578),
    the version identity is :ref:`canonical-version` (#1579), the change
    classification is ``scripts/pr_classify`` (#1580) and the artifact identity
@@ -17,14 +20,18 @@ Release compatibility and upgrade gates
 What this is, in one line
 =========================
 
-Four gates that decide - offline, on the host, against reviewed baselines -
+Three gates that decide - offline, on the host, against reviewed baselines -
 whether a candidate may be called a release: the **contract diff** against the
 previous supported stable release, the **version bump** and migration notes
-the range owes, the **upgrade surface** (graph, #1180 boundaries, fake and
-destructive migrations), and the **promotion attestation** that binds a
-candidate SHA to its evidence. Nothing here approves, merges, tags or
-publishes anything; a gate says ok, FAIL or *cannot run*, and a human owns the
-decision.
+the range owes, and the **upgrade surface** (graph, #1180 boundaries, fake and
+destructive migrations). Nothing here approves, merges, tags or publishes
+anything; a gate says ok, FAIL or *cannot run*, and a human owns the decision.
+
+Whether a candidate may be *published* is a fourth question, and it is not
+answered by this tool (#1800). The promotion calls each required workflow with
+the verified commit and reads GitHub's conclusions out of its ``needs``
+context, so the evidence of a release is the record of the run rather than a
+file the run wrote about itself. :ref:`release-promotion` carries that.
 
 Run them
 ========
@@ -34,14 +41,13 @@ Run them
     $ python3 scripts/release_gates.py api      --candidate backend/openapi-candidate.json
     $ python3 scripts/release_gates.py version
     $ python3 scripts/release_gates.py upgrade
-    $ python3 scripts/release_gates.py promote  --evidence evidence.json --gate api=api.json ...
 
 Exit codes are those of every tool in ``scripts/``: **0** pass, **1** the gate
 decides against the candidate, **2** the gate could not run and refuses to
 pretend otherwise. CI runs the three candidate gates on every pull request,
 merge-queue entry and develop/master push in
 ``.github/workflows/release-gates.yml``; the offline suite
-``scripts/test_release_gates.py`` (63 checks) runs in
+``scripts/test_release_gates.py`` (57 checks) runs in
 ``scripts/check_repo_tooling.sh`` and drives each gate red with its intentional
 failure and green with the review added - a gate nobody woke up red is a
 decoration.
@@ -130,10 +136,12 @@ What each gate decides
     metadata is ignored for precedence (section 10), so a new build of the
     baseline version is not a bump, and a prerelease sorts *below* the release
     it precedes (section 11), so an rc candidate carries the version it will
-    become (``0.2.0-rc.1``, the convention of ``scripts/image_release.py``)
+    become (``0.2.0-rc.1``, the convention the release image build of
+    ``.github/workflows/release-images.yml`` refuses to tag)
     and not the baseline's own. The baseline itself must be a **stable**
-    release: an rc announces a release instead of being one (``image_release.py``
-    refuses the stable aliases for a prerelease), and the rc of 0.2.0 already
+    release: an rc announces a release instead of being one (the release image
+    build of ``.github/workflows/release-images.yml`` refuses a prerelease as a
+    stable version tag), and the rc of 0.2.0 already
     carries the movement that 0.2.0 releases - so a prerelease in the manifest
     is a *cannot run*, not a reading of the bump. A version the pattern cannot
     read is a *cannot run* (exit 2) too, never a traceback: exit 1 means the
@@ -169,29 +177,53 @@ What each gate decides
     runnable the moment a released baseline exists - duplicating those suites
     was the issue's explicit anti-goal.
 
-``promote`` - the attestation
-    Consumes the evidence file a promotion workflow gathers (tests, Sonar,
-    dependency/vulnerability review, artifacts) plus the three gate reports,
-    and refuses unless every check passed **for the candidate SHA itself**,
-    both first-party images (:ref:`versioned-images`) carry a ``sha256:``
-    digest, and all gates are green. The output is the attestation JSON
-    binding ``(sha, version, channel)`` to that evidence - the callable
-    contract #1584 promotes on and #1585/#1586 consume, and the tuple #1578's
-    promotion design calls the frozen candidate identity. An attestation is an
-    evidence binding, not an approval: promotion stays a human act on a
-    permanent branch.
+There is no ``promote`` subcommand (#1800)
+    The tool used to read a JSON file a promotion workflow wrote by hand -
+    ``tests``, ``sonar``, ``dependencies`` and ``artifacts`` each asserting a
+    status and a sha - and emit an attestation binding ``(sha, version,
+    channel)`` to those claims. Every claim was an assertion about some other
+    run, made by whoever wrote the file; the parser could only prove the
+    claims were well shaped and consistent with each other, which is not the
+    same as proving any of them happened. The promotion of #1798/#1800 answers
+    the same question from GitHub's own record: each required job is an
+    ordinary workflow called with the verified commit, its conclusion arrives
+    through ``needs``, and anything but ``success`` - including the empty
+    answer of a job that never scheduled - blocks publication. The digests
+    (:ref:`versioned-images`) a release names are the build job's outputs of
+    that same run. Keeping the parser as well would have kept a second
+    attester able to disagree with the real verdict, so it, its evidence
+    format and its tests were removed rather than left beside the native one.
 
 Deliberate limits, named
 ========================
 
 * The tool has no credential and no write path: no tag, no publish, no label,
-  no merge. ``promote`` writes one local JSON file where told to.
+  no merge - and since #1800 it writes no attestation either. Its only output
+  is the ``--report`` file of each gate.
 * ``api`` sees documents, not behaviour; the blindspot list is that gap
   written down, not a bug list. Behavioral gaps are acknowledged in the
   release notes - which is what #1581 curates and #1585 documents.
 * The removed-deployment-setting direction is invisible to a static diff
   exactly when the range's own code was the last reader - which is precisely
   the case the Migration notes entry forces into the changelog.
+* **No OpenAPI-diff tool was swapped in for #1800.** The issue names an
+  established diff ("e.g. oasdiff after testing compatibility") as the thing to
+  reuse, and the condition is why this diff stays: the gate is not a generic
+  schema comparison whose result somebody reads, it is a decision procedure over
+  a reviewed ledger - every breaking finding must be covered by an exception
+  naming the issue that reviewed it, a bare ``*`` target is refused, an exception
+  that matches nothing is itself a failure, and a candidate whose
+  ``info.version`` is not the canonical version of the checkout is refused
+  outright. An external diff would have to reproduce that ledger semantics
+  exactly, and nothing here proves it does; an untested swap would replace a
+  reviewed verdict with an unreviewed one and add a binary to every host run and
+  every offline check. The compatibility test the issue asks for is open work,
+  and until it exists this paragraph is the reason the code still reads as it
+  does. What #1800 *did* delete is the generic part with no domain semantics of
+  its own - the promotion evidence parser above - while version identity, bump
+  classification and the migration graph were already reused from
+  :ref:`canonical-version`, ``scripts/pr_classify`` and
+  ``scripts/migration_graph_smoke.py`` rather than reimplemented.
 * The version-bump and contract-diff halves run in pre-baseline mode while no
   tag exists, and that is a measurement, not a question: Q1..Q6 of #1578 are
   recorded as Accepted (ADR-0002) and still no release exists, so what turns

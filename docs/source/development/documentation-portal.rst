@@ -289,6 +289,8 @@ When the application is not importable it comes from the same file the projectio
 generated from, and ``provenance.json`` records which of the two named it - the same
 value either way, and a reader of the artifact can tell how it was obtained.
 
+.. _docs-portal-links:
+
 Links
 =====
 
@@ -296,7 +298,16 @@ Links
 broken upstream URL is real information for whoever owns the page, and it is not a
 reason to refuse a pull request that never touched it. It is gated in
 ``docker/docs/entrypoint.sh``, where the whole corpus is checked as a deployment
-condition.
+condition. It is **not** run by Read the Docs at all (#1800): a hosted build that
+link-checked would refuse to *publish* on the same evidence CI only reports, and
+two of the URLs it would meet cannot be green at the moment of the build. The
+generated release notes are included from ``CHANGELOG.md``, whose section for a
+prepared version links ``.../compare/vX.Y.(z-1)...vX.Y.Z`` - a tag the promotion
+creates only after that build has been required - and the disposable repository
+of an isolated rehearsal carries neither that tag nor the issues the entries
+quote. Neither is a broken page, so neither belongs in the publication path;
+what the hosted build does hold is ``fail_on_warning``, which decides whether a
+page, a cross reference or an asset is reachable from the tree alone.
 
 localhost and 127.0.0.1 are ignored, because a development instance is not
 reachable from a runner and a runbook page that names one is not broken.

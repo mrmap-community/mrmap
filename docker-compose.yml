@@ -125,7 +125,7 @@ services:
   # Done
 
   redis:
-    image: library/redis:8.12.0-alpine
+    image: library/redis:8.12.1-alpine
     restart: unless-stopped
     # #1618: the eviction policy comes from docker/redis/redis.conf (see there
     # for why volatile-lru is the policy which cannot drop broker keys); the
@@ -173,7 +173,7 @@ services:
       start_period: 2s
 
   docker-api:
-    image: haproxy:3.4-alpine
+    image: haproxy:3.5-alpine
     user: "0:0"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -574,10 +574,17 @@ services:
       context: ./
       dockerfile: ./docker/nginx/nginx.Dockerfile
       args:
-        # For Production: Insert the correct schema and the correct hostname and port of the backend
-        - VITE_API_BASE_URL=${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}
-        - VITE_API_PORT=${EXTERNAL_PORT:?Please configure EXTERNAL_PORT in the .env file}
-        - VITE_API_SCHEMA=${EXTERNAL_SCHEME:?Please configure EXTERNAL_SCHEME in the .env file}
+        # The SPA asks the origin it was loaded from for /api, /ws and
+        # /mrmap-proxy, which is the origin this very service proxies to the
+        # backend - so the deployment's address is no longer a build input
+        # (#1873): EXTERNAL_BASE_URL / EXTERNAL_PORT / EXTERNAL_SCHEME decide
+        # which name the edge answers, not which name the bundle calls. An
+        # instance is therefore reachable under localhost, 127.0.0.1 or its
+        # LAN address alike. The three VITE_API_* args of the image stay
+        # available as the explicit override for an api on another origin
+        # (docker/nginx/nginx.Dockerfile); nothing of the shipped stack uses
+        # them, and passing the deployment's own address in would recreate the
+        # CSP connect-src 'self' failure of #1873 for every other hostname.
         # the exact revision this bundle was built from (#1579); leave it
         # empty and the About display marks the build as a development
         # revision instead of naming a revision it cannot prove
@@ -621,7 +628,7 @@ services:
   # structured-data parameters into queryable fields. The HTTP API and the vmui
   # stay network-internal; Grafana is the only web entry point.
   victoria-logs:
-    image: victoriametrics/victoria-logs:v1.54.0
+    image: victoriametrics/victoria-logs:v1.55.0
     restart: unless-stopped
     hostname: "victoria-logs"
     command:
@@ -658,7 +665,7 @@ services:
   # left on its volume VictoriaMetrics stops merging parts rather than filling
   # the host's disk.
   victoria-metrics:
-    image: victoriametrics/victoria-metrics:v1.157.0
+    image: victoriametrics/victoria-metrics:v1.158.0
     restart: unless-stopped
     hostname: "victoria-metrics"
     command:

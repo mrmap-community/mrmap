@@ -746,7 +746,7 @@ services:
       # datasource is built in. Both VictoriaMetrics plugins are signed by their
       # vendor and not by Grafana Labs, which is the state of the upstream
       # catalog, not a local exception to signature verification.
-      GF_PLUGINS_PREINSTALL: "${GRAFANA_PLUGINS_PREINSTALL:-victoriametrics-logs-datasource@0.34.0,victoriametrics-metrics-datasource@1.0.1}"
+      GF_PLUGINS_PREINSTALL_SYNC: "${GRAFANA_PLUGINS_PREINSTALL:-victoriametrics-logs-datasource@0.34.0,victoriametrics-metrics-datasource@1.0.1}"
       GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: "${GRAFANA_PLUGINS_UNSIGNED:-victoriametrics-logs-datasource,victoriametrics-metrics-datasource}"
     volumes:
       - grafana-data:/var/lib/grafana

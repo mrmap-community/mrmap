@@ -371,13 +371,13 @@ def parse_size(value):
 
 
 def preinstall_plugins(environment):
-    """``{plugin_id: version_or_None}`` of a Grafana ``GF_PLUGINS_PREINSTALL``.
+    """``{plugin_id: version_or_None}`` of a Grafana ``GF_PLUGINS_PREINSTALL_SYNC``.
 
     ``plugin@version`` is the pinning syntax of the Grafana catalog; a bare id
     installs whatever the catalog serves today, which is the
     irreproducibility ADR-0003 refuses to accept.
     """
-    raw = default_value(environment.get("GF_PLUGINS_PREINSTALL")) or ""
+    raw = default_value(environment.get("GF_PLUGINS_PREINSTALL_SYNC")) or ""
     plugins = {}
     for piece in raw.split(","):
         item = piece.strip()
@@ -554,7 +554,7 @@ def grafana_checks(config):
         for plugin in contract["plugins"]:
             check(f"the {plugin} plugin is pinned to an exact version",
                   plugins.get(plugin) not in (None, ""),
-                  f"GF_PLUGINS_PREINSTALL={environment.get('GF_PLUGINS_PREINSTALL')!r}")
+                  f"GF_PLUGINS_PREINSTALL_SYNC={environment.get('GF_PLUGINS_PREINSTALL_SYNC')!r}")
     unpinned = {plugin: version for plugin, version in plugins.items()
                 if not version}
     check("every preinstalled Grafana plugin of the deployment is pinned",

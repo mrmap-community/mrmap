@@ -446,10 +446,160 @@ process: one provider and one export pipeline per enabled gunicorn worker and
 worker child, one server span per sampled request, the trace id of an HTTP request
 really arriving on the worker child which runs its task, and behaviour while a
 store is unreachable. That is the acceptance evidence of #1779 itself, measured on
-the real pinned Compose stack; no authorized run of that stack has been possible on
-the runners available so far, so it is **BLOCKED**, not passed. The overhead and
+the real pinned Compose stack by ``scripts/otel_runtime_smoke.py``. The overhead and
 parity measurement against the authoritative collectors is the separate work of
 #1780. Treat any statement about overhead, parity or store-side content here as
-unmeasured until those runs report. There is no separate probe script: what a probe
-once collected is asserted by the focused decoded-payload tests above and by the
-stack run of #1779, not by a second harness.
+unmeasured until those runs report.
+
+Runtime acceptance check
+------------------------
+
+``scripts/otel_runtime_smoke.py`` runs the committed ``docker-compose.yml`` - the
+production shape: real gunicorn through ``startup.sh``, real prefork worker, real
+Beat, the nginx ingress, the two stores of #1778 at their pins - in one Compose
+project of its own, and asserts that list against what actually crosses the wire.
+It is the same shape as ``scripts/otlp_storage_smoke.py`` and reuses that check's
+OTLP reader and store pins rather than restating them. The Django and Behave
+suites cannot cover this: they run inside one service and never meet gunicorn,
+the prefork pool, Beat, the ingress or the two stores as peers of the application.
+
+::
+
+    python3 scripts/otel_runtime_smoke.py             # offline: the harness's own contract
+    flock -x /tmp/mrmap-test.lock -c \
+      'python3 scripts/otel_runtime_smoke.py --live --json evidence.json'
+
+Exit 0 when every ran check passes, 1 when a check contradicts the contract, 2
+when the harness itself could not run. Because ``--live`` starts containers it
+belongs inside the host-wide test lock, like every other stack of this repository.
+
+The offline half needs neither docker nor network, and CI runs it through
+``scripts/check_repo_tooling.sh`` together with its own suite
+``scripts/test_otel_runtime_smoke.py``. It asserts the harness's own contract, so
+the live half cannot pass on a miswired harness: every ``OTEL_*`` name the live run
+sets is still passed through by the ``x-otel-env`` block of the compose file, the
+deployment still publishes no host port for ``backend`` and still answers the three
+trace-context headers of a public request with the empty value, the stores are the
+#1778 pins, and the canary scan, the forged-trace scan and the histogram reader
+answer correctly on synthetic payloads - including the failures, so a projection
+regression reads as a failed check here rather than as a green stack run.
+
+The live half starts one disposable project (its own name, its own network and
+volumes, removed when it finishes) and walks six phases, each asserting its slice:
+
+* **off** - with ``MRMAP_OTEL_ENABLED`` unset the stack serves HTTP and runs a
+  task, the authoritative attempt collector of ``capacity_telemetry`` still records
+  it, and the sink captures no OTLP request at all: no provider, no thread.
+* **on, sampled** - two gunicorn workers, two prefork children and Beat. Exactly
+  one provider set per process and no second installation attempt, one server span
+  per sampled request and no trace carrying two of them, the HTTP-to-broker-to-worker
+  and Beat-to-worker parent/child correlation, one ``service.instance.id`` per
+  process, the reviewed resource on both signals, and the canary battery (an
+  unknown method token, a raw path, a query, a header, baggage, a forged
+  ``traceparent`` and ``tracestate``) searched for in the bytes the pinned encoder
+  produced - nothing of it may leave the process.
+* **on, unsampled** - rate 0: no spans, yet every request still lands in the one
+  duration histogram with the 0.4 s bucket of ADR-0003, the safe dimensions and no
+  exemplars.
+* **outage** - both stores stopped: HTTP answers, tasks run, the job state
+  advances, the exporter's failure lands in the application log rather than being
+  silent, and a restart resumes the export.
+* **malformed configuration** - a missing endpoint leaves telemetry off with the
+  documented error and exports nothing rather than half a picture; a garbage
+  sampler rate falls back to the shipped rate and says so; ``OTEL_SERVICE_NAME`` is
+  honoured as the operator content it is.
+* **shutdown** - with the batch schedule stretched past the observation window, a
+  finished task's span is absent until the graceful ``stop`` of the worker flushes
+  it.
+
+The check adds exactly one container of its own, a capture-and-forward sink,
+through a job-local override that exists only inside its own project: the sink
+records every OTLP request the application sends and forwards it to the real
+store, so one run yields both the decoded wire evidence at the ingestion boundary
+and the queryable store content. The committed file declares no such service and
+publishes no such port, and the offline half is what holds that line. The sink
+also stands in for the external OGC server a registration fetches its capabilities
+from, which is what proves the application's own outbound fetch carries no trace
+context; the fetch host policy of #1474 is granted exactly the project's own
+subnet, for that run only.
+
+What the run does not claim is written into the ``--json`` evidence as
+``limitations`` rather than left implicit, next to the revision it ran on, the
+commands, the checks and the measurements.
+
+No authorized run of that stack has been possible on the runners available so
+far, so the runtime gate is **not yet passed**: what exists is a command and its
+evidence format, not a green check. The job below is therefore proposed rather
+than added - a job which starts a stack is admitted to the runners by a person,
+per "Resource ownership before starting another stack" in ``AGENTS.md``. Its
+single command is the one above, so the workflow cannot drift from the check.
+
+.. code-block:: yaml
+
+    # proposed: .github/workflows/otel-runtime-acceptance.yml (#1779)
+    name: OTel runtime acceptance
+    on:
+      workflow_dispatch:
+      pull_request:
+        branches: [master, develop, 'epic/**']
+        types: [opened, synchronize, reopened]
+        paths:
+          - 'backend/system/telemetry.py'
+          - 'backend/MrMap/wsgi.py'
+          - 'backend/MrMap/celery.py'
+          - 'backend/.requirements/observability.txt'
+          - 'docker-compose.yml'
+          - 'docker/nginx/mrmap.conf'
+          - 'scripts/otel_runtime_smoke.py'
+          - 'scripts/otlp_storage_smoke.py'
+          - '.github/workflows/otel-runtime-acceptance.yml'
+
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+
+    permissions:
+      contents: read
+
+    # the same disposable values the QA workflow commits to; no deployment secret
+    env:
+      EXTERNAL_BASE_URL: localhost
+      EXTERNAL_SCHEME: http
+      DB_USER: mrmap
+      DB_PASSWORD: mrmap-ci-password
+      DJANGO_ADMIN_USER: mrmap
+      DJANGO_ADMIN_PASSWORD: mrmap
+      DJANGO_SECRET_KEY: mrmap-ci-secret-key-for-disposable-test-containers
+      REDIS_PASSWORD: mrmap-ci-redis-password
+      GRAFANA_ADMIN_USER: admin
+      GRAFANA_ADMIN_PASSWORD: mrmap-ci-password
+      PGADMIN_USER: admin@example.com
+      PGADMIN_PASSWORD: mrmap-ci-password
+
+    jobs:
+      otel-runtime:
+        name: otel-runtime-acceptance
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        steps:
+          - uses: actions/checkout@v7
+
+          - name: offline half (the harness's own contract)
+            run: python3 scripts/otel_runtime_smoke.py
+
+          - name: live half (one disposable project, pinned images)
+            # the host-wide test lock, as for every other stack-starting job
+            run: |
+              flock -x /tmp/mrmap-test.lock -c \
+                'python3 scripts/otel_runtime_smoke.py --live --json otel-runtime-evidence.json'
+
+          - name: upload the evidence
+            if: always()
+            uses: actions/upload-artifact@v4
+            with:
+              name: otel-runtime-evidence
+              path: otel-runtime-evidence.json
+
+There is no second probe script: what a probe once collected is asserted by the
+focused decoded-payload tests of ``backend/tests/django/system/test_telemetry.py``
+and by this stack run, not by a parallel harness.

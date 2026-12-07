@@ -596,7 +596,7 @@ services:
   # left on its volume VictoriaMetrics stops merging parts rather than filling
   # the host's disk.
   victoria-metrics:
-    image: victoriametrics/victoria-metrics:v1.157.0
+    image: victoriametrics/victoria-metrics:v1.158.0
     restart: unless-stopped
     hostname: "victoria-metrics"
     command:

@@ -142,7 +142,7 @@ GRAFANA_DATASOURCES = "docker/grafana/provisioning/datasources"
 STORES = {
     "victoria-metrics": {
         "signal": "metrics",
-        "image": "victoriametrics/victoria-metrics:v1.157.0",
+        "image": "victoriametrics/victoria-metrics:v1.158.0",
         "port": 8428,
         "otlp_path": "/opentelemetry/v1/metrics",
         "volume": ("vm-data", "/vm-data"),
@@ -202,7 +202,7 @@ SERVICE_NAME = "mrmap-otlp-smoke"
 # the image the live half issues its HTTP requests from: the metrics store's
 # own, because it ships busybox `nc` and `printf` and is already a pin of this
 # deployment, so the check adds no image of its own to pull
-PROBE_IMAGE = "victoriametrics/victoria-metrics:v1.157.0"
+PROBE_IMAGE = "victoriametrics/victoria-metrics:v1.158.0"
 PROBE_SERVICE = "otlp-storage-smoke-probe"
 # the alphabet of the base64 the probe prints, so that stray text on stdout
 # cannot corrupt the response it carries

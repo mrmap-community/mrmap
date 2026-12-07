@@ -60,14 +60,23 @@ Lifecycle
    Docker actions, smoke-tests each published image **by digest**, keeps the
    build provenance and verifies it with ``gh attestation verify``; the
    compatibility gates
-   (:ref:`release gates <release-compatibility-gates>`) judge the candidate.
-   The version tag is written by the workflow's own ``publish-images`` job -
-   behind the protected ``release-stable`` environment and only with
-   ``publish=true`` - and it tags **by digest** with ``docker buildx imagetools
-   create``, so the tested bytes get the stable name and never a rebuild. The
-   two digests are handed to the promotion as job outputs; see
-   :ref:`release promotion <release-promotion>` for the gate's evidence
-   requirements. The first candidate is the ``0.2.0`` cut.
+   (:ref:`release gates <release-compatibility-gates>`) judge the candidate. A
+   build pushes candidate tags only - it has no path to a released name, and no
+   approval of its own (#1800).
+
+   The one "Release promotion" dispatch then runs the QA suite, the gates, the
+   image build and the documentation build for the verified commit and publishes
+   from their results. Its single writing job - behind the protected
+   ``release-stable`` environment and only with ``publish=true`` - first names
+   the two tested digests, **by digest** with ``docker buildx imagetools
+   create``, so the tested bytes get the stable name and never a rebuild, and
+   then writes the annotated tag and the release that quotes them. Before it
+   touches a ref it prints the required jobs and their conclusions, the digests
+   and the commit, which is what the approval is given for; the run list is the
+   record. Retry a failed publication job in the same run to reuse its tested
+   digests. See
+   :ref:`release promotion <release-promotion>` for what it requires and what it
+   deliberately does not. The first candidate is the ``0.2.0`` cut.
 4. **Verify on master.** The promotion step re-runs the version upgrade gate
    against master with the candidate's migrations before anything is called
    stable, and records a machine- and human-readable report as a run

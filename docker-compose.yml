@@ -71,7 +71,7 @@ services:
   # Done
 
   redis:
-    image: library/redis:8.12.0-alpine
+    image: library/redis:8.12.1-alpine
     restart: unless-stopped
     # #1618: the eviction policy comes from docker/redis/redis.conf (see there
     # for why volatile-lru is the policy which cannot drop broker keys); the
@@ -119,7 +119,7 @@ services:
       start_period: 2s
 
   docker-api:
-    image: haproxy:3.4-alpine
+    image: haproxy:3.5-alpine
     user: "0:0"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

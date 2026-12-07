@@ -41,6 +41,10 @@ on:
   # rather than defaulted, because a called workflow inherits the caller's
   # revision and would otherwise document the promotion's dispatch commit.
   workflow_call:
+    outputs:
+      checked_sha:
+        description: Candidate checked by all required jobs
+        value: ${{ jobs.portal.result == 'success' && inputs.sha || '' }}
     inputs:
       sha:
         description: >-
@@ -59,7 +63,7 @@ on:
     types: [opened, synchronize, reopened]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: docs-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -83,13 +87,24 @@ jobs:
       # revision would silently document the wrong tree. Assert the input and the
       # tree the runner actually holds, rather than what a build claims about it
       # afterwards: this is the one release-only fact the gate needs, and the
-      # native exit status of the steps below is the gate itself (#1609).
+      # native exit status of the steps below is the gate itself (#1609). The
+      # build is recognised by the caller-supplied input and not by
+      # github.event_name, which a called workflow inherits from its caller: a
+      # hand-dispatched promotion would otherwise skip the assertion it exists for.
       - name: Assert the build is of the reviewed revision
-        if: github.event_name == 'workflow_call'
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: |
-          echo "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release build requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release build requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
             || { echo "a release build requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
           head="$(git rev-parse HEAD)"
           [ "$head" = "$INPUT_SHA" ] \
@@ -118,23 +133,33 @@ jobs:
       - name: Run the portal suite
         env:
           MRMAP_DOCS_PYTHON: /tmp/docsenv/bin/python
-        run: python scripts/test_docs_build.py
+        run: |
+          python scripts/test_docs_build.py
 
       # -W makes every warning a failure; --keep-going lists all of them instead
       # of stopping at the first, which is what makes a red build readable.
+      # MRMAP_DOCS_REVISION names the tree under review, not the runner's own
+      # revision: a release call runs from the promotion's dispatch commit, so
+      # the GITHUB_SHA the extension would otherwise fall back to is a different
+      # commit than the asserted checkout above.
       - name: Build the portal strictly
-        run: >
-          /tmp/docsenv/bin/python -m sphinx -b html -E -W --keep-going
-          -d /tmp/doctrees docs/source docs/build/html
+        env:
+          MRMAP_DOCS_REVISION: ${{ inputs.sha }}
+        run: |
+          /tmp/docsenv/bin/python -m sphinx -b html -E -W --keep-going \
+            -d /tmp/doctrees docs/source docs/build/html
 
       # Build identity: an artifact that cannot say what it was built from is not
       # reviewable. The documented commit of a pull-request checkout is a SHA
       # taken from the tree rather than a ref, so assert the field and its shape,
       # not a value this runner cannot know.
       - name: Assert the build recorded its identity
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          IS_RELEASE: ${{ inputs.sha != '' }}
         run: |
           /tmp/docsenv/bin/python - <<'PYTHON'
-          import json, pathlib, re, sys
+          import json, os, pathlib, re, sys
           path = pathlib.Path("docs/build/html/provenance.json")
           if not path.is_file():
               sys.exit("provenance.json was not written: the build cannot say what it built")
@@ -142,8 +167,16 @@ jobs:
           problems = []
           if data.get("schema") != "mrmap.docs.provenance.v1":
               problems.append(f"schema: {data.get('schema')!r}")
-          if not re.fullmatch(r"[0-9a-f]{40}", str(data.get("documented_commit") or "")):
+          documented = str(data.get("documented_commit") or "")
+          if not re.fullmatch(r"[0-9a-f]{40}", documented):
               problems.append(f"documented_commit: {data.get('documented_commit')!r}")
+          elif os.environ.get("IS_RELEASE") == "true":
+              # The checkout step already proved the tree; this proves the
+              # artifact describes that tree and not the caller's dispatch commit.
+              expected = os.environ.get("INPUT_SHA") or ""
+              if documented != expected:
+                  problems.append(f"documented_commit {documented} is not the "
+                                  f"reviewed {expected}")
           for key in ("builder", "version", "release", "toolchain", "source_digest"):
               if not data.get(key):
                   problems.append(f"{key} missing")
@@ -160,9 +193,9 @@ jobs:
       # header for why an upstream 500 must not refuse an unrelated pull request.
       - name: Check links (informational)
         continue-on-error: true
-        run: >
-          /tmp/docsenv/bin/python -m sphinx -b linkcheck -E --keep-going
-          -d /tmp/doctrees docs/source docs/build/linkcheck
+        run: |
+          /tmp/docsenv/bin/python -m sphinx -b linkcheck -E --keep-going \
+            -d /tmp/doctrees docs/source docs/build/linkcheck
 
       - name: Publish the artifacts for review
         if: always()

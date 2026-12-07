@@ -461,6 +461,22 @@ def test_hosting_is_managed_and_the_force_push_publisher_stays_gone() -> None:
           "apt_packages" not in declared and "pip install" not in declared)
     check("the hosted interpreter is the one the docs pins were frozen with",
           'python: "3.13"' in config and "ubuntu-24.04" in config)
+    # The hosted build publishes HTML; it does not repeat the network-dependent
+    # link validation the repository already runs. An external host that is down,
+    # or a generated release note quoting the tag the promotion has not created
+    # yet, must not refuse a reviewed publication (#1800). Comments aside, this
+    # is what keeps the deleted ``pre_build`` job deleted.
+    check("the hosted build publishes HTML and gates nothing on the network",
+          "builder: html" in declared
+          and "linkcheck" not in declared and "pre_build" not in declared,
+          "linkcheck belongs to docs.yml and docker/docs/entrypoint.sh, not here")
+    # Reported rather than dropped: the check moved out of the publication path,
+    # it did not leave the repository. CI reports it, the docs image refuses to
+    # build its own artifact on a red result.
+    entrypoint = ROOT / "docker" / "docs" / "entrypoint.sh"
+    check("the corpus is still link-checked as a condition of the docs image",
+          entrypoint.is_file() and "-b linkcheck" in read(entrypoint),
+          "the hosted job was redundant, not the check")
 
     hosting = SOURCE / "development" / "documentation-hosting.rst"
     text = read(hosting) if hosting.is_file() else ""

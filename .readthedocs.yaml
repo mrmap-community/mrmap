@@ -12,19 +12,24 @@
 # No apt_packages: nothing here needs GDAL. If a future page needs a package, it
 # belongs in the pin file, not here, so that the docs image, this service and a
 # contributor's venv stay three builds of one environment.
+#
+# No pre_build link check either (#1800). This service publishes the reviewed
+# HTML; it is not where the corpus is link-checked, and running the check here
+# made a published version hostage to every external host answering at the
+# moment of a build. The isolated rehearsal lost the v0.2.0 documentation to
+# HTTP 404s for release-note links - issue numbers and a compare range against
+# a baseline ref - that a disposable repository cannot carry, while the gate
+# that decides the release never saw them: .github/workflows/docs.yml reports
+# linkcheck and gates the strict HTML build, and docker/docs/entrypoint.sh is
+# where the corpus is link-checked as a condition of its own deployment. What
+# this build does assert is below: fail_on_warning, which decides whether a
+# page, a cross reference or an asset is reachable without leaving the tree.
 version: 2
 
 build:
   os: ubuntu-24.04
   tools:
     python: "3.13"
-  jobs:
-    # The corpus is link-checked before the pages are written: a broken URL is
-    # reported with the build it belongs to. HTML is built with -W by
-    # .github/workflows/docs.yml, where the whole set of warnings is listed
-    # rather than the build stopping at the first.
-    pre_build:
-      - python -m sphinx -b linkcheck -E --keep-going docs/source _build/linkcheck
 
 python:
   install:

@@ -46,7 +46,7 @@ test.describe('the write path passes the CSRF gate (#1910)', () => {
     }, { url: WMS_COLLECTION, token: csrfToken });
 
     const request = await requestPromise;
-    expect(request.headers()['origin'], 'the browser named its own origin')
+    expect((await request.allHeaders())['origin'], 'the browser named its own origin')
       .toBe(new URL(process.env.E2E_BASE_URL ?? 'http://localhost:18085').origin);
 
     const { status, body } = await result;
@@ -56,3 +56,35 @@ test.describe('the write path passes the CSRF gate (#1910)', () => {
       .toBe(400);
   });
 });
+
+for (const forgedHost of [false, true]) {
+  test(`rejects foreign origin (forged host: ${forgedHost})`, async ({ page }) => {
+    await page.goto('/');
+
+    const csrfToken = (await page.context().cookies())
+      .find(cookie => cookie.name === 'csrftoken')?.value ?? '';
+
+    expect(csrfToken).toBeTruthy();
+
+    const response = await page.request.post(WMS_COLLECTION, {
+      headers: {
+        'Content-Type': 'application/vnd.api+json',
+        'Accept': 'application/vnd.api+json',
+        'X-CSRFToken': csrfToken,
+        'Origin': 'http://localhost:18086',
+        ...(forgedHost ? {
+          'X-Forwarded-Host': 'localhost:18086'
+        } : {})
+      },
+      data: {
+        data: {
+          type: 'WebMapService',
+          attributes: {}
+        }
+      }
+    });
+
+    expect(response.status()).toBe(403);
+    expect(await response.text()).toMatch(/origin checking failed/i);
+  });
+}

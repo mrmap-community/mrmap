@@ -142,6 +142,15 @@ const FailureProbe = () => {
   return null;
 };
 
+/** the seam an accepted create hands the process it was answered with to
+ *  the store of the job center (#1910) */
+let track: (record: BackgroundJobRecord) => void = () => undefined;
+
+const TrackProbe = () => {
+  track = useBackgroundJobCenter().track;
+  return <Probe />;
+};
+
 const rendered = () => screen.getByTestId("probe").textContent;
 
 beforeEach(() => {
@@ -184,6 +193,37 @@ describe("BackgroundJobCenterProvider", () => {
       </BackgroundJobCenterProvider>,
     );
     expect(rendered()).toBe("1,5");
+    expect(state.notify).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The `202` of an accepted registration names the process which will bring
+   * the service into the world (#1910). The screen holds that record and hands
+   * it here - the store must follow it like a message of the bus, because the
+   * `created` message of a process the user just started may well have been
+   * missed, and without this the drawer would sit empty while the user waits.
+   */
+  it("follows a process an accepted create answered by its real identity", () => {
+    render(
+      <BackgroundJobCenterProvider>
+        <TrackProbe />
+      </BackgroundJobCenterProvider>,
+    );
+    expect(rendered()).toBe("");
+
+    act(() => track(job({ id: 79907, status: "pending", state: "pending" })));
+
+    // the row is in the store at once...
+    expect(rendered()).toBe("79907");
+    // ...its own topic is subscribed from here on, so its progress arrives...
+    expect(state.subscriptions.has("resource/BackgroundProcess/79907")).toBe(
+      true,
+    );
+    // ...and both hydrate windows are read again, which is what answers what
+    // happened to the process while the caller waited for its POST
+    expect(state.active.refetch).toHaveBeenCalled();
+    expect(state.terminal.refetch).toHaveBeenCalled();
+    // the user started this process knowingly: no toast for its arrival
     expect(state.notify).not.toHaveBeenCalled();
   });
 

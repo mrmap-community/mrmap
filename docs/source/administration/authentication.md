@@ -76,6 +76,28 @@ authenticates by Basic *without* a session (the normal first login) is not
 session-authenticated and needs no token; re-logging into a live session does,
 which is the login-CSRF guard Django's own login view provides.
 
+**Which origin counts as same-origin.** For a state-changing request that
+carries `Origin` — every `fetch` write of the SPA does, and current browsers
+send the header on form submissions too — Django accepts the request only when
+that header equals `scheme://get_host()`, or when the origin is named in
+`CSRF_TRUSTED_ORIGINS` (`DJANGO_CSRF_TRUSTED_ORIGINS`). `get_host()` is built
+from the `X-Forwarded-Host` header the edge forwards (`USE_X_FORWARDED_HOST`),
+**including its port**, and the nginx of `docker/nginx/mrmap.conf` sets that
+header from the address it was actually reached on — so a deployment served by
+this edge needs no extra setting for its own writes, as long as that host is
+also in `DJANGO_ALLOWED_HOSTS` (`get_host()` validates against it) and the edge
+really forwards what it received. An operator must name
+`DJANGO_CSRF_TRUSTED_ORIGINS` — full origins with scheme and port, `;` or `,`
+separated — whenever the edge in front cannot answer that question: an edge
+other than this one, a TLS terminator which rewrites the host before
+forwarding, or any port which the request's `Host` header does not carry to
+this container. The symptom of a missing value is `403` with `CSRF Failed:
+Origin checking failed - <origin> does not match any trusted origins` on
+**every** write of the UI while signing in still works — the login
+authenticates with Basic *without* a session and is therefore not
+session-authenticated, so the gate does not apply to it. The variable is
+documented in `docs/source/development/environment.rst`.
+
 **What the user notices** (frontend behaviour, translated in the UI's language):
 
 * Whether the cookie still authenticates is answered by the backend, not by a

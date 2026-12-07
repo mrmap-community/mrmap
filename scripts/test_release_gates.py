@@ -8,6 +8,13 @@ temporary directories that hold exactly the situation each rule is about - the
 fake migration, the unapproved RemoveField, the missing migration note, the
 wrong bump, the gone protected node.
 
+The fourth subcommand this suite used to drive is gone (#1800, epic #1577): it
+judged a hand-written evidence JSON, and the promotion now reads the conclusions
+of its own required jobs out of the Actions run instead. Those conclusions are
+pinned by scripts/test_release_promotion.py, which executes the promotion
+workflow's own steps; a suite for a deleted parser would only be a suite for a
+deleted idea.
+
 The suite's duty mirrors the issue's acceptance line "test intentional
 failures as well as the successful path": every gate is woken up RED at least
 once with the finding it names, and the SAME scenario is then run GREEN with
@@ -897,117 +904,6 @@ def test_upgrade_graph_conflict_caught():
               code == 1 and "leaves" in err, err)
 
 
-# ---------------------------------------------------------------- promote gate
-
-
-def good_evidence(sha="0" * 40, version="0.2.0"):
-    return {"candidate": {"sha": sha, "version": version},
-            "checks": {
-                "tests": {"status": "pass", "sha": sha, "url": "u1"},
-                "sonar": {"status": "pass", "sha": sha, "url": "u2"},
-                "dependencies": {"status": "pass", "sha": sha, "url": "u3"},
-                "artifacts": {"status": "pass", "sha": sha, "images": {
-                    "mrmap-backend": {"digest": "sha256:" + "a" * 64},
-                    "mrmap-frontend": {"digest": "sha256:" + "b" * 64}}}}}
-
-
-def green_gate_reports(tmp):
-    reports = []
-    paths = {}
-    for gate, extra in (("api", {"mode": "released"}),
-                        ("version", {"candidate_version": "0.2.0",
-                                     "mode": "released"}),
-                        ("upgrade", {})):
-        payload = {"gate": gate, "ok": True}
-        payload.update(extra)
-        path = Path(tmp) / f"{gate}.json"
-        path.write_text(json.dumps(payload), encoding="utf-8")
-        reports += ["--gate", f"{gate}={path}"]
-        paths[gate] = path
-    return reports, paths
-
-
-def test_promote_full_evidence():
-    with tempfile.TemporaryDirectory(prefix="rg-promote-") as tmp:
-        evidence = Path(tmp) / "evidence.json"
-        evidence.write_text(json.dumps(good_evidence()), encoding="utf-8")
-        gates, _ = green_gate_reports(tmp)
-        out_file = Path(tmp) / "attestation.json"
-        code, out, err = run_gates(
-            ["promote", "--evidence", str(evidence), *gates,
-             "--actor", "tester", "--output", str(out_file)], tmp)
-        data = json.loads(out_file.read_text(encoding="utf-8"))
-        check("promote: complete evidence attests the exact sha and digests",
-              code == 0 and data["candidate"]["sha"] == "0" * 40
-              and data["digests"]["mrmap-backend"].startswith("sha256:"), out)
-
-        code, out, err = run_gates(
-            ["promote", "--evidence", str(evidence), *gates,
-             "--expect-version", "0.3.0"], tmp)
-        check("promote: a candidate that is not the expected version is refused",
-              code == 1 and "expected" in err, err)
-
-
-def test_promote_refuses_gaps():
-    with tempfile.TemporaryDirectory(prefix="rg-promote-") as tmp:
-        gates, _ = green_gate_reports(tmp)
-
-        def run(evidence, extra=()):
-            path = Path(tmp) / "e.json"
-            path.write_text(json.dumps(evidence), encoding="utf-8")
-            return run_gates(["promote", "--evidence", str(path), *gates,
-                              *extra], tmp)
-
-        bad = good_evidence()
-        bad["checks"]["tests"]["sha"] = "1" * 40
-        code, out, err = run(bad)
-        check("promote: evidence gathered for another SHA cannot promote",
-              code == 1 and "another build" in err, err)
-
-        bad = good_evidence()
-        del bad["checks"]["dependencies"]
-        code, out, err = run(bad)
-        check("promote: missing dependency/vulnerability evidence fails",
-              code == 1 and "dependencies" in err, err)
-
-        bad = good_evidence()
-        bad["checks"]["artifacts"]["images"]["mrmap-frontend"] = {"tag": "0.2.0"}
-        code, out, err = run(bad)
-        check("promote: an artifact without an exact digest fails",
-              code == 1 and "digest" in err, err)
-
-        bad = good_evidence()
-        bad["checks"]["sonar"]["status"] = "none"
-        code, out, err = run(bad)
-        check("promote: a red Sonar gate is refused",
-              code == 1 and "did not pass" in err, err)
-
-        (Path(tmp) / "upgrade.json").write_text(
-            json.dumps({"gate": "upgrade", "ok": False}), encoding="utf-8")
-        code, out, err = run(good_evidence())
-        check("promote: a red upgrade gate report is refused",
-              code == 1 and "upgrade" in err and "red" in err, err)
-
-        (Path(tmp) / "upgrade.json").write_text(
-            json.dumps({"gate": "upgrade", "ok": True}), encoding="utf-8")
-        code, out, err = run(good_evidence(version="not-semver"))
-        check("promote: a candidate that is not strict SemVer is refused",
-              code == 1 and "SemVer" in err, err)
-
-        code, out, err = run(good_evidence(),
-                             extra=["--sha", "deadbeef"])
-        check("promote: a sha that is not 40 hex cannot be attested",
-              code == 1 and "40 hex" in err, err)
-
-        code, out, err = run_gates(
-            ["promote", "--evidence", str(Path(tmp) / "e.json")], tmp)
-        check("promote: attesting without the gate reports fails, "
-              "it is not a formality", code == 1 and "gate report" in err, err)
-
-
-# ---------------------------------------------------------------------- main
-
-
 def main():
     for fn in (
             test_api_identical_is_green,
@@ -1039,8 +935,6 @@ def main():
             test_upgrade_protected_node_gone_fails,
             test_upgrade_retired_app_named_again,
             test_upgrade_graph_conflict_caught,
-            test_promote_full_evidence,
-            test_promote_refuses_gaps,
     ):
         fn()
 

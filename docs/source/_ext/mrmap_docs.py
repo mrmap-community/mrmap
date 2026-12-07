@@ -100,11 +100,15 @@ def source_digest(root: Path, suffixes=(".rst", ".md", ".py")) -> str:
 def documented_commit(source_root: Path) -> str | None:
     """The revision the build documents, or None when it cannot be named.
 
-    CI names it (``GITHUB_SHA``), a local build asks git. Recording null beats
-    recording a guess: a gate reads null as "not attributable", which is the
-    honest reading of a build from a dirty or detached tree.
+    ``MRMAP_DOCS_REVISION`` is the revision the caller asked to document and
+    wins: a release build is called from the promotion's dispatch commit but
+    documents the reviewed candidate, whose checkout the workflow asserted, so
+    ``GITHUB_SHA`` would name the wrong tree. With no explicit request CI names
+    ``GITHUB_SHA`` and a local build asks git. Recording null beats recording a
+    guess: a gate reads null as "not attributable", which is the honest reading
+    of a build from a dirty or detached tree.
     """
-    from_env = os.environ.get("GITHUB_SHA") or os.environ.get("MRMAP_DOCS_REVISION")
+    from_env = os.environ.get("MRMAP_DOCS_REVISION") or os.environ.get("GITHUB_SHA")
     if from_env:
         return from_env
     try:

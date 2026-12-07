@@ -461,6 +461,22 @@ def test_hosting_is_managed_and_the_force_push_publisher_stays_gone() -> None:
           "apt_packages" not in declared and "pip install" not in declared)
     check("the hosted interpreter is the one the docs pins were frozen with",
           'python: "3.13"' in config and "ubuntu-24.04" in config)
+    # The hosted build publishes HTML; it does not repeat the network-dependent
+    # link validation the repository already runs. An external host that is down,
+    # or a generated release note quoting the tag the promotion has not created
+    # yet, must not refuse a reviewed publication (#1800). Comments aside, this
+    # is what keeps the deleted ``pre_build`` job deleted.
+    check("the hosted build publishes HTML and gates nothing on the network",
+          "builder: html" in declared
+          and "linkcheck" not in declared and "pre_build" not in declared,
+          "linkcheck belongs to docs.yml and docker/docs/entrypoint.sh, not here")
+    # Reported rather than dropped: the check moved out of the publication path,
+    # it did not leave the repository. CI reports it, the docs image refuses to
+    # build its own artifact on a red result.
+    entrypoint = ROOT / "docker" / "docs" / "entrypoint.sh"
+    check("the corpus is still link-checked as a condition of the docs image",
+          entrypoint.is_file() and "-b linkcheck" in read(entrypoint),
+          "the hosted job was redundant, not the check")
 
     hosting = SOURCE / "development" / "documentation-hosting.rst"
     text = read(hosting) if hosting.is_file() else ""
@@ -719,16 +735,83 @@ def test_the_release_build_names_the_revision_it_builds() -> None:
           "a release build has to be told which revision to document")
     check("the checkout takes no fallback revision",
           "ref: ${{ inputs.sha }}" in workflow
-          and "inputs.sha ||" not in workflow,
+          and not re.search(r"^\s*ref:.*\|\|", workflow, re.MULTILINE),
           "an empty input must not silently become the caller's revision")
     check("a release build asserts the tree it holds before building",
-          "github.event_name == 'workflow_call'" in workflow
+          "if: inputs.sha != ''" in workflow
           and "git rev-parse HEAD" in workflow
           and re.search(r"grep -Eq '\^\[0-9a-f\]\{40\}\$'", workflow) is not None,
           "the gate has to know it built the reviewed candidate")
+    # The assertion is recognised by the SHA its caller handed it. Gating it on
+    # the trigger was the bug #1800 review caught: a called workflow inherits the
+    # caller's ``github`` context, so a promotion dispatched by hand reported
+    # ``workflow_dispatch`` and this step - the only thing binding the documented
+    # tree to the reviewed candidate - skipped.
+    check("and it does not ask the inherited context which run it is",
+          "github.event_name == 'workflow_call'" not in workflow,
+          "a called workflow cannot tell a release from a hand-dispatched caller")
+    check("the build is told the revision to record in its provenance",
+          re.search(r"^\s*MRMAP_DOCS_REVISION: \$\{\{ inputs\.sha \}\}$",
+                    workflow, re.MULTILINE) is not None
+          and "reviewed" in workflow,
+          "otherwise the runner's own revision names the wrong tree")
     check("no release build overrides a runner default variable",
           "GITHUB_SHA:" not in workflow,
           "the runner's own revision is not ours to rewrite")
+    _test_provenance_names_the_requested_revision()
+
+
+#: Two distinguishable 40-hex revisions for the identity probe below.
+REQUESTED_REVISION = "a" * 40
+CALLER_REVISION = "b" * 40
+
+_PROBE = """
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("mrmap_docs", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(module.documented_commit(Path(sys.argv[2])))
+"""
+
+
+def _test_provenance_names_the_requested_revision() -> None:
+    """``provenance.json`` names the revision that was asked for, not the caller's.
+
+    A release build arrives through ``workflow_call``, so the runner's own
+    ``GITHUB_SHA`` is the promotion's dispatch commit while the tree is the
+    reviewed candidate the job was handed and asserted. The workflow proves the
+    checkout; this proves the artifact describes it, by running the extension's
+    own selection under both environments.
+    """
+    interpreter, why_unavailable, is_defect = _sphinx_interpreter()
+    if interpreter is None:
+        check("the identity probe can run where it was asked to run", not is_defect,
+              why_unavailable)
+        if not is_defect:
+            print(f"SKIP  provenance names the requested revision ({why_unavailable})")
+        return
+
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = Path(tmp) / "probe.py"
+        probe.write_text(_PROBE, encoding="utf-8")
+
+        def ask(env: dict[str, str]) -> str:
+            child = {key: value for key, value in os.environ.items()
+                     if key not in ("GITHUB_SHA", "MRMAP_DOCS_REVISION")}
+            child.update(env)
+            answer = subprocess.run([interpreter, str(probe), str(EXTENSION), str(tmp)],
+                                    capture_output=True, text=True, env=child)
+            return answer.stdout.strip() or answer.stderr.strip()[-200:]
+
+        explicit = ask({"MRMAP_DOCS_REVISION": REQUESTED_REVISION,
+                        "GITHUB_SHA": CALLER_REVISION})
+        ci_default = ask({"GITHUB_SHA": CALLER_REVISION})
+
+    check("an explicitly named revision wins over the runner's",
+          explicit == REQUESTED_REVISION, explicit)
+    check("without an explicit revision CI still names GITHUB_SHA",
+          ci_default == CALLER_REVISION, ci_default)
 
 
 def main() -> int:

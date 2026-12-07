@@ -115,26 +115,29 @@ upgrade   The migration and upgrade surface, statically: (1) the graph gate of
           QA containers - this gate decides what such a run may assume, it
           does not duplicate the suites.
 
-promote   Aggregate the evidence a production promotion needs and attest the
-          candidate: it takes the evidence file a promotion workflow writes
-          (tests, Sonar, dependency/vulnerability review, artifacts) plus the
-          JSON reports of the three gates above, and refuses to produce the
-          attestation unless every required check passed FOR THIS EXACT SHA,
-          both first-party images carry a `sha256:` digest, and all three
-          gates are green. The output is the attestation JSON binding
-          `(sha, version)` to that evidence - the callable contract #1584
-          promotes on and #1585/#1586 consume. It writes no tag, publishes
-          nothing, grants nothing: promotion stays a human act, and an
-          attestation is a statement of evidence, not an approval.
+There is no ``promote`` here any more (#1800, epic #1577)
+-----------------------------------------------------------------
+The tool used to consume a JSON file a promotion workflow wrote by hand -
+``tests``/``sonar``/``dependencies``/``artifacts`` each claiming a status and a
+sha - and emit an attestation binding ``(sha, version, channel)`` to it. Every
+one of those claims was an assertion about some other run, made by whoever
+wrote the file, and the parser could only check that the claims were shaped
+correctly and agreed with each other. The promotion of #1798/#1800 answers the
+same question from GitHub's own record instead: the required jobs are ordinary
+workflows called with the verified commit, their conclusions arrive through
+``needs``, and a job that is red, skipped or missing blocks publication. That is
+why the parser, its evidence format and its tests are gone rather than kept as a
+second way to say the same thing - a second attester is a second verdict that
+can disagree with the real one. The three gates above are genuine MrMap domain
+checks and stay.
 
 Tested on purpose, both ways
 ----------------------------
 `scripts/test_release_gates.py` (offline, in `scripts/check_repo_tooling.sh`)
 drives every gate through its intentional failure AND its pass: an unreviewed
 removed endpoint, a stale exception, a fake migration, an unapproved
-RemoveField, a missing migration note, a wrong bump, evidence for the wrong
-SHA - and the same inputs once reviewed/digested/correct. A gate nobody woke
-up red is a decoration.
+RemoveField, a missing migration note, a wrong bump - and the same inputs once
+reviewed and corrected. A gate nobody woke up red is a decoration.
 """
 
 import argparse
@@ -143,7 +146,6 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 EXIT_OK, EXIT_FAIL, EXIT_CANNOT = 0, 1, 2
@@ -1090,120 +1092,6 @@ def cmd_upgrade(args):
     return EXIT_OK
 
 
-# --------------------------------------------------------------------------
-# the promotion gate and its attestation
-
-
-REQUIRED_EVIDENCE = ("tests", "sonar", "dependencies", "artifacts")
-REQUIRED_IMAGES = ("mrmap-backend", "mrmap-frontend")
-REQUIRED_GATES = ("api", "version", "upgrade")
-
-
-def cmd_promote(args):
-    evidence = load_json(args.evidence, "promotion evidence file")
-    sha = args.sha or (evidence.get("candidate") or {}).get("sha")
-    version = args.version or (evidence.get("candidate") or {}).get("version")
-    problems = []
-    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
-        problems.append(f"candidate sha must be 40 hex characters, "
-                        f"got {sha!r}")
-    if not isinstance(version, str) or not SEMVER_RE.match(version):
-        problems.append(f"candidate version must be strict SemVer, "
-                        f"got {version!r}")
-
-    checks = evidence.get("checks") or {}
-    digests = {}
-    for name in REQUIRED_EVIDENCE:
-        check = checks.get(name)
-        if not isinstance(check, dict):
-            problems.append(f"required evidence {name!r} is missing entirely")
-            continue
-        if check.get("status") != "pass":
-            problems.append(f"evidence {name} did not pass "
-                            f"(status {check.get('status')!r})")
-        if check.get("sha") != sha:
-            problems.append(
-                f"evidence {name} was gathered for sha "
-                f"{check.get('sha')!r}, not the candidate {sha!r} - evidence "
-                "of another build cannot promote this one")
-        if name == "artifacts":
-            images = check.get("images") or {}
-            for image in REQUIRED_IMAGES:
-                entry = images.get(image)
-                digest = (entry or {}).get("digest", "")
-                if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-                    problems.append(
-                        f"artifact {image} must carry a sha256:<64 hex> "
-                        f"digest of the candidate, got {digest!r}")
-                else:
-                    digests[image] = digest
-
-    gates = {}
-    for spec in args.gate or []:
-        if "=" not in spec:
-            raise GateCannotRun(f"--gate {spec!r} is not name=path")
-        name, path = spec.split("=", 1)
-        gates[name] = load_json(path, f"gate report {name}")
-    for name in REQUIRED_GATES:
-        report = gates.get(name)
-        if report is None:
-            problems.append(f"gate report {name} was not provided "
-                            "(run the gate and pass its --report file)")
-            continue
-        if not report.get("ok"):
-            problems.append(f"gate {name} is red")
-        if name == "version" and version and report.get("candidate_version") \
-                and report["candidate_version"] != version:
-            problems.append(
-                f"the version gate reports {report['candidate_version']} but "
-                f"the candidate is {version}")
-
-    if args.expect_version:
-        if version != args.expect_version:
-            problems.append(
-                f"the candidate version {version} is not the expected "
-                f"{args.expect_version}")
-
-    if problems:
-        for problem in problems:
-            print(f"promote: FAIL - {problem}", file=sys.stderr)
-        return EXIT_FAIL
-
-    evidence_summary = {
-        name: {key: (checks.get(name) or {}).get(key)
-               for key in ("status", "url", "sha")}
-        for name in REQUIRED_EVIDENCE}
-
-    attestation = {
-        "attestation": "mrmap-release-candidate/1",
-        "candidate": {"sha": sha, "version": version,
-                      "channel": args.channel},
-        "digests": digests,
-        "evidence": evidence_summary,
-        "gates": {name: {"ok": report.get("ok"),
-                         "mode": report.get("mode")}
-                  for name, report in sorted(gates.items())},
-        "generated_at": datetime.now(timezone.utc).isoformat(
-            timespec="seconds"),
-        "generated_by": args.actor or "unknown",
-        "note": "evidence binding, not an approval: promotion itself stays a "
-                "human act on a permanent branch",
-    }
-    text = json.dumps(attestation, indent=2) + "\n"
-    if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
-        print(f"promote: attestation written to {args.output}")
-    else:
-        print(text, end="")
-    print(f"promote: ok - attested {version} at {sha[:12]} with "
-          f"{len(digests)} artifact digest(s) and "
-          f"{len(gates)} green gate report(s)")
-    return EXIT_OK
-
-
-# --------------------------------------------------------------------------
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="release_gates", description=__doc__.splitlines()[0],
@@ -1243,20 +1131,6 @@ def main(argv=None):
     p.add_argument("--head", default="HEAD")
     p.add_argument("--base", default="origin/develop")
     p.set_defaults(func=cmd_upgrade)
-
-    p = sub.add_parser("promote", help="attest the candidate from its "
-                                       "evidence and gate reports")
-    p.add_argument("--evidence", required=True)
-    p.add_argument("--gate", action="append", metavar="NAME=PATH",
-                   help="a gate report, repeatable")
-    p.add_argument("--sha", default=None)
-    p.add_argument("--version", default=None)
-    p.add_argument("--expect-version", default=None,
-                   help="refuse a candidate that is not this version")
-    p.add_argument("--channel", default="stable")
-    p.add_argument("--actor", default=None)
-    p.add_argument("--output", default=None)
-    p.set_defaults(func=cmd_promote)
 
     args = parser.parse_args(argv)
     try:

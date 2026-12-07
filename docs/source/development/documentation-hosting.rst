@@ -29,9 +29,6 @@ and it is deliberately short.
       os: ubuntu-24.04
       tools:
         python: "3.13"
-      jobs:
-        pre_build:
-          - python -m sphinx -b linkcheck -E --keep-going docs/source _build/linkcheck
     python:
       install:
         - requirements: backend/.requirements/docs.txt
@@ -40,7 +37,7 @@ and it is deliberately short.
       configuration: docs/source/conf.py
       fail_on_warning: true
 
-Four things about it are load-bearing rather than taste.
+Five things about it are load-bearing rather than taste.
 
 - **One pin file.** ``backend/.requirements/docs.txt`` is the same file the docs
   image and ``.github/workflows/docs.yml`` install, so the hosted site, the
@@ -56,6 +53,19 @@ Four things about it are load-bearing rather than taste.
   stopping at the first); the hosted build uses Sphinx's own flag for the same
   rule. A site that publishes a broken cross reference because a warning was
   tolerated is not reviewable.
+- **No link check here.** The hosted build writes and publishes HTML; it does
+  not repeat the network-dependent validation the repository already runs.
+  ``linkcheck`` is reported by ``.github/workflows/docs.yml`` and is a condition
+  of ``docker/docs/entrypoint.sh`` - both places where a red result is
+  information for whoever owns the page rather than a refusal to publish. As a
+  ``pre_build`` job of the deployment it was neither: the isolated rehearsal of
+  #1800 lost its first stable version that way, to ``HTTP 404`` for release-note
+  links a disposable repository cannot carry - issue numbers it never opened and
+  a ``compare/v0.1.0...v0.2.0`` range whose baseline ref it had not seeded - while
+  the gate that decides the release reported the same links and stayed green.
+  Publication must not depend on an external host answering, and a generated
+  release note quotes a tag that exists only after the promotion has run; see
+  :ref:`docs-portal-links` for what is checked where.
 - **Which revisions exist is not decided here either.** The service keeps its own
   activation list; the ``smv_tag_whitelist`` and ``smv_branch_whitelist`` in
   ``docs/source/conf.py`` are what the *other* consumer - the docs image, which
@@ -189,8 +199,9 @@ Evidence from a non-production check
 What is checkable without touching either site is held by
 ``scripts/test_docs_build.py``, which asserts this file exists and names the
 automation rules, that ``.readthedocs.yaml`` still builds from the one pin file
-with ``fail_on_warning``, that no workflow force-pushes a Pages branch, and that
-no Pages deployment job has appeared beside the service. Run it with:
+with ``fail_on_warning`` and publishes HTML without gating on a link check, that
+no workflow force-pushes a Pages branch, and that no Pages deployment job has
+appeared beside the service. Run it with:
 
 .. code-block:: bash
 
@@ -199,15 +210,21 @@ no Pages deployment job has appeared beside the service. Run it with:
 The prior strict Sphinx success and deliberate missing-toctree failure are
 recorded in #1610, together with the successful ordinary Actions run
 ``46439480626``. They are baseline evidence, not proof of the reusable
-release gate or native tag publication.
+release gate or native tag publication. The first isolated promotion did reach
+a published tag and images while its hosted documentation build was refused by
+the ``pre_build`` link check of #1800 - run ``47775757512``, build ``36447955`` -
+which is the measurement behind removing that job rather than a guess about it.
 
 Complete the documentation checkpoint of the shared isolated release
 rehearsal (#1610 and #1801) after #1800 is merged and the disposable repository,
 registry and Read the Docs project are explicitly authorized. Verify the
 exact reviewed merge SHA, failed gate blocking publication, approved test-tag
-publication, native retry and no ordinary branch or PR builds. Record exact
-SHAs, version and run/build URLs in the issue. No production tags or
-additional publisher/test framework are needed.
+publication, native retry and no ordinary branch or PR builds - and, for the
+hosted site, a successful HTML build of the corrected commit followed by the
+automatic ``stable`` build of a *new* reviewed test version: a published tag is
+never moved or rebuilt to prove this. Record exact SHAs, version and run/build
+URLs in the issue. No production tags or additional publisher/test framework are
+needed.
 
 What is deliberately absent
 ===========================

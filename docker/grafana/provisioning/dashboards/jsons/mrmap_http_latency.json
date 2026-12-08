@@ -8,29 +8,30 @@
   "version": 1,
   "refresh": "",
   "time": { "from": "now-6h", "to": "now" },
-  "description": "Native HTTP server latency of the optional OpenTelemetry path (#1781, epic #1775, ADR-0003): request rate, 5xx error rate, p50/p95/p99 and the strictly-above-0.4 s slow count/rate, read from the http.server.request.duration histogram of #1779 as VictoriaMetrics ingests it. Empty is not healthy: an absent series renders as N/A, never as a zero. The operator contract and the comparison against the legacy slow-request dashboard are in docs/source/development/observability-integration.rst.",
+  "description": "Native HTTP server latency of the optional OpenTelemetry path (#1781, epic #1775, ADR-0003): request rate, 5xx error rate, p50/p95/p99 and the strictly-above-0.4 s slow count/rate, read from the http.server.request.duration histogram of #1779 as VictoriaMetrics ingests it. Every selector is scoped to the mrmap-http role, so no panel aggregates telemetry of another service. Empty is not healthy: an absent series renders as N/A, never as a zero. The operator contract and the comparison against the legacy slow-request dashboard are in docs/source/development/observability-integration.rst.",
   "panels": [
     {
       "id": 1,
       "type": "stat",
       "title": "Request rate",
-      "description": "Every server request the Django instrumentor recorded - sampled or not; the histogram is independent of the trace sampler. N/A means no series reached the store (telemetry off, exporter stopped or store unreachable), not zero traffic.",
+      "description": "Every server request the Django instrumentor recorded - sampled or not; the histogram is independent of the trace sampler. The query is instant, so it is evaluated at the end of the range: N/A means no current series reached the store (telemetry off, exporter stopped or store unreachable), not zero traffic.",
       "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
       "gridPos": { "h": 5, "w": 4, "x": 0, "y": 0 },
       "options": {
         "reduceOptions": { "calcs": ["lastNotNull"] },
         "textMode": "auto",
         "colorMode": "value",
-        "graphMode": "none",
-        "noValue": "N/A"
+        "graphMode": "none"
       },
-      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "reqps", "noValue": "N/A" }, "overrides": [] },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "sum(rate(http_server_request_duration_seconds_count[$__rate_interval]))"
+          "instant": true,
+          "range": false,
+          "expr": "sum(rate(http_server_request_duration_seconds_count{service_name=\"mrmap-http\"}[$__rate_interval]))"
         }
       ]
     },
@@ -38,23 +39,24 @@
       "id": 2,
       "type": "stat",
       "title": "Error rate (5xx)",
-      "description": "Share of observations whose bounded http.response.status_code is 5xx. The status code is one of the two dimensions the View of system/telemetry.py projects the histogram onto; error.type never leaves the process.",
+      "description": "Share of observations whose bounded http.response.status_code is 5xx. The status code is one of the two dimensions the View of system/telemetry.py projects the histogram onto; error.type never leaves the process. The zero of the numerator is conditional: it is only reached through a total that is present and positive, so a quiet deployment and a missing telemetry stream both render N/A rather than a healthy 0 %.",
       "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
       "gridPos": { "h": 5, "w": 4, "x": 4, "y": 0 },
       "options": {
         "reduceOptions": { "calcs": ["lastNotNull"] },
         "textMode": "auto",
         "colorMode": "value",
-        "graphMode": "none",
-        "noValue": "N/A"
+        "graphMode": "none"
       },
-      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "noValue": "N/A" }, "overrides": [] },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[$__rate_interval])) / sum(rate(http_server_request_duration_seconds_count[$__rate_interval]))"
+          "instant": true,
+          "range": false,
+          "expr": "(sum(rate(http_server_request_duration_seconds_count{service_name=\"mrmap-http\",http_response_status_code=~\"5..\"}[$__rate_interval])) / (sum(rate(http_server_request_duration_seconds_count{service_name=\"mrmap-http\"}[$__rate_interval])) > 0)) or (sum(rate(http_server_request_duration_seconds_count{service_name=\"mrmap-http\"}[$__rate_interval])) > 0) * 0"
         }
       ]
     },
@@ -69,16 +71,17 @@
         "reduceOptions": { "calcs": ["lastNotNull"] },
         "textMode": "auto",
         "colorMode": "value",
-        "graphMode": "none",
-        "noValue": "N/A"
+        "graphMode": "none"
       },
-      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0, "noValue": "N/A" }, "overrides": [] },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.5, sum(rate(http_server_request_duration_seconds_bucket[$__rate_interval])) by (le))"
+          "instant": true,
+          "range": false,
+          "expr": "histogram_quantile(0.5, sum(rate(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\"}[$__rate_interval])) by (le))"
         }
       ]
     },
@@ -93,16 +96,17 @@
         "reduceOptions": { "calcs": ["lastNotNull"] },
         "textMode": "auto",
         "colorMode": "value",
-        "graphMode": "none",
-        "noValue": "N/A"
+        "graphMode": "none"
       },
-      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0, "noValue": "N/A" }, "overrides": [] },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum(rate(http_server_request_duration_seconds_bucket[$__rate_interval])) by (le))"
+          "instant": true,
+          "range": false,
+          "expr": "histogram_quantile(0.95, sum(rate(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\"}[$__rate_interval])) by (le))"
         }
       ]
     },
@@ -117,16 +121,17 @@
         "reduceOptions": { "calcs": ["lastNotNull"] },
         "textMode": "auto",
         "colorMode": "value",
-        "graphMode": "none",
-        "noValue": "N/A"
+        "graphMode": "none"
       },
-      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0, "noValue": "N/A" }, "overrides": [] },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum(rate(http_server_request_duration_seconds_bucket[$__rate_interval])) by (le))"
+          "instant": true,
+          "range": false,
+          "expr": "histogram_quantile(0.99, sum(rate(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\"}[$__rate_interval])) by (le))"
         }
       ]
     },
@@ -134,23 +139,24 @@
       "id": 6,
       "type": "stat",
       "title": "Slow rate (> 0.4 s)",
-      "description": "Requests strictly above the 0.4 s boundary: the total count rate minus the cumulative le=0.4 bucket. The same cutoff the legacy LogSlowRequestsMiddleware draws at 400 ms (strictly greater), so the two streams are comparable.",
+      "description": "Requests strictly above the 0.4 s boundary: the total count rate minus the cumulative le=0.4 bucket, which also counts a request of exactly 0.4 s. The same cutoff the legacy LogSlowRequestsMiddleware draws at 400 ms (strictly greater), so the two streams are comparable.",
       "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
       "gridPos": { "h": 5, "w": 4, "x": 20, "y": 0 },
       "options": {
         "reduceOptions": { "calcs": ["lastNotNull"] },
         "textMode": "auto",
         "colorMode": "value",
-        "graphMode": "none",
-        "noValue": "N/A"
+        "graphMode": "none"
       },
-      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0, "noValue": "N/A" }, "overrides": [] },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "sum(rate(http_server_request_duration_seconds_count[$__rate_interval])) - sum(rate(http_server_request_duration_seconds_bucket{le=\"0.4\"}[$__rate_interval]))"
+          "instant": true,
+          "range": false,
+          "expr": "sum(rate(http_server_request_duration_seconds_count{service_name=\"mrmap-http\"}[$__rate_interval])) - sum(rate(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\",le=\"0.4\"}[$__rate_interval]))"
         }
       ]
     },
@@ -171,21 +177,21 @@
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
           "legendFormat": "p50",
-          "expr": "histogram_quantile(0.5, sum(rate(http_server_request_duration_seconds_bucket[$__rate_interval])) by (le))"
+          "expr": "histogram_quantile(0.5, sum(rate(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\"}[$__rate_interval])) by (le))"
         },
         {
           "refId": "B",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
           "legendFormat": "p95",
-          "expr": "histogram_quantile(0.95, sum(rate(http_server_request_duration_seconds_bucket[$__rate_interval])) by (le))"
+          "expr": "histogram_quantile(0.95, sum(rate(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\"}[$__rate_interval])) by (le))"
         },
         {
           "refId": "C",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
           "legendFormat": "p99",
-          "expr": "histogram_quantile(0.99, sum(rate(http_server_request_duration_seconds_bucket[$__rate_interval])) by (le))"
+          "expr": "histogram_quantile(0.99, sum(rate(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\"}[$__rate_interval])) by (le))"
         }
       ]
     },
@@ -206,14 +212,14 @@
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
           "legendFormat": "all",
-          "expr": "sum(rate(http_server_request_duration_seconds_count[$__rate_interval]))"
+          "expr": "sum(rate(http_server_request_duration_seconds_count{service_name=\"mrmap-http\"}[$__rate_interval]))"
         },
         {
           "refId": "B",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
           "legendFormat": "5xx",
-          "expr": "sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[$__rate_interval]))"
+          "expr": "sum(rate(http_server_request_duration_seconds_count{service_name=\"mrmap-http\",http_response_status_code=~\"5..\"}[$__rate_interval]))"
         }
       ]
     },
@@ -221,23 +227,24 @@
       "id": 9,
       "type": "stat",
       "title": "Slow requests in range (> 0.4 s)",
-      "description": "Count of strictly-above-0.4 s requests over the selected time range: total increase minus the cumulative le=0.4 bucket. increase() accounts for counter resets, so a worker restart inside the range does not read negative.",
+      "description": "Count of strictly-above-0.4 s requests over the selected time range: total increase minus the cumulative le=0.4 bucket. increase() accounts for counter resets, so a worker restart inside the range does not read negative. The query is instant, so a stream that stopped before the end of the range reads N/A instead of the last known value.",
       "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
       "gridPos": { "h": 7, "w": 4, "x": 0, "y": 13 },
       "options": {
         "reduceOptions": { "calcs": ["lastNotNull"] },
         "textMode": "auto",
         "colorMode": "value",
-        "graphMode": "none",
-        "noValue": "N/A"
+        "graphMode": "none"
       },
-      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "noValue": "N/A" }, "overrides": [] },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
           "editorMode": "code",
-          "expr": "sum(increase(http_server_request_duration_seconds_count[$__range])) - sum(increase(http_server_request_duration_seconds_bucket{le=\"0.4\"}[$__range]))"
+          "instant": true,
+          "range": false,
+          "expr": "sum(increase(http_server_request_duration_seconds_count{service_name=\"mrmap-http\"}[$__range])) - sum(increase(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\",le=\"0.4\"}[$__range]))"
         }
       ]
     },
@@ -248,7 +255,7 @@
       "description": "The native counterpart of the legacy \"slow requests per service\" panel: the same total-minus-le=0.4 subtraction grouped by http_route, the URLconf template the View keeps. A route missing here had no observation above the cutoff - or no data at all.",
       "datasource": { "type": "victoriametrics-metrics-datasource", "uid": "victoriametrics" },
       "gridPos": { "h": 7, "w": 20, "x": 4, "y": 13 },
-      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0, "noValue": "N/A" }, "overrides": [] },
       "targets": [
         {
           "refId": "A",
@@ -256,7 +263,8 @@
           "editorMode": "code",
           "format": "table",
           "instant": true,
-          "expr": "sum(rate(http_server_request_duration_seconds_count[$__rate_interval])) by (http_route) - sum(rate(http_server_request_duration_seconds_bucket{le=\"0.4\"}[$__rate_interval])) by (http_route)"
+          "range": false,
+          "expr": "sum(rate(http_server_request_duration_seconds_count{service_name=\"mrmap-http\"}[$__rate_interval])) by (http_route) - sum(rate(http_server_request_duration_seconds_bucket{service_name=\"mrmap-http\",le=\"0.4\"}[$__rate_interval])) by (http_route)"
         }
       ]
     },
@@ -267,7 +275,7 @@
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 20 },
       "options": {
         "mode": "markdown",
-        "content": "## Where the numbers come from\n\nEvery panel reads the one native `http.server.request.duration` histogram (seconds) that the OpenTelemetry Django instrumentor records for **every** request, sampled or not, projected before aggregation by the View of `backend/system/telemetry.py` onto `http.route` and `http.response.status_code` with the explicit ADR-0003 buckets including **0.4 s**. VictoriaMetrics ingests it as `http_server_request_duration_seconds_bucket` / `_sum` / `_count` with `le` (`-opentelemetry.usePrometheusNaming`); the cumulative writers of one role stay separate through the promoted `service_instance_id` label. The names, the bucket, the writer separation and the two formulas below are verified against the real store by `python3 scripts/otlp_storage_smoke.py --live` (epic #1775, ADR-0003).\n\n## Empty is not healthy\n\nA stat renders `N/A` and a graph stays empty when the store returns no series. Telemetry switched off (`MRMAP_OTEL_ENABLED` unset), an exporter that stopped or an unreachable store all look like this. ADR-0003 forbids reading an absent series as a healthy zero - there is deliberately no `or vector(0)` anywhere on this dashboard.\n\n## Against the legacy slow-request dashboard\n\n`MrMap slow requests` counts `Slow Request Detected` warnings of `LogSlowRequestsMiddleware`: it fires only when a response was returned (a raised exception never warns) and measures a streaming response only up to the returned response object. This histogram counts every request the WSGI layer finished, failed and streaming ones included, so the two streams differ exactly at those boundaries. The slow cutoff matches the legacy threshold - strictly above 0.4 s (legacy: `> 400 ms`). The slow-request dumps stay authoritative until #1782 retires the middleware.\n\n## No trace links, on purpose\n\nExemplars are off by design (#1779), the histogram dimensions carry no method, and traces are sampled (starting rate 0.01): a specific slow request is not individually evidenced by a trace, so no panel links to one. The provisioned VictoriaTraces (Tempo) datasource stays available in Explore for the sampled picture."
+        "content": "## Where the numbers come from\n\nEvery panel reads the one native `http.server.request.duration` histogram (seconds) that the OpenTelemetry Django instrumentor records for **every** request, sampled or not, projected before aggregation by the View of `backend/system/telemetry.py` onto `http.route` and `http.response.status_code` with the explicit ADR-0003 buckets including **0.4 s**. VictoriaMetrics ingests it as `http_server_request_duration_seconds_bucket` / `_sum` / `_count` with `le` (`-opentelemetry.usePrometheusNaming`). Every selector of this dashboard carries `service_name=\"mrmap-http\"`, the role name `system/telemetry.py` puts on the resource, so no panel sums the telemetry of another service of the stack; the cumulative writers of one role stay separate through the promoted `service_instance_id` label. The names, the bucket, the writer separation and the formulas below are verified against the real store by `python3 scripts/otlp_storage_smoke.py --live` (epic #1775, ADR-0003).\n\n## Empty is not healthy\n\nA stat renders `N/A` and a graph stays empty when the store returns no series. Telemetry switched off (`MRMAP_OTEL_ENABLED` unset), an exporter that stopped or an unreachable store all look like this. ADR-0003 forbids reading an absent series as a healthy zero - there is deliberately no `or vector(0)` anywhere on this dashboard. The stats are **instant** queries: they are evaluated at the end of the range, so a stream that stopped reads as `N/A` instead of repeating the last value `lastNotNull` would find further back. The error rate adds one more guard - its numerator is only replaced by zero through `(total > 0)`, which drops the whole expression when the total is absent or zero, so \"no traffic\" and \"no telemetry\" both read `N/A` and only a measured zero reads as 0 %.\n\n## Against the legacy slow-request dashboard\n\n`MrMap slow requests` counts `Slow Request Detected` warnings of `LogSlowRequestsMiddleware`, and both sides of that sentence are pinned by `backend/tests/django/system/test_logging.py`: the middleware warns only after `get_response` returned (a raised exception never warns) and its clock stops there, so a streaming response is measured only up to the returned response object. This histogram is recorded by the instrumentor when the WSGI layer finishes, so it covers failed and streaming requests too and measures the stream until it is closed. On a plain request that returns a response both sides draw the same line - strictly above 0.4 s against the legacy `> 400 ms` - and the difference between the two counts is exactly the failed and the streaming requests, not a margin this dashboard claims to keep. The slow-request dumps stay authoritative until #1782 retires the middleware.\n\n## No trace links, on purpose\n\nExemplars are off by design (#1779), the histogram dimensions carry no method, and traces are sampled (starting rate 0.01): a specific slow request is not individually evidenced by a trace, so no panel links to one. The provisioned VictoriaTraces (Tempo) datasource stays available in Explore for the sampled picture."
       }
     }
   ]

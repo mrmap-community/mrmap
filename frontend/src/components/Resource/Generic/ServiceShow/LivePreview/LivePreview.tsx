@@ -37,16 +37,15 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { v4 as uuidv4 } from "uuid";
 
 import { API_BASE_URL } from "../../../../../context/HttpClientContext";
-import { getAuthToken } from "../../../../../providers/authProvider";
 import {
   OwsContextBase,
   useOwsContextBase,
 } from "../../../../../react-ows-lib/ContextProvider/OwsContextBase";
 import { validExtent } from "../../../../MapViewer/utils";
 import PreviewMap, { type Viewport } from "./PreviewMap";
+import { propertyText } from "./propertyText";
 import {
   PreviewFailure,
   serviceResource,
@@ -314,18 +313,12 @@ export const FeatureInfoResult = ({
                   {paginate ? (
                     <>
                       <span>{key}</span>
-                      <span>
-                        {typeof value === "object"
-                          ? JSON.stringify(value)
-                          : String(value ?? "")}
-                      </span>
+                      <span>{propertyText(value)}</span>
                     </>
                   ) : (
                     <>
                       {key}:{" "}
-                      {typeof value === "object"
-                        ? JSON.stringify(value)
-                        : String(value ?? "")}
+                      {propertyText(value)}
                     </>
                   )}
                 </Typography>
@@ -445,12 +438,14 @@ const DataPreview = ({
     );
     setIdentify(undefined);
   }, []);
-  const namedChoices =
-    choices.data?.filter((record) => record.identifier) ?? [];
+  const namedChoices = useMemo(
+    () => choices.data?.filter((record) => record.identifier) ?? [],
+    [choices.data],
+  );
   useEffect(() => {
     if (!selection && namedChoices[0])
       setSelection(String(namedChoices[0].identifier));
-  }, [choices.data]);
+  }, [namedChoices, selection]);
   return (
     <Stack spacing={2}>
       {!discovery.supported && (
@@ -720,25 +715,25 @@ const CataloguePreview = ({ serviceId }: { serviceId: string }) => {
 
 /**
  * Marks the operations of the features below the new tree that serve exactly
- * the previewed layer as active, and stamps the operations delivered from this
- * origin with the authentication id the viewer sends the stored token with.
+ * the previewed layer as active.
+ *
+ * Nothing stamps an authentication id any more (#835): the operations of a
+ * previewed service are delivered by this origin's security proxy, and a
+ * request to this origin carries the browser session's cookie by itself. A
+ * credential the viewer would have to attach by hand does not exist, and
+ * advertising one which is absent would only make the viewer report the
+ * operations as lacking credentials.
  */
 const activateSelectedLayer = ({
   features,
   treeId,
   selection,
   wms,
-  token,
-  origin,
-  authenticationId,
 }: {
   features: OWSContext["features"];
   treeId: number;
   selection: string;
   wms: boolean;
-  token?: string;
-  origin: string;
-  authenticationId: string;
 }) => {
   features
     .filter((feature) => feature.properties.folder?.startsWith(`/${treeId}`))
@@ -757,8 +752,6 @@ const activateSelectedLayer = ({
       feature.properties.offerings?.forEach((offering) =>
         offering.operations?.forEach((item) => {
           item.active = active;
-          if (token && new URL(item.href).origin === origin)
-            item["x-authentication-id"] = authenticationId;
         }),
       );
     });
@@ -776,7 +769,7 @@ const LivePreview = ({ protocol }: { protocol: Protocol }) => {
   // operations of the delivered capabilities point back to this origin and the viewer will ask
   // the proxy, which bounds the requests, instead of the upstream service
   const transfer = useCallback(
-    async (selection: string, viewport: Viewport) => {
+    (selection: string, viewport: Viewport) => {
       const wms = protocol === "WMS";
       const url = new URL(
         `/mrmap-proxy/${wms ? "wms" : "wfs"}/${record?.id}`,
@@ -785,49 +778,27 @@ const LivePreview = ({ protocol }: { protocol: Protocol }) => {
       url.search = wms
         ? "SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"
         : "SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0";
-      const token = getAuthToken()?.token;
-      const authenticationId = uuidv4();
+      // The proxy answers on this very origin, so the viewer's requests carry
+      // the browser session's cookie on their own (#835): no credential is
+      // handed over, because there is none to hand over any more.
       const appendService = wms
         ? globalContext.addWMSByUrl
         : globalContext.addWFSByUrl;
-      appendService(
-        url.href,
-        token ? new Headers({ Authorization: `Token ${token}` }) : undefined,
-        (context, treeId) => {
-          const authenticationHeaders = Array.isArray(
-            context.authenticationHeaders,
-          )
-            ? context.authenticationHeaders
-            : [];
-          if (token)
-            context.authenticationHeaders = [
-              ...authenticationHeaders,
-              {
-                id: authenticationId,
-                type: "header",
-                name: "Authorization",
-                value: `Token ${token}`,
-                origin: url.origin,
-              },
-            ];
-          activateSelectedLayer({
-            features: context.features,
-            treeId,
-            selection,
-            wms,
-            token,
-            origin: url.origin,
-            authenticationId,
-          });
-          context.bbox = viewport.bbox.split(",").map(Number) as [
-            number,
-            number,
-            number,
-            number,
-          ];
-          return context;
-        },
-      );
+      appendService(url.href, undefined, (context, treeId) => {
+        activateSelectedLayer({
+          features: context.features,
+          treeId,
+          selection,
+          wms,
+        });
+        context.bbox = viewport.bbox.split(",").map(Number) as [
+          number,
+          number,
+          number,
+          number,
+        ];
+        return context;
+      });
       navigate("/viewer", {
         state: { previewExtent: viewport.bbox.split(",").map(Number) },
       });

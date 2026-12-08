@@ -64,12 +64,19 @@ class HookTests(unittest.TestCase):
 
     def test_installer_is_idempotent_and_preserves_tracked_modes(self):
         self.templates()
+        original_modes = {
+            name: (self.root / ".githooks" / name).stat().st_mode & 0o777
+            for name in ("pre-commit", "pre-push")
+        }
         self.commit()
         hooks.install_hooks(self.root)
         hooks.install_hooks(self.root)
         for name in ("pre-commit", "pre-push"):
             self.assertTrue(os.access(self.root / ".git/hooks" / name, os.X_OK))
-            self.assertEqual((self.root / ".githooks" / name).stat().st_mode & 0o777, 0o644)
+            self.assertEqual(
+                (self.root / ".githooks" / name).stat().st_mode & 0o777,
+                original_modes[name],
+            )
         self.assertEqual(self.git("status", "--porcelain"), "")
         hooks.install_hooks(self.root, uninstall=True)
         self.assertFalse((self.root / ".git/hooks/pre-commit").exists())
@@ -147,7 +154,7 @@ class HookTests(unittest.TestCase):
             configuration = hooks.sonar_configuration(self.root)
         self.assertEqual(configuration["organization"], "mrmap-community")
         self.assertEqual(configuration["project"], "mrmap-community_mrmap")
-        self.assertEqual(configuration["target"], "master")
+        self.assertEqual(configuration["target"], "develop")
         self.assertNotIn("test-value", str(configuration))
 
     def test_sonar_setup_refuses_shallow_history(self):
@@ -303,7 +310,6 @@ class HookTests(unittest.TestCase):
         destination = self.root / "scripts/git_checks.py"
         destination.parent.mkdir()
         shutil.copy2(ROOT / "scripts/git_checks.py", destination)
-        self.write("scripts/agent_capacity", "raise SystemExit(0)\n")
         self.write("scripts/dev_image_id.py", "print('0123456789ab')\n")
         self.write(".env", "COMPOSE_PROJECT_NAME=developer-stack\n")
         self.write("docker/backend/.mrmap.env", "fixture\n")
@@ -345,7 +351,7 @@ class HookTests(unittest.TestCase):
     def test_new_documentation_branch_uses_remote_baseline(self):
         self.write("backend/a.py", "existing code\n")
         base = self.commit()
-        self.git("update-ref", "refs/remotes/origin/master", base)
+        self.git("update-ref", "refs/remotes/origin/develop", base)
         self.write("docs/topic.rst", "new docs\n")
         head = self.commit()
         _tree, paths, _ref = next(hooks.push_trees(self.root, [self.update(head)]))
@@ -420,7 +426,6 @@ class HookTests(unittest.TestCase):
                     containers.check(stage, backend, frontend)
                     containers.close()
                 commands = [call.args[0] for call in command.call_args_list]
-                self.assertIn(str(self.root / "scripts/agent_capacity"), [str(x) for x in commands[0]])
                 compose = [args for args in commands if args[:2] == ["docker", "compose"]]
                 self.assertTrue(all(args[2:4] == ["-p", containers.project] for args in compose))
                 checks = [args for args in compose if "run" in args]

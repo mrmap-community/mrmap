@@ -27,7 +27,7 @@ const EmptyList = () => {
     >
       <Box
         component="img"
-        src="mr_map_empty_list.png"
+        src="/mr_map_empty_list.png"
         alt={translate("ra.page.empty",  {name})}
         sx={{
           width: 'clamp(220px, 30vw, 420px)',

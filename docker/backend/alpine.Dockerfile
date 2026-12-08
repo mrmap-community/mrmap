@@ -57,6 +57,17 @@ ENV PYTHONDONTWRITEBYTECODE 1
 ENV PYTHONUNBUFFERED 1
 ENV PATH="/opt/venv/bin:$PATH"
 
+# The application itself. Until #1799 the code reached the container only
+# through the ./backend bind mount of docker-compose.yml, so this image was a
+# venv plus OS packages and no MrMap — harmless while nothing shipped an image,
+# fatal once a release is published BY DIGEST, because the bytes a digest names
+# are then all a deployment ever gets (the ENTRYPOINT below already names a path
+# that only the mount provided). It is last so that a source-only change
+# invalidates only this layer of the build cache. The dev flow is unaffected:
+# its bind mount still lands on top of this, and dev_image_id.py deliberately
+# keeps source out of the dev fingerprint, which stays correct for exactly that
+# reason.
+COPY --chown=mrmapuser:mrmapgroup . /opt/mrmap
 
 ENTRYPOINT [ "/opt/mrmap/.bash_scripts/entrypoint.sh" ]
 

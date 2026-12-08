@@ -30,12 +30,21 @@ export interface PermissionSnapshot {
    * Django's `is_superuser`, which the current `who-am-i` already answers as
    * `isSuperuser` - the break-glass signal beside the #736 roles.
    */
-  isSuperuser: boolean
+  isSuperuser: boolean,
+  /**
+   * The `app_label.add_<model>` names the caller may use to register
+   * something - the create gate of #1911, answered by the backend on
+   * `who-am-i` from the very expression the endpoint's `POST` gate uses
+   * (`extras.permissions.model_add_permissions`). An answer without them
+   * says nothing about grants, which denies every registration rather than
+   * offering one the server would refuse.
+   */
+  modelAddPermissions: string[]
 }
 
 /** The snapshot a request without a session is judged against. */
 export const ANONYMOUS_SNAPSHOT: PermissionSnapshot = {
-  roles: [], administeredOrganizationIds: [], isSuperuser: false
+  roles: [], administeredOrganizationIds: [], isSuperuser: false, modelAddPermissions: []
 }
 
 /**
@@ -63,10 +72,17 @@ export const ADMINISTRATION_RESOURCES: ReadonlySet<string> = new Set([
 
 /**
  * The public read-only seam of #833: anonymously reachable `list`/`show`
- * resources. Empty until #833 chooses the published set; until then every
- * anonymous check is denied, which is what `requireAuth` enforces anyway.
+ * resources - the kinds of service the backend answers for the anonymous
+ * `anonymous_viewer` role once a record is explicitly published (#739's
+ * `ROLE_MANAGED_MODELS`: WMS and WFS; catalogues stay private). The screen
+ * itself only ever renders what the api answers, so this table names the
+ * screens the frontend may open without a session; the deployment switch
+ * `MRMAP_PERMISSION_FILTERED_LIST_MODELS` decides what those screens contain.
  */
-export const PUBLIC_READ_RESOURCES: ReadonlySet<string> = new Set<string>([])
+export const PUBLIC_READ_RESOURCES: ReadonlySet<string> = new Set<string>([
+  "WebMapService",
+  "WebFeatureService",
+])
 
 /**
  * The role slugs that grant administration, named by the builtin catalogue
@@ -103,6 +119,37 @@ const RECORD_ACTION_NAMES: Record<string, string> = {
   delete: "delete",
 }
 
+/**
+ * The permission the api's `POST` gate asks of a registration, per resource
+ * (#1911). Django names a permission row `app_label.add_<model>` and the
+ * backend answers the caller's grants in exactly that vocabulary, so this
+ * table spells the whole identifier: a codename alone would let
+ * `accounts.add_webmapservice` authorize a registration the registry
+ * endpoint refuses. A resource which is not named keeps its behavior of
+ * before the issue - any signed-in user may open its create form and the
+ * endpoint decides the request.
+ */
+const CREATE_PERMISSIONS: Readonly<Record<string, string>> = {
+  WebMapService: "registry.add_webmapservice",
+}
+
+/**
+ * Whether the caller may register one more of `resource`. The names are the
+ * set the backend computed for the very expression its `POST` gate uses
+ * (`extras.permissions.model_add_permissions`), so a screen offers a
+ * registration exactly when the endpoint would accept it - in both
+ * directions: a role which holds no `add` is no longer walked into a 403,
+ * and a caller the server would accept keeps its button.
+ */
+export const mayRegister = (
+  snapshot: PermissionSnapshot,
+  resource: string
+): boolean => {
+  const required = CREATE_PERMISSIONS[resource]
+  return required === undefined
+    || snapshot.modelAddPermissions.includes(required)
+}
+
 export const hasAdministration = (
   snapshot: PermissionSnapshot,
   administrationRoles: ReadonlySet<string> = ADMINISTRATION_ROLES
@@ -125,6 +172,8 @@ export const isPlatformAdministration = (snapshot: PermissionSnapshot): boolean 
  * module's tables name, and the authProvider resolves them through the role
  * API of #736 (`resolveAdministrationFromRoles`). Until that resolution ran,
  * `roles` stays empty and only `isSuperuser` answers administration.
+ * `modelAddPermissions` is answered verbatim by the backend for the caller's
+ * own account; anything that is not a list of strings reads as no grant.
  * `who-am-i` camelizes its member names (settings.py
  * JSON_API_FORMAT_FIELD_NAMES).
  */
@@ -144,10 +193,16 @@ export const permissionSnapshotFromWhoAmI = (body: unknown): PermissionSnapshot 
       )
       .filter((name): name is string => typeof name === "string")
     : []
+  const rawModelAddPermissions = attributes.modelAddPermissions
+  const modelAddPermissions = Array.isArray(rawModelAddPermissions)
+    ? rawModelAddPermissions
+      .filter((perm): perm is string => typeof perm === "string")
+    : []
   return {
     roles,
     administeredOrganizationIds: [],
-    isSuperuser: attributes.isSuperuser === true
+    isSuperuser: attributes.isSuperuser === true,
+    modelAddPermissions
   }
 }
 
@@ -170,12 +225,46 @@ export const callerRoleIdsFromWhoAmI = (body: unknown): string[] => {
     .filter((id): id is string => typeof id === "string")
 }
 
+/** The `data` member of a JSON:API collection answer; anything else - an
+ * unanswered read included - reads as the empty list. */
+const rawData = (body: unknown): {
+  id?: string
+  attributes?: Record<string, unknown>
+  relationships?: Record<string, { data?: { id?: string } | null }>
+}[] => {
+  const data = (body as { data?: unknown } | undefined)?.data
+  return Array.isArray(data) ? data as ReturnType<typeof rawData> : []
+}
+
+/**
+ * The one Role relationship both reads of the slug resolution need: the
+ * definition the row instantiates. `MrMap/settings.py` sets
+ * `JSON_API_FORMAT_FIELD_NAMES = "camelize"`, so the API answers it as
+ * `roleDefinition` - the same inflection this module already reads its
+ * attributes under (`isActive`, `isSuperuser`) (#1803).
+ */
+const roleDefinitionIdOf = (role: {
+  relationships?: Record<string, { data?: { id?: string } | null }>
+}): string | undefined =>
+  role.relationships?.roleDefinition?.data?.id
+
+/**
+ * The definition ids the caller's Role rows link to - the `filter[id.in]`
+ * input of the second read of the slug resolution. An unanswered read answers
+ * the empty list, which is what lets the caller skip that read instead of
+ * asking it with an empty filter.
+ */
+export const roleDefinitionIdsOf = (rolesBody: unknown): string[] =>
+  rawData(rolesBody)
+    .map(roleDefinitionIdOf)
+    .filter((id): id is string => typeof id === "string")
+
 /**
  * Turns the two documents of the slug resolution - the caller's Role rows
  * (`GET /roles?filter[id.in]=...`) and their RoleDefinition rows
  * (`GET /roledefinitions?filter[id.in]=...`) - into the snapshot's role
- * slugs and administered organizations. Only `is_active` rows count: a
- * retired role grants nothing, which is the same rule the backend applies.
+ * slugs and administered organizations. Only active rows count: a retired
+ * role grants nothing, which is the same rule the backend applies.
  * A Role whose definition is absent from the second answer contributes
  * nothing - the snapshot is judged by what the API actually answered.
  */
@@ -183,26 +272,18 @@ export const resolveAdministrationFromRoles = (
   rolesBody: unknown,
   definitionsBody: unknown
 ): Pick<PermissionSnapshot, "roles" | "administeredOrganizationIds"> => {
-  const readData = (body: unknown): {
-    id?: string
-    attributes?: Record<string, unknown>
-    relationships?: Record<string, { data?: { id?: string } | null }>
-  }[] => {
-    const data = (body as { data?: unknown } | undefined)?.data
-    return Array.isArray(data) ? data as ReturnType<typeof readData> : []
-  }
   const slugs = new Map<string, string>(
-    readData(definitionsBody)
+    rawData(definitionsBody)
       .filter(definition => typeof definition.attributes?.slug === "string")
       .map(definition => [definition.id!, definition.attributes!.slug as string])
   )
   const roles: string[] = []
   const administeredOrganizationIds: string[] = []
-  for (const role of readData(rolesBody)) {
+  for (const role of rawData(rolesBody)) {
     if (role.attributes?.isActive !== true) {
       continue
     }
-    const slug = slugs.get(role.relationships?.role_definition?.data?.id ?? "")
+    const slug = slugs.get(roleDefinitionIdOf(role) ?? "")
     if (slug === undefined) {
       continue
     }
@@ -232,7 +313,9 @@ export interface AccessCheck {
  * accepted with #738: a record carrying the backend's `allowedActions` is
  * judged by that field alone - it already reflects publication, scoped roles
  * and ownership -; otherwise the decision is the resource table's, which is
- * also where anonymous requests are denied outside #833's public set.
+ * also where anonymous requests are denied outside #833's public set. A
+ * `create` has no record to ask that field of, so it is decided by the model
+ * gate of the endpoint.
  */
 export const canAccessFromSnapshot = ({
   action,
@@ -254,6 +337,13 @@ export const canAccessFromSnapshot = ({
   }
   if (!authenticated) {
     return PUBLIC_READ_RESOURCES.has(resource) && READ_ACTIONS.has(action)
+  }
+  // the right to register is a decision over the model, not over a row: the
+  // backend answered which creates its own `POST` gate would let through, and
+  // the screen offers nothing beyond that. The administration resources above
+  // stay decided by the role table, which is what gates their screens.
+  if (action === "create") {
+    return mayRegister(snapshot, resource)
   }
   return true
 }

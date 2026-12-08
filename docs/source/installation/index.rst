@@ -68,7 +68,7 @@ Download the project from `github <https://github.com/mrmap-community/mrmap/arch
 
 create .env file under your mrmap path with the following variables. Please setup your own strong passwords! 
 
-.. code-block:: env
+.. code-block:: bash
 
     EXTERNAL_BASE_URL=mrmap.example.com
     EXTERNAL_PORT=443
@@ -78,10 +78,26 @@ create .env file under your mrmap path with the following variables. Please setu
     DJANGO_ADMIN_USER=mrmap
     DJANGO_ADMIN_PASSWORD=supersecurepassword
     DJANGO_SECRET_KEY=mrmap-dev-secret-key-change-me-in-production
+    REDIS_PASSWORD=supersecurepassword
+    # the frontend container of this file answers plain http on EXTERNAL_PORT
+    # and the image runs with MRMAP_PRODUCTION=True, which would 301 every
+    # request to https; remove this line once the TLS endpoint in front really
+    # names the protocol it terminated (see below)
+    DJANGO_SECURE_SSL_REDIRECT=False
+    # and this one with it: the session and the CSRF cookie are TLS-only under
+    # MRMAP_PRODUCTION, so a browser refuses to store the session over plain
+    # http and no login sticks even once the redirect above is off. Both lines
+    # belong to the same decision -- drop the pair together, when the stack
+    # really is served over TLS.
+    DJANGO_COOKIE_SECURE=False
     GRAFANA_ADMIN_USER=admin
     GRAFANA_ADMIN_PASSWORD=supersecurepassword
     PGADMIN_USER=admin@example.com
     PGADMIN_PASSWORD=supersecurepassword
+
+``REDIS_PASSWORD`` (#1473) is the password of the redis instance which is the celery broker, the celery result backend and the Django cache of this deployment: the ``redis`` service only answers an authenticated client, so the value is required the way ``DB_PASSWORD`` is, and every consumer of the stack reads the same variable. See :ref:`development-environment` for what an empty value means and why an open broker is not an option.
+
+The backend trusts the protocol and the host its edge reports (``X-Forwarded-Proto`` and ``Host``), so a deployment which terminates TLS in front of this stack has to *name* the protocol there: the nginx of ``docker/nginx/mrmap.conf`` fills the header with the protocol of its own connection when it did not arrive, and an edge of your own owes the same normalization, or the backend reads its https traffic as plain http and the redirect answers every request with a ``301`` to the https origin it just arrived on. ``EXTERNAL_SCHEME`` is what the frontend bundle is told; it does not inform the backend. Until such an edge exists -- which includes the plain-``http://localhost`` run below -- set ``DJANGO_SECURE_SSL_REDIRECT=False`` **and** ``DJANGO_COOKIE_SECURE=False``, as the example does: the redirect alone loops back onto an https origin the edge never speaks, and the cookie flag alone keeps the browser from storing a session over plain http, so a deployment which sets only the first of the two answers requests and still cannot keep a login. The per-variable opt-outs of the whole transport-security block are listed in :ref:`development-environment`; all of them are read from this same ``.env``, like the required values above -- ``docker-compose.yml`` passes each of them to the backend and to both celery services, so a line written here is what the container actually runs with. A variable which is not set at all is not set in the container either, which is what keeps the default of the deployment mode in force; only the value you write overrides it.
 
 ``PGADMIN_USER`` configures the pgadmin administrator login and falls back to ``admin@example.com`` if it is not set; pgadmin rejects an address without a fully qualified domain (for example ``admin@localhost``) at startup and then crash-loops, so keep this value a valid email address.
 
@@ -94,6 +110,8 @@ Beside these required variables ``.env`` accepts the optional ``DJANGO_ALLOWED_H
 ==============
 
 Open a terminal and change working directory to the path you unzipped the project to. You can start all configured services with the command ``docker compose -f docker-compose.yml up --build frontend``. After that, MrMap should be reachable under http://localhost
+
+That command is the deployment contract, and it is what this file documents: every service of ``docker-compose.yml`` starts, including the log store, its dashboard and the two operator UIs. A host which is short of memory instead of disk can leave that tier out - see :ref:`compose-profiles` for the opt-in ``docker-compose.lightweight.yml``, which services belong to which tier and what stops working when a tier is off. Nothing about the command above changes by adding that file, and nothing about it works without adding that file.
 
 
 Docker health reporting
@@ -114,7 +132,7 @@ Compose passes its project name to the backend as ``SYSTEM_STATUS_DOCKER_PROJECT
 Containers are selected by Compose project/service labels, including stopped
 containers and worker replicas, excluding one-off commands. Each worker uses
 its unique container hostname and checks only its own Celery node. PostgreSQL
-uses ``pg_isready`` and Redis uses ``PING``. Beat writes a local heartbeat after
+uses ``pg_isready`` and Redis uses an authenticated ``PING`` (#1473). Beat writes a local heartbeat after
 successful scheduler iterations; its Docker healthcheck checks the file's age.
 
 Recreate the backend, database, Redis, worker, and Beat containers to apply the
@@ -178,7 +196,10 @@ requests" dashboard pre-provisioned from ``docker/grafana/``; login with
 
 * ``MRMAP_SYSLOG_HOST`` / ``MRMAP_SYSLOG_PORT`` point the backend syslog
   handler at any RFC 5424 receiver; the default is ``victoria-logs:5514``,
-  the compose service.
+  the compose service. A receiver which does not resolve is not swallowed:
+  the backend logs the documented fallback line and warns with it, naming the
+  address it could not reach, so "no store asked for" and "store lost" can be
+  told apart (:ref:`compose-profiles`).
 * ``MRMAP_SLOW_REQUEST_THRESHOLD_MS`` is the duration of a request in milliseconds
   which is worth a "Slow Request Detected" record; the default is 400.
 * To enable Postgres slow statement logging, run (hot, no restart):
@@ -277,16 +298,25 @@ of the backend's statics builds that image too — a plain
 ``docker compose up -d --build`` covers every service with a ``build:``
 section.
 
-The address the SPA talks to is build content of the same kind. The
-``frontend`` service hands ``EXTERNAL_BASE_URL``, ``EXTERNAL_PORT`` and
-``EXTERNAL_SCHEME`` to the image build as ``VITE_API_*`` arguments, and the
-built bundle carries that address compiled in — the API base and the websocket
-URL are not read at runtime. Changing one of the three in ``.env`` therefore
-reaches the browser through a rebuild of the ``frontend`` image, exactly like a
-source change does: the build command of ``docker/nginx/nginx.Dockerfile``
-names the arguments, so a changed value re-runs the bundle build (issue
-``#1027``). After the edit, ``docker compose up -d --build`` recreates the
-container onto the new bundle and a reloading browser talks to the new address.
+The API address is **not** build content. The SPA asks the origin the browser
+used to open the page for ``/api``, ``/ws`` and ``/mrmap-proxy``, and the nginx
+of the ``frontend`` service proxies exactly those paths to the backend — so
+``EXTERNAL_BASE_URL``, ``EXTERNAL_PORT`` and ``EXTERNAL_SCHEME`` decide which
+name the edge answers, never which name the bundle calls (issue ``#1873``). An
+instance is therefore reachable under any name the edge accepts — the value of
+``EXTERNAL_BASE_URL``, ``localhost``, a loopback address, a LAN address — with
+one build; which names are accepted at all is the ``DJANGO_ALLOWED_HOSTS``
+question of the section above. Nothing has to be rebuilt after editing the
+three variables, and the ``frontend`` image needs no build argument to be
+portable.
+
+The image still accepts ``VITE_API_BASE_URL``, ``VITE_API_PORT`` and
+``VITE_API_SCHEMA`` as an explicit override for a topology whose API really is
+on another origin than the page; nothing of the shipped stack passes them, and
+doing so pins the instance to that one hostname again, because the CSP
+``connect-src 'self'`` of the edge is evaluated against the URL in the
+browser's address bar. ``frontend/.env.development`` uses the override for the
+dev server of ``npm run dev``, which proxies nothing.
 
 Deployments created before issue ``#922`` are the exception, and they need one
 manual step, once. Their compose file kept the two statics in the named
@@ -315,19 +345,27 @@ off (``command: ["postgres", "-c", "jit=off"]`` on the ``postgis`` service), so 
 fresh ``docker compose up`` is fast without any manual step.
 
 The service-list endpoints (for example ``GET /api/registry/csw``) are answered by
-one annotated query carrying dozens of correlated sub-selects (alert flags,
-monitoring/update/harvest state, ``elementCount``). Its planner cost is far above
+one annotated query carrying correlated sub-selects (alert flags and the
+monitoring/update state of every service). Its planner cost is far above
 Postgres' default ``jit_above_cost = 100000``, so the stock image JIT-compiles that
 plan on *every* request. These are one-shot OLTP queries whose plan is never reused,
 so the compile time is pure overhead and has no chance to amortize: measured on the
 reference stack the query dropped from ``721 ms`` to ``363 ms`` once JIT was off
 (``EXPLAIN ANALYZE`` loses its ``JIT:`` section entirely, issue ``#871``).
 
+The coverage of a service and the number of records a harvesting pulled for it are
+deliberately *not* part of that statement. They are answered once per page, by one
+grouped statement per source over the identifiers of the page, and only to a request
+which names them in its sparse fieldset (``fields[CatalogueService]``) - or, for the
+counters of a catalogue, to its detail endpoint. A list which names none of them
+reads none of the rows behind them, so its cost no longer grows with the harvest
+volume of the rows it happens to show (issue ``#1826``).
+
 Nothing in mrmap loses a JIT speed-up by this: the genuinely heavy reads -- the
 harvest day statistics and the ``tsvector`` search -- plan at a few thousand cost,
 well under ``jit_above_cost``, so they were never JIT-compiled in the first place.
-A raised ``jit_above_cost`` was rejected as brittle: the list query's cost grows
-with the number of harvested records, so it would cross any fixed threshold again.
+A raised ``jit_above_cost`` was rejected as brittle: the plan of a list whose
+aggregates are annotated is not stable, so it would cross any fixed threshold again.
 
 The setting is passed to the server process, not with ``ALTER SYSTEM`` (which would
 write into the shared data directory and leak into the test databases). It therefore

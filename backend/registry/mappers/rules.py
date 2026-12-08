@@ -47,9 +47,9 @@ from logging import Logger
 
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
-from lxml import etree
 from lxml.etree import XMLSyntaxError
 from lxml.etree import XPathEvalError
+from registry.helper.xml import parse_untrusted
 from rest_framework_json_api.utils import format_field_name
 
 logger: Logger = settings.ROOT_LOGGER
@@ -74,6 +74,11 @@ OVERLAYABLE_FIELDS = frozenset({
     # through their config's _reverse_parser, so the write mapper can
     # carry the row's values into the document
     "bounding_geometry", "time_extents",
+    # the srv:operatesOn rows of a service record (#985): the value is the
+    # publish diff of the record's publishable record to record couplings,
+    # already in the shape the write mapper reads (see
+    # registry.mappers.publish)
+    "operates_on",
 })
 
 #: the fields a rule may still name although no payload can patch them:
@@ -123,7 +128,7 @@ def evaluate_rules(rules, xml):
         save, see the module docstring)
     :returns: list of RuleFinding for every rule that did not hold
     """
-    root = etree.fromstring(xml)
+    root = parse_untrusted(xml)
     findings = []
     for rule in rules:
         try:
@@ -251,6 +256,13 @@ def _convert_value(name, value):
         # bounding box or polygon fragment the path names (#1246)
         from django.contrib.gis.geos import GEOSGeometry
         return value if isinstance(value, GEOSGeometry) else _UNCHANGED
+    if name == "operates_on" and isinstance(value, dict):
+        # the publish diff of the record to record couplings of #985: it
+        # arrives from the relation flow already in the shape the write
+        # mapper reads ({"add": [...], "remove": [...]}), so nothing is
+        # converted - the branch only lets it pass the overlay gate;
+        # anything which is not the diff falls through to _UNCHANGED
+        return value
     if name == "time_extents":
         # rows arrive as instances (the row, the validated relationship);
         # answer the dict shape the extraction answered, which is what

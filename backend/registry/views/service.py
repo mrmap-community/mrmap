@@ -1,5 +1,5 @@
 from camel_converter import to_camel
-from django.db.models import Count, Exists, F, OuterRef, Prefetch, Subquery
+from django.db.models import Exists, F, OuterRef, Prefetch, Subquery
 from django.db.models import Value as V
 from django.db.models.functions import Coalesce
 from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema, extend_schema_view
@@ -13,6 +13,7 @@ from extras.viewsets import (AsyncCreateMixin, ExtendedPreloadIncludesMixin,
                              HistoryInformationViewSetMixin,
                              NestedModelViewSet,
                              ObjectPermissionCheckerViewSetMixin,
+                             PermissionVisibilityMixin,
                              PreloadNotIncludesMixin, SerializerClassesMixin,
                              SparseFieldMixin)
 from notify.models import BackgroundProcess, ProcessNameEnum
@@ -27,8 +28,7 @@ from registry.models.harvest import HarvestingJob, PeriodicHarvestingJob
 from registry.models.metadata import (DatasetMetadataRecord,
                                       FeatureTypeRemoteMetadata, Keyword,
                                       Language, MetadataRelation, MimeType,
-                                      ReferenceSystem, ServiceMetadataRecord,
-                                      Style, TimeExtent)
+                                      ReferenceSystem, Style, TimeExtent)
 from registry.models.monitoring import (CatalogueServiceMonitoringSetting,
                                         WebFeatureServiceMonitoringSetting,
                                         WebMapServiceMonitoringSetting)
@@ -42,15 +42,21 @@ from registry.models.service import (CatalogueService,
                                      WebMapServiceOperationUrl)
 from registry.models.update import WebMapServiceUpdateSetting
 from registry.querys.alerts import (SERVICE_KIND_OF, alert_records,
-                                    alerts_requested, has_alert_annotations)
-from registry.querys.service import LayerPrefetch
-from registry.querys.explorer import ServiceExplorerMixin, catalogue_records
+                                    alerts_requested, answer_page_alerts,
+                                    defer_alert_annotations,
+                                    has_alert_annotations)
+from registry.querys.service import (LayerPrefetch,
+                                     answer_page_inherited_attributes,
+                                     inherited_attributes_are_a_condition)
+from registry.querys.explorer import ServiceExplorerMixin
 from registry.serializers.service import (
     CatalogueServiceCreateSerializer, CatalogueServiceOperationUrlSerializer,
     CatalogueServiceSerializer, FeatureTypeSerializer, LayerSerializer,
     WebFeatureServiceCreateSerializer, WebFeatureServiceSerializer,
     WebMapServiceCreateSerializer, WebMapServiceListSerializer,
     WebMapServiceOperationUrlSerializer, WebMapServiceSerializer)
+from registry.views.shares import ServiceShareViewSetMixin
+from registry.views.visibility import VisibilityWritePermissions
 from registry.tasks.service import build_ogc_service
 from registry.helper.preview import PreviewError, feature_preview_image, preview
 from rest_framework_json_api.views import ModelViewSet
@@ -157,15 +163,31 @@ class ServiceAlertAnnotationMixin:
         return super().filter_queryset(queryset)
 
     def paginate_queryset(self, queryset, *args, **kwargs):
-        """Read the rows behind the references of the alerts of a page.
+        """Answer the alerts for the rows of the page alone (#1424).
 
-        The references of the alerts name rows of other resources, and a page
-        of services shares nothing of them with any other page: they are read
-        once for the page, so that no request asks the database per service or
-        per alert it answers.
+        The pagination answers a list with a COUNT and the slice of the
+        page, and both read more rows than the page shows - while the
+        alerts answer a subquery per attribute of every row a statement
+        reads. A page annotated through the whole table therefore paid its
+        derivation for rows the answer never shows, which turned a
+        `page[size]=1` answer into a full-table scan on the live rig. The
+        page is read without the alerts in its SELECT
+        (`defer_alert_annotations` keeps them where they still decide the
+        request: in the filters and the sort), and the attention is
+        answered on exactly the rows of the page afterwards
+        (`answer_page_alerts`), one statement bounded by the page size.
+
+        The rows behind the references of the alerts are read with it: a
+        page of services shares nothing of them with any other page, so
+        they are read once for the page, and no request asks the database
+        per service or per alert it answers.
         """
+        alerts = has_alert_annotations(queryset)
+        if alerts:
+            queryset = defer_alert_annotations(queryset)
         page = super().paginate_queryset(queryset, *args, **kwargs)
-        if page and has_alert_annotations(queryset):
+        if page and alerts:
+            answer_page_alerts(page)
             self.alert_records = alert_records(page)
         return page
 
@@ -231,8 +253,12 @@ class PreviewImageRenderer(JSONRenderer):
         return super().render(data, accepted_media_type, renderer_context)
 
 
-@extend_schema_view(preview=extend_schema(operation_id="preview_WebMapService"))
+@extend_schema_view(
+    preview=extend_schema(operation_id="preview_WebMapService"),
+    share=extend_schema(operation_id="share_WebMapService"),
+    revoke_share=extend_schema(operation_id="revoke_share_WebMapService"))
 class WebMapServiceViewSet(
+    PermissionVisibilityMixin,
     ServicePreviewMixin,
     ServiceAlertAnnotationMixin,
     ServiceExplorerMixin,
@@ -242,6 +268,7 @@ class WebMapServiceViewSet(
     ExtendedPreloadIncludesMixin,
     PreloadNotIncludesMixin,
     HistoryInformationViewSetMixin,
+    ServiceShareViewSetMixin,
     ModelViewSet,
 ):
     """ Endpoints for resource `WebMapService`
@@ -341,7 +368,9 @@ class WebMapServiceViewSet(
     ordering_fields = ["id", "title", "abstract", "hits",
                        "date_stamp", "has_alert", "monitoring_failed_at",
                        "update_review_required_at", "update_failed_at"]
-    permission_classes = [DjangoObjectPermissionsOrAnonReadOnly]
+    # the visibility write of #739 belongs to the publish capability, not to
+    # the viewset's change axis (#1808)
+    permission_classes = [VisibilityWritePermissions]
     task_function = build_ogc_service
 
     def get_task_kwargs(self, request, serializer):
@@ -491,12 +520,76 @@ class LayerViewSetMixin(
     ordering_fields = ["id", "title", "abstract",
                        "hits", "scale_max", "scale_min", "date_stamp", "mptt_lft", "mptt_rgt", "mptt_depth"]
 
+    def derives_inherited_attributes(self) -> bool:
+        """Whether the statement of this request answers the derivation itself.
+
+        A request narrows or orders its rows by an inherited attribute when it
+        asks a condition about one of them, which only the statement of the
+        request can answer; see
+        ``registry.querys.service.inherited_attributes_are_a_condition``.
+
+        Returns:
+            bool: True if the derivation stays inside the statement
+        """
+        if getattr(self, 'swagger_fake_view', False):
+            # drf-spectacular builds a throw-away view to read the schema; it
+            # has no request to decide a read shape from and it inspects the
+            # annotated queryset, so the derivation stays where it was
+            return True
+        return inherited_attributes_are_a_condition(
+            getattr(self, 'request', None), self.filterset_class)
+
+    def reads_inherited_attributes_per_page(self) -> bool:
+        """Whether the list of this viewset is read without the derivation.
+
+        Only the flat resource list: the nested endpoint of a service already
+        answers the derivation for the layers of that service alone, which is
+        the read #1315 established for it and pins with its statement shape.
+        The statement of the flat list selects every layer the request filters
+        keep - in the reported case every layer of the deployment - which is
+        why a 25-row page paid the whole-registry derivation (#1825).
+
+        Returns:
+            bool: True if the page answers the derivation for its rows
+        """
+        return (getattr(self, 'action', None) == 'list'
+                and not self.derives_inherited_attributes()
+                and not isinstance(self, NestedModelViewSet))
+
     def get_queryset(self, *args, **kwargs):
         # we need to call the speficic queryset method here on runtime.
         # If the queryset is defined on class level, the query is pregenerated on appserver startup, and no request ist present.
         qs = super().get_queryset(*args, **kwargs)
-        qs = qs.with_inherited_attributes_cte()
+        # A CTE answers one row for every layer its statement selects, so the
+        # statement of the flat list derived the effective values of all
+        # 141,240 layers of the deployment to show the 25 of its page (#1825).
+        # Such a list is read without the derivation, which
+        # `paginate_queryset` answers for the rows of the page; everything else
+        # - a detail answer, the nested list, or a request which filters or
+        # sorts the derivation - keeps it inside its statement, where the
+        # answer always came from.
+        if not self.reads_inherited_attributes_per_page():
+            qs = qs.with_inherited_attributes_cte(
+                None if getattr(self, 'swagger_fake_view', False)
+                else self.request)
         return qs
+
+    def paginate_queryset(self, queryset, *args, **kwargs):
+        """Answer the inherited attributes for the rows of the page alone.
+
+        The counterpart of reading the flat list without the derivation: one
+        statement over the identifiers of the rows of the page, bounded by the
+        page size instead of by the layer table. The values are the ones the
+        statement of the list used to answer - the scope of a CTE decides for
+        how many layers it answers, never which value a layer gets (#1315) -
+        and they land on the rows the page already holds, so the serializers
+        answer what they always answer.
+        """
+        page = super().paginate_queryset(queryset, *args, **kwargs)
+        if page and self.reads_inherited_attributes_per_page():
+            answer_page_inherited_attributes(
+                page, self.request, self.filterset_class)
+        return page
 
 
 class LayerViewSet(
@@ -568,8 +661,12 @@ class NestedWebMapServiceOperationUrlViewSet(
     """
 
 
-@extend_schema_view(preview=extend_schema(operation_id="preview_WebFeatureService"))
+@extend_schema_view(
+    preview=extend_schema(operation_id="preview_WebFeatureService"),
+    share=extend_schema(operation_id="share_WebFeatureService"),
+    revoke_share=extend_schema(operation_id="revoke_share_WebFeatureService"))
 class WebFeatureServiceViewSet(
+    PermissionVisibilityMixin,
     ServicePreviewMixin,
     ServiceAlertAnnotationMixin,
     ServiceExplorerMixin,
@@ -578,6 +675,7 @@ class WebFeatureServiceViewSet(
     ObjectPermissionCheckerViewSetMixin,
     PreloadNotIncludesMixin,
     HistoryInformationViewSetMixin,
+    ServiceShareViewSetMixin,
     ModelViewSet,
 ):
     """ Endpoints for resource `WebFeatureService`
@@ -719,7 +817,9 @@ class WebFeatureServiceViewSet(
     ordering_fields = ["id", "title", "abstract", "hits",
                        "date_stamp", "has_alert", "monitoring_failed_at",
                        "update_review_required_at", "update_failed_at"]
-    permission_classes = [DjangoObjectPermissionsOrAnonReadOnly]
+    # the visibility write of #739 belongs to the publish capability, not to
+    # the viewset's change axis (#1808)
+    permission_classes = [VisibilityWritePermissions]
     task_function = build_ogc_service
 
     def get_task_kwargs(self, request, serializer):
@@ -1011,24 +1111,21 @@ class CatalogueServiceViewSetMixin(
         return qs
 
     def with_harvesting_stats(self, qs):
-        harvested_total_count_needed = self.check_sparse_fields_contains(
-            "harvestedTotalCount")
-        harvested_dataset_count_needed = self.check_sparse_fields_contains(
-            "harvestedDatasetCount") or harvested_total_count_needed
-        harvested_service_count_needed = self.check_sparse_fields_contains(
-            "harvestedServiceCount") or harvested_total_count_needed
+        """Keep the counters of the harvesting out of the statement of the page.
 
-        for needed, field, model in (
-            (harvested_dataset_count_needed, "harvested_dataset_count", DatasetMetadataRecord),
-            (harvested_service_count_needed, "harvested_service_count", ServiceMetadataRecord),
-        ):
-            if needed:
-                count = catalogue_records(model).annotate(
-                    count=Count("pk", distinct=True)).values("count")
-                qs = qs.annotate(**{field: Coalesce(Subquery(count), 0)})
-        if harvested_total_count_needed:
-            qs = qs.annotate(harvested_total_count=(
-                F("harvested_dataset_count") + F("harvested_service_count")))
+        Three correlated ``COUNT(DISTINCT ...)`` over the join tables of the
+        harvesting answered the records of a catalogue once per row the page
+        read, so the cost of a page grew with the harvest volume of the rows it
+        happened to show: one catalogue of 273,509 relations cost half a second
+        on its own and the twelve of a page cost 1.35 s, while the same page
+        without those attributes answered in 21 ms (#1826).
+
+        The counters are answered for the rows of the page afterwards by
+        `registry.querys.explorer.answer_harvest_counts` - one grouped statement
+        per kind of record over the identifiers of the page - and only to a
+        request which asks for them at all, by the rule of
+        `harvest_counts_requested`.
+        """
         return qs
 
     def get_queryset(self, *args, **kwargs):

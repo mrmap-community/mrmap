@@ -6,6 +6,7 @@ from accounts.serializers.users import UserSerializer
 from accounts.utils import organizations_of
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
+from extras.permissions import Visibility
 from extras.serializers import (HistoryInformationSerializer,
                                 ObjectPermissionCheckerSerializer,
                                 StringRepresentationSerializer,
@@ -34,6 +35,8 @@ from registry.models.update import WebMapServiceUpdateSetting
 from registry.ows_lib.client.exceptions import InitialError
 from registry.ows_lib.wms.wms import WebMapServiceClient
 from registry.querys.alerts import SERVICE_KIND_OF
+from registry.querys.explorer import (HARVEST_COUNT_ATTRIBUTES,
+                                      harvest_counts_requested)
 from registry.serializers.metadata import (KeywordSerializer,
                                            MetadataContactSerializer,
                                            MimeTypeSerializer,
@@ -41,9 +44,10 @@ from registry.serializers.metadata import (KeywordSerializer,
                                            StyleSerializer,
                                            TimeExtentSerializer)
 from registry.serializers.security import WebFeatureServiceOperationSerializer
-from rest_framework.exceptions import ValidationError
-from rest_framework.fields import (BooleanField, DateTimeField, IntegerField,
-                                   SerializerMethodField, URLField)
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.fields import (BooleanField, ChoiceField, DateTimeField,
+                                   IntegerField, SerializerMethodField,
+                                   URLField)
 from rest_framework.reverse import reverse
 from rest_framework_gis.fields import GeometryField
 from rest_framework_json_api.relations import (
@@ -383,6 +387,136 @@ class ServiceAlertSerializerMixin(ModelSerializer):
         abstract = True
 
 
+class VisibilityField(ChoiceField):
+    """The tri-state answer of #739, read from the queryset's annotation.
+
+    The list annotates ``visibility`` over guardian's tables in its own SELECT,
+    so a page answers the field without a query per row. A serializer which
+    gets an object of a queryset that did not annotate it - an included service
+    of a layer list, a future relation - omits the attribute, exactly like
+    :class:`ServiceAlertSerializerMixin` omits an alert state it was not given:
+    the answer belongs to the query which decided to answer it, and a field
+    which asked one query per row there is the growth
+    ``tests/django/registry/tests_query_performance.py`` refuses.
+    """
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault('choices', Visibility.choices)
+        # the answer is derived from the grants of the resource, so a client
+        # never has to know it: only a PATCH which deliberately moves the
+        # resource across the public axis names the field at all
+        kwargs.setdefault('required', False)
+        super().__init__(**kwargs)
+
+
+class VisibilitySerializerMixin(ModelSerializer):
+    """Answers and writes the visibility tri-state of a service (#739).
+
+    The read is the annotation; the write is one axis only: a PATCH which
+    names ``public`` gives the anonymous view grant to the anonymous viewer
+    role group and a PATCH which names ``organization-internal`` takes it
+    back. Publishing is the act of the ``publish_resource`` permission;
+    withdrawing from the public is the same act reversed and additionally
+    allowed for whoever manages the resource's access rules.
+
+    ``restricted`` is never writable: it is the absence of both the public
+    grant and the organization-wide one, and shaping it deliberately is the
+    sharing surface of #740, not a detail of this endpoint.
+
+    The base is ``ModelSerializer`` and not ``object``, like
+    :class:`ServiceAlertSerializerMixin`: DRF collects the declared fields of a
+    class through its metaclass, so a field declared on a plain mixin is never
+    seen - the same lesson #1267 records for the ownership field.
+    """
+
+    visibility = VisibilityField(
+        label=_("visibility"),
+        help_text=_(
+            "who may see this resource: public means anonymous visitors "
+            "hold the view permission, organization-internal means a role of "
+            "the owning organization does - the state every new resource "
+            "starts in - and restricted means neither; only public and "
+            "organization-internal are writable"))
+
+    def update(self, instance, validated_data):
+        """Writes the asked visibility, or nothing at all.
+
+        The request is decided before the first write: the endpoint answers
+        400 or 403 without touching the resource, because there is no
+        transaction around a PATCH which would undo the other attributes of
+        the very same request after the visibility was refused.
+        """
+        requested = validated_data.pop('visibility', None)
+        if requested is not None:
+            self.check_visibility_write(instance, requested)
+        instance = super().update(instance, validated_data)
+        if requested is not None:
+            self.apply_visibility(instance, requested)
+        return instance
+
+    @staticmethod
+    def current_visibility(instance):
+        """The answered state of one resource, asked with the list's own SQL.
+
+        The write path needs the state which is, and the representation of the
+        object it just changed needs the state which now is. Both ask the very
+        expression the list annotates, for exactly one row, so a decision and
+        the answer about it cannot disagree.
+        """
+        return instance.__class__.objects.filter(
+            pk=instance.pk).with_visibility().values_list(
+                'visibility', flat=True).first()
+
+    def check_visibility_write(self, instance, requested):
+        """Refuse a visibility a caller may not write, before anything is sent.
+
+        Raises:
+            ValidationError: ``restricted`` (never writable) or the withdrawal
+                of a resource which is not public
+            PermissionDenied: the caller holds neither the publish permission
+                nor, for the way back, the management of the access rules
+        """
+        from extras.permissions import allowed
+
+        app = instance._meta.app_label
+        user = getattr(self.context.get('request'), 'user', None)
+
+        if requested == Visibility.PUBLIC:
+            if not allowed(user, f'{app}.publish_resource', instance):
+                raise PermissionDenied(
+                    _('The publish permission of this resource is required '
+                      'to make it public.'))
+        elif requested == Visibility.ORGANIZATION_INTERNAL:
+            if self.current_visibility(instance) != Visibility.PUBLIC.value:
+                raise ValidationError({
+                    'visibility': _(
+                        'Only a public resource can be withdrawn from the '
+                        'public; the remaining grants of a resource are '
+                        'managed by the sharing of access rules.')})
+            if not (allowed(user, f'{app}.publish_resource', instance)
+                    or allowed(user, f'{app}.manage_access_rules',
+                               instance)):
+                raise PermissionDenied(
+                    _('The publish permission or the management of the '
+                      'access rules of this resource is required to withdraw '
+                      'it from the public.'))
+        else:
+            raise ValidationError({
+                'visibility': _(
+                    'restricted is answered by the grants a resource does '
+                    'not carry; it is not writable here.')})
+
+    def apply_visibility(self, instance, requested):
+        """Move the resource across the public axis, the request being decided."""
+        from extras.permissions import set_public
+
+        set_public(instance, requested == Visibility.PUBLIC.value)
+        # the annotation the request read is as old as the request; the
+        # representation of the resource which just moved asks its own answer,
+        # so the payload names the new state and not the one before it
+        instance.visibility = self.current_visibility(instance)
+
+
 @extend_schema_field({
     'type': 'object',
     'format': 'geojson',
@@ -400,13 +534,6 @@ class ServiceExtentField(GeometryField):
 class ExplorerAttributesSerializer(ObjectPermissionCheckerSerializer):
     extent = ServiceExtentField(read_only=True)
     element_count = IntegerField(read_only=True)
-    can_edit = SerializerMethodField(read_only=True)
-
-    def get_fields(self):
-        fields = super().get_fields()
-        if self.Meta.model is not WebMapService:
-            fields.pop('is_accessible', None)
-        return fields
 
     def explorer_fields(self):
         request = self.context.get('request')
@@ -414,30 +541,43 @@ class ExplorerAttributesSerializer(ObjectPermissionCheckerSerializer):
         return [undo_format_field_name(name.strip()) for name in
                 request.GET.get(f'fields[{self.Meta.model.__name__}]', '').split(',')] if request else []
 
+    def answers_allowed_actions(self) -> bool:
+        """Whether ``allowed_actions`` belongs to this representation.
+
+        A request that narrows this resource type with a sparse fieldset
+        gets the hint exactly when it names it - the opt-in rule of
+        ``extent`` and ``element_count``, kept for the permission hint by
+        #738, which also short-circuits ``get_allowed_actions`` so the value
+        is not computed for a renderer that would drop it. A request without
+        any fieldset for this type answers the hint unasked on the detail
+        endpoint and not on a list: a list of a deployment's services is not
+        paid for by screens that do not read the hint.
+        """
+        request = self.context.get('request')
+        if request is None:
+            return False
+        key = f'fields[{self.Meta.model.__name__}]'
+        if key in request.GET:
+            return 'allowed_actions' in self.explorer_fields()
+        return getattr(self.context.get('view'), 'action', None) != 'list'
+
     def to_representation(self, instance):
         result = super().to_representation(instance)
         requested = self.explorer_fields()
-        for name in ('extent', 'element_count', 'can_edit'):
+        for name in ('extent', 'element_count'):
             if name not in requested:
                 result.pop(name, None)
+        if not self.answers_allowed_actions():
+            result.pop('allowed_actions', None)
         return result
 
-    def get_can_edit(self, obj) -> bool:
-        if 'can_edit' not in self.explorer_fields():
-            return False
-        request = self.context.get('request')
-        user = getattr(request, 'user', None)
-        if not (user and user.is_authenticated):
-            return False
-        # the AND of a global and an object permission was one half of the
-        # split answer #727 lists against this hint: it decided differently
-        # from the PATCH endpoint itself. The facade answers both now.
-        from extras.permissions import allowed
-
-        return allowed(
-            user,
-            f'{obj._meta.app_label}.change_{obj._meta.model_name}', obj,
-            checker=self.get_perm_checker())
+    def get_allowed_actions(self, obj) -> list:
+        if not self.answers_allowed_actions():
+            return []
+        # the facade answers the whole action batch with the checker of the
+        # request: the role axes once per request and app, the object axis
+        # from the page the viewset already prefetched (#734, #738)
+        return super().get_allowed_actions(obj)
 
 
 MONITORING_SETTINGS_HELP_TEXT = _("This are the configured monitoring settings.")
@@ -449,8 +589,17 @@ OPERATION_URLS_HELP_TEXT = _("this are the urls to use for the ogc operations.")
 OPERATION_URLS_LABEL = _("operation urls")
 
 
+#: The WMS answers the fields that its list and its detail share from this
+#: base, which is the convention of the project: a field is declared once on
+#: the list serializer and the detail inherits it. The serializers of the WFS
+#: and of the CSW answer list and detail with one class, so they have no
+#: common base to split off and a ListSerializer of their own is not needed -
+#: the asymmetry is which class carries the shared fields, not which fields
+#: are answered (#1479). A list screen of a different shape for one of them
+#: is the point at which it gets a ListSerializer like this one.
 class WebMapServiceListSerializer(
     ServiceAlertSerializerMixin,
+    VisibilitySerializerMixin,
     ExplorerAttributesSerializer,
     StringRepresentationSerializer,
     HistoryInformationSerializer,
@@ -878,6 +1027,7 @@ class FeatureTypeSerializer(
 
 class WebFeatureServiceSerializer(
         ServiceAlertSerializerMixin,
+        VisibilitySerializerMixin,
         ExplorerAttributesSerializer,
         StringRepresentationSerializer,
         HistoryInformationSerializer,
@@ -994,13 +1144,6 @@ class WebFeatureServiceCreateSerializer(
         )
 
 
-class CatalogueServiceOperationUrlSerializer(SystemInfoSerializerMixin, ModelSerializer):
-
-    class Meta:
-        model = CatalogueServiceOperationUrl
-        fields = "__all__"
-
-
 class CatalogueServiceCreateSerializer(
         OrganizationOwnerCreateSerializerMixin,
         SystemInfoSerializerMixin,
@@ -1033,6 +1176,11 @@ class CatalogueServiceSerializer(
     url = HyperlinkedIdentityField(
         view_name="registry:csw-detail",
     )
+    # the counters of the harvesting are not answered by the statement of the
+    # page but by the read of it, which hands them to the instances it selected
+    # (`registry.querys.explorer.ServiceExplorerMixin`). Like `extent` and
+    # `element_count` of `ExplorerAttributesSerializer` they belong to a
+    # representation only when the request asked for them (#1826)
     harvested_dataset_count = IntegerField(read_only=True)
     harvested_service_count = IntegerField(read_only=True)
     harvested_total_count = IntegerField(read_only=True)
@@ -1071,7 +1219,6 @@ class CatalogueServiceSerializer(
         model=HarvestingJob,
         many=True,
         read_only=True,
-        # related_link_url_kwarg="parent_lookup_harvested_through",
     )
     running_harvesting_job = SerializerMethodResourceRelatedField(
         model=HarvestingJob,
@@ -1129,7 +1276,10 @@ class CatalogueServiceSerializer(
         "keywords": KeywordSerializer,
         "created_by": UserSerializer,
         "last_modified_by": UserSerializer,
-        "operation_urls": CatalogueServiceOperationUrlSerializer,
+        # declared below this serializer, so named by path as every other
+        # forward reference here is: one class answers both this include and
+        # the operation-urls endpoint (#1475)
+        "operation_urls": "registry.serializers.service.CatalogueServiceOperationUrlSerializer",
         "owner": OrganizationSerializer,
     }
 
@@ -1144,6 +1294,37 @@ class CatalogueServiceSerializer(
     def get_harvest_job(self, instance):
         return self.alert_record(
             HarvestingJob, getattr(instance, 'harvest_job', None))
+
+    def harvest_counts_answered(self) -> dict:
+        """Which counters of the harvesting belong to this representation.
+
+        The values are answered by the read of the page and not by its statement
+        (`registry.querys.explorer.answer_harvest_counts`), which hands them to
+        the instances it selected and remembers what it answered. The read is the
+        only place which decides, so a representation never renders a counter
+        whose value was never read: the opt-in rule of
+        `ExplorerAttributesSerializer` for ``extent`` and ``element_count``,
+        applied to the counters whose cost made a list which asks nothing of them
+        the most expensive variant of the route (#1826).
+        """
+        view = self.context.get('view')
+        answered = getattr(view, 'harvest_counts_answered', None)
+        if callable(answered):
+            return answered(self.Meta.model)
+        request = self.context.get('request') or getattr(view, 'request', None)
+        if request is None:
+            return {}
+        return harvest_counts_requested(
+            request, self.Meta.model.__name__,
+            list_view=getattr(view, 'action', None) == 'list')
+
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        answered = self.harvest_counts_answered()
+        for name in HARVEST_COUNT_ATTRIBUTES:
+            if not answered.get(name):
+                result.pop(name, None)
+        return result
 
 
 class CatalogueServiceOperationUrlSerializer(SystemInfoSerializerMixin, ModelSerializer):

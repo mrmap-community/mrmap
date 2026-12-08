@@ -410,7 +410,13 @@ probe's ``layers`` M2M into the fetch — the rows are only needed inside
     batches after commit-safe ordering (file first or row first is decided by
     the same reasoning as #1208/#1237: rows are the durable index, the sweep
     tolerates leftovers). Propose the method as ``for_cleanup_batch()`` on a
-    shared manager of the result models (#1397's example name).
+    shared manager of the result models (#1397's example name). **Shipped
+    (#1394):** the projection is ``ProbeResultQuerySet.for_cleanup_batch()``
+    (``registry/managers/monitoring.py``, inherited by every concrete result
+    model from the abstract base); the sweep pages it with a named
+    ``[:N]`` bound, deletes the files and clears each page with one
+    ``update(response_body=None)`` - the file-before-row order of #1208
+    kept. Guarded green in ``tests_task_sql_monitoring``.
 
 Family: update jobs (scoping for #1393)
 #######################################
@@ -518,14 +524,24 @@ The download side:
     ``handle_total_records_defined`` (line 555) registers the chord ids (bulk
     INSERT), reports the process (UPDATE), logs the plan (INSERT) and publishes
     the download chord. One ``job.save()`` per fire. **Classification:
-    optimize (small)**: the locked read can carry
-    ``select_related("service__auth")`` so the client build costs no extra
-    SELECT; low priority.
+    optimize (small)** — **done by #1392**: the locked read is the manager
+    plan ``HarvestingJob.objects.for_client_access()``
+    (``select_related("service", "service__auth")``, locked with
+    ``select_for_update(of=("self",))`` so the join never widens to the
+    catalogue's rows) and the client build pays no extra SELECT; and
+    ``handle_total_records_defined`` reads its ``_http_request()`` ONCE
+    instead of once per planned round trip — the fan-out of a big
+    catalogue had been paying history and user SELECTs per planned page
+    for a dict that never varied. Guarded by ``TotalRecordsFanOutShapeTest``
+    and ``ForClientAccessTest``.
 
 ``call_fetch_records`` (``registry/tasks/harvest.py:1594``)
     Job SELECT ``select_related("service","service__auth")`` — the narrow
-    plan is *already* right here (this is the pattern #1397 wants; reuse it in
-    ``for_harvest_task()`` candidates rather than re-inventing). Per answered
+    plan is *already* right here (this is the pattern #1397 wants; #1392
+    centralized it as ``for_client_access()`` on
+    ``HarvestingJobQuerySet`` — the manager forwards — and the download
+    task, the total-records task and the chunk's shared-service read all
+    go through it). Per answered
     page, ``_store_page`` (``registry/models/harvest.py:1067``):
 
 .. list-table::
@@ -543,9 +559,15 @@ The download side:
        registration index — the count matches on ``job_id`` and then filters
        ``requested_url`` against every row of the job. On the 411 k-record
        backlog of #892/#1237 this reads O(job backlog) per *page* —
-       **index candidate** ``["job_id","requested_url"]`` (schema change,
-       belongs with a migration in #1392; run
-       ``scripts/migration_graph_smoke.py`` before pushing)
+       **landed with #1392** as ``tmpmd_page_dedup_idx``, a ``HashIndex``
+       over ``requested_url`` alone rather than the proposed composite:
+       Postgres hash indexes are single-column, and the btree alternative
+       refuses index tuples over ~2.7 KB while this URLField stores 4096
+       characters — a GetRecords GET carrying a big filter XML would then
+       break the INSERT of the file itself (#1263 learned the same for the
+       registration identity). Equality-only is all the guard asks, and the
+       ``job_id`` filter reads the handful of rows a repeated url can
+       belong to. Guarded by ``StorePageShapeTest`` (catalog + plan)
    * - page storage
      - per-record storage write + one ``bulk_create`` batch per page,
        ``ignore_conflicts`` — deliberately *no* ``save()`` scheduling here;
@@ -594,11 +616,14 @@ The import side (the highest-volume path in the deployment):
        catalogue's stored capabilities document from storage** and computes
        the origin url for the record's identifier
      - already reduced from three document reads per record to one by #1044;
-       the remaining cost is one document read+parse *per record* while the
-       document is identical for the whole run. Cache the parsed document
-       (or the client) per chunk/task process — keep the #1044 semantics:
-       a missing document still raises ``CapabilitiesBackupMissing`` for the
-       run, not a per-record workaround
+       #1392 caches the client per chunk: the chunk task loads ONE service
+       instance and hands it to every ``import_md_metadata_file`` of its ids
+       (``shared_service``), whose ``client`` cached_property then reads and
+       parses the document once per chunk. The #1044 semantics hold — a
+       document gone from the storage still raises
+       ``CapabilitiesBackupMissing`` for the run, with one loud report and
+       an unflagged backlog; only the boundary moved, so such a run ends
+       one chunk later. Guarded by ``CapabilitiesDocumentReadShapeTest``
    * - ``PersistenceHandler.persist_all`` per record *file* (line 1770)
      - the whole mapping/persistence machinery per file, including the
        ``get_or_create``-mode writes of the shared lookup tables (keywords,
@@ -609,7 +634,14 @@ The import side (the highest-volume path in the deployment):
        transaction. The reducible cost is the per-file lookup-table round
        trips: candidates are per-chunk lookup caches (read-mostly tables;
        conflicts stay safe) — measure first, this is #1395 fixture work
-       (10/100+ records per chunk)
+       (10/100+ records per chunk). **Measured by #1392** on a real
+       full-path chunk of 10 records with unique identifiers: 433
+       statements, 43.3 per record; the five shared lookup tables (keyword,
+       language, iso category, time extent, reference system) cost 3
+       statements per record each, all riding unique indexes. **Keep**: a
+       cross-record cache would change the transactional meaning of the
+       shared ``PersistenceHandler`` for every importer in the platform to
+       shave same-connection lookups of ~15 statements per record
    * - ``update_relations`` (line 1863)
      - ``harvested_through.add(service)`` M2M (existing-ids SELECT +
        INSERT-when-new) + one ``HarvestedMetadataRelation`` write per record
@@ -620,7 +652,13 @@ The import side (the highest-volume path in the deployment):
        every record, plus one for an insufficient-quality record
      - on warning-heavy catalogues this multiplies rows and files per record;
        keep the audit trail but consider coalescing identical warnings per
-       chunk (decision for #1392, evidence needed)
+       chunk (decision for #1392, evidence needed). **Measured by #1392**:
+       the clean full-path chunk above writes ZERO ``HarvestingLog`` rows —
+       the multiplication only happens where a catalogue actually
+       misbehaves, and every row names the record whose mapping warned.
+       **Keep**: coalescing across records would take the attribution out
+       of the audit trail that exists to give it, and the machine-readable
+       per-record answer is the #919 quality flag already
    * - row exit
      - row ``delete()`` + storage delete on commit (success) or one
        ``UPDATE`` flagging ``has_import_error`` (failure, #895)
@@ -679,7 +717,11 @@ The housekeeping side of the family:
     ``registry/models/harvest.py:1614``). **Not enough evidence** — the
     drop-directory path sees at most one batch of files per 5-minute fire in
     practice; leave it to #1395 to capture whether the per-row scheduling
-    shape deserves the chunk path instead.
+    shape deserves the chunk path instead. **Decided by #1392 from the
+    captures**: volume arrives through the chord-built chunk path (#859),
+    which is where the per-row shape would matter; the drop-directory seam
+    publishes one import per committed file of a hand-delivered batch.
+    **Keep** the single-row scheduling.
 
 Family: registration metadata collection (scoping for #1392)
 ############################################################
@@ -768,7 +810,13 @@ Family: the alert refresh (scoping for #1394)
        prefix*: list the per-kind prefixes once and diff against the named
        files, or bound the check to a slower cadence than the alert refresh.
        This is the one scoped storage-vs-SQL change #1394 should take from
-       this audit
+       this audit. **Taken (#1394):** the refresh collects the named
+       documents of every kind and answers them with ONE listing per named
+       prefix - a filesystem storage is walked below the document
+       directory once (the real layout is ``xml_documents/<pk>/``, so the
+       answerable prefix is that directory, not the service kind); a
+       storage which cannot be listed keeps the per-name probe. Guarded
+       green in ``tests/django/registry/tests_task_sql_alert_refresh.py``.
    * - the write
      - ``ServiceAlert.objects.all().delete()`` + ``bulk_create(rows)`` in one
        transaction (line 576)
@@ -776,9 +824,21 @@ Family: the alert refresh (scoping for #1394)
        previous one — #1030); add ``batch_size`` to the ``bulk_create`` so a
        deployment-wide alert set does not become one monster statement, and
        let #1395 assert the row-stability (an open alert keeps its identity)
+       **Shipped (#1394):** ``batch_size=500``; the transaction and the row
+       identities are unchanged.
 
 Family: conformity checks (scoping for #1394)
 ##############################################
+
+.. note::
+    **Retired (#1458, #1530).** The three tasks and their liveness guard
+    left with #1458; #1530 then removed the rest of the family - models,
+    managers, enums, the plugin helpers, the seed fixtures and all twelve
+    tables - through ``registry/migrations/0062_retire_conformity_check_family``,
+    per the decision record of gate #1528
+    (:ref:`etf-conformity-retirement`). Everything below describes the
+    state as scoped for #1394 and stays as its audit trail; the
+    keep-or-remove question it left open is closed by the removal.
 
 ``run_conformity_check`` (``registry/tasks/conformity.py:25``)
     Run SELECT (1) + ``run.config`` FK deref (1) + a sub-task publish. Two
@@ -791,11 +851,28 @@ Family: conformity checks (scoping for #1394)
   ``self.job`` resolve to on today's Celery (request attributes, not rows),
   the status/progress/phase writes were SQL statements in the old backend and
   are dead weight or errors on the new one. Verify at test time and retire.
+  **Retired (#1394):** the ``self.task``/``self.job`` reads and writes are
+  gone from the module (``bind=True`` with them); a source guard in
+  ``tests/django/registry/tasks/tests_conformity_tasks.py`` kept the seam
+  out while the family still existed. That guard module retired with the
+  tasks (#1458) and the module it guarded retired with the family (#1530),
+  so the seam has no code left to keep it out of.
 - no first-party caller of ``async_run_conformity_check`` exists on develop
   (no view, serializer, model hook or ``send_task`` names it). The tasks are
   registered and reachable by name only. **Not enough evidence** for an
   optimization verdict of any kind — #1394 should first establish whether the
   family is still wired, and only then touch its SQL.
+  **Established (#1394):** nothing dispatches the family anywhere - backend,
+  fixtures or frontend. And it could not answer even a by-name delivery:
+  the tasks fetch ``ConformityCheckRun.objects``, the ABSTRACT base of the
+  four sibling run tables, so the base read names a relation the migration
+  history never created (pinned by ``tests_conformity_tasks`` until that
+  guard retired with #1458). The family is dead code, not a
+  query-optimization candidate; the dispatcher read was scoped with
+  ``select_related("config")`` and the worker's second config read rode the
+  run's own ``config_id``, and the keep-or-remove decision of the whole
+  family - models, managers and tasks - was with its owners, asked on
+  #1394, and closed by the removal (#1530).
 
 ``run_conformity_check_etf`` / ``run_conformity_check_internal``
     (lines 44/88) Run SELECT + concrete-config SELECT (1 each); the checkers
@@ -803,8 +880,12 @@ Family: conformity checks (scoping for #1394)
     polling/progress step and the internal plugin reads the record's stored XML
     backup. Bounded and dominated by the external ETF polling, not by SQL.
     ``ConformityCheckRunManager.has_running_check``
-    (``registry/managers/conformity.py``) answers ``.count() != 0`` where
-    ``.exists()`` suffices — one-line manager fix, in place, no new method.
+    (``registry/managers/conformity.py``) answered ``.count() != 0`` where
+    ``.exists()`` suffices — one-line manager fix, no new method.
+    **Done (#1394):** ``exists()``; the method's ``metadata=`` filter named
+    a field no concrete run model carries either - like the tasks it
+    belonged to, that was a keep-or-remove question, not a query plan. The
+    manager itself retired with the family (#1530).
 
 Family: security log analysis (scoping for #1394)
 ##################################################
@@ -819,6 +900,41 @@ Family: security log analysis (scoping for #1394)
     (``HttpResponseLog.save`` on commit, #1153) — a busy secured service makes
     this the most frequent task in the deployment, but V1 does not change the
     architecture; record it for whoever eventually owns the sampling story.
+
+    **The per-row dispatch is the intent (#1459).** #1459 (CEL-14) asked whether
+    one message per logged response is deliberate or a batch task waiting to
+    happen; the answer is stated on the task and on its hand-off now. What this
+    task computes belongs to one row: the pixels of the map which that one
+    response returned, stored in the analyzed row which is a OneToOne of that
+    same response. A task over a pending set would still do this work row by row
+    inside itself, while adding the two things the present hand-off needs neither
+    of — a query collecting the rows without an analyzed row yet, and a schedule
+    running that query — and would put every pending response of a busy service
+    into one slot, so that one picture which cannot be decoded costs the whole
+    set instead of one message. The hand-off being ``HttpResponseLog.save`` on
+    commit means a message exists exactly for a row which is visible, and the
+    volume stays the operator's decision: only a service whose
+    ``ProxySetting.log_response`` is on logs responses at all.
+
+    Two claims of the audit's premise did not hold, which is recorded so nobody
+    re-audits against them: an exchange spawns **one** task, not "2-3 (start +
+    one per row + finish)", and there is no start task, no finish task and no
+    SQL ``exists`` check anywhere in this path — neither now nor at ``6e66bcb6c``,
+    the commit #1440 re-verified against. One ``apply_async`` in
+    ``registry/models/security.py`` and none in ``registry/proxy/`` is the whole
+    dispatch, and
+    ``tests/django/registry/tasks/tests_security_log_analysis.py`` pins the count
+    per logged row.
+
+    What the issue leaves with a person, because both are scope beyond
+    documenting an intent: the two files an exchange writes below
+    ``MEDIA_ROOT/security_proxy/logs/`` (the request body and the response
+    content) are taken back by **no** sweep — while the other file stores of the
+    deployment each have one (probe artifacts, the background-process files of
+    #1208, the incidents of #1319, the slow-request dumps, the harvest temporary
+    files of #1295), the proxy log has neither a retention setting nor a sweeper;
+    and the task publishes to ``default``, which is the queue question #1455
+    owns.
 
 Family: notify housekeeping (scoping for #1394)
 ###############################################
@@ -872,7 +988,11 @@ Family: system housekeeping (scoping for #1394)
      - **index candidate** ``("recorded_at",)`` on ``CeleryTaskAttempt``
        (schema change, small; with it both sweeps become index reads against
        the capped 200 k table). ``for_retention()`` as a named method is
-       optional — the filter is used once
+       optional — the filter is used once.
+       **Shipped (#1394):** the ``attempt_recorded_idx`` migration; the
+       plan guard is in ``system/test_task_sql_guards``. ``for_retention()``
+       was left out on purpose - one consumer of a one-line filter is the
+       trivial #1397 rule 6 refuses to wrap.
    * - abandon page loop
      - ``filter(outcome="", started_at__lt=...)`` — the
        ``started_at``/``(queue,started_at)`` indexes cover it
@@ -975,12 +1095,13 @@ enough evidence).
      - per-service ``storage.exists()`` per fire; ``bulk_create`` batch size;
        annotation side already optimal
    * - ``run_conformity_check`` + ``_etf`` + ``_internal``
-     - not enough evidence
-     - no first-party dispatcher on develop; retired task-result seam writes;
-       establish liveness first, plus the ``has_running_check`` exists fix
+     - retired (#1458, #1530)
+     - the audit verdict was "establish liveness first"; nothing dispatched
+       them, the tasks left with #1458 and the whole family was removed by
+       #1530 - see the family section
    * - ``async_analyze_log``
      - already optimal
-     - 1 SELECT + ≤1 INSERT; volume is architecture (per logged response)
+     - 1 SELECT + ≤1 INSERT; the per-row volume is the intent, confirmed (#1459)
    * - ``delete_expired_background_processes`` /
        ``delete_expired_operational_incidents``
      - already optimal
@@ -993,7 +1114,8 @@ enough evidence).
      - zero SQL
    * - ``bound_task_attempt_samples``
      - **optimize**
-     - ``recorded_at`` index candidate; loop shape already fine
+     - ``recorded_at`` index shipped with #1394 (``attempt_recorded_idx``);
+       loop shape already fine
    * - ``refresh_capacity_snapshot``
      - already optimal
      - cache + budgets + indexed attempt windows (#1326)
@@ -1025,7 +1147,7 @@ rewrite PR.
      - 1 row
    * - ``TemporaryMdMetadataFile.for_harvest_import()``
      - ``TemporaryMdMetadataFileManager``
-       (``registry/managers/havesting.py:514``)
+       (``registry/managers/harvesting.py:514``)
      - ``import_md_metadata_file`` (both chunk and single importers)
      - ``select_related("job","job__service","job__service__auth")``
        chainable; ``select_for_update(of=("self",))`` stays an explicit,
@@ -1081,22 +1203,36 @@ Scoping for the follow-up issues
 ################################
 
 #1392 — harvesting, import, registration
-    In expected-payoff order:
+    (**shipped by #1392** — each item with its verdict, evidence in the
+    family tables above, guards on the :ref:`celery-task-sql-regression`
+    page):
 
-- capabilities-document cache per chunk in the import path
-  (``md_metadata_file_to_db`` line 1749) — one storage read + parse per
-  *chunk* instead of per record; preserve the #1044 error contract.
-- ``TemporaryMdMetadataFile.for_harvest_import()`` centralization (mechanical,
-  after the measurement).
-- ``["job_id","requested_url"]`` index for the per-page duplicate guard
-  (``_store_page`` / ``get_stored_page_count``) — migration; run
-  ``scripts/migration_graph_smoke.py`` before pushing.
-- per-file lookup-table round trips in ``PersistenceHandler`` during the
-  import (measure at 10/100+ chunk fixtures first; per-record commit stays).
-- per-warning ``job.log`` coalescing (only if a warning-heavy fixture shows
-  multiplication).
-- decide ``check_for_files_to_import``'s single-row scheduling vs the chunk
-  path from a capture.
+- capabilities-document cache per chunk in the import path — **shipped**:
+  one service instance per chunk, shared into every record's import; the
+  client's cached_property reads the document once per chunk and the #1044
+  error contract moves to chunk granularity.
+- ``TemporaryMdMetadataFile.for_harvest_import()`` centralization — landed
+  with #1397; #1392 added the download half, ``for_client_access()`` on
+  ``HarvestingJobQuerySet`` (explicitly forwarded on the hand-written
+  ``HarvestingJobManager``), used by both download tasks and the chunk's
+  shared-service read, the row lock always explicit at the call site
+  (``select_for_update(of=("self",))``, rule 3 of the conventions).
+- ``["job_id","requested_url"]`` index for the per-page duplicate guard —
+  **shipped as ``tmpmd_page_dedup_idx``**, a hash index over
+  ``requested_url`` alone: Postgres hash indexes are single-column and the
+  btree alternative breaks the INSERT of big-filter pages on this
+  4096-character URLField (deviation argued in the family table and the
+  Meta comment).
+- per-file lookup-table round trips in ``PersistenceHandler`` — measured on
+  a real 10-record chunk, **keep** (constant per record, unique-indexed,
+  and the cache would change the #895 transactional meaning of the handler
+  every importer shares).
+- per-warning ``job.log`` coalescing — measured (zero warning rows on a
+  clean chunk), **keep**: the rows are the audit trail naming the warned
+  record.
+- ``check_for_files_to_import`` single-row scheduling vs the chunk path —
+  **keep** the single-row seam; volume runs go through the chord-built
+  chunk path.
 
 #1393 — monitoring, update
     - layers double-read + lazy FK chain + per-check probe write in
@@ -1110,16 +1246,20 @@ Scoping for the follow-up issues
       the first PR).
 
 #1394 — housekeeping, alerts, security, conformity, notify, system
-    - ``missing_capabilities_rows``: replace per-service ``storage.exists()``
-      with per-prefix listings (or a slower dedicated cadence); add
-      ``batch_size`` to the alert ``bulk_create``.
-    - probe-artifact purge: paged read + batched ``update`` behind
-      ``for_cleanup_batch()``.
-    - ``CeleryTaskAttempt``: add the ``recorded_at`` index; optional
-      ``for_retention()``.
-    - conformity: establish whether the tasks are wired at all; retire the
-      ``self.task``/``self.job`` task-result seam; ``has_running_check``
-      ``count`` → ``exists``.
+    (**shipped** — the four items below landed; the keep-or-remove question
+    of the whole conformity family was closed by its removal in #1530,
+    see the family section):
+
+- ``missing_capabilities_rows``: replace per-service ``storage.exists()``
+  with per-prefix listings (or a slower dedicated cadence); add
+  ``batch_size`` to the alert ``bulk_create``.
+- probe-artifact purge: paged read + batched ``update`` behind
+  ``for_cleanup_batch()``.
+- ``CeleryTaskAttempt``: add the ``recorded_at`` index; optional
+  ``for_retention()`` (left out — one consumer of a one-line filter).
+- conformity: establish whether the tasks are wired at all; retire the
+  ``self.task``/``self.job`` task-result seam; ``has_running_check``
+  ``count`` → ``exists``.
 
 Coverage checklist for #1395
 ############################

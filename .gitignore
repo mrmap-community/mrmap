@@ -28,6 +28,12 @@ htmlcov/
 **/*coverage-report.xml
 **/*coverage-report.json
 
+# release gates (#1583): candidate document and verdicts CI generates, never committed
+backend/openapi-candidate.json
+release-api.json
+release-version.json
+release-upgrade.json
+
 # Django stuff:
 *.log
 local_settings.py
@@ -96,5 +102,14 @@ lerna-debug.log*
 
 /backend/media
 /.env
-# local per-host OpenCode MCP overrides (dev-only DSN) - never commit
-/.opencode/
+# local per-host OpenCode MCP overrides (dev-only DSN) - never commit;
+# the project skills in .opencode/skills are tracked deliverables
+/.opencode/*
+!/.opencode/skills/
+
+# runtime benchmark run directories (#1396) - what scripts/task_perf_runner.sh
+# writes from inside the test container; the report belongs in a CI artifact,
+# never in the repository. Under backend/ because that is the container's bind
+# mount, so the artifact path of the nightly and this ignore are one path.
+/backend/task-perf/
+/backend/task-perf-heavy/

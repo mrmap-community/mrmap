@@ -42,8 +42,8 @@ from registry.mappers.persistence.handler import PersistenceHandler
 from registry.models.document import MetadataDocumentModelMixin
 from registry.models.metadata_query import VALID_RELATIONS
 from registry.settings import REGISTRATION_REQUEST_TIMEOUT_SECONDS
-from requests import Request, Session
-from requests.adapters import HTTPAdapter
+from extras.ssrf import GuardedHTTPAdapter, GuardedSession
+from requests import Request
 from requests.exceptions import ConnectionError, Timeout
 from simple_history.models import HistoricalRecords
 from urllib3 import Retry
@@ -477,9 +477,10 @@ class Keyword(models.Model):
 
     class Meta:
         ordering = ["keyword"]
-        indexes = [
-            models.Index(fields=["keyword"])
-        ]
+        # no plain index over the column: the UNIQUE constraint below is a
+        # btree index over exactly it, and a second, non-unique twin on a
+        # Text column only doubled the insert cost of every new keyword
+        # (#1481)
         constraints = [
             models.UniqueConstraint(
                 name="%(app_label)s_%(class)s_unique_keywords",
@@ -527,13 +528,19 @@ def fetch_metadata_document(link, reference="the reference"):
         MetadataFetchUnreachable: the server could not be reached at all
         NoContent: an answer which is no document (status or empty body)
     """
-    session = Session()
+    # the link is the onlineResource of an external metadata document: the host policy judges
+    # where it may connect (#1474, SEC-16)
+    session = GuardedSession()
     retries = Retry(
         total=3,
         read=False,
         backoff_factor=0.1
     )
-    session.mount(link, HTTPAdapter(max_retries=retries))
+    # the retry adapter is mounted on the prefix of the link so that only this download
+    # retries, and it has to be a `GuardedHTTPAdapter`: `Session.mount` *replaces* the
+    # adapter of the scheme, so mounting the plain one here would drop the host policy again
+    # for exactly the path which fetches a link an upstream document advertised (#1474)
+    session.mount(link, GuardedHTTPAdapter(max_retries=retries))
     # FUTURE: Re add authentication
     request = Request(method="GET",
                       url=link,
@@ -660,36 +667,44 @@ def couple_document(content, link, describes):
         record, never a fabricated one (#1261)
     """
     mappers = MDMetadataXmlMapper.from_xml(content)
-    data = mappers[0].xml_to_django()
-    parsed_instance = data[0]
-    handler = PersistenceHandler(
-        mapper=mappers[0],
-        defaults={
-            "dataset": {
-                "origin": MetadataOriginEnum.CAPABILITIES.value,
-                "origin_url": link
+    try:
+        data = mappers[0].xml_to_django()
+        parsed_instance = data[0]
+        handler = PersistenceHandler(
+            mapper=mappers[0],
+            defaults={
+                "dataset": {
+                    "origin": MetadataOriginEnum.CAPABILITIES.value,
+                    "origin_url": link
+                }
             }
-        }
-    )
-    created_instances = handler.persist_all()
-    # search by unique file_identifier to get the created record.
-    created_instance = next(
-        (
-            v for k, v in created_instances.get(parsed_instance.__class__, {}).items()
-            if parsed_instance.file_identifier in k
-        ),
-        None
-    )
+        )
+        created_instances = handler.persist_all()
+        # search by unique file_identifier to get the created record.
+        created_instance = next(
+            (
+                v for k, v in created_instances.get(parsed_instance.__class__, {}).items()
+                if parsed_instance.file_identifier in k
+            ),
+            None
+        )
 
-    if not created_instance:
-        logging.warning(
-            f"can not create record with fileIdentifier: {parsed_instance.file_identifier}")
-        return None
+        if not created_instance:
+            logging.warning(
+                f"can not create record with fileIdentifier: {parsed_instance.file_identifier}")
+            return None
 
-    drop_superseded_relations_for_link(link, describes, created_instance)
-    created_instance.add_metadata_relation(
-        related_object=describes)
-    return created_instance
+        drop_superseded_relations_for_link(link, describes, created_instance)
+        created_instance.add_metadata_relation(
+            related_object=describes)
+        return created_instance
+    finally:
+        # one coupling reads the mapping of its own document and nobody reads
+        # it again: a registration which couples a hundred references to one
+        # document would otherwise leave a parsed copy of it in the
+        # process-global cache until the TTL (#1415)
+        for mapper in mappers:
+            mapper.release_cache()
 
 
 def drop_superseded_relations_for_link(link, describes, created_instance):
@@ -715,14 +730,36 @@ def drop_superseded_relations_for_link(link, describes, created_instance):
     the work row's own url, so the registration keeps closing stale
     couplings after its consumer moved from ``RemoteMetadata`` to the work
     queue.
+
+    The loop this shape replaced loaded every superseded record whole and
+    DELETEd one relation-set per roundtrip; every superseded record shares
+    the class of ``created_instance``, so the relation columns are the same
+    for all of them and one aggregate delete answers the whole pair (#1482).
     """
-    superseded = created_instance.__class__.objects.filter(
-        origin_url=link).exclude(pk=created_instance.pk)
-    for stale_record in superseded:
-        stale_record.remove_metadata_relation(
-            related_object=describes,
-            internal=False,
-            origin=MetadataOriginEnum.CAPABILITIES.value)
+    superseded_ids = list(
+        created_instance.__class__.objects.filter(
+            origin_url=link).exclude(pk=created_instance.pk)
+        .values_list('pk', flat=True))
+    if not superseded_ids:
+        # nothing is taken back here, so nothing can fail either: the loud
+        # answer for a described class without a column stays bound to an
+        # actual removal, exactly as per-record it did
+        return
+    described_field, record_field = MetadataRelation.relation_columns(
+        describes, created_instance)
+    if described_field is None:
+        raise ValueError(
+            "remove_metadata_relation must be cited the described "
+            "element whose coupling is taken back.")
+    kwargs = {
+        described_field: describes,
+        f'{record_field}__in': superseded_ids,
+    }
+    MetadataRelation.objects.select_for_update().filter(
+        is_internal=False,
+        origin=MetadataOriginEnum.CAPABILITIES.value,
+        **kwargs
+    ).delete()
 
 
 FK_TARGET_WMS = "registry.WebMapService"
@@ -1131,17 +1168,6 @@ class LayerMetadata(AbstractMetadata):
     class Meta:
         abstract = True
 
-    # def save(self, *args, **kwargs):
-    #    adding = self._state.adding
-    #    super().save()
-    #    if adding:
-    #        xml = MdMetadata.from_field_dict(self.__dict__)
-    #        xml_string = xml.serializeDocument()
-    #        # open: documents are created on the fly by registry.models.DocumentModelMixin
-    #        Document.objects.create(layer_metadata=self,
-    #                               xml=xml_string,
-    #                              xml_backup=xml_string)
-
 
 class FeatureTypeMetadata(AbstractMetadata):
 
@@ -1312,6 +1338,42 @@ class MetadataRelation(models.Model):
             models.UniqueConstraint(
                 name="unique_service_metadata_representation_for_wfs",
                 fields=["service_metadata", "wfs"]
+            ),
+            # a coupling of a dataset record to one element is stored once per
+            # kind of coupling (#1483). The key is the one
+            # :meth:`MetadataRecord.add_metadata_relation` re-asserts on - the
+            # filled columns plus `is_internal`, and `origin` is a filled
+            # column - because the table holds rows of one pair on purpose:
+            # the imported evidence of a document, the coupling a curator
+            # maintains (`publication_kind`) and the EDITOR coupling a
+            # collection finds already standing beside its own are separate
+            # rows, which `tests/django/registry/tasks/
+            # tests_reference_work_queue.py` pins for the collection. A key
+            # without `origin` would refuse what that flow writes.
+            # Only the layer and the feature type are named: the check
+            # constraint `one_related_object_selected` allows a dataset record
+            # beside no other element. The service block above is narrower
+            # than this and predates it; these two mirror their own write path.
+            models.UniqueConstraint(
+                name="unique_dataset_metadata_representation_for_layer",
+                fields=["is_internal", "origin", "dataset_metadata", "layer"]
+            ),
+            models.UniqueConstraint(
+                name="unique_dataset_metadata_representation_for_feature_type",
+                fields=["is_internal", "origin", "dataset_metadata",
+                        "feature_type"]
+            ),
+            # the pair of one service metadata record and one dataset metadata
+            # record is stored once per kind of coupling (#985), the same key
+            # #1483 established for the element couplings: the table keeps the
+            # imported evidence and the curator's declaration of one pair as
+            # separate rows on purpose, and the declaration itself is asserted
+            # idempotently by add_metadata_relation - re-linking an already
+            # linked pair re-asserts the row instead of stacking a second one.
+            models.UniqueConstraint(
+                name="unique_service_metadata_operates_on_dataset_metadata",
+                fields=["is_internal", "origin", "service_metadata",
+                        "dataset_metadata"]
             )
         ]
 
@@ -1332,6 +1394,49 @@ class MetadataRelation(models.Model):
     def is_publishable(self) -> bool:
         """ Return True if a curator added this relation with the intention to publish it. """
         return self.publication_kind == MetadataRelationPublicationEnum.CURATED_PUBLICATION
+
+    def coupled_objects(self) -> list:
+        """The registered objects this row couples, records and element alike.
+
+        The ends a permission decision asks about (#985): the row fills one
+        or two record columns and at most one described-element column; an
+        empty column answers no object. Unfilled columns never reach the
+        database - the FK descriptor of a null id answers None.
+        """
+        columns = list(self.DESCRIBED_OBJECT_FIELDS.values()) + \
+            list(self.RECORD_FIELDS.values())
+        return [obj for obj in (getattr(self, column) for column in columns)
+                if obj is not None]
+
+    def take_back(self):
+        """Take this curator's coupling back and republish the declaring document.
+
+        The ``srv:operatesOn`` row which this pair serialized leaves the
+        service metadata record's document WITH the relation: the publish
+        names the removal of exactly the entry this pair contributes, and the
+        write mapper then removes exactly that row - the evidence which the
+        harvested document brought in beside it is not named and stays, which
+        is D7's ownership of harvested facts (#985). A row without a service
+        metadata end has no document to heal: the capabilities reference of
+        an element coupling is answered live by
+        :attr:`registry.models.service.ServiceElement.published_metadata_links`.
+        """
+        from registry.mappers.publish import publish_document
+
+        entry = None
+        service = self.service_metadata
+        dataset = self.dataset_metadata
+        if service is not None and dataset is not None and dataset.origin_url:
+            # exactly the entry the pair serializes; a pair without a
+            # printable location serialized nothing, so there is no row to
+            # take out and no document to publish
+            entry = {"uuidref": str(dataset.file_identifier),
+                     "href": dataset.origin_url}
+        with atomic():
+            self.delete()
+            if entry is not None:
+                publish_document(service,
+                                 {"operates_on": {"remove": [entry]}})
 
     @property
     def publication_url(self) -> str:
@@ -1536,13 +1641,23 @@ class MetadataRecord(MetadataTermsOfUse, AbstractMetadata):
         relation which is already there instead of stacking a second row
         beside it. A class without a column of its own raises instead of
         writing an unrenderable half row (#1261).
+
+        The lock is not what makes this idempotent: `select_for_update` locks a
+        row which is already there and nothing at all for a missing one, so two
+        writers of the same pair both see no row and both insert. What refuses
+        the second one is the unique constraint of the pair in
+        :class:`MetadataRelation.Meta` (#1483).
         """
         kwargs = {}
         described_field, record_field = MetadataRelation.relation_columns(
             related_object, self)
         if described_field is not None:
             kwargs[described_field] = related_object
-            kwargs["origin"] = origin if origin else MetadataOriginEnum.CAPABILITIES.value
+        # the origin is a filled column of every row, also of the record to
+        # record pairs of #985 which name no described element: defaulting it
+        # inside the element branch only left a pair insert without a value
+        # for the NOT NULL column (#985).
+        kwargs["origin"] = origin if origin else MetadataOriginEnum.CAPABILITIES.value
         kwargs[record_field] = self
 
         with atomic():
@@ -1568,6 +1683,69 @@ class MetadataRecord(MetadataTermsOfUse, AbstractMetadata):
                 "remove_metadata_relation must be cited the described "
                 "element whose coupling is taken back.")
         kwargs = {described_field: related_object, record_field: self}
+        MetadataRelation.objects.select_for_update().filter(
+            is_internal=internal,
+            origin=origin,
+            **kwargs
+        ).delete()
+
+    def add_record_relation(self, other_record, origin=None, is_internal=False):
+        """Assert the coupling of this record to another metadata record (#985).
+
+        The record to record pair of D5's "service metadata to dataset
+        metadata" kind: one row, filled in the SERVICE column with the service
+        metadata record and in the DATASET column with the dataset metadata
+        record, no matter which of the two declares it - which is how "each
+        declared directional relationship is stored once" holds when both
+        screens can link the same pair. Idempotent and locked like
+        :meth:`add_metadata_relation`; two records of the SAME kind have no
+        combination in the table and raise instead of writing a half row.
+
+        The declaration direction lives in the request, not in the row: the
+        row answers the pair, the api answers the created row to the declaring
+        side either way.
+        """
+        records = {self.__class__.__name__: self,
+                   other_record.__class__.__name__: other_record}
+        columns = [MetadataRelation.RECORD_FIELDS.get(name) for name in records]
+        if None in columns or len(set(columns)) != 2:
+            raise ValueError(
+                "add_record_relation couples a service metadata record with a "
+                "dataset metadata record; any other combination has no place "
+                "in MetadataRelation.")
+
+        kwargs = {
+            MetadataRelation.RECORD_FIELDS[name]: records[name]
+            for name in records
+        }
+        kwargs["origin"] = origin if origin else MetadataOriginEnum.EDITOR.value
+        kwargs["is_internal"] = is_internal
+
+        with atomic():
+            relation, _ = MetadataRelation.objects.select_for_update().get_or_create(
+                **kwargs
+            )
+        return relation
+
+    def remove_record_relation(self, other_record, internal, origin):
+        """Take back the coupling of this record to another metadata record.
+
+        Keyed on the pair plus `internal` and `origin` exactly like
+        :meth:`remove_metadata_relation` keys on element plus flags: a
+        curator's declaration is taken back through these flags only, never
+        beside them (#985).
+        """
+        columns = {MetadataRelation.RECORD_FIELDS.get(cls.__name__)
+                   for cls in (self.__class__, other_record.__class__)}
+        if None in columns or len(columns) != 2:
+            raise ValueError(
+                "remove_record_relation takes back the coupling of a service "
+                "metadata record with a dataset metadata record.")
+        kwargs = {
+            MetadataRelation.RECORD_FIELDS[cls.__name__]: cls_instance
+            for cls, cls_instance in
+            ((record.__class__, record) for record in (self, other_record))
+        }
         MetadataRelation.objects.select_for_update().filter(
             is_internal=internal,
             origin=origin,
@@ -1671,7 +1849,7 @@ class DatasetMetadataRecord(MetadataRecord):
     )
 
     objects = DatasetMetadataRecordManager()
-    history = DefaultHistoryManager()
+    change_stats = DefaultHistoryManager()
 
     class Meta:
         verbose_name = _("dataset metadata")
@@ -1734,7 +1912,7 @@ class ServiceMetadataRecord(MetadataRecord):
         excluded_fields=("keywords_list", "search_vector",),
         bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
     )
-    history = DefaultHistoryManager()
+    change_stats = DefaultHistoryManager()
 
     class Meta:
         indexes = [
@@ -1791,7 +1969,7 @@ class ApplicationMetadataRecord(MetadataRecord):
     )
 
     objects = ApplicationMetadataRecordManager()
-    history = DefaultHistoryManager()
+    change_stats = DefaultHistoryManager()
 
     class Meta:
         verbose_name = _("application metadata")
@@ -1828,7 +2006,11 @@ class DatasetMetadataRecordKeywordsLink(models.Model):
         # the first release. Then remove these db_table overrides to use
         # Django's default through-model table names.
         db_table = "registry_datasetmetadatarecord_keywords"
-        unique_together = (("datasetmetadatarecord", "keyword"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=("datasetmetadatarecord", "keyword"),
+                name="unique_keyword_per_dataset_metadata_record"),
+        ]
 
 
 class ServiceMetadataRecordKeywordsLink(models.Model):
@@ -1847,7 +2029,11 @@ class ServiceMetadataRecordKeywordsLink(models.Model):
     class Meta:
         # Remove at the first-release migration reset to use Django's default name.
         db_table = "registry_servicemetadatarecord_keywords"
-        unique_together = (("servicemetadatarecord", "keyword"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=("servicemetadatarecord", "keyword"),
+                name="unique_keyword_per_service_metadata_record"),
+        ]
 
 
 class ApplicationMetadataRecordKeywordsLink(models.Model):
@@ -1866,4 +2052,8 @@ class ApplicationMetadataRecordKeywordsLink(models.Model):
     class Meta:
         # Remove at the first-release migration reset to use Django's default name.
         db_table = "registry_applicationmetadatarecord_keywords"
-        unique_together = (("applicationmetadatarecord", "keyword"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=("applicationmetadatarecord", "keyword"),
+                name="unique_keyword_per_application_metadata_record"),
+        ]

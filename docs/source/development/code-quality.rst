@@ -49,7 +49,7 @@ Hooks can be bypassed, so they do not replace required CI checks.
 Checks run on a temporary export of the index or the actual pushed tree, including when a ref
 other than the checked-out branch is pushed. Partially staged edits and working files are left
 untouched. Existing remote refs are compared with the remote object Git supplies. A new ref uses
-the merge base with the fetched remote default branch (or ``<remote>/master``); without that
+the merge base with the fetched remote default branch (or ``<remote>/develop``); without that
 baseline, its entire tree is checked. Fetch the remote if a comparison object is missing.
 Deleted remote refs need no checks. Each updated ref is checked separately.
 
@@ -63,7 +63,7 @@ changes, using the resolver described in :doc:`prebuilt-images`:
    python3 scripts/dev_image_id.py --resolve --image frontend --build
 
 Hooks reuse or pull matching images; they never build an image or install host Node/GDAL.
-Every invocation asks ``scripts/agent_capacity`` before starting Docker, creates a separate
+Every invocation requires external admission before starting Docker, creates a separate
 Compose project with no published dependency ports, and removes its containers, networks and
 volumes afterwards, including on failure or interruption. Cached images remain available.
 The frontend image seeds its disposable dependency volume, so no ``npm ci`` is needed for each
@@ -101,7 +101,7 @@ updates and remote ref deletions need no scan. Uninstalling the managed hooks cl
 The presence of ``SONAR_TOKEN`` also enables scanning without the persisted requirement.
 
 The defaults are organization ``mrmap-community``, project ``mrmap-community_mrmap`` and target
-branch ``master``. Set ``SONAR_ORGANIZATION``, ``SONAR_PROJECT_KEY`` or ``SONAR_TARGET_BRANCH`` in
+branch ``develop``. Set ``SONAR_ORGANIZATION``, ``SONAR_PROJECT_KEY`` or ``SONAR_TARGET_BRANCH`` in
 the launcher if those differ. These identifiers are public; the token stays in the environment
 and is never saved by the hooks. Setup does not create a token or change project permissions.
 
@@ -186,15 +186,6 @@ CI combines only artifacts from its own workflow run, publishes ``backend-covera
 on 75% of the combined statement and branch opportunities (Coverage.py's total). This is
 not a separate 75% line or branch threshold.
 
-Static security analysis
-------------------------
-
-``.github/workflows/codeql.yml`` scans Python and JavaScript/TypeScript using CodeQL's
-``security-extended`` queries on pull requests, branch pushes and a weekly schedule. It does
-not need to start the application. Findings appear in GitHub code scanning after the workflow
-runs. Code scanning must be available/enabled for the repository; avoid enabling GitHub's
-separate default setup alongside this advanced workflow.
-
 SonarCloud analysis
 -------------------
 
@@ -250,7 +241,7 @@ To enable analysis, a repository administrator must:
 
 Without both repository variables, the analysis job is skipped. Once enabled, a missing or
 invalid token fails analysis. Pull requests from forks and runs by Dependabot skip this job
-because they do not receive the analysis secret; their existing QA and CodeQL checks still
+because they do not receive the analysis secret; their existing QA checks still
 run. The workflow uses ``pull_request`` and does not run fork code with privileged credentials.
 Renovate pull requests from branches in this repository can run analysis normally.
 
@@ -273,8 +264,7 @@ Repository settings
 
 The workflow checks fail on errors. To enforce them at merge time, maintainers must add the
 quality jobs as required status checks in the branch ruleset after their first successful run.
-Workflow files alone do not configure branch protection. CodeQL alert severities can also be
-enforced through repository rulesets.
+Workflow files alone do not configure branch protection.
 
 After onboarding, the ``sonarcloud`` check can also be required for branches whose pull
 requests have access to the analysis token. Do not require a SonarCloud result for fork or

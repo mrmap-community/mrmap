@@ -5,8 +5,62 @@ x-proxy-env: &proxy-env
   https_proxy:
   HTTP_PROXY:
   HTTPS_PROXY:
-  no_proxy: ${no_proxy:-localhost},backend,celery-worker,flower,pgadmin,docker-api,grafana,victoria-logs
-  NO_PROXY: ${NO_PROXY:-localhost},backend,celery-worker,flower,pgadmin,docker-api,grafana,victoria-logs
+  no_proxy: ${no_proxy:-localhost},backend,celery-worker,flower,pgadmin,docker-api,grafana,victoria-logs,victoria-metrics,victoria-traces
+  NO_PROXY: ${NO_PROXY:-localhost},backend,celery-worker,flower,pgadmin,docker-api,grafana,victoria-logs,victoria-metrics,victoria-traces
+
+x-otel-env: &otel-env
+  # The environment of the optional OpenTelemetry integration of #1779, listed
+  # for the three services which own a serving process: the web tier, the Celery
+  # worker children and Beat. Compose interpolates .env only into entries this
+  # file names, so a knob which is not listed here never reaches the container -
+  # the same reason #1473 lists its transport-security block and #1617 its
+  # process shape. Names carry **no value** on purpose: unset stays unset, the
+  # OpenTelemetry SDK sees nothing and keeps its own default, and a deployment
+  # which sets none of them runs with telemetry off, which is the shipped shape
+  # (system/telemetry.py returns before it imports anything when
+  # MRMAP_OTEL_ENABLED is unset). What each of them does, and the values the ADR
+  # proposes as a starting point rather than as tuning, is documented in
+  # docs/source/development/observability-integration.rst.
+  MRMAP_OTEL_ENABLED:
+  # identity. OTEL_SERVICE_NAME is the operator's one lever over the resource: the
+  # integration names the role itself (mrmap-http / mrmap-worker / mrmap-beat)
+  # unless this says otherwise, and the value is trusted as operator content of
+  # this file - the same environment which chooses the two endpoints and the
+  # sampler's rate, and which no caller of the application can write to.
+  # OTEL_RESOURCE_ATTRIBUTES is deliberately not listed: system/telemetry.py writes
+  # the resource attribute by attribute, so a variable which names any attribute -
+  # the SDK metadata and the per-process instance id included - would ask for
+  # something the integration does not read.
+  OTEL_SERVICE_NAME:
+  # the two complete URLs of the receiving stores; no exporter is created for a
+  # signal which has none, and there is no third endpoint: OTLP logs are deferred
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:
+  OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:
+  OTEL_EXPORTER_OTLP_TIMEOUT:
+  # the rate of the parent-based head sampler, which decides the local roots and
+  # keeps a trusted internal producer's decision (the sampler itself is fixed by
+  # system/telemetry.py, so OTEL_TRACES_SAMPLER is deliberately not listed)
+  OTEL_TRACES_SAMPLER_ARG:
+  # the bounds of the batch processor and of the periodic metric reader
+  OTEL_BSP_MAX_QUEUE_SIZE:
+  OTEL_BSP_MAX_EXPORT_BATCH_SIZE:
+  OTEL_BSP_SCHEDULE_DELAY:
+  OTEL_METRIC_EXPORT_INTERVAL:
+  # the stable HTTP semantic conventions, and cumulative export so a restart of
+  # one writer does not read as a counter reset of the fleet
+  OTEL_SEMCONV_STABILITY_OPT_IN:
+  OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE:
+  # the span budget of ADR-0003; exception text is dropped outright, so these
+  # bound only the attributes which survive the privacy policy
+  OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT:
+  OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT:
+  OTEL_SPAN_EVENT_COUNT_LIMIT:
+  OTEL_SPAN_LINK_COUNT_LIMIT:
+  # A policy, not a knob, and therefore a value: only the W3C trace context is
+  # propagated. Baggage (the default of this variable alongside tracecontext)
+  # would let whoever publishes a task name a key that travels on to the worker
+  # and back into the response headers, and nothing in MrMap needs that.
+  OTEL_PROPAGATORS: tracecontext
 
 services:
 
@@ -71,25 +125,55 @@ services:
   # Done
 
   redis:
-    image: library/redis:8.10.3-alpine
+    image: library/redis:8.12.1-alpine
     restart: unless-stopped
+    # #1618: the eviction policy comes from docker/redis/redis.conf (see there
+    # for why volatile-lru is the policy which cannot drop broker keys); the
+    # maxmemory is the deployment's number and overridable per .env. The
+    # command-line form outranks the config file, so this is THE bound.
+    # #1473: the same channel carries `--requirepass`. It cannot live in the
+    # committed redis.conf - redis expands no variable inside a config file,
+    # and a committed file is no place for a secret - so it is a CLI argument
+    # from the deployment's .env, and `:?` makes an unset value fail the way
+    # DB_PASSWORD does: an instance which is the broker, the result backend
+    # and the cache of this fleet must never answer an unauthenticated
+    # client. Every client of the project reads the same variable
+    # (MrMap/settings.py). The value reaches the server through the
+    # container's own environment - `$$`, not an interpolated `$` - so it stays
+    # out of the published service config and out of `docker inspect`. A compose
+    # variable cannot name the image's own
+    # `redis-server` binary path, hence `sh -c`. Read-only rootfs is not
+    # added here: the service writes its RDB snapshots and its temp files to
+    # /data (the named volume).
+    command: ["sh", "-c", "exec redis-server /usr/local/etc/redis/redis.conf --maxmemory \"${REDIS_MAXMEMORY:-768mb}\" --requirepass \"$$REDIS_PASSWORD\""]
     volumes:
       - type: volume
         source: mem-db-data
         target: /data
+      - type: bind
+        source: ./docker/redis/redis.conf
+        target: /usr/local/etc/redis/redis.conf
+        read_only: true
     networks:
       - mrmap-internal
     environment:
       - loglevel=error
+      # the credential both the server (``--requirepass`` above) and the
+      # healthcheck below read; `:?` at compose level is what refuses an
+      # unauthenticated instance of #1473
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # the credential of the service itself: since #1473 the instance only
+      # answers an authenticated client, `redis-cli ping` alone would make a
+      # healthy redis read as unhealthy
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping"]
       interval: 5s
       timeout: 3s
       retries: 10
       start_period: 2s
 
   docker-api:
-    image: haproxy:3.4-alpine
+    image: haproxy:3.5-alpine
     user: "0:0"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -130,26 +214,94 @@ services:
       - mrmap-internal
       - docker-status
     environment:
-      <<: *proxy-env
+      # the optional OpenTelemetry integration of #1779 (see x-otel-env); the web
+      # tier owns the HTTP instrumentation, so its one extra name is the native
+      # list of URLs that instrumentation stays out of. Left unset on purpose: the
+      # upstream Django instrumentor reads this variable itself and matches it
+      # against the absolute URL of the request, and the reference deployment runs
+      # no HTTP healthcheck against the web tier, so there is nothing to exclude by
+      # default. A deployment which adds one names its probe path here.
+      <<: [*proxy-env, *otel-env]
+      OTEL_PYTHON_DJANGO_EXCLUDED_URLS:
       SYSTEM_STATUS_DOCKER_PROJECT: "${COMPOSE_PROJECT_NAME}"
       SYSTEM_STATUS_DOCKER_URL: "http://docker-api:2375"
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
       # deployer knob of Django's host allow-list (#949), ";"/"," separated, empty = presets only
       DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-}"
+      # deployer knobs of the fetch host policy (#1474): CIDR lists which open or close
+      # the ranges the backend may connect to when it fetches a URL somebody else wrote.
+      # docs/source/administration/fetch-host-policy.md
+      MRMAP_FETCH_ALLOW_NETWORKS: "${MRMAP_FETCH_ALLOW_NETWORKS:-}"
+      MRMAP_FETCH_DENY_NETWORKS: "${MRMAP_FETCH_DENY_NETWORKS:-}"
+      # The transport-security block of #1473, so that the opt-outs documented
+      # in docs/source/development/environment.rst are reachable from the
+      # deployment's .env at all: compose interpolates .env only into entries
+      # this file names, so a variable which is not listed here never reaches
+      # Django, and an operator who follows the documentation to narrow one
+      # setting of the block narrows nothing. Listed for all three services
+      # which import the settings, as #1474 does for its fetch policy: one
+      # deployment value read by one module must read the same in the web tier
+      # and in the workers, or the boot warnings of the block (no CORS origins,
+      # redirect without HSTS) say one thing in one process and the opposite in
+      # another.
+      #
+      # A name with **no value** is what makes this work, and it is not the form
+      # used above. ``NAME: "${NAME:-}"`` always *sets* the variable, to the
+      # empty string when .env is silent, and three readers of this family read
+      # an empty value as an explicit decision: ``DJANGO_COOKIE_SECURE=''`` would
+      # ship a production session cookie without ``Secure``, an empty
+      # ``DJANGO_CONTENT_SECURITY_POLICY`` turns the policy off, and
+      # ``DJANGO_SECURE_HSTS_SECONDS=''`` does not even parse. Passing a knob
+      # through that way would therefore weaken the deployment the moment it is
+      # wired, which is the opposite of what the block is for. A name on its own
+      # is passed only when the environment of the compose run actually carries
+      # it: unset stays unset, settings.py sees no value and keeps the default
+      # of the deployment mode. (The same property is why no name below may ever
+      # appear in ``docker/backend/.mrmap.env``: a name declared here with no
+      # value and nothing to pass is *removed* from the container, the
+      # ``env_file`` included - measured against this file's own env_file, which
+      # keeps its other entries and loses only the shadowed one. None of these
+      # names is in that file, and one added there would silently stop working.)
+      DJANGO_SECURE_SSL_REDIRECT:
+      DJANGO_SECURE_HSTS_SECONDS:
+      DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS:
+      DJANGO_SECURE_HSTS_PRELOAD:
+      DJANGO_SECURE_CONTENT_TYPE_NOSNIFF:
+      DJANGO_SECURE_REFERRER_POLICY:
+      DJANGO_X_FRAME_OPTIONS:
+      DJANGO_COOKIE_SECURE:
+      DJANGO_CORS_ALLOWED_ORIGINS:
+      DJANGO_CSRF_TRUSTED_ORIGINS:
+      DJANGO_CONTENT_SECURITY_POLICY:
       DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?Please configure DJANGO_SECRET_KEY in the .env file}"
+      # the credential of the shared redis instance (#1473), which this process
+      # reads for its broker, its result backend, its cache and its channel
+      # layer (MrMap/settings.py); the same value the redis service starts with
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}"
       MRMAP_USER: "${DJANGO_ADMIN_USER:?Please configure DJANGO_ADMIN_USER in the .env file}"
       MRMAP_PASSWORD: "${DJANGO_ADMIN_PASSWORD:?Please configure DJANGO_ADMIN_PASSWORD in the .env file}"
       SQL_USER: "${DB_USER:?Please configure DB_PASSWORD in the .env file}"
       SQL_PASSWORD: "${DB_PASSWORD:?Please configure DB_PASSWORD in the .env file}"
-      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-4}
-      # The queueing depth of one HTTP worker of the backend; 4 keeps a cheap
-      # endpoint at its own latency beside a burst of CPU bound requests, which
-      # 1 thread cannot (#1032). See docs/source/development/environment.rst.
-      GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
-      # Websockets are I/O bound and idle, so one ASGI worker serves the open
-      # connections of a deployment; it is a knob only to size an unusual number
-      # of simultaneous connections.
-      GUNICORN_WS_WORKERS: ${GUNICORN_WS_WORKERS:-1}
+      # The process shape of the web tier is resolved by
+      # backend/.bash_scripts/process_defaults.sh, which these lines pass
+      # through untouched; an unset variable stays unset there and lands on
+      # the shipped production defaults (4 workers x 4 threads HTTP, 1 ASGI
+      # websocket worker, no preload). MRMAP_LOW_MEMORY selects the
+      # low-memory shape (1 HTTP worker x 2 threads) of #1617, and
+      # GUNICORN_PRELOAD lets the HTTP workers fork one pre-imported
+      # application; both readings are in
+      # docs/source/development/http-process-profiles.rst (#1617).
+      # The pool bounds which those processes open against PostGIS
+      # (MIN/MAX_BACKEND_RESERVED_CONNECTIONS, #1621) are deliberately not
+      # listed here: settings reads them from the environment, and listing
+      # them with the empty fallback of a pass-through would shadow the
+      # value a deployment sets for them in docker/backend/.mrmap.env, which
+      # is where MAX_BACKEND_RESERVED_CONNECTIONS has always been set.
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-}
+      GUNICORN_WS_WORKERS: ${GUNICORN_WS_WORKERS:-}
+      MRMAP_LOW_MEMORY: ${MRMAP_LOW_MEMORY:-}
+      GUNICORN_PRELOAD: ${GUNICORN_PRELOAD:-}
     env_file:
       - docker/backend/.mrmap.env
     depends_on:
@@ -205,18 +357,92 @@ services:
     networks:
       - mrmap-internal
     environment:
-      <<: *proxy-env
+      # the optional OpenTelemetry integration of #1779 (see x-otel-env): the
+      # worker children and the Beat scheduler are the other two processes which
+      # own an export pipeline of their own
+      <<: [*proxy-env, *otel-env]
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
       # deployer knob of Django's host allow-list (#949), ";"/"," separated, empty = presets only
       DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-}"
+      # deployer knobs of the fetch host policy (#1474): CIDR lists which open or close
+      # the ranges the backend may connect to when it fetches a URL somebody else wrote.
+      # docs/source/administration/fetch-host-policy.md
+      MRMAP_FETCH_ALLOW_NETWORKS: "${MRMAP_FETCH_ALLOW_NETWORKS:-}"
+      MRMAP_FETCH_DENY_NETWORKS: "${MRMAP_FETCH_DENY_NETWORKS:-}"
+      # The transport-security block of #1473, so that the opt-outs documented
+      # in docs/source/development/environment.rst are reachable from the
+      # deployment's .env at all: compose interpolates .env only into entries
+      # this file names, so a variable which is not listed here never reaches
+      # Django, and an operator who follows the documentation to narrow one
+      # setting of the block narrows nothing. Listed for all three services
+      # which import the settings, as #1474 does for its fetch policy: one
+      # deployment value read by one module must read the same in the web tier
+      # and in the workers, or the boot warnings of the block (no CORS origins,
+      # redirect without HSTS) say one thing in one process and the opposite in
+      # another.
+      #
+      # A name with **no value** is what makes this work, and it is not the form
+      # used above. ``NAME: "${NAME:-}"`` always *sets* the variable, to the
+      # empty string when .env is silent, and three readers of this family read
+      # an empty value as an explicit decision: ``DJANGO_COOKIE_SECURE=''`` would
+      # ship a production session cookie without ``Secure``, an empty
+      # ``DJANGO_CONTENT_SECURITY_POLICY`` turns the policy off, and
+      # ``DJANGO_SECURE_HSTS_SECONDS=''`` does not even parse. Passing a knob
+      # through that way would therefore weaken the deployment the moment it is
+      # wired, which is the opposite of what the block is for. A name on its own
+      # is passed only when the environment of the compose run actually carries
+      # it: unset stays unset, settings.py sees no value and keeps the default
+      # of the deployment mode. (The same property is why no name below may ever
+      # appear in ``docker/backend/.mrmap.env``: a name declared here with no
+      # value and nothing to pass is *removed* from the container, the
+      # ``env_file`` included - measured against this file's own env_file, which
+      # keeps its other entries and loses only the shadowed one. None of these
+      # names is in that file, and one added there would silently stop working.)
+      DJANGO_SECURE_SSL_REDIRECT:
+      DJANGO_SECURE_HSTS_SECONDS:
+      DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS:
+      DJANGO_SECURE_HSTS_PRELOAD:
+      DJANGO_SECURE_CONTENT_TYPE_NOSNIFF:
+      DJANGO_SECURE_REFERRER_POLICY:
+      DJANGO_X_FRAME_OPTIONS:
+      DJANGO_COOKIE_SECURE:
+      DJANGO_CORS_ALLOWED_ORIGINS:
+      DJANGO_CSRF_TRUSTED_ORIGINS:
+      DJANGO_CONTENT_SECURITY_POLICY:
       DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?Please configure DJANGO_SECRET_KEY in the .env file}"
+      # the credential of the shared redis instance (#1473), which this process
+      # reads for its broker, its result backend, its cache and its channel
+      # layer (MrMap/settings.py); the same value the redis service starts with
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}"
       MRMAP_USER: "${DJANGO_ADMIN_USER:?Please configure DJANGO_ADMIN_USER in the .env file}"
       MRMAP_PASSWORD: "${DJANGO_ADMIN_PASSWORD:?Please configure DJANGO_ADMIN_PASSWORD in the .env file}"
       SQL_USER: "${DB_USER:?Please configure DB_PASSWORD in the .env file}"
       SQL_PASSWORD: "${DB_PASSWORD:?Please configure DB_PASSWORD in the .env file}"
-      # deployer knob for the worker slots (#1040); empty keeps celery's
-      # own default, see docs/source/development/environment.rst
-      CELERY_WORKER_CONCURRENCY: "${CELERY_WORKER_CONCURRENCY:-}"
+      # deployer knob for the worker slots (#1040); unset or empty now
+      # defaults the worker to 4 slots (#1454) instead of handing celery
+      # its own default of one slot per host core - against the container's
+      # memory limit that pool was the OOM path behind stuck jobs. "auto"
+      # sizes by the container's cgroup quota; see
+      # docs/source/development/environment.rst
+      CELERY_WORKER_CONCURRENCY: "${CELERY_WORKER_CONCURRENCY:-4}"
+      # recycling of one prefork child (#1615): how many tasks a slot runs
+      # before it is replaced, and the kB of peak resident memory (celery
+      # compares ru_maxrss, after a completed task) at which it is replaced.
+      # Empty is the 1000 of the release, not "never": the worker reads this
+      # variable itself and the pool refuses 0, so a value below 1 stops the
+      # worker at start-up. The memory bound ships off because a fresh child
+      # already peaks near 170 MB of the quantity celery compares (ru_maxrss)
+      # and the import path plateaus at 211 MB; the measurement, and which
+      # quantity a deployment has to watch to name a bound, is in
+      # docs/source/development/celery-queues.rst
+      CELERY_WORKER_MAX_TASKS_PER_CHILD: "${CELERY_WORKER_MAX_TASKS_PER_CHILD:-1000}"
+      CELERY_WORKER_MAX_MEMORY_PER_CHILD: "${CELERY_WORKER_MAX_MEMORY_PER_CHILD:-}"
+      # celery reads the revocation window from the environment, not from the
+      # app configuration (celery/worker/state.py), so it belongs to the
+      # service and not to the settings of the project - where the same name
+      # measured inert for years (#1615). The value is the old intent of those
+      # settings: a big catalogue revokes past celery's 50000 default.
+      CELERY_WORKER_REVOKES_MAX: "${CELERY_WORKER_REVOKES_MAX:-2000000}"
     env_file:
       - ./docker/backend/.mrmap.env
     depends_on:
@@ -228,7 +454,12 @@ services:
     cap_add:
       - SYS_PTRACE
     healthcheck:
-      test: ["CMD-SHELL", "celery -A MrMap inspect ping --destination celery@$$HOSTNAME --timeout 2"]
+      # the module probe instead of the celery CLI: the same directed inspect
+      # ping without Django startup, about a quarter less CPU per probe. The
+      # CLI arm spent this whole timeout when the broker was paused, where the
+      # probe reports the same loss in under 4 s (#1616). Interval, timeout,
+      # retries and start_period are the values both arms were measured with.
+      test: ["CMD-SHELL", "python -m system.worker_healthcheck"]
       interval: 15s
       timeout: 10s
       retries: 3
@@ -261,10 +492,63 @@ services:
     networks:
       - mrmap-internal
     environment:
+      # the optional OpenTelemetry integration of #1779 (see x-otel-env): the
+      # Beat scheduler is one of the three processes which own an export
+      # pipeline of its own
+      <<: *otel-env
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
       # deployer knob of Django's host allow-list (#949), ";"/"," separated, empty = presets only
       DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-}"
+      # deployer knobs of the fetch host policy (#1474): CIDR lists which open or close
+      # the ranges the backend may connect to when it fetches a URL somebody else wrote.
+      # docs/source/administration/fetch-host-policy.md
+      MRMAP_FETCH_ALLOW_NETWORKS: "${MRMAP_FETCH_ALLOW_NETWORKS:-}"
+      MRMAP_FETCH_DENY_NETWORKS: "${MRMAP_FETCH_DENY_NETWORKS:-}"
+      # The transport-security block of #1473, so that the opt-outs documented
+      # in docs/source/development/environment.rst are reachable from the
+      # deployment's .env at all: compose interpolates .env only into entries
+      # this file names, so a variable which is not listed here never reaches
+      # Django, and an operator who follows the documentation to narrow one
+      # setting of the block narrows nothing. Listed for all three services
+      # which import the settings, as #1474 does for its fetch policy: one
+      # deployment value read by one module must read the same in the web tier
+      # and in the workers, or the boot warnings of the block (no CORS origins,
+      # redirect without HSTS) say one thing in one process and the opposite in
+      # another.
+      #
+      # A name with **no value** is what makes this work, and it is not the form
+      # used above. ``NAME: "${NAME:-}"`` always *sets* the variable, to the
+      # empty string when .env is silent, and three readers of this family read
+      # an empty value as an explicit decision: ``DJANGO_COOKIE_SECURE=''`` would
+      # ship a production session cookie without ``Secure``, an empty
+      # ``DJANGO_CONTENT_SECURITY_POLICY`` turns the policy off, and
+      # ``DJANGO_SECURE_HSTS_SECONDS=''`` does not even parse. Passing a knob
+      # through that way would therefore weaken the deployment the moment it is
+      # wired, which is the opposite of what the block is for. A name on its own
+      # is passed only when the environment of the compose run actually carries
+      # it: unset stays unset, settings.py sees no value and keeps the default
+      # of the deployment mode. (The same property is why no name below may ever
+      # appear in ``docker/backend/.mrmap.env``: a name declared here with no
+      # value and nothing to pass is *removed* from the container, the
+      # ``env_file`` included - measured against this file's own env_file, which
+      # keeps its other entries and loses only the shadowed one. None of these
+      # names is in that file, and one added there would silently stop working.)
+      DJANGO_SECURE_SSL_REDIRECT:
+      DJANGO_SECURE_HSTS_SECONDS:
+      DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS:
+      DJANGO_SECURE_HSTS_PRELOAD:
+      DJANGO_SECURE_CONTENT_TYPE_NOSNIFF:
+      DJANGO_SECURE_REFERRER_POLICY:
+      DJANGO_X_FRAME_OPTIONS:
+      DJANGO_COOKIE_SECURE:
+      DJANGO_CORS_ALLOWED_ORIGINS:
+      DJANGO_CSRF_TRUSTED_ORIGINS:
+      DJANGO_CONTENT_SECURITY_POLICY:
       DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?Please configure DJANGO_SECRET_KEY in the .env file}"
+      # the credential of the shared redis instance (#1473), which this process
+      # reads for its broker, its result backend, its cache and its channel
+      # layer (MrMap/settings.py); the same value the redis service starts with
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}"
       MRMAP_USER: "${DJANGO_ADMIN_USER:?Please configure DJANGO_ADMIN_USER in the .env file}"
       MRMAP_PASSWORD: "${DJANGO_ADMIN_PASSWORD:?Please configure DJANGO_ADMIN_PASSWORD in the .env file}"
       SQL_USER: "${DB_USER:?Please configure DB_PASSWORD in the .env file}"
@@ -290,10 +574,21 @@ services:
       context: ./
       dockerfile: ./docker/nginx/nginx.Dockerfile
       args:
-        # For Production: Insert the correct schema and the correct hostname and port of the backend
-        - VITE_API_BASE_URL=${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}
-        - VITE_API_PORT=${EXTERNAL_PORT:?Please configure EXTERNAL_PORT in the .env file}
-        - VITE_API_SCHEMA=${EXTERNAL_SCHEME:?Please configure EXTERNAL_SCHEME in the .env file}
+        # The SPA asks the origin it was loaded from for /api, /ws and
+        # /mrmap-proxy, which is the origin this very service proxies to the
+        # backend - so the deployment's address is no longer a build input
+        # (#1873): EXTERNAL_BASE_URL / EXTERNAL_PORT / EXTERNAL_SCHEME decide
+        # which name the edge answers, not which name the bundle calls. An
+        # instance is therefore reachable under localhost, 127.0.0.1 or its
+        # LAN address alike. The three VITE_API_* args of the image stay
+        # available as the explicit override for an api on another origin
+        # (docker/nginx/nginx.Dockerfile); nothing of the shipped stack uses
+        # them, and passing the deployment's own address in would recreate the
+        # CSP connect-src 'self' failure of #1873 for every other hostname.
+        # the exact revision this bundle was built from (#1579); leave it
+        # empty and the About display marks the build as a development
+        # revision instead of naming a revision it cannot prove
+        - MRMAP_BUILD_REVISION=${MRMAP_BUILD_REVISION:-}
     # nginx logs are symlinked to stdout/stderr, ship them into victoria-logs
     logging:
       driver: syslog
@@ -333,7 +628,7 @@ services:
   # structured-data parameters into queryable fields. The HTTP API and the vmui
   # stay network-internal; Grafana is the only web entry point.
   victoria-logs:
-    image: victoriametrics/victoria-logs:v1.53.0
+    image: victoriametrics/victoria-logs:v1.55.0
     restart: unless-stopped
     hostname: "victoria-logs"
     command:
@@ -350,9 +645,89 @@ services:
     networks:
       - mrmap-internal
 
+  # Metrics store of the optional OpenTelemetry path (#1778, epic #1775,
+  # ADR-0003): OTLP/HTTP protobuf in, MetricsQL and the Prometheus-compatible
+  # query API out. Like victoria-logs it publishes no host port - the network
+  # internal HTTP API is read by Grafana, which carries the login.
+  #
+  # Neither `-opentelemetry.promoteResourceAttributes` nor its
+  # `promoteAllResourceAttributes` variant is set, and neither may be added
+  # without a review of the cardinality it lets in: ADR-0003 promotes no
+  # arbitrary resource attribute, so nothing a caller controls becomes a metric
+  # dimension here. Note that *setting the list to empty* is not the way to say
+  # that - VictoriaMetrics counts an empty list as set and refuses to start
+  # beside the `promoteAll` flag, which is what
+  # scripts/otlp_storage_smoke.py checks for by absence rather than value.
+  #
+  # Retention is the ADR's starting proposal for metrics. Retention bounds
+  # *time*, never *bytes*, which is what the memory ceiling of the lightweight
+  # tier and `-storage.minFreeDiskSpaceBytes` below are for: without free space
+  # left on its volume VictoriaMetrics stops merging parts rather than filling
+  # the host's disk.
+  victoria-metrics:
+    image: victoriametrics/victoria-metrics:v1.158.0
+    restart: unless-stopped
+    hostname: "victoria-metrics"
+    command:
+      - "-storageDataPath=/vm-data"
+      - "-retentionPeriod=${VICTORIA_METRICS_RETENTION:-90d}"
+      - "-httpListenAddr=:8428"
+      - "-opentelemetry.usePrometheusNaming"
+      - "-storage.minFreeDiskSpaceBytes=${VICTORIA_METRICS_MIN_FREE_DISK:-1073741824}"
+    # readiness is the store's own answer and not the process existing: a fatal
+    # flag mistake kills VictoriaMetrics during start-up with exit 255, and a
+    # container which is merely "created" says nothing either way. busybox wget
+    # ships in the image, so this needs no sidecar.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--tries=1", "--spider", "http://127.0.0.1:8428/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    volumes:
+      - vm-data:/vm-data
+    networks:
+      - mrmap-internal
+
+  # Trace store of the same path. It answers the Jaeger and the Tempo query HTTP
+  # API on its own port, which is why Grafana needs no third-party plugin and no
+  # Jaeger UI is deployed beside it: the built-in Tempo datasource of Grafana
+  # queries http://victoria-traces:10428/select/tempo.
+  #
+  # VictoriaTraces is pre-1.0: a minor release may change storage or query
+  # compatibility, so back up vt-data before bumping the pin and follow the
+  # upgrade notes of the target release. The retention below is the ADR's
+  # starting proposal for traces.
+  #
+  # `-retention.maxDiskSpaceUsageBytes` is the byte bound of this store, and
+  # VictoriaTraces implements it by dropping the *oldest* partition when the
+  # volume crosses it. That is the right trade for traces - ADR-0003 samples
+  # them and says losing a span is acceptable - but it is not a quota: it is a
+  # deletion policy an operator should be able to see, which is why the number
+  # is here in the open and overridable rather than an upstream default.
+  victoria-traces:
+    image: victoriametrics/victoria-traces:v0.13.0
+    restart: unless-stopped
+    hostname: "victoria-traces"
+    command:
+      - "-storageDataPath=/vt-data"
+      - "-retentionPeriod=${VICTORIA_TRACES_RETENTION:-7d}"
+      - "-httpListenAddr=:10428"
+      - "-retention.maxDiskSpaceUsageBytes=${VICTORIA_TRACES_MAX_DISK_USAGE:-10737418240}"
+    # No healthcheck: the image is distroless, with no shell, no wget and no
+    # client to probe the store's own /health with, and `docker compose up
+    # --wait` would block forever on a service stuck in "starting". Readiness is
+    # established over the network instead, from the peer container, by
+    # scripts/otlp_storage_smoke.py; a healthcheck with a client shipped in as a
+    # volume would be the alternative and buys nothing here.
+    volumes:
+      - vt-data:/vt-data
+    networks:
+      - mrmap-internal
+
   # Log UI with login/RBAC in front of victoria-logs (which stays network-internal)
   grafana:
-    image: grafana/grafana:13.3.0
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     hostname: "grafana"
     environment:
@@ -364,8 +739,15 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
-      GF_PLUGINS_PREINSTALL: "victoriametrics-logs-datasource"
-      GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: "victoriametrics-logs-datasource"
+      # Every plugin this deployment needs, each with its exact version -
+      # `plugin@version` is the pinning syntax of the Grafana catalog (#1778).
+      # The metrics datasource of victoria-metrics is a separate plugin with its
+      # own releases; the traces datasource needs none, because Grafana's Tempo
+      # datasource is built in. Both VictoriaMetrics plugins are signed by their
+      # vendor and not by Grafana Labs, which is the state of the upstream
+      # catalog, not a local exception to signature verification.
+      GF_PLUGINS_PREINSTALL_SYNC: "${GRAFANA_PLUGINS_PREINSTALL:-victoriametrics-logs-datasource@0.34.0,victoriametrics-metrics-datasource@1.0.1}"
+      GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: "${GRAFANA_PLUGINS_UNSIGNED:-victoriametrics-logs-datasource,victoriametrics-metrics-datasource}"
     volumes:
       - grafana-data:/var/lib/grafana
       - ./docker/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
@@ -394,7 +776,14 @@ services:
   flower:
     image: mher/flower:2.2
     restart: unless-stopped
-    command: ["celery", "--broker=redis://redis:6379", "flower", "--port=5555", "--url_prefix=flower"]
+    # #1473: the instance only answers an authenticated client since the
+    # redis service got `--requirepass`, so the broker URL of the UI carries
+    # the credential too. `$$` keeps the value out of the published service
+    # config: the container's own shell expands it from the environment below,
+    # which is the same variable every other client of the project reads.
+    command: ["sh", "-c", "exec celery --broker=redis://:$$REDIS_PASSWORD@redis:6379 flower --port=5555 --url_prefix=flower"]
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}"
     networks:
       - mrmap-internal
 
@@ -410,6 +799,11 @@ volumes:
   db-data-18: null
   mem-db-data: null
   vlogs-data: null
+  # the two stores of the optional OpenTelemetry path (#1778): one volume per
+  # signal, so the retention, the disk bound and the backup of a store are the
+  # business of that store alone
+  vm-data: null
+  vt-data: null
   grafana-data: null
 
 networks:

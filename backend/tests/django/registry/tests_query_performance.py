@@ -19,16 +19,19 @@ from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve
 from django.utils.timezone import now
+from django_celery_beat.models import CrontabSchedule
+from guardian.shortcuts import assign_perm
 from registry.enums.harvesting import HarvestingPhaseEnum as Phase
-from registry.models.harvest import HarvestingJob, TemporaryMdMetadataFile
+from registry.models.harvest import TemporaryMdMetadataFile
 from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework.viewsets import GenericViewSet
 
 from extras.viewsets import ObjectPermissionCheckerViewSetMixin
 from registry.enums.harvesting import CollectingStatenEnum as State
-from registry.managers.havesting import (METADATA_RECORD_COUNTS,
-                                         metadata_count_annotation)
-from registry.models.harvest import HarvestedMetadataRelation, HarvestingJob
+from registry.managers.harvesting import (METADATA_RECORD_COUNTS,
+                                          metadata_count_annotation)
+from registry.models.harvest import (HarvestedMetadataRelation, HarvestingJob,
+                                     PeriodicHarvestingJob)
 from registry.models.metadata import (DatasetMetadataRecord, MetadataContact,
                                       ServiceMetadataRecord)
 from registry.models.service import CatalogueService
@@ -272,26 +275,57 @@ class IncludedServiceQueryPerformance(QueryMeasurementMixin, TestCase):
         self.assertNoSlowObjectPermissions('/api/registry/layers')
         self.assertNoSlowObjectPermissions('/api/registry/wms')
 
-    def test_included_service_is_accessible(self):
-        """An included resource still answers whether the user may see it.
+    def test_included_service_answers_allowed_actions(self):
+        """An included resource still answers which actions the user may take.
 
-        The json:api renderer creates the serializers of included resources with
-        the context of the renderer, which knows the view but not the permission
-        checker that the view added to the serializer context.
-        ``extras.serializers.ObjectPermissionCheckerSerializer`` falls back to a
-        checker that is shared for the whole request. It is still slower than the
-        prefetched checker of the view, because it determines the permissions of
-        every included object once, but it does not repeat the check for every
-        row that refers to the same service.
+        The json:api renderer creates the serializers of included resources
+        with the context of the renderer, which knows the view but not the
+        permission checker that the view added to the serializer context.
+        ``extras.serializers.ObjectPermissionCheckerSerializer`` falls back to
+        a checker that is shared for the whole request. It is still slower
+        than the prefetched checker of the view, because it determines the
+        permissions of every included object once, but it does not repeat the
+        check for every row that refers to the same service. The hint of
+        #738 is opt-in on a list, so the request names it - and the batched
+        role axes stay one query per request however many services answer it.
         """
         status, body, _queries = self.request(
-            '/api/registry/layers', **{'include': 'service'})
+            '/api/registry/layers', **{
+                'include': 'service',
+                'fields[WebMapService]': 'id,title,allowed_actions'})
         self.assertEqual(status, 200)
         included = [resource for resource in body.get('included', [])
                     if resource['type'] == 'WebMapService']
         self.assertTrue(included, msg=f'no included service in {body}')
         for resource in included:
-            self.assertIn('isAccessible', resource['attributes'])
+            self.assertIn('allowedActions', resource['attributes'])
+
+    def test_the_action_hint_stays_one_query_per_request(self):
+        """Naming ``allowedActions`` may not turn the include into row work.
+
+        The six actions of #738 ride on the same loads the single retired
+        hint paid - measured by the re-pinned behave scenarios, the same 5
+        queries on this fixture. The requesting checker is the request's
+        shared one, which has not prefetched the services, so the object
+        axis pays the two guardian object-permission loads per DISTINCT
+        included service (the fixture's two) plus one read resolving the
+        requester - a constant per request. The nine layer rows all refer to
+        those two services: if the batch broke apart into per-row work the
+        delta would be per row instead.
+        """
+        _status, _body, without = self.request(
+            '/api/registry/layers', **{'include': 'service'})
+        _status, _body, with_hint = self.request(
+            '/api/registry/layers',
+            **{'include': 'service', 'fields[WebMapService]':
+               'id,title,allowed_actions'})
+        self.assertLessEqual(
+            len(with_hint) - len(without), 5,
+            msg=(f'the action hint added {len(with_hint) - len(without)} '
+                 'queries; allowed are the two DISTINCT included services x '
+                 'the two guardian loads each plus one requester read - '
+                 'never anything per layer row. '
+                 f'Queries per table: {table_counter(with_hint)}'))
 
     def test_included_service_still_answers_its_relations(self):
         """Narrowing a relation to its ids must not remove it from the answer.
@@ -463,6 +497,151 @@ class CatalogueServiceQueryPerformance(QueryMeasurementMixin, TestCase):
             1, len([q['sql'] for q in queries if COUNT in q['sql']]),
             'the page answers one count of its rows')
 
+    def test_the_history_answers_are_prefetched_only_when_asked(self):
+        """The audit-row prefetch of the list hangs off the fieldset (#1479).
+
+        HistoryInformationViewSetMixin reads the first and last change of a
+        service only while the request asks the created/last-modified answers;
+        the fieldset arrives through the single parser of the project, so the
+        pin covers the converged state of all its readers.
+        """
+        _status, _body, plain = self.request(
+            '/api/registry/csw', user='user',
+            **{'fields[CatalogueService]': 'id,title'})
+        self.assertFalse(
+            [q for q in plain if 'historicalcatalogueservice' in q['sql']],
+            'a fieldset without the created answers reads the audit rows')
+        _status, _body, asked = self.request(
+            '/api/registry/csw', user='user',
+            **{'fields[CatalogueService]': 'id,title,createdAt'})
+        self.assertTrue(
+            [q for q in asked if 'historicalcatalogueservice' in q['sql']],
+            'the created answers of the catalogues lost their audit prefetch '
+            '- the camel name of createdAt must reach the python gate')
+
+
+class CatalogueServiceHarvestCountQueryPerformance(QueryMeasurementMixin, TestCase):
+    """The counters of the harvesting must not be answered per row.
+
+    ``CSW1`` of the fixture holds two harvested dataset records, which is the
+    shape of the reported deployment in miniature: there one catalogue held
+    273,509 harvest relations and the correlated ``COUNT(DISTINCT ...)`` of the
+    page query answered them once per row of the page, so 12 catalogues cost
+    1.35 s while the same page without those attributes cost 21 ms (#1826).
+    """
+
+    fixtures = ["test_users.json", "test_keywords.json", "test_crs.json",
+                "test_csw.json", "test_datasetmetadata.json"]
+
+    CSW_ONE = '9cc4889d-0cd4-4c3b-8975-58de6d30db41'
+
+    #: the join tables of the relation which connects a record to its catalogue
+    HARVEST_JOIN_TABLES = ('registry_datasetmetadatarecord_harvested_through',
+                           'registry_servicemetadatarecord_harvested_through')
+
+    def attributes_of(self, body, service_id):
+        return next(row['attributes'] for row in body['data']
+                    if row['id'] == service_id)
+
+    def harvest_statements(self, queries):
+        """The statements of an answer which read the join tables of a harvesting."""
+        return [q['sql'] for q in queries
+                if any(table in q['sql'] for table in self.HARVEST_JOIN_TABLES)]
+
+    def test_the_list_which_asks_nothing_reads_no_harvest_relations(self):
+        """The default list is not the most expensive variant of the route.
+
+        A list which names neither the counters nor the coverage shows nothing
+        of them, so it may not read the rows behind them at all (#1826).
+        """
+        _status, _body, queries = self.request('/api/registry/csw', user='user')
+        self.assertEqual(self.harvest_statements(queries), [],
+                         msg='the unasked list reads the harvest relations')
+
+    def test_the_page_carries_no_correlated_count_over_the_harvest_relations(self):
+        """The acceptance criterion of #1826: no per-row ``COUNT(DISTINCT ...)``.
+
+        Measured with the field list the shipped catalogue admin sends, which
+        asks for ``elementCount`` but for none of the counters.
+        """
+        _status, _body, queries = self.request(
+            '/api/registry/csw', user='user',
+            **{'fields[CatalogueService]': ','.join([
+                'id', 'title', 'abstract', 'stringRepresentation', 'hits',
+                'dateStamp', 'createdAt', 'lastModifiedAt', 'hasAlert',
+                'monitoringFailed', 'monitoringFailedAt', 'updateReviewRequired',
+                'updateReviewRequiredAt', 'updateFailed', 'updateFailedAt',
+                'harvestAborted', 'harvestIncomplete', 'harvestFailedAt',
+                'elementCount', 'runningHarvestingJob', 'isHarvestable',
+                'periodicHarvestingJobs'])})
+        statements = self.harvest_statements(queries)
+        self.assertTrue(statements, 'the element count of the page read nothing')
+        for sql in statements:
+            self.assertNotIn(
+                'COUNT(DISTINCT', sql.upper(),
+                msg=f'the page answers a correlated distinct count per row: '
+                    f'{sql[:400]}')
+            self.assertNotIn(
+                'registry_catalogueservice"."id"', sql,
+                msg=f'an aggregate of the harvest relations is correlated to a '
+                    f'catalogue row instead of grouped over the page: {sql[:400]}')
+        # one grouped statement per kind of record, bounded by the ids of the page
+        self.assertLessEqual(len(statements), 2, statements)
+        for sql in statements:
+            self.assertIn('GROUP BY', sql.upper(), sql[:400])
+        self.assertQueriesIndependentOfRows(
+            '/api/registry/csw', user='user',
+            **{'fields[CatalogueService]': 'id,title,elementCount'})
+
+    def test_the_counters_are_answered_by_grouped_statements_and_keep_their_values(self):
+        """Only the cost changes: the values are the records of the catalogue."""
+        fields = {'fields[CatalogueService]':
+                  'id,title,harvestedDatasetCount,harvestedServiceCount,'
+                  'harvestedTotalCount'}
+        status, body, queries = self.request(
+            '/api/registry/csw', user='user', **fields)
+        self.assertEqual(status, 200)
+        attributes = self.attributes_of(body, self.CSW_ONE)
+        for name, model in (('harvestedDatasetCount', DatasetMetadataRecord),
+                            ('harvestedServiceCount', ServiceMetadataRecord)):
+            self.assertEqual(
+                attributes[name],
+                model.objects.filter(
+                    harvested_through=self.CSW_ONE).count())
+        self.assertEqual(
+            attributes['harvestedTotalCount'],
+            attributes['harvestedDatasetCount'] + attributes['harvestedServiceCount'])
+        self.assertGreater(attributes['harvestedTotalCount'], 0,
+                           'the fixture holds no harvested record to count')
+        statements = self.harvest_statements(queries)
+        self.assertEqual(len(statements), 2, statements)
+        for sql in statements:
+            self.assertIn('GROUP BY', sql.upper(), sql[:400])
+            self.assertNotIn('COUNT(DISTINCT', sql.upper(), sql[:400])
+        self.assertQueriesIndependentOfRows('/api/registry/csw', user='user', **fields)
+
+    def test_the_detail_answers_the_counters_which_the_list_leaves_out(self):
+        """The detail card of a catalogue shows its published records (#1826)."""
+        _status, body, _queries = self.request(
+            f'/api/registry/csw/{self.CSW_ONE}', user='user')
+        attributes = body['data']['attributes']
+        datasets = DatasetMetadataRecord.objects.filter(
+            harvested_through=self.CSW_ONE).count()
+        services = ServiceMetadataRecord.objects.filter(
+            harvested_through=self.CSW_ONE).count()
+        for name, expected in (('harvestedDatasetCount', datasets),
+                               ('harvestedServiceCount', services),
+                               ('harvestedTotalCount', datasets + services)):
+            self.assertEqual(attributes[name], expected, name)
+        # and the list which names one of them answers exactly that one
+        _status, body, _queries = self.request(
+            '/api/registry/csw', user='user',
+            **{'fields[CatalogueService]': 'id,title,harvestedDatasetCount'})
+        attributes = self.attributes_of(body, self.CSW_ONE)
+        self.assertIn('harvestedDatasetCount', attributes)
+        self.assertNotIn('harvestedServiceCount', attributes)
+        self.assertNotIn('harvestedTotalCount', attributes)
+
 
 class HarvestingQueryPerformance(QueryMeasurementMixin, TestCase):
     """The harvesting jobs know the service and the schedule they belong to."""
@@ -547,8 +726,8 @@ class HarvestingQueryPerformance(QueryMeasurementMixin, TestCase):
         self.assertNotIn('FILTER (WHERE', sql,
                          'a count aggregates all files of the job and picks the '
                          'ones it is about out of the aggregation')
-        for name, negated in [('unhandled_records_count', True),
-                              ('import_error_count', False)]:
+        for name, negated in [('live_unhandled_records_count', True),
+                              ('live_import_error_count', False)]:
             where = self.countSubquery(sql, name)
             self.assertIn('"has_import_error"', where, name)
             self.assertEqual('NOT' in where, negated, where)
@@ -641,7 +820,9 @@ class HarvestingQueryPerformance(QueryMeasurementMixin, TestCase):
         ]:
             HarvestingJob.objects.filter(pk=self.job.pk).update(
                 phase=phase, done_at=now() if phase >= Phase.COMPLETED else None)
-            expected = dict(zip(fields, [9, done_steps, progress, 1, 1]))
+            expected = dict(zip(fields, [9, done_steps, progress,
+                                         None if phase >= Phase.COMPLETED else 1,
+                                         None if phase >= Phase.COMPLETED else 1]))
             job = HarvestingJob.objects.with_process_info().get(pk=self.job.pk)
             self.assertEqual(job.done_steps, done_steps)
             self.assertEqual(job.progress, progress)
@@ -655,25 +836,30 @@ class HarvestingQueryPerformance(QueryMeasurementMixin, TestCase):
                         self.assertFalse(any('registry_temporarymdmetadatafile' in q['sql']
                                              for q in queries))
 
-    def test_job_without_files_answers_zero_counts(self):
+    def test_job_without_files_answers_counts_for_its_phase(self):
         TemporaryMdMetadataFile.objects.filter(job=self.job).delete()
         path = f'/api/registry/harvesting/harvesting-jobs/{self.job.pk}'
-        for total_records, phase, progress in [
-            (None, Phase.PENDING, 0.0), (0, Phase.COMPLETED, 100.0),
+        for total_records, phase, progress, expected_count in [
+            (None, Phase.PENDING, 0.0, 0),
+            (4, Phase.RECORDS_TO_DB, 100.0, 0),
+            (0, Phase.COMPLETED, 100.0, None),
+            (4, Phase.COMPLETED, 100.0, None),
+            (4, Phase.ABORTED, 100.0, None),
         ]:
-            with self.subTest(total_records=total_records):
+            with self.subTest(total_records=total_records, phase=phase):
                 HarvestingJob.objects.filter(pk=self.job.pk).update(
                     total_records=total_records, phase=phase)
                 job = HarvestingJob.objects.with_process_info().get(pk=self.job.pk)
                 self.assertEqual(job.records_count, 0)
-                self.assertEqual(job.unhandled_records_count, 0)
-                self.assertEqual(job.import_error_count, 0)
+                self.assertEqual(job.unhandled_records_count, expected_count)
+                self.assertEqual(job.import_error_count, expected_count)
                 self.assertEqual(job.progress, progress)
                 status, body, _queries = self.request(path, **{
                     'fields[HarvestingJob]': 'progress,unhandledRecordsCount,importErrorCount'})
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body['data']['attributes'], {
-                    'progress': progress, 'unhandledRecordsCount': 0, 'importErrorCount': 0})
+                    'progress': progress, 'unhandledRecordsCount': expected_count,
+                    'importErrorCount': expected_count})
 
     def test_a_count_whose_files_are_all_of_the_other_kind_answers_zero(self):
         """The empty range of a filtered count is the 0 its FILTER had counted.
@@ -773,6 +959,90 @@ class HarvestingQueryPerformance(QueryMeasurementMixin, TestCase):
         self.assertEqual(without[1], with_[1],
                          'the page answers the same jobs with and without '
                          'the statistics')
+
+    def test_the_untouched_statistics_stay_out_of_the_statement(self):
+        """A fieldset which names none of the durations annotates none.
+
+        SparseFieldMixin gates the annotation of each duration on the fieldset
+        of the request; the page of a screen that shows none of them must not
+        carry any of the sums CTE (#1479, cf. #885 for the COUNT half).
+        """
+        status, _body, queries = self.request(
+            '/api/registry/harvesting/harvesting-jobs',
+            **{'fields[HarvestingJob]': 'id'})
+        self.assertEqual(status, 200)
+        sql = ' '.join(query['sql'] for query in queries).lower()
+        for marker in ('fetch_record_duration',
+                       'md_metadata_file_to_db_duration',
+                       'records_per_minute'):
+            self.assertNotIn(
+                marker, sql,
+                f'the page annotates {marker} although the fieldset did not '
+                'ask for it')
+
+    def test_a_sparse_fieldset_gates_the_same_written_camel_or_snake(self):
+        """The parser is one for both writings of a field name (#1479).
+
+        parse_sparse_fieldsets turns the names of the api into the names of
+        python and SparseFieldMixin answers them back with format_field_name,
+        so a fieldset written with snake names annotates exactly what the
+        same fieldset written with camel names annotates - which the old raw
+        read only answered for the writing it happened to convert.
+        """
+        answers = {}
+        for fields in ('id,fetchRecordDuration', 'id,fetch_record_duration'):
+            status, _body, queries = self.request(
+                '/api/registry/harvesting/harvesting-jobs',
+                **{'fields[HarvestingJob]': fields})
+            self.assertEqual(status, 200)
+            sql = ' '.join(query['sql'] for query in queries).lower()
+            self.assertIn(
+                '"fetch_record_duration"', sql,
+                f'the fieldset {fields} lost the annotation it asks for')
+            answers[fields] = table_counter(queries)
+        self.assertEqual(answers['id,fetchRecordDuration'],
+                         answers['id,fetch_record_duration'],
+                         'the two writings of one fieldset read different '
+                         'tables')
+
+    def test_the_schedule_that_shows_no_next_run_pays_no_answer_for_it(self):
+        """The next-run answers of a schedule hang off its fieldset (#1479).
+
+        The viewset of the schedules knows sparse fieldsets through the same
+        parser (SparseFieldMixin); a screen which shows no next run asks none
+        of the warning evidence and gets no estimate - the request of the
+        minimal fieldset is the cheap one its budget is pinned for.
+        """
+        crontab = CrontabSchedule.objects.create(
+            minute='*/5', hour='*', day_of_week='*', day_of_month='*',
+            month_of_year='*')
+        periodic = PeriodicHarvestingJob.objects.create(
+            service=self.job.service, crontab=crontab, enabled=True)
+        # the list is answered through the scoped read; the anonymous request
+        # of this module is the database user named "AnonymousUser"
+        assign_perm('view_periodicharvestingjob',
+                    get_user_model().objects.get(username='AnonymousUser'),
+                    periodic)
+        status, body, _queries = self.request(
+            '/api/registry/harvesting/periodic-harvesting-jobs',
+            **{'fields[PeriodicHarvestingJob]': 'id'})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.ids_of(body), [str(periodic.pk)])
+        self.assertNotIn(
+            'timeUntilNextRun', body['data'][0].get('attributes', {}),
+            'a fieldset which names no next run still serializes the estimate')
+        status, asked, _queries = self.request(
+            '/api/registry/harvesting/periodic-harvesting-jobs',
+            **{'fields[PeriodicHarvestingJob]': 'id,timeUntilNextRun'})
+        self.assertEqual(status, 200, asked)
+        self.assertIsNot(
+            asked['data'][0]['attributes']['timeUntilNextRun'], None,
+            'a fieldset which names the next run no longer answers it')
+        # measured baseline of the minimal request on this fixture: 2 -
+        # the count and the page, the schedule table read once
+        self.assertQueriesDoNotExceed(
+            4, '/api/registry/harvesting/periodic-harvesting-jobs',
+            **{'fields[PeriodicHarvestingJob]': 'id'})
 
 
 class HarvestingRunCountersQueryPerformance(QueryMeasurementMixin, TestCase):
@@ -1324,4 +1594,44 @@ class HistoryQueryPerformance(QueryMeasurementMixin, TestCase):
     def test_historical_wms_include_history_user_does_not_grow(self):
         self.assertQueriesIndependentOfRows(
             '/api/registry/historical-wms', single=self.ONE_ROW,
+            **{'include': 'historyUser'})
+
+    def page_statements(self, queries):
+        """The paged SELECT statements over the history rows of an answer."""
+        return [
+            query['sql'] for query in queries
+            if 'registry_historicalwebmapservice' in query['sql'].lower()
+            and ' limit ' in query['sql'].lower()]
+
+    def test_the_history_user_is_deferred_until_the_include_asks(self):
+        """Without the include the account columns stay in the database.
+
+        The include decision of the history endpoints reads the include
+        through get_included_resources of the framework since #1479 - the
+        same parser the view mixins use. A list which shows no user still
+        joins the account row (the id of the history user is serialized) but
+        defers its columns; only the include of the user answers them.
+        """
+        _status, _body, plain = self.request(
+            '/api/registry/historical-wms', user='user')
+        pages = self.page_statements(plain)
+        self.assertTrue(pages, 'no page of history rows was read')
+        for sql in pages:
+            self.assertNotIn(
+                '"accounts_user"."password"', sql.lower(),
+                msg=f'the page loads the full account row without the '
+                    f'include of the user: {sql[:400]}')
+        _status, _body, included = self.request(
+            '/api/registry/historical-wms', user='user',
+            **{'include': 'historyUser'})
+        pages = self.page_statements(included)
+        self.assertTrue(
+            any('"accounts_user"."password"' in sql.lower() for sql in pages),
+            msg='the include of the history user lost its full account join '
+                f'(the camel name must reach the defer decision): {pages}')
+        # measured baseline on this fixture: 10 - the include adds the
+        # columns of the account, never a read per row (row-independence
+        # is pinned by the test above)
+        self.assertQueriesDoNotExceed(
+            12, '/api/registry/historical-wms', user='user',
             **{'include': 'historyUser'})

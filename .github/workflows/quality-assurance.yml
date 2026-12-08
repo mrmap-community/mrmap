@@ -1,5 +1,43 @@
 name: Quality Assurance
 on:
+  # #1800: the tests a release must pass are these, called with the commit the
+  # promotion verified rather than a second copy of them run under another name.
+  # The SHA is required because a called workflow inherits the caller's revision:
+  # tests of the promotion's dispatch commit would test a tree that is not the
+  # candidate, and every job below therefore asserts the tree it holds.
+  #
+  # A called workflow receives NO secret it has not declared, so `SONAR_TOKEN`
+  # is declared here — the only one the QA jobs read. Without this line a
+  # release call would run the whole matrix and then have its Sonar job skip for
+  # want of a credential, quietly: `secrets.SONAR_TOKEN` expands to the empty
+  # string in that case and the job's own `if` reads the variables, not the
+  # secret. The `Guard a release run against a skipped Sonar analysis` step below
+  # is what turns that silence into a failed release instead.
+  workflow_call:
+    outputs:
+      checked_sha:
+        description: Candidate checked by all required jobs
+        value: >-
+          ${{ jobs.pre-commit-checks.result == 'success' &&
+              jobs.acceptance-tests.result == 'success' &&
+              jobs.unit-tests.result == 'success' &&
+              jobs.frontend-tests.result == 'success' &&
+              jobs.backend-coverage.result == 'success' &&
+              jobs.orm-static-analysis.result == 'success' &&
+              jobs.sonarcloud.result == 'success' && inputs.sha || '' }}
+    inputs:
+      sha:
+        description: >-
+          the 40-hex revision to test, normally the merge commit a release
+          candidate was verified at
+        required: true
+        type: string
+    secrets:
+      SONAR_TOKEN:
+        description: >-
+          the SonarCloud analysis token, required for a release: the quality gate
+          it checks is one of the checks a release is required to pass
+        required: true
   workflow_dispatch:
   push:
     branches: [master, develop]
@@ -7,14 +45,17 @@ on:
     types: [checks_requested]
     branches: [master, develop]
   pull_request:
-    branches: [master, develop]
+    # epic/** runs the same required checks as develop: a child PR into an epic
+    # integration branch must not be mergeable unchecked (#1594, epic #1588). An addition
+    # of coverage - no path here skips a check for a branch, an author or a label.
+    branches: [master, develop, 'epic/**']
     types: [opened, synchronize, reopened]
   schedule:
     - cron: 0 16 * * *
 
 concurrency:
   # Keep speculative merge-group runs independent from PR and branch runs.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: quality-assurance-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -33,6 +74,10 @@ env:
   DJANGO_ADMIN_USER: mrmap
   DJANGO_ADMIN_PASSWORD: mrmap
   DJANGO_SECRET_KEY: mrmap-ci-secret-key-for-disposable-test-containers
+  # the credential the redis service authenticates with since #1473; compose
+  # interpolates every service, so this covers the redis service, the backend
+  # consumers and flower alike - a disposable CI value, not a secret
+  REDIS_PASSWORD: mrmap-ci-redis-password
   GRAFANA_ADMIN_USER: admin
   GRAFANA_ADMIN_PASSWORD: mrmap-ci-password
   PGADMIN_USER: admin@example.com
@@ -47,7 +92,33 @@ jobs:
       - name: checkout repo
         uses: actions/checkout@v7
         with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
+      - name: Assert the run is of the reviewed revision
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release run requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release run requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: Run pre commit checks
         # Match checkout ownership so translation checks can write to the bind mount.
@@ -62,7 +133,33 @@ jobs:
       - name: checkout repo
         uses: actions/checkout@v7
         with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
+      - name: Assert the run is of the reviewed revision
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release run requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release run requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: Run behave tests
         # Match checkout ownership so coverage can write to the bind mount.
@@ -80,29 +177,78 @@ jobs:
             ./backend/.coverage.acceptance
 
   unit-tests:
-    name: unit-tests
+    name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    # The suite is the long pole of this workflow and the one part of it nobody
+    # has touched: measured on a pull request of 27 Nov the job took 27m10s, of
+    # which 23m01s were the 3490 tests, 1m58s the image build, 1m15s the
+    # migrations and 13s the image pulls. `--parallel=4` already spends every
+    # core a hosted runner has (docker-compose.dev.yml carries the measurements
+    # behind that number), so the dimension left is several runners, not more
+    # workers on one. The split itself lives in the image
+    # (`manage.py list_test_shards`) and discovers the tests the way the runner
+    # does - a list checked in here would quietly stop covering new files, and a
+    # shard that runs nothing is green.
+    # Three shards, not `strategy.job-total`-derived: the balance was measured
+    # (three roughly equal buckets of the 108 test modules) and an empty shard is
+    # an error the command raises, so growing this list past the module count
+    # fails loudly instead of adding a green no-op.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - name: checkout repo
         uses: actions/checkout@v7
         with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
+      - name: Assert the run is of the reviewed revision
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release run requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release run requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: Run unit tests
         # Match checkout ownership so coverage can write to the bind mount.
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --build --user "$(id -u):$(id -g)" django-tests
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --build --user "$(id -u):$(id -g)" \
+            -e MRMAP_TEST_SHARD=${{ matrix.shard }} -e MRMAP_TEST_SHARDS=${{ strategy.job-total }} \
+            django-tests
 
       - name: upload coverage reports
         uses: actions/upload-artifact@v7
         with:
-          name: unit-tests-coverage-report
+          # One artifact per shard: the coverage files are named after the shard in
+          # docker-compose.dev.yml precisely so that three runners sharing this bind
+          # mount cannot overwrite each other.
+          name: unit-tests-coverage-report-${{ matrix.shard }}
           if-no-files-found: error
           include-hidden-files: true
           path: |
-            ./backend/unit-tests-coverage-report.xml
-            ./backend/.coverage.unit
+            ./backend/unit-tests-coverage-report-${{ matrix.shard }}.xml
+            ./backend/.coverage.unit.${{ matrix.shard }}
 
   frontend-tests:
     name: frontend-tests
@@ -111,6 +257,33 @@ jobs:
     steps:
       - name: checkout repo
         uses: actions/checkout@v7
+        with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
+      - name: Assert the run is of the reviewed revision
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release run requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release run requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
       - name: Install frontend dependencies
         run: |
@@ -158,6 +331,33 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
+      - name: Assert the run is of the reviewed revision
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release run requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release run requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
       - uses: actions/setup-python@v7
         with:
           python-version: '3.15'
@@ -165,13 +365,18 @@ jobs:
         run: python -m pip install coverage==7.6.12
       - uses: actions/download-artifact@v8
         with:
-          pattern: '*-tests-coverage-report'
+          pattern: '*-tests-coverage-report*'
           merge-multiple: true
           path: backend
       - name: Combine backend coverage
         working-directory: backend
         run: |
-          python -m coverage combine .coverage.unit .coverage.acceptance
+          # The shards each contribute .coverage.unit.<index>; the unsuffixed name is
+          # what a single-shard run writes and stays matched so the job does not
+          # depend on how many shards there are. A pattern matching nothing is left
+          # literal and makes coverage fail - which is right: a missing shard must
+          # not shrink the report silently.
+          python -m coverage combine .coverage.unit* .coverage.acceptance
           python -m coverage xml
           python -m coverage html
           python -m coverage report --format=markdown --fail-under=75 >> "$GITHUB_STEP_SUMMARY"
@@ -181,22 +386,124 @@ jobs:
           if-no-files-found: error
           path: backend/coverage/
 
+  orm-static-analysis:
+    name: orm-static-analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
+      - name: Assert the run is of the reviewed revision
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release run requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release run requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
+
+      # The analyzer is a stdlib-only script: no services, no credentials and
+      # no Sonar token, so it answers fork PRs too (#1398 rule 4). The gate
+      # fails only on NEW findings of the blocking rules; everything already
+      # accepted lives in scripts/orm_lint_baseline.json.
+      - name: Build the machine-readable report
+        run: |
+          mkdir -p reports/orm-lint
+          python3 scripts/orm_lint.py --format sonar \
+            --output reports/orm-lint/orm-issues.json --fail-on nothing
+          python3 scripts/orm_lint.py --format sarif \
+            --output reports/orm-lint/orm-issues.sarif --fail-on nothing
+
+      - name: Annotate the new findings
+        if: always()
+        run: python3 scripts/orm_lint.py --format github --fail-on nothing
+
+      - name: Summarize the findings
+        if: always()
+        run: python3 scripts/orm_lint.py >> "$GITHUB_STEP_SUMMARY" --fail-on nothing
+
+      - name: Fail on new blocking findings
+        run: python3 scripts/orm_lint.py
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: orm-lint-issues
+          if-no-files-found: error
+          path: |
+            reports/orm-lint/orm-issues.json
+            reports/orm-lint/orm-issues.sarif
+
   sonarcloud:
     name: sonarcloud
-    needs: [backend-coverage, frontend-tests]
+    needs: [backend-coverage, frontend-tests, orm-static-analysis]
     # Fork PRs and Dependabot do not receive repository secrets. Variables opt in
     # only after the public SonarCloud project and its analysis token are ready.
+    #
+    # A release call (`inputs.sha` set) is never filtered out here: a skipped job
+    # satisfies the `needs` of the promotion's `publish` exactly as a green one
+    # does, so a job-level skip on a missing variable or a token the caller
+    # forgot to pass would release with no security scan and nothing to say so.
+    # The guard step below is the only place that decides, and it can only decide
+    # if the job actually runs. For every other trigger the skip stays free —
+    # an ordinary PR may run with no Sonar configuration at all.
     if: >-
+      inputs.sha != '' || (
       vars.SONAR_ORGANIZATION != '' && vars.SONAR_PROJECT_KEY != '' &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' ||
-       github.event.pull_request.head.repo.full_name == github.repository)
+       github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
+          # Empty for every trigger but a release call, where the input is
+          # required, so an ordinary run keeps the event's own revision.
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+
+      # The tree the runner holds, not what a later step claims about it: a
+      # release must never be green for a commit nobody reviewed. Gated by the
+      # caller-supplied input, never by the inherited ``github.event_name`` -
+      # see the release call notes of the ``sonarcloud`` job.
+      - name: Assert the run is of the reviewed revision
+        if: inputs.sha != '' || job.workflow_ref != github.workflow_ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # grep is line-based, so `^..$` alone is satisfied by ANY line of a
+          # multi-line input: the exact comparison has to see one single token.
+          compact="$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')"
+          [ -n "$compact" ] \
+            || { echo "a release run requires a sha; the input is blank"; exit 1; }
+          [ "$compact" = "$INPUT_SHA" ] \
+            || { echo "a release run requires one 40-hex sha, not whitespace or several lines"; exit 1; }
+          printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+            || { echo "a release run requires a 40-hex sha, got '$INPUT_SHA'"; exit 1; }
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$INPUT_SHA" ] \
+            || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
       - uses: actions/download-artifact@v8
         with:
           name: backend-coverage
@@ -205,6 +512,10 @@ jobs:
         with:
           name: frontend-coverage
           path: frontend/coverage
+      - uses: actions/download-artifact@v8
+        with:
+          name: orm-lint-issues
+          path: reports/orm-lint
       - name: Make coverage paths relative to the repository root
         run: |
           python3 - <<'PYTHON'
@@ -248,8 +559,35 @@ jobs:
               for line in lines
           ))
           PYTHON
+      # The gate that keeps a release from going green without a security scan.
+      # A skipped job is normally invisible to a caller that only needs the ones
+      # it declared required, and this job is exactly the kind a dispatcher would
+      # not think to require — it is the analysis, not a test. So the release path
+      # checks the preconditions itself: a release run with the variables or the
+      # token missing fails HERE, with a message that says why, rather than
+      # reporting QA green over a skipped analysis. The two variable checks
+      # replicate the job's own `if`, so this step fails whenever the job below
+      # would have skipped, and passes whenever it will run.
+      - name: Guard a release run against a skipped Sonar analysis
+        if: inputs.sha != ''
+        env:
+          ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          # Passed through the caller's explicit `secrets:` mapping; empty means
+          # nobody passed it, which for a release is a failure and not a skip.
+          TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$ORGANIZATION" ] \
+            || { echo "::error::a release run needs vars.SONAR_ORGANIZATION: the SonarCloud quality gate is a required check of a release, and this job would skip without it."; exit 1; }
+          [ -n "$PROJECT_KEY" ] \
+            || { echo "::error::a release run needs vars.SONAR_PROJECT_KEY for the same reason."; exit 1; }
+          [ -n "$TOKEN" ] \
+            || { echo "::error::a release run needs the SONAR_TOKEN secret; the caller must pass it explicitly (a called workflow receives no secret it has not declared)."; exit 1; }
+          echo "release run: SonarCloud analysis of $ORGANIZATION/$PROJECT_KEY will decide this gate"
+
       - name: Analyze code and check the SonarCloud quality gate
-        uses: SonarSource/sonarqube-scan-action@e805d875275f728fac1885b413934be6d7c63f65 # v8.4.1
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
@@ -257,4 +595,6 @@ jobs:
           args: >-
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.externalIssuesReportPaths=reports/orm-lint/orm-issues.json
             -Dsonar.qualitygate.wait=true
+            ${{ inputs.sha != '' && format('-Dsonar.branch.name=master -Dsonar.scm.revision={0}', inputs.sha) || '' }}

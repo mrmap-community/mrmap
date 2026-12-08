@@ -17,10 +17,13 @@ from django.utils.translation import gettext_lazy as _
 from django_celery_beat.models import PeriodicTask
 from epsg_cache.utils import adjust_axis_order
 from extras.scheduling import next_run_expected_at
-from lxml import etree
+from MrMap import celery_queues
 from notify.enums import ProcessNameEnum, ProcessStatusEnum
+from registry.helper.xml import parse_untrusted
 from PIL import Image, UnidentifiedImageError
-from registry.managers.monitoring import MonitoringRunManager
+from registry.managers.monitoring import (MonitoringRunManager,
+                                          ProbeManager,
+                                          ProbeResultManager)
 from registry.models.metadata import MimeType, ReferenceSystem
 from registry.models.service import (CatalogueService, FeatureType, Layer,
                                      WebFeatureService, WebMapService)
@@ -85,7 +88,10 @@ class MonitoringSettingMixin:
             if not self.task:
                 self.task = self.MONITORING_TASK
             if not self.queue:
-                self.queue = "monitoring"
+                # the queue of the monitoring work, named by the one module
+                # which holds the names; it must stay what the task behind
+                # MONITORING_TASK declares (#1455)
+                self.queue = celery_queues.MONITORING
             if not self.name:
                 self.name = str(uuid4())
             if not self.kwargs or self.kwargs == '{}':
@@ -443,6 +449,10 @@ class ProbeResult(models.Model):
         help_text=_(
             "an excerpt of the body which answered a failed request"))
 
+    # the sweep over the stored response artifacts reads through this plan;
+    # every concrete result model inherits the manager from the base
+    objects = ProbeResultManager()
+
     class Meta:
         abstract = True
         ordering = ['-date_done', ]
@@ -668,6 +678,8 @@ class Probe(models.Model):
     #: model which stores the result of this kind of probe
     result_model = None
 
+    objects = ProbeManager()
+
     class Meta:
         abstract = True
 
@@ -706,9 +718,10 @@ class Probe(models.Model):
         result.response_body = ContentFile(body, name="response")
 
     def check_does_not_contain(self, response: Response):
+        body = self._response_text(response)
         self.result.check_response_does_not_contain_message = ""
         for string in self.check_response_does_not_contain.split(','):
-            if response.text.find(string) > -1:
+            if body.find(string) > -1:
                 self.result.check_response_does_not_contain_success = False
                 self.result.check_response_does_not_contain_message += f"{string} is part of the response. "  # noqa
 
@@ -717,9 +730,10 @@ class Probe(models.Model):
             self.result.check_response_does_not_contain_message = "OK"
 
     def check_does_contain(self, response: Response):
+        body = self._response_text(response)
         self.result.check_response_does_contain_message = ""
         for string in self.check_response_does_contain.split(','):
-            if response.text.find(string) < 0:
+            if body.find(string) < 0:
                 self.result.check_response_does_contain_success = False
                 self.result.check_response_does_contain_message += f"{string} is not part of the response. "  # noqa
 
@@ -727,9 +741,32 @@ class Probe(models.Model):
             self.result.check_response_does_contain_success = True
             self.result.check_response_does_contain_message = "OK"
 
+    def _response_text(self, response: Response) -> str:
+        """The decoded body of the response, decoded once per probe run.
+
+        ``requests.Response.text`` is not cached by the library: every read of
+        it decodes the whole content again. A GetCapabilities probe reads it
+        once per searched string across its two contains checks and once more
+        for the error excerpt of a refusing service, which put a second full
+        copy of a capped 5 MiB response behind each read in the worker (#1620).
+        The first read of the run is kept on the response - the response is the
+        probe's own local, discarded with the check - under the same decoding
+        the property answers with.
+        """
+        cached = getattr(response, "_mrmap_text", None)
+        if cached is None:
+            cached = response.text
+            try:
+                response._mrmap_text = cached
+            except AttributeError:
+                # a response object which refuses the attribute (a test double
+                # with __slots__) simply decodes per read, as before
+                pass
+        return cached
+
     def check_is_valid_xml(self, response: Response):
         try:
-            etree.fromstring(response.content)
+            parse_untrusted(response.content)
             self.result.check_response_is_valid_xml_success = True
             self.result.check_response_is_valid_xml_message = "OK"
         except Exception as e:
@@ -750,8 +787,11 @@ class Probe(models.Model):
         result = self.result_model.objects.create(
             run=run,
         )
+        # the response checks below write onto the result through this
+        # attribute; nothing is saved here: the result already names its run,
+        # and the probe row is shared configuration which must not be written
+        # once per check (#1393)
         self.result = result
-        self.save()
         try:
             client = self.setting.service.client
             request = self.build_request(client)
@@ -764,7 +804,7 @@ class Probe(models.Model):
                 # an excerpt of the body which refused: the full body is only
                 # kept where it is safe to keep it, see store_response_artifact
                 result.error_detail = (
-                    (response.text or "")[:self.ERROR_DETAIL_MAX_LENGTH]
+                    (self._response_text(response) or "")[:self.ERROR_DETAIL_MAX_LENGTH]
                     or None)
             result.status_code = response.status_code
 
@@ -883,13 +923,18 @@ class GetMapProbe(WebMapServiceProbe):
             self.check_does_not_contain(response=response)
 
     def build_request(self, client) -> Request:
-        layers: list[Layer] = self.layers.with_inherited_attributes_cte()
+        # the scoped CTE read happens once and its rows are reused for the
+        # inherited bbox, the identifiers and the styles count (#1393): the
+        # rows are exactly the layers this probe checks and nothing else in
+        # this request reads the relation again
+        layers: list[Layer] = list(
+            self.layers.with_inherited_attributes_cte())
         bbox: Polygon = layers[0].bbox_lat_lon_inherited
         if client.service_version == "1.3.0":
             bbox = adjust_axis_order(bbox)
 
         return client.get_map_request(
-            layers=[layer.identifier for layer in self.layers.all()],
+            layers=[layer.identifier for layer in layers],
             crs=str(self.reference_system),
             # FUTURE: use configured styles instead
             styles=",".join([""] * len(layers)),
@@ -1070,6 +1115,43 @@ PROBE_RESULT_MODELS = (
 PROBE_RESULT_MODELS_BY_NAME = {
     model._meta.model_name: model for model in PROBE_RESULT_MODELS}
 
+#: rows per page of the artifact sweep; the page is also the statement bound
+#: of the sweep's batched clear (#1394)
+PROBE_ARTIFACT_CLEANUP_PAGE_SIZE = 500
+
+
+def _purge_result_model(result_model, cutoff) -> int:
+    """Clears one result model's expired bodies, in bounded pages.
+
+    Returns:
+        int: how many rows of this model were cleared
+    """
+    storage = result_model._meta.get_field('response_body').storage
+    named = result_model.objects.for_cleanup_batch().filter(
+        date_created__lt=cutoff).order_by('pk')
+    purged = 0
+    while True:
+        # what a page clears drops out of the plan's filter, so the
+        # sweep walks forward by clearing - no separate cursor
+        page = list(named[:PROBE_ARTIFACT_CLEANUP_PAGE_SIZE])
+        if not page:
+            break
+        for name in {name for _pk, name in page}:
+            try:
+                storage.delete(name)
+            except OSError:
+                pass  # the storage does not hold it - which is what to clear
+        result_model.objects.filter(
+            pk__in=[pk for pk, _name in page]).update(
+            response_body=None)
+        purged += len(page)
+        if len(page) < PROBE_ARTIFACT_CLEANUP_PAGE_SIZE:
+            # a short page is the last one - reading after it would ask
+            # the table one more SELECT to learn what the LIMIT already
+            # answered
+            break
+    return purged
+
 
 def purge_expired_probe_response_artifacts(retention_days=None) -> dict:
     """Takes back the stored probe responses whose retention has passed.
@@ -1080,6 +1162,14 @@ def purge_expired_probe_response_artifacts(retention_days=None) -> dict:
     whose file the storage does not hold anymore (#1150) is cleared as well -
     the name of a missing file guards nothing worth keeping. A retention of
     0 keeps every artifact until an operator removes it.
+
+    The sweep reads the names of one result model in bounded pages of
+    ``PROBE_ARTIFACT_CLEANUP_PAGE_SIZE`` and clears a page with ONE update,
+    where it once saved every expired row: a purge touching 100 k rows pays
+    pages of statements, not 100 k UPDATEs (#1394). The file goes before the
+    row which names it goes - the rows are the durable index and a file
+    left behind by a crash is found by the next fire, the order #1208
+    established for the process purge.
     """
     days = (settings.MONITORING_PROBE_RESPONSE_RETENTION_DAYS
             if retention_days is None else retention_days)
@@ -1089,14 +1179,5 @@ def purge_expired_probe_response_artifacts(retention_days=None) -> dict:
     cutoff = now() - timedelta(days=days)
     purged = 0
     for result_model in PROBE_RESULT_MODELS:
-        named = result_model.objects.exclude(response_body="").exclude(
-            response_body=None)
-        for result in named.filter(date_created__lt=cutoff):
-            try:
-                result.response_body.delete(save=False)
-            except OSError:
-                pass  # the storage does not hold it - which is what to clear
-            result.response_body = None
-            result.save(update_fields=["response_body"])
-            purged += 1
+        purged += _purge_result_model(result_model, cutoff)
     return {"retention_days": days, "purged": purged}

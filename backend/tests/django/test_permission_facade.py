@@ -29,6 +29,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group, Permission
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
@@ -42,8 +43,8 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models.groups import Organization
 from accounts.models.roles import Role, RoleDefinition, RoleScope
 from extras.permissions import (DjangoObjectPermissionsOrAnonReadOnly,
-                                allowed, allowed_model_scope,
-                                objects_for_user)
+                                allowed, allowed_actions, allowed_model_scope,
+                                model_add_permissions, objects_for_user)
 from registry.models import WebMapService
 from registry.models.guardian import WebMapServiceGroupObjectPermission
 from registry.serializers.service import ExplorerAttributesSerializer
@@ -135,6 +136,24 @@ class FacadeTestCaseMixin:
             role_definition=self.platform_account_definition,
             organization=None, group=group)
 
+    def publisher_role(self):
+        """The ORGANIZATION role of the builtin ``resource_publisher``.
+
+        Same dance as ``platform_account_role``: the bootstrap may already
+        have created the role of the definition, and a second active role of
+        one definition in one organization must not be added.
+        """
+        role = Role.objects.for_org(
+            self.organization_a).with_definition("resource_publisher").first()
+        if role is not None:
+            return role
+        group, _ = Group.objects.get_or_create(
+            name="Facade Org A: resource_publisher")
+        return Role.objects.create(
+            role_definition=RoleDefinition.objects.get(
+                slug="resource_publisher"),
+            organization=self.organization_a, group=group)
+
     # -- the entry points, asked through their real consumers --------------
 
     def request_as(self, user, method="patch", query=None):
@@ -155,15 +174,19 @@ class FacadeTestCaseMixin:
             self.request_as(user, method=method), _ViewStub(
                 WebMapService.objects), obj)
 
-    def hint_allows(self, user, obj):
-        """The explorer's ``can_edit`` hint over the facade."""
+    def hint_actions(self, user, obj):
+        """The explorer's ``allowedActions`` hint over the facade (#738)."""
         request = self.request_as(user, method="get", query={
-            "fields[WebMapService]": "id,title,can_edit"})
+            "fields[WebMapService]": "id,title,allowed_actions"})
         checker = ObjectPermissionChecker(user)
         checker.prefetch_perms(list(self.services))
         serializer = _ExplorerProbe(context={
             "request": request, "perm_checker": checker})
-        return serializer.get_can_edit(obj)
+        return serializer.get_allowed_actions(obj)
+
+    def hint_allows(self, user, obj):
+        """The explorer's ``change`` answer over the facade."""
+        return "change" in self.hint_actions(user, obj)
 
     def listed(self, user, perm=CHANGE):
         """The list axis as a set of pks."""
@@ -173,11 +196,11 @@ class FacadeTestCaseMixin:
 
 
 class _ExplorerProbe(ExplorerAttributesSerializer):
-    """Concrete shell around the explorer serializer's ``get_can_edit``."""
+    """Concrete shell around the explorer serializer's ``get_allowed_actions``."""
 
     class Meta:
         model = WebMapService
-        fields = ("is_accessible",)
+        fields = ("allowed_actions",)
 
 
 class FacadeAxesTests(FacadeTestCaseMixin, TestCase):
@@ -285,6 +308,27 @@ class FacadeAxesTests(FacadeTestCaseMixin, TestCase):
         self.assertTrue(allowed(AnonymousUser(), CHANGE, self.loose))
         self.assertFalse(allowed(AnonymousUser(), CHANGE, self.owned))
 
+    def test_the_hint_answers_the_full_action_batch_in_order(self):
+        """#738: one answer for all actions, capabilities included.
+
+        ``resource_publisher`` holds view plus the app-level publish and
+        share on ORGANIZATION scope; a user holding it reads exactly those
+        three actions on a service of its organization - the CRUD actions
+        spelled per model, the capabilities spelled ``registry.<codename>``,
+        in the fixed order - and only its explicit ``change`` grant answers
+        on the service which belongs to no organization, because the
+        organization axis reaches nothing there.
+        """
+        role = self.publisher_role()
+        user = self.new_user("facade-publisher")
+        role.add_member(user)
+        assign_perm(CHANGE, user, self.loose)
+
+        self.assertEqual(self.hint_actions(user, self.owned),
+                         ["view", "publish", "share"])
+        self.assertEqual(self.hint_actions(user, self.loose), ["change"])
+        self.assertEqual(self.hint_actions(user, self.foreign), [])
+
     def test_model_scope_gate_of_a_create(self):
         """The create gate keeps the legacy ``add`` AND gains the role axes."""
         user = self.new_user("facade-creator")
@@ -346,6 +390,168 @@ class EndpointGateTests(FacadeTestCaseMixin, TestCase):
         user = self.new_user("gate-editor")
         self.editor_a.add_member(user)
         return user
+
+
+class ModelAddPermissionsTests(FacadeTestCaseMixin, TestCase):
+    """The who-am-i answer of #1911 is the endpoint's POST gate, per name.
+
+    ``model_add_permissions`` is what a caller is told about itself; the
+    create gate of the frontend's ``permissions.ts`` reads it. It must name
+    exactly the ``add`` permissions whose ``POST`` the API gate of the same
+    user accepts: a grant the endpoint honors but the answer hides removes a
+    Create button the server would have honored, and the other way round the
+    button promises a 403. Every case therefore asks both halves of the one
+    decision - and none of them may answer a name which is not an ``add``.
+    """
+
+    ADD = "registry.add_webmapservice"
+    DELETE = "registry.delete_webmapservice"
+
+    def post_gate(self, user):
+        """The endpoint's answer to this user's POST of a new WMS."""
+        return DjangoObjectPermissionsOrAnonReadOnly().has_permission(
+            self.request_as(user, method="post"),
+            _ViewStub(WebMapService.objects))
+
+    def assert_create_answer(self, user, may_create):
+        grants = model_add_permissions(user)
+        self.assertEqual(
+            self.ADD in grants, may_create,
+            "the who-am-i answer disagrees with the shipped catalogue")
+        self.assertEqual(
+            self.post_gate(user), may_create,
+            "the who-am-i answer disagrees with the POST gate")
+        self.assertFalse(
+            [grant for grant in grants
+             if not grant.split(".", 1)[1].startswith("add_")],
+            f"the create answer names more than a create: {grants}")
+
+    def test_a_user_without_grants_is_answered_no_create(self):
+        self.assert_create_answer(self.new_user("grants-nothing"), False)
+
+    def test_the_editor_role_answers_its_add(self):
+        user = self.new_user("grants-editor")
+        self.editor_a.add_member(user)
+        self.assert_create_answer(user, True)
+        self.assertNotIn(
+            self.DELETE, model_add_permissions(user),
+            "the editor deletes nothing - the catalogue of #731 scopes this")
+
+    def test_the_platform_role_answers_its_add(self):
+        """The other role axis: a platform role grants the create anywhere."""
+        user = self.new_user("grants-platform")
+        self.platform_account_role().add_member(user)
+        self.assert_create_answer(user, True)
+
+    def test_the_viewer_role_answers_no_create(self):
+        """The issue's actor: the read-only role is offered no registration."""
+        viewer = Role.objects.for_org(
+            self.organization_a).with_definition("viewer").get()
+        user = self.new_user("grants-viewer")
+        viewer.add_member(user)
+        self.assert_create_answer(user, False)
+        self.assertEqual(
+            model_add_permissions(user), [],
+            "a viewer holds no add in the catalogue of #731 - the answer "
+            "must not offer one, and must not pad with reads either")
+
+    def test_the_legacy_global_add_is_answered_as_a_create(self):
+        """The half no role table knows about: the gate ORs ``has_perm``."""
+        user = self.new_user("grants-legacy-add")
+        assign_perm(self.ADD, user)
+        self.assert_create_answer(user, True)
+
+    def test_a_permission_of_the_wrong_app_answers_no_create(self):
+        """Django names a permission ``app_label.codename``, not a codename.
+
+        A row which reads like the create grant but belongs to another app
+        is a different permission: the endpoint refuses the POST and the
+        create answer must not name the registry grant for it - stripping
+        the app label is what would walk a viewer into the 403 of #1911.
+        """
+        user = self.new_user("grants-wrong-app")
+        user.user_permissions.add(Permission.objects.create(
+            name="wrong app add webmapservice",
+            codename="add_webmapservice",
+            content_type=ContentType.objects.get_for_model(
+                get_user_model())))
+        self.assert_create_answer(user, False)
+
+    def test_a_revoked_role_answers_no_create(self):
+        """A retired role grants nothing: the axis reads ``is_active`` only."""
+        user = self.new_user("grants-revoked")
+        self.editor_a.add_member(user)
+        self.editor_a.is_active = False
+        self.editor_a.save()
+        self.assert_create_answer(user, False)
+
+    def test_a_scoped_definition_answers_only_its_own_add(self):
+        """The bulk answer is per permission, not per app.
+
+        A definition which holds the WFS create answers that name and no
+        other - the endpoint still refuses this user's WMS POST.
+        """
+        definition = RoleDefinition.objects.create(
+            slug="facade_wfs_registrar", label="Facade WFS registrar",
+            scope=RoleScope.ORGANIZATION)
+        definition.permissions.set([Permission.objects.get(
+            content_type__app_label="registry",
+            codename="add_webfeatureservice")])
+        group = Group.objects.create(name="Facade WFS Registrar Group")
+        role = Role.objects.create(
+            role_definition=definition,
+            organization=self.organization_a, group=group)
+        user = self.new_user("grants-scoped")
+        role.add_member(user)
+
+        self.assert_create_answer(user, False)
+        self.assertIn("registry.add_webfeatureservice",
+                      model_add_permissions(user),
+                      "the grant the definition holds must still be answered")
+
+    def test_the_answer_is_batched_not_one_statement_per_name(self):
+        """``_seed_model_scope_memos`` is why the answer stays cheap.
+
+        Both role axes are two statements over the handful of memberships
+        of the caller, not one per ``add`` permission: the same statement
+        count is paid with and without role grants.
+        """
+        def answered_in_queries(user):
+            with CaptureQueriesContext(connection) as ctx:
+                model_add_permissions(user)
+            return len(ctx.captured_queries)
+
+        nobody = self.new_user("grants-batch-nothing")
+        editor = self.new_user("grants-batch-editor")
+        self.editor_a.add_member(editor)
+        self.assertEqual(answered_in_queries(editor),
+                         answered_in_queries(nobody),
+                         "the create answer scales with the add catalogue, "
+                         "not with the handful of memberships")
+
+    def test_an_expired_membership_answers_no_create(self):
+        """Q5's expiry semantics hold for the create answer as for the gate."""
+        user = self.new_user("grants-expired")
+        self.editor_a.add_member(
+            user, valid_until=timezone.now() - timedelta(days=1))
+        self.assert_create_answer(user, False)
+
+    def test_the_superuser_is_answered_every_create(self):
+        user = self.new_user("grants-super")
+        user.is_superuser = True
+        user.save()
+        self.assert_create_answer(user, True)
+        self.assertEqual(
+            model_add_permissions(user),
+            sorted(
+                f"{content_type.app_label}.add_{content_type.model}"
+                for content_type in ContentType.objects.filter(
+                    permission__codename__startswith="add_").distinct()),
+            "the break-glass of Q6=A may register anything")
+
+    def test_anonymous_is_answered_no_create(self):
+        self.assert_create_answer(AnonymousUser(), False)
+        self.assertEqual(model_add_permissions(AnonymousUser()), [])
 
 
 class EntryPointsAgreeTests(FacadeTestCaseMixin, TestCase):
@@ -421,6 +627,36 @@ class EntryPointsAgreeTests(FacadeTestCaseMixin, TestCase):
         role.add_member(user)
         # isolation: this service carries no object grant for this user's group
         self.assert_all_entry_points(user, [self.owned, service])
+
+    def test_a_role_only_grant_answers_change_in_hint_and_write(self):
+        """The #738 acceptance: the hint and the PATCH agree on a role grant.
+
+        The service predates the membership and the role's group holds no
+        object grant - only the ORGANIZATION definition axis can answer
+        ``change``. The retired ``can_edit`` read "cannot edit" on exactly
+        this state while the endpoint let the user through; the hint must
+        answer ``change`` now and the same user must really pass the gate of
+        the PATCH.
+        """
+        definition = RoleDefinition.objects.create(
+            slug="facade_hint_editor", label="Facade hint editor",
+            scope=RoleScope.ORGANIZATION)
+        definition.permissions.set([Permission.objects.get(
+            content_type__app_label="registry",
+            codename="change_webmapservice")])
+        role = Role.objects.create(
+            role_definition=definition,
+            organization=self.organization_a,
+            group=Group.objects.create(name="Facade Hint Editor Group"))
+        user = self.new_user("agree-hint-write")
+        role.add_member(user)
+
+        self.assertIn("change", self.hint_actions(user, self.owned))
+        self.assertTrue(
+            self.gate_allows(user, self.owned),
+            "the answer of the hint is the answer of the PATCH endpoint")
+        self.assertNotIn("change", self.hint_actions(user, self.foreign))
+        self.assertFalse(self.gate_allows(user, self.foreign))
 
     def test_platform_role_passes_every_row_everywhere(self):
         user = self.new_user("agree-platform")
@@ -543,6 +779,23 @@ class QueryBudgetTests(FacadeTestCaseMixin, TestCase):
         self.assertEqual(
             len(context), 0,
             "a repeated decision over the same request re-reads nothing")
+
+    def test_the_action_batch_answers_per_request_not_per_row(self):
+        """The six actions of #738 must not become six queries per row."""
+        user = self.new_user("budget-actions")
+        self.editor_a.add_member(user)
+        checker = ObjectPermissionChecker(user)
+        checker.prefetch_perms(list(self.services))
+        # one unmeasured object: the foreign service holds no grant, so this
+        # call reads both role axes for the whole batch once
+        allowed_actions(user, self.foreign, checker=checker)
+        with CaptureQueriesContext(connection) as context:
+            for service in self.services:
+                allowed_actions(user, service, checker=checker)
+        self.assertEqual(
+            len(context), 0,
+            "the batched role axes and the prefetched object axis re-read "
+            "nothing for the rows that follow")
 
     def test_list_axis_does_not_grow_with_rows(self):
         user = self.new_user("budget-list")

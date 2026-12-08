@@ -144,6 +144,69 @@ class SingletonTaskTest(TestCase):
         self.assertIn('another instance is running', '\n'.join(told.output),
                       'the skip is not told')
 
+    def test_a_skipped_fire_announces_itself(self):
+        """the dropped fire is announced, so telemetry can count it (#1827):
+
+        a skip which only ever writes one INFO line is invisible to every
+        duration read of the deployment - the fire measured nothing - so the
+        share of dropped fires of a schedule would be unanswerable. The
+        receiver of #1330 records the announcement as its own attempt outcome;
+        what is asked here is the seam itself, and that the announcement costs
+        the skipped fire nothing even when a receiver raises.
+        """
+        from extras.tasks import task_skipped
+
+        task = self.slow_task('singleton.test.announced')
+        first, _ = self.fire_in_thread(task)
+        self.assertTrue(task.started.wait(TIMEOUT), 'the first run never started')
+
+        announced = []
+
+        def record(sender, task_id=None, attempt_no=None, **kwargs):
+            announced.append((sender, task_id, attempt_no))
+
+        def fire_dropped(fire_id):
+            """One fire which must be refused, under a known fire id."""
+            task.push_request(id=fire_id)
+            try:
+                return task()
+            finally:
+                task.pop_request()
+
+        task_skipped.connect(record, weak=False)
+        self.addCleanup(task_skipped.disconnect, record)
+        try:
+            with self.assertLogs(settings.ROOT_LOGGER, level='INFO'):
+                second = fire_dropped('dropped-fire')
+            self.assertIn('skipped', second)
+            self.assertEqual(len(announced), 1,
+                             'the dropped fire was not announced once')
+            sender, task_id, _ = announced[0]
+            # the celery task object of a non-current app is a proxy, so the
+            # run announces itself through the instance behind it and identity
+            # is not the question here - naming the locked schedule is
+            self.assertIsInstance(sender, SingletonTask,
+                                  'the announcement names no task')
+            self.assertEqual(sender.name, task.name,
+                             'the announcement names the wrong task')
+            self.assertEqual(task_id, 'dropped-fire',
+                             'the announcement names no fire')
+
+            # a receiver which raises must not cost the fire which is
+            # answering the skip
+            def broken(sender, **kwargs):
+                raise RuntimeError('a diagnostic never breaks a fire')
+
+            task_skipped.connect(broken, weak=False)
+            try:
+                with self.assertLogs(settings.ROOT_LOGGER, level='INFO'):
+                    self.assertIn('skipped', fire_dropped('still-skipped'))
+            finally:
+                task_skipped.disconnect(broken)
+        finally:
+            task.release.set()
+            first.join(TIMEOUT)
+
     def test_a_run_leaves_the_lock_to_the_fire_which_comes_after_it(self):
         """the lock belongs to one run and not to the task: a finished run may
         not hold the next fire off"""
@@ -172,22 +235,29 @@ class SingletonTaskTest(TestCase):
         run with the run and its lock with it, so the next fire is not locked out
         until some timeout expires"""
         name = 'singleton.test.killed'
-        with self.assertLogs(settings.ROOT_LOGGER, level='WARNING') as told:
+        unrelated_name = 'singleton.test.unrelated'
+        with singleton_lock(unrelated_name) as unrelated_held, \
+                self.assertLogs(settings.ROOT_LOGGER, level='WARNING') as told:
+            self.assertTrue(unrelated_held, 'the unrelated lock was not taken')
             with singleton_lock(name) as held:
                 self.assertTrue(held, 'the test could not take the lock')
                 self.assertFalse(
                     self.lock_is_free(name),
                     'another session can take the lock this run is holding')
-                holders = self.advisory_holders()
+                holders = self.advisory_holders(name)
                 self.assertEqual(
                     len(holders), 1,
-                    f'{holders} hold an advisory lock, expected this run alone')
+                    f'{holders} hold the lock of {name}, expected this run alone')
                 # the way a killed worker ends: the server drops the backend, and
                 # with it the locks of that backend
                 self.terminate(holders[0])
                 # leaving the block now unlocks a session which is gone, which is
                 # told and not raised: the run of the dead worker is not the
                 # failure the operator has to see, a missing lock is not either
+
+            self.assertEqual(self.advisory_holders(name), [])
+            self.assertFalse(self.lock_is_free(unrelated_name),
+                             'the unrelated lock was released with the run')
 
         self.assertTrue(self.lock_is_free(name),
                         'the lock of the killed run is still taken')
@@ -200,19 +270,21 @@ class SingletonTaskTest(TestCase):
     # the database side of that lock
     # ------------------------------------------------------------------
 
-    def advisory_holders(self):
-        """The other sessions which hold an advisory lock in this database.
-
-        While these tests run, the run of a singleton is the only holder, so what
-        answers here is the session which holds the lock the test is about.
-        """
+    def advisory_holders(self, name):
+        """The other sessions holding this task's lock in this database."""
         with connection.cursor() as cursor:
+            # Reassemble the signed bigint key: hashtext may be negative.
             cursor.execute(
                 """
                 SELECT pid FROM pg_locks
                 WHERE locktype = 'advisory' AND pid <> pg_backend_pid()
+                  AND database = (
+                      SELECT oid FROM pg_database
+                      WHERE datname = current_database())
+                  AND ((classid::bigint << 32) | objid::bigint) = hashtext(%s)::bigint
+                  AND objsubid = 1 AND granted
                 ORDER BY pid
-                """)
+                """, [singleton_lock_id(name)])
             return [row[0] for row in cursor.fetchall()]
 
     def terminate(self, pid):

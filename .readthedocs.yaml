@@ -1,19 +1,43 @@
+# Read the Docs build of the documentation portal (#1597, epic #1589).
+#
+# The portal builds from one committed pin file - backend/.requirements/docs.txt -
+# and this file uses it rather than a second set of pins of its own. The previous
+# configuration installed backend/requirements.txt, the whole application, so the
+# documentation deployment needed Django, GDAL and apt's gdal-bin to answer a
+# question about prose, and it pinned os: ubuntu-20.04 with python 3.8, both out
+# of support and both below what Sphinx 8 requires - the configuration could not
+# have built the toolchain this issue pinned, which is one reason nothing noticed
+# that the committed pins were internally contradictory (#1597).
+#
+# No apt_packages: nothing here needs GDAL. If a future page needs a package, it
+# belongs in the pin file, not here, so that the docs image, this service and a
+# contributor's venv stay three builds of one environment.
+#
+# No pre_build link check either (#1800). This service publishes the reviewed
+# HTML; it is not where the corpus is link-checked, and running the check here
+# made a published version hostage to every external host answering at the
+# moment of a build. The isolated rehearsal lost the v0.2.0 documentation to
+# HTTP 404s for release-note links - issue numbers and a compare range against
+# a baseline ref - that a disposable repository cannot carry, while the gate
+# that decides the release never saw them: .github/workflows/docs.yml reports
+# linkcheck and gates the strict HTML build, and docker/docs/entrypoint.sh is
+# where the corpus is link-checked as a condition of its own deployment. What
+# this build does assert is below: fail_on_warning, which decides whether a
+# page, a cross reference or an asset is reachable without leaving the tree.
 version: 2
 
 build:
-  apt_packages:
-    - gdal-bin
-  os: "ubuntu-20.04"
+  os: ubuntu-24.04
   tools:
-    python: "3.8"
-  jobs:
-    pre_build:
-      - python -m sphinx -b linkcheck docs/source _build/linkcheck
+    python: "3.13"
 
 python:
-  # Install our python package before building the docs
   install:
-    - requirements: mrmap/requirements.txt
+    - requirements: backend/.requirements/docs.txt
 
 sphinx:
+  builder: html
+  configuration: docs/source/conf.py
+  # Strict: a warning is a failure. Reachability of every page, every cross
+  # reference and every asset is asserted this way rather than eyeballed.
   fail_on_warning: true

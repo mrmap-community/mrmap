@@ -4,6 +4,14 @@ import englishMessages from 'ra-language-english';
 const en = lodashMerge(
   englishMessages,
   {
+    // the session states of #834: why a login page appeared and what a
+    // refused action means for a session that stays valid
+    auth: {
+      sessionExpired: "Your session has expired. Please log in again.",
+      sessionRevoked:
+        "Your login was revoked by the server. Please log in again.",
+      forbidden: "You no longer have the rights for this action.",
+    },
     // the organization administration area of #737: the members and the roles
     // of one selected organization, gated by the permission snapshot of #836
     administration: {
@@ -31,6 +39,10 @@ const en = lodashMerge(
         revokeFailed: "The role could not be revoked.",
         selfRevoked:
           "You revoked your own administration role; the administration screens are no longer yours.",
+      },
+      audit: {
+        roles: "Role catalogue history",
+        memberships: "Membership history",
       },
       roles: {
         title: "Roles",
@@ -148,6 +160,8 @@ const en = lodashMerge(
       selectLayer: "Select a layer in the tree to edit its opacity, style and dimensions.",
       edit: "Edit %{layer}",
       title: "Layer settings",
+      mapSettings: "Map Settings",
+      wmsList: "WMS List",
       opacity: "Opacity",
       opacityValue: "%{percent}%",
       pin: "Pin timeline",
@@ -464,7 +478,23 @@ const en = lodashMerge(
       "loadFailed": "Unable to load relations.",
       "describesEdge": "describes %{kind}",
       "describesColumn": "Describes %{kind}",
-      "relationMeaning": "Every relation says that this record describes the linked element; the link origin says where the coupling came from.",
+      // the sentence of a pair of metadata records, which is the sentence ISO
+      // 19139 serves as srv:operatesOn (#985)
+      "operatesOnEdge": "operates on %{kind}",
+      "operatesOnColumn": "Operates on %{kind}",
+      // the same pair row, read from the end which is operated on
+      "operatedOnByEdge": "operated on by %{kind}",
+      "operatedOnByColumn": "Operated on by %{kind}",
+      "relationMeaning": "Every relation says what this record asserts: that it describes the linked element, or — between two metadata records — that the service record operates on the dataset record. The link origin says where the coupling came from.",
+      "declareRelation": "Declare a relation",
+      "partnerKind": "Kind of relation",
+      "partner": "Partner",
+      "declareHint": "%{record} is one end of the coupling; the chosen record is the other. The api refuses a combination the model cannot store.",
+      "declared": "The relation was declared.",
+      "takeBack": "Take back",
+      "takeBackConfirm": "Take this relation back? The reference the declaring record publishes goes with it.",
+      "takeBackDeleted": "The relation was taken back.",
+      "takeBackFailed": "The relation could not be taken back.",
       "groupCount": "%{smart_count} relation |||| %{smart_count} relations",
       "showAllGroup": "Show all of this group",
       "allGroups": "All groups",
@@ -822,6 +852,9 @@ const en = lodashMerge(
       recent: "10 most recent processes",
       empty: "No background processes yet.",
       loadError: "Unable to load background activity.",
+    // the answer of a create the backend took over: the registration is queued
+    // as a process, the record itself comes later (#1910)
+    registrationAccepted: "The registration was accepted and runs in the background. The job center follows its progress.",
       process: "Process #%{id}",
       progress: "Workflow progress",
       steps: "%{done} of %{total} steps",
@@ -912,18 +945,172 @@ const en = lodashMerge(
       },
     },
     dashboard: {
+      activity: {
+        resourceNames: {
+          DatasetMetadataRecord: "Dataset metadata records",
+          ServiceMetadataRecord: "Service metadata records",
+          Layer: "Layers",
+          FeatureType: "Feature types",
+          Organization: "Organizations",
+          User: "Users",
+        },
+        title: "Changes to services and metadata",
+        yAxis: "Number of changes",
+        scope: "Additions, updates and deletions counted per day for each resource — audit events, never distinct objects. Only resources with verified dashboard history are drawn.",
+        days: "Last %{days} days",
+        coverage: "History coverage",
+        complete: "Complete for the selected period",
+        unavailable: "%{resources} cannot answer right now and is not drawn.",
+        excluded: "No verified dashboard history: %{resources}",
+        window: "%{from} – %{to} (%{days} calendar days, Europe/Berlin)",
+        events: "Events",
+        empty: "No changes recorded in this period.",
+        noSeries: "Unhide a resource in the legend to display the chart.",
+      },
+      // the critical states of the deployment above the queues and the
+      // inventory (#1816): the names of the components are the words of the
+      // system status, this card only says how many of them carry the state
+      criticalAlerts: {
+        down: "%{smart_count} component of the deployment is down |||| %{smart_count} components of the deployment are down",
+        degraded: "%{smart_count} component of the deployment is degraded |||| %{smart_count} components of the deployment are degraded",
+      },
+      // the single header of the dashboard (#1820): the screen answers one
+      // period and one refresh, so no two cards of it can name two windows
+      header: {
+        title: "Dashboard",
+        description: "The inventory of this deployment, its changes and the work which waits — counted over everything you are allowed to see.",
+        period: "Period",
+        refresh: "Refresh",
+        refreshed: "Last refreshed %{moment}",
+      },
+      // the stock a resource counted on each day of the window (#1820): the
+      // counterpart of the activity chart, which counts events instead — an
+      // invented stock is the one answer this card must never give
+      inventory: {
+        title: "Resource inventory over time",
+        yAxis: "Number of registered resources",
+        scope: "The inventory each resource counted on the days of the selected period — registered resources, neither audit events nor distinct real-world objects. Only resources whose stock can be proved are drawn.",
+        coverage: "Inventory coverage",
+        verified: "Verified stock, counts %{count} today",
+        unverified: "Stock cannot be proved for this period, so it is not drawn",
+        unavailable: "%{resources} cannot answer its stock right now and is not drawn.",
+        empty: "No registered resources of the verified kinds in this period.",
+      },
+      // the stacked daily changes (#1820): the same verified event totals as
+      // the activity chart, stacked instead of drawn as separate lines
+      changes: {
+        title: "Daily changes by resource",
+        yAxis: "Number of events",
+        scope: "Additions, updates and deletions of the verified resources, stacked per day — the same audit events as the activity chart, over the last %{days} days.",
+        total: "%{events} events over %{days} days",
+      },
+      // the distribution of the registered inventory (#1820): the denominator
+      // is always the sum of the counts which were answered, never the whole
+      // deployment, and the list beside the circle answers the exact numbers
+      distribution: {
+        title: "Resource distribution",
+        scope: "Share of the registered resources of each kind today — registered resources, not distinct real-world objects.",
+        denominator: "%{total} registered resource of %{resources} kind counted |||| %{total} registered resources of %{resources} kinds counted",
+        other: "Other",
+        empty: "This deployment registers no resources yet.",
+        unavailable: "%{resources} cannot answer its count right now and is missing from the denominator.",
+        explain: "Show the exact shares of %{resources} kinds",
+        group: "Group the shares below %{threshold}%",
+      },
+      kpi: {
+        delta: "Change %{delta}",
+        percent: "%{percent} from the period start",
+        noPercent: "Percentage unavailable at zero baseline",
+        noTrend: "No inventory trend",
+        sparkline: "Inventory trend for %{resource}",
+      },
+      // the compact notices and activity table of the dashboard (#1819): rows
+      // are records of the alerts and of the changelogs, so their words are the
+      // words of those screens - this card only names the states a source of
+      // the table can answer, none of which reads as "no notices of that kind"
+      notices: {
+        title: "Recent notices and activity",
+        window: "Latest notices from %{from} to %{to} (%{days} days) — not the whole history",
+        truncated: "Showing the newest %{rows} notices of the deployment",
+        loading: "Reading the notices of the deployment ...",
+        loadError: "The notices could not be loaded.",
+        empty: "No notices in this period.",
+        unsupported: "None of the notices of the deployment can be read.",
+        noTime: "no date",
+        noDetail: "The api answers no description for this notice.",
+        loadingSource: "%{resource}: the notices are still being read.",
+        errorSource: "%{resource}: the notices could not be read.",
+        forbiddenSource: "%{resource}: you are not allowed to read these notices.",
+        unsupportedSource: "%{resource}: no notices are answered for this resource.",
+        viewHistory: "All changes to %{resource}",
+        columns: {
+          time: "Time",
+          type: "Type",
+          description: "Description",
+          target: "Affected service / record",
+        },
+      },
+      // the compact health of the deployment: one row per queue, each answering
+      // its state beside its number (#1816). Nothing of a queue which was not
+      // read, may not be read or holds nothing answers a success word
       workQueue: {
-        title: "Work which waits",
-        scope: "Counted over everything you are allowed to see",
-        alerts: "Services with an alert",
-        updateReviews: "Updates awaiting review",
+        scope: {
+          loading: "Reading the queues of the deployment ...",
+          down: "The machinery of the deployment does not run",
+          partial: "Some queues could not be read, the rest counted over everything you are allowed to see",
+          unreadable: "None of the queues could be read",
+          watch: "Something waits for you - counted over everything you are allowed to see",
+          running: "The deployment is working - counted over everything you are allowed to see",
+          healthy: "Nothing waits - counted over everything you are allowed to see",
+          idle: "Nothing runs and nothing waits - counted over everything you are allowed to see",
+        },
+        runningWork: "Background processing",
+        runningHarvests: "Harvestings (all catalogues)",
+        updateReviews: "Updates (WMS/WFS/CSW)",
         harvestAlerts: "Catalogues with harvesting alerts",
-        runningWork: "Background work running",
-        runningHarvests: "Harvestings running (all catalogues)",
-        failedWork: "Background work failed",
+        failedWork: "Background work with errors",
+        running: "Running",
+        waiting: "Waiting",
+        idle: "Idle",
+        none: "None",
+        notPermitted: "Not permitted",
+        unreadable: "Unreadable",
+      },
+      // the compact table of the work the deployment is doing, bottom-right of
+      // the dashboard (#1815). The rows are a bounded view onto the windows of
+      // the Background Job Center, so the wording never claims more than those
+      // windows can answer - and none of the states of a read answers a success
+      // word, because an unreadable deployment must never look idle
+      backgroundProcesses: {
+        title: "Active background processes",
+        type: "Process",
+        status: "Status",
+        started: "Started",
+        progress: "Progress",
+        scope: {
+          loading: "Reading the work of the deployment ...",
+          forbidden: "You are not allowed to see the background processes of this deployment",
+          error: "The background processes could not be read",
+          partial: "Only part of the work could be read, the table answers that part alone",
+          empty: "Nothing runs and nothing waits",
+          running: "The deployment is working",
+          waiting: "Work is waiting for a worker",
+          history: "Nothing runs right now, the rows below decided recently",
+        },
+        none: "Nothing to do",
+        justFailed: "Just failed: %{count}",
+        partialBadge: "Incomplete answer",
+        bounded: "%{shown} of %{total} processes shown",
+        unknown: "unknown",
+        notReported: "not reported",
+        notStarted: "not started",
+        noMoment: "no moment reported",
+        failedBefore: "failed earlier",
+        decidedBefore: "decided earlier",
       },
     },
     historyChart: {
+      partial: "Incomplete statistics for this period.",
       total: "Total %{unit}",
       new: "Additions",
       updated: "Updates",
@@ -1026,6 +1213,13 @@ const en = lodashMerge(
       count: "%{smart_count} alert |||| %{smart_count} alerts",
       viewAll: "View all alerts",
       viewCatalogueAlerts: "View catalogue alerts",
+      // the read of the alerts is out: a card which is simply absent would be
+      // read as a deployment without a problem (#1816)
+      checking: "Checking the alerts of the services…",
+      // the read of the alerts failed: the deployment may have alerts which
+      // nobody can count right now, so the card says so instead of answering
+      // a deployment without a problem (#1816)
+      loadError: "The alerts could not be loaded.",
       error: "Error",
       warning: "Warning",
       categories: {
@@ -1040,6 +1234,46 @@ const en = lodashMerge(
         harvest_schedule_too_tight: "Harvesting schedule too tight",
         capabilities_backup_missing: "Capabilities document missing",
       },
+    },
+    // the incident center of the app bar (#1321): the words of the active and
+    // resolved windows; sources fall back to the raw code of the api until
+    // the publishers of #1320 pin their values
+    incidentCenter: {
+      title: "Incidents",
+      subtitle: "Operational failures, retries and stalled work",
+      privacyNote: "Only what you are allowed to see is counted or listed - the server decides, the client never relaxes it.",
+      activeCount: "%{smart_count} active incident |||| %{smart_count} active incidents",
+      tabs: {
+        active: "Active",
+        resolved: "Resolved",
+      },
+      facets: {
+        severity: "Severity:",
+        state: "State:",
+        source: "Source:",
+      },
+      severities: {
+        warning: "Warning",
+        error: "Error",
+      },
+      states: {
+        retrying: "Retrying",
+        stalled: "Suspected stalled",
+        failed: "Failed",
+        resolved: "Resolved",
+      },
+      occurrences: "Seen %{count} times",
+      occurrenceBadge: "%{count}×",
+      firstSeen: "First seen",
+      resolvedAt: "Resolved",
+      retryCount: "%{smart_count} retry told |||| %{smart_count} retries told",
+      nextAttempt: "next attempt by %{time}",
+      openTarget: "Open affected resource",
+      loadError: "Unable to load the incidents you are allowed to see.",
+      emptyActive: "Nothing asks for your attention right now.",
+      emptyResolved: "No resolved incident yet.",
+      emptyFiltered: "No incident matches these filters.",
+      truncated: "Showing the %{shown} most recent of %{total} incidents.",
     },
     serviceAttention: {
       title: "Attention of this service",
@@ -1075,7 +1309,8 @@ const en = lodashMerge(
     contextualIncidents: {
       activeLabel: "Active incidents about this resource",
       viewDetails: "Show details",
-      retry: "Retry %{attempt}/%{total}",
+      retry:
+        "%{smart_count} retry told |||| %{smart_count} retries told",
       nextAttempt: "next attempt",
       occurrences: "%{smart_count} occurrence in total |||| %{smart_count} occurrences in total",
       moreActive: "%{smart_count} further active incident |||| %{smart_count} further active incidents",
@@ -1091,9 +1326,9 @@ const en = lodashMerge(
       },
       sources: {
         harvesting: "harvesting",
-        csw: "CSW",
         update: "update",
         monitoring: "monitoring",
+        system: "system",
       },
     },
     monitoringRun: {
@@ -1306,6 +1541,29 @@ const en = lodashMerge(
       },
       metadata: "Metadata",
       capabilities: "GetCapabilities URL",
+      // the three answers the backend derives from the guardian grants of the
+      // service itself (#739); a service which answers none of them, a
+      // catalogue for instance, shows no visibility at all
+      visibility: "Visibility",
+      visibilityValues: {
+        public: "Public",
+        "organization-internal": "Organization internal",
+        restricted: "Restricted",
+      },
+      visibilityHints: {
+        public: "Anyone may view this service, also without signing in.",
+        "organization-internal":
+          "Only the roles of the organization which owns the service may view it.",
+        restricted:
+          "Only individually named groups or users may view this service.",
+      },
+      // the organization which owns the service (#733); the relation is answered
+      // read-only, so a service of before ownership was stored names none, and a
+      // caller who is not a member of the owner cannot read it at all
+      owner: "Owning organization",
+      ownerNone:
+        "No owning organization is stored. This service was registered before ownership was stored.",
+      ownerUnavailable: "not readable",
       operationUrls: "Operation URLs",
       layers: "Layers",
       featureTypes: "Feature types",
@@ -1336,6 +1594,11 @@ const en = lodashMerge(
       bbox_lat_lon__contains: "Bounding box is contained by",
       bbox_lat_lon__covers: "Bounding box covers",
       bbox_lat_lon__equals: "Bounding box equals",
+    },
+    footer: {
+      "appVersion": "MrMap application version %{version}",
+      "versionMismatch": "The frontend is %{frontend} but the backend answers %{backend} - this deployment mixes two builds",
+      "devRevision": "development revision"
     },
     systemInfo: {
       "title": "System information",
@@ -1381,12 +1644,21 @@ const en = lodashMerge(
       list: {
         actions: "Actions"
       },
+      page: {
+        // #833: the standard forbidden state an anonymous deep link into a
+        // private screen lands on; the keys mirror the de catalog
+        access_denied: "Access denied",
+      },
+      message: {
+        access_denied: "You do not have permission for this page.",
+      },
       notification: {
         updated_with_errors: "Element updated, but some related items could not be saved |||| %{smart_count} elements updated, but some related items could not be saved",
         created_with_errors: "Element created, but some related items could not be saved |||| %{smart_count} elements created, but some related items could not be saved",
       },
     },
     resources: {
+
       ServiceAlert: {
         name: "Attention required",
         fields: {

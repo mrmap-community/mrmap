@@ -11,6 +11,7 @@ from django.db import models as db_models
 from django.db.models import ForeignKey, JSONField
 from lxml import etree
 from registry import models
+from registry.helper.xml import parse_untrusted
 from registry.mappers.cache import GlobalXmlCache
 from registry.mappers.utils import (build_concrete_xpath, create_mapped_row,
                                     ensure_element_for_instance,
@@ -100,7 +101,7 @@ class XmlMapper:
         else:
             # Store raw XML data as string
             self.xml_str = load_file(xml)
-            self.xml_root = etree.fromstring(self.xml_str)
+            self.xml_root = parse_untrusted(self.xml_str)
             self.current_element = self.xml_root
         self.cache = cache if cache is not None else GlobalXmlCache
         self.data = []
@@ -137,6 +138,15 @@ class XmlMapper:
         unique_key = f"{self.uuid}:{key}"
         self.cache.set(unique_key, value)
         self.cache.add_to_list(self.uuid, unique_key)
+
+    def release_cache(self):
+        """Drop the cache entries this mapper stored, uuid and all.
+
+        Only this mapper's own traversal and persistence read its parsed
+        instances - they are keyed by its fresh uuid - so once its import
+        is through, the entries are nothing to hold on to across runs.
+        """
+        self.cache.release(self.uuid)
 
     def read_from_cache(self, key):
         return self.cache.get(f"{self.uuid}:{key}")
@@ -272,6 +282,9 @@ class XmlMapper:
 
         if parsed_value is not None:
             setattr(instance, field_name, parsed_value)
+            if field_name == "date_stamp":
+                # This value came from gmd:dateStamp, unlike the model default.
+                instance._date_stamp_from_document = True
 
     def single_value_for_field(self, field_name, instance, values):
         """The one value a field is answered with out of all its matches.
@@ -461,11 +474,11 @@ class XmlMapper:
         elements = self._get_elements(spec, namespaces)
         if "_parser" in spec:
             return self._traverse_with_parser(
-                spec, elements, namespaces, is_many)
+                spec, elements, is_many)
         return self._traverse_model_spec(
             spec, elements, namespaces, is_many)
 
-    def _traverse_with_parser(self, spec, elements, namespaces, is_many):
+    def _traverse_with_parser(self, spec, elements, is_many):
         """Builds the instances through the spec's own _parser function."""
         instances = [] if is_many else None
         parser = load_function(spec.get("_parser"))
@@ -512,7 +525,14 @@ class XmlMapper:
         return instances
 
     def xml_to_django(self):
-        namespaces = self.mapping.get("_namespaces", None)
+        namespaces = dict(self.mapping.get("_namespaces", None) or {})
+
+        # A WFS 2.0 document may declare ows in the 2.0 namespace instead of
+        # the 1.1 namespace the WFS 2.0 schema imports.  Prefixes belong to the
+        # document, so let its declared URI win over the static config alias.
+        for prefix, uri in self.xml_root.nsmap.items():
+            if prefix in namespaces:
+                namespaces[prefix] = uri
 
         for key, value in self.mapping.items():
             if key.startswith("_"):
@@ -881,7 +901,12 @@ class XmlMapper:
             value = values[name]
             if is_value_spec(field):
                 # the _values specs are document evidence with no model field
-                # of their own - nothing to write back
+                # of their own - written only where the config declares a
+                # `_reverse` for them (#985: the srv:operatesOn rows a curated
+                # record to record relation adds to its service document)
+                if field.get("_reverse"):
+                    self._write_value_field(
+                        name, field, value, nsmap, element_order)
                 continue
             if isinstance(field, dict) and "_model" in field:
                 self._write_related_field(
@@ -890,6 +915,100 @@ class XmlMapper:
                 self._write_flat_field(
                     name, field, value, self.current_element, nsmap,
                     element_order)
+
+    def _write_value_field(self, name, spec, value, nsmap, element_order):
+        """Write the rows of one writable ``_values`` field.
+
+        An addition creates only what the document does not already carry -
+        the same skip-if-equal rule the scalar fields keep - and a removal
+        hits exactly the rows whose every named field matches; unlike the
+        model-backed collections the document OWNS its evidence here, so a
+        harvested row which no row of the database claims keeps its bytes no
+        matter what else is written (#985).
+
+        The shape written is either the list ``mapped_values()`` answers -
+        a pure add, every row asserted - or the publish diff
+        ``{"add": [...], "remove": [...]}``: removals first, then additions,
+        so one request which unlinks a reference and declares another never
+        answers the removed row as "already carried".
+        """
+        if value is None:
+            return
+        if isinstance(value, dict):
+            removals = list(value.get("remove") or [])
+            additions = list(value.get("add") or [])
+        else:
+            removals, additions = [], list(value)
+        base = spec.get("_base_xpath")
+        if not base:
+            self.warnings.append(
+                f"'{name}' is not writable: the spec names no _base_xpath")
+            return
+        steps, _attr, _is_text = parse_write_path(base)
+        if not steps:
+            self.warnings.append(
+                f"'{name}' is not writable: its _base_xpath names no row")
+            return
+
+        for item in removals:
+            for row in self._value_row_matches(spec, item, steps, nsmap):
+                remove_mapped_element(row, self.current_element)
+        if not additions:
+            return
+
+        row_steps = [step for step in steps[-1:] if step.name != "."]
+        for item in additions:
+            if self._value_row_matches(spec, item, steps, nsmap):
+                continue
+            leaf = self._ensure_value_row(
+                row_steps, steps, nsmap, element_order)
+            self._write_row_values(
+                name, spec, item, leaf, None, nsmap, element_order)
+
+    def _ensure_value_row(self, row_steps, steps, nsmap, element_order):
+        """The leaf row a new addition travels into.
+
+        Rows already stand where the base path looks, so the new one joins
+        them as the sibling after the last - the container is the document's
+        own and its namespace declarations are already there. Nothing stands
+        there yet, so the container path is built first, down to the last
+        step which names a row (#985).
+        """
+        existing = find_mapped_elements(
+            self.current_element, steps, nsmap)
+        if existing:
+            return create_mapped_row(
+                None, row_steps, nsmap, element_order, after=existing[-1])
+        container = ensure_mapped_element(
+            self.current_element, steps[:-1], nsmap, element_order)
+        return create_mapped_row(container, row_steps, nsmap, element_order)
+
+    def _value_row_matches(self, spec, item, steps, nsmap):
+        """The rows the base path answers which carry every field of *item*."""
+        return [
+            row for row in find_mapped_elements(self.current_element, steps, nsmap)
+            if self._value_row_equals(spec, item, row, nsmap)
+        ]
+
+    def _value_row_equals(self, spec, item, row, nsmap):
+        """Whether one row element carries exactly the fields *item* names.
+
+        Absent and empty answer as one value, the way the reader of a value
+        spec extracts an attribute it does not find; fields the row carries
+        besides the named ones do not break the match - the fields name the
+        reference, the row's other attributes are its own representation.
+        """
+        for field_name, field_spec in (spec.get("fields") or {}).items():
+            if not isinstance(field_spec, str):
+                return False  # pragma: no cover - configs are hand checked
+            value = (item or {}).get(field_name)
+            field_steps, attr, _is_text = parse_write_path(field_spec)
+            attr_tag = resolve_write_qname(attr, nsmap) if attr else None
+            targets = find_mapped_elements(row, field_steps, nsmap)
+            current = get_mapped_value(targets[0], attr_tag) if targets else None
+            if (current or "") != ("" if value is None else str(value)):
+                return False
+        return True
 
     def _write_flat_field(self, name, field_spec, value, base_el, nsmap,
                           element_order):

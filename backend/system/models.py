@@ -24,6 +24,13 @@ class AttemptOutcome(models.TextChoices):
     FAILURE = "failure", "Failure"
     RETRY = "retry", "Retry"
     REVOKED = "revoked", "Revoked"
+    #: a fire of a ``SingletonTask`` which found the lock taken and therefore
+    #: never ran its body (#1827). Terminal, because the fire is over - but
+    #: without a measured duration: nothing executed, so there is nothing to
+    #: put into a duration distribution. ``active_seconds`` stays NULL and
+    #: every aggregate which reads durations through ``_terminal_q()`` skips
+    #: it by construction; the count of such rows IS the answer.
+    SKIPPED = "skipped", "Skipped"
 
 
 #: every outcome which closes an attempt; the empty outcome is deliberately
@@ -138,6 +145,11 @@ class CeleryTaskAttempt(models.Model):
                          name="attempt_started_idx"),
             models.Index(fields=("queue", "started_at"),
                          name="attempt_queue_started_idx"),
+            # the retention delete and the hard cap of the housekeeping
+            # sweep are windowed and ordered by ``recorded_at``; without
+            # this index both sweeps seq-scan the capped table (#1394)
+            models.Index(fields=("recorded_at",),
+                         name="attempt_recorded_idx"),
         ]
 
     def __str__(self):

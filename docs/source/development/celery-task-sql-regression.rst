@@ -50,6 +50,7 @@ From the repository root, on the prebuilt dependency image (see
       django-tests python manage.py test \
       tests.django.registry.tasks.tests_sql_guard_contract \
       tests.django.registry.tasks.tests_task_sql_monitoring \
+      tests.django.registry.tasks.tests_task_sql_update \
       tests.django.registry.tasks.tests_task_sql_harvesting \
       tests.django.registry.tests_task_sql_alert_refresh \
       tests.django.system.test_task_sql_guards \
@@ -57,7 +58,7 @@ From the repository root, on the prebuilt dependency image (see
       tests.django.test_task_sql_singleton_fire \
       --noinput --keepdb
 
-The five family modules plus the contract and the singleton seam run as one
+The family modules plus the contract and the singleton seam run as one
 suite in seconds once the stack is up (``--keepdb`` reuses the created test
 database; drop the flag after changing models or migrations). Each module is
 runnable on its own with the same command and one label.
@@ -130,11 +131,22 @@ assertion was not tightened with it - that is the intent.
        locked read per record, coalesced progress (#958/#895), flagged row
        pays one UPDATE and the chunk continues (green, allowances named);
        ``_store_page``: job lock + duplicate count + bulk batches of 50,
-       redelivery writes nothing (green, #688); ``watch_import_backlogs``:
-       per open job - locked read, index-backed waiting-count, baseline
-       write - and nothing per backlog row (green)
-     - #1392 (scoped ``for_harvest_import`` plans); duplicate-guard index
-       candidate for ``requested_url`` belongs to #1397, not to these tests
+       redelivery writes nothing (green, #688) and, since #1392, the
+       duplicate count's plan is pinned THROUGH the hash index
+       ``tmpmd_page_dedup_idx`` - catalog definition and executed plan;
+       ``watch_import_backlogs``: per open job - locked read, index-backed
+       waiting-count, baseline write - and nothing per backlog row (green);
+       tightened by #1392: the ``call_fetch_total_records`` fan-out costs
+       the same statements for 1 as for 100 round trips and keeps exactly
+       one read for the hoisted request context
+       (``TotalRecordsFanOutShapeTest``); a real import chunk reads the
+       catalogue's stored capabilities document ONCE for all its records
+       while the #895 per-record locked reads stay per record and the
+       #1044 end-of-run on a gone document holds at the chunk boundary
+       (``CapabilitiesDocumentReadShapeTest``)
+     - shipped by #1392: the download read plan with its own
+       ``ForClientAccessTest`` in ``registry/managers/tests_harvesting.py``,
+       the dedup index and the per-chunk capabilities cache
    * - registration metadata collection
      - same module, ``ReferenceClaimLockOrderTest``
      - the claim path locks process before row before any lease write
@@ -143,37 +155,49 @@ assertion was not tightened with it - that is the intent.
      - #1392
    * - monitoring (``run_probe_check``, artifact purge)
      - ``registry/tasks/tests_task_sql_monitoring.py``
-     - probe fetch is the bare by-pk SELECT today (**red**: the lazy
-       ``setting.service`` chain, #1393 carries the FK chain in the fetch);
-       the layers relation is read three times per GetMap probe - two scoped
-       CTE reads plus the plain identifiers read (**red**, #1393 reads
-       once); one result INSERT, one capped progress UPDATE, at most one
-       probe-row write (green); artifact purge: SELECTs constant per result
-       model while UPDATEs stand one per expired row (**red**, #1394
-       batches) - and rows keep every column but ``response_body`` (green)
-     - #1393, #1394
+     - the by-pk probe fetch carries the ``setting__service__auth`` chain in
+       its single SELECT via ``Probe.for_probe_execution()`` and ``layers``
+       is read exactly once per GetMap probe (green since #1393 - both were
+       the documented red baselines, tightened in the PR that moved the
+       plan); one result INSERT, one capped progress UPDATE, no probe-row
+       write (green); artifact purge: SELECTs constant per result model
+       plus one sliced read per page, and one batched write per page of 500
+       expired rows - shipped with #1394 (green) - and rows keep every
+       column but ``response_body`` (green)
+     - #1393; the purge shipped with #1394
    * - update jobs
-     - not pinned here - see the note below
-     - the checklist item "at least two distinct ``update_config`` fixtures"
-         needs the ``for_update_diff()`` plan first: asserting the current
-         broad read as a baseline would pin the very shape #1393 replaces,
-         and the PR that introduces the scoped plan is where the
-         config-dependent guard belongs
-     - #1392/#1393
+     - ``registry/tasks/tests_task_sql_update.py``
+     - the ``old_service``/``new_service`` plan is config-driven: a narrow
+       config costs the service row plus the layer rows - two reads - and a
+       wide config costs exactly its two configured service relation reads
+       more; no element relation ever rides the service plan (green,
+       #1393); the apply phase of a WMS update over 1/10/100 confirmed
+       layer pairs, and of a WFS update over mapped feature-type pairs,
+       costs one statement per pair and no more - the per-pair one is the
+       history-attribution by-pk service read of every deleted candidate
+       element (predates #1393, named by fingerprint in the guard), and
+       each configured element relation is one IN read per side on the
+       mapping rows (green, #1393; two distinct ``update_config``
+       fixtures per service kind drive the shape)
+     - #1393
    * - alert refresh
      - ``registry/tests_task_sql_alert_refresh.py``
      - one annotation SELECT per kind, never per service (green - the
-       #1030 design); the per-service ``storage.exists()`` probe of stored
-       capability backups is captured as the linear shape it is (**red**,
-       #1394 lists per-prefix instead); an open alert keeps its identity
-       across refreshes (green, #1319/#1030)
+       #1030 design); the storage probes for stored capability backups are
+       answered by one listing per named document prefix instead of one
+       probe per flagged record, shipped with #1394 (green); an open alert
+       keeps its identity across refreshes (green, #1319/#1030)
      - #1394
    * - conformity checks
-     - not pinned
-     - the audit's own conclusion: "not enough evidence" - #1394 must first
-       establish whether the family is still wired before any guard is
-       worth its runtime
-     - #1394
+     - retired with #1458 and #1530
+     - the three dead tasks and their liveness guard left the codebase with
+       #1458: nothing on develop ever dispatched them and their abstract
+       base fetch could never answer, so no query guard had anything to
+       regress; #1530 then retired the rest of the family - models,
+       managers, enums, plugin helpers, fixtures and all twelve tables -
+       through ``registry/migrations/0062_retire_conformity_check_family``,
+       per the decision record of gate #1528
+     - #1458, gate #1528, #1530
    * - security log analysis
      - not pinned
      - already optimal as an ORM plan per the audit; its volume question is
@@ -195,8 +219,9 @@ assertion was not tightened with it - that is the intent.
      - the abandon loop grows per PAGE of 500, not per row; the retention
        DELETE is one statement; the hard cap costs the same whatever the
        excess; no sweep writes per attempt (green); the ``recorded_at``
-       index candidate is the audit's, asserted where it lands
-     - #1394
+       index landed with #1394 (``attempt_recorded_idx``) and the retention
+       delete's plan is asserted against it (green)
+     - #1394 (index shipped)
    * - the singleton seam every task pays
      - ``test_task_sql_singleton_fire.py``
      - an acquired fire costs exactly ``pg_try_advisory_lock`` +
@@ -298,13 +323,13 @@ guessing:
 Not covered here, and why
 ##########################
 
-- The **update jobs** family: its checklist item is two configs with
-  different scopes, which only becomes assertable once ``for_update_diff()``
-  exists; the PR introducing it carries the guard (see the matrix row).
-- **conformity** and **security-log-analysis**: the audit withheld a verdict
-  on the first and called the second already optimal; a guard would either
-  test a possibly dead code path or re-assert a conclusion that has nothing
-  to regress.
+- **conformity**: #1394 established that no first-party code dispatches the
+  family and that its tasks read the abstract run base, which has no table -
+  a query guard would measure a dead path. The tasks retired with #1458 and
+  the whole family, schema included, retired with #1530, so there is nothing
+  left to guard. **security-log-analysis**: already optimal per the
+  audit; a count guard would re-assert a conclusion that has nothing to
+  regress.
 - **Runtime behavior of any kind** - durations, backpressure, queue drain:
   #1396 owns it, and the singleton guard above is deliberately the pin which
   keeps its drift tables out of the lock seam.

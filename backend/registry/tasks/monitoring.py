@@ -12,6 +12,13 @@ logger: Logger = settings.ROOT_LOGGER
 
 WMS_RUN_MODEL = "registry.webmapservicemonitoringrun"
 
+#: the phase a run which had nothing to check reports itself with. The step
+#: count of such a run is 0, which the background activity reads as "does not
+#: know its steps" - so the phase is the only answer why the run has no probe
+#: results at all, and it names the reason the way `fail_process` names a
+#: failure (#1806)
+NOTHING_TO_CHECK_PHASE = "Completed without checks: the setting has no probes"
+
 
 @shared_task(bind=True)
 def run_probe_check(self, probe_model, run_model, probe_pk, run_pk, *args, **kwargs):
@@ -27,7 +34,8 @@ def run_probe_check(self, probe_model, run_model, probe_pk, run_pk, *args, **kwa
         int: primary key of the created probe result
     """
 
-    probe = apps.get_model(probe_model).objects.get(pk=probe_pk)
+    probe = apps.get_model(probe_model).objects.for_probe_execution().get(
+        pk=probe_pk)
     run = apps.get_model(run_model).objects.get(pk=run_pk)
     try:
         result = probe.run_checks(run=run).pk
@@ -42,13 +50,54 @@ def run_probe_check(self, probe_model, run_model, probe_pk, run_pk, *args, **kwa
 
 
 @shared_task(bind=True)
-def finish_run(self, _group_result, run_pk, run_model=WMS_RUN_MODEL, *args, **kwargs):
+def finish_run(self, _group_result, run_pk, run_model=WMS_RUN_MODEL,
+               *args, **kwargs):
+    """Report a monitoring run as ended.
+
+    Args:
+        _group_result: the return value of the group of probe checks which
+            precedes this task in the chain
+        run_pk (int): primary key of the run to end
+        run_model (str): label of the monitoring run model of the run
+    """
     run = apps.get_model(run_model).objects.get(pk=run_pk)
     run.date_done = timezone.now()
-    run.save()
+    # only date_done changes here; a narrower update_fields keeps the terminal
+    # save from rewriting the whole row (#1393)
+    run.save(update_fields=["date_done"])
     run.report_process(ProcessStatusEnum.COMPLETED)
     invalidate_service_alerts()
     return run.pk
+
+
+def complete_run_without_checks(run):
+    """End a run whose setting has no probe, right here.
+
+    A setting is created together with its service and its probes are a
+    resource of their own, so every monitoring starts out without a single
+    probe. Such a run has nothing to check, and dispatching it as the chain of
+    an empty group and the finishing task never reaches that task at all:
+    celery applies the second step of a chain with the return value of the
+    first, which an empty group does not deliver, so applying `finish_run`
+    raised a `TypeError`. The run and its process were already created by then
+    and no task was left to close them, so the process stayed as running with
+    "Running 0 checks" while the api answered a setting which ran on schedule
+    and checked nothing (#1806). Completing the run directly answers the truth
+    instead: a run which had nothing to check is a completed run.
+
+    Args:
+        run (MonitoringRun): the run which has no probe to run
+    """
+    logger.info(
+        "Monitoring run %s of setting %s has no probes; it completes without "
+        "any check.", run.pk, run.setting_id)
+    # the running report is what plans the steps and writes the phase; the
+    # completion which follows keeps both, as in the normal path
+    run.report_process(
+        ProcessStatusEnum.RUNNING,
+        phase=NOTHING_TO_CHECK_PHASE,
+        total_steps=0)
+    finish_run(None, run_pk=run.pk, run_model=run._meta.label_lower)
 
 
 def start_run(run, probes, task):
@@ -71,6 +120,9 @@ def start_run(run, probes, task):
             run_pk=run.pk)
         for probe in probes
     ]
+    if not tasks:
+        complete_run_without_checks(run)
+        return run.pk
     run.report_process(
         ProcessStatusEnum.RUNNING,
         phase=f"Running {len(tasks)} checks",
@@ -92,7 +144,12 @@ def run_wms_monitoring(self, run_pk=None, *args, **kwargs):
     return start_run(run=run, probes=probes, task=run_probe_check)
 
 
-@shared_task(bind=True)
+# the create_* tasks are what beat fires: the monitoring settings write the
+# "monitoring" queue into their PeriodicTask rows, and since #1455 the task
+# declarations carry the same queue - a beat row and an api-triggered run
+# of one task must not ride two different queues (the tasks of the run
+# itself keep their declarations as they are)
+@shared_task(queue=celery_queues.MONITORING, bind=True)
 def create_wms_monitoring_run(self, name, *args, **kwargs):
     from registry.models.monitoring import (WebMapServiceMonitoringRun,
                                             WebMapServiceMonitoringSetting)
@@ -114,7 +171,7 @@ def run_wfs_monitoring(self, run_pk=None, *args, **kwargs):
     return start_run(run=run, probes=probes, task=run_probe_check)
 
 
-@shared_task(bind=True)
+@shared_task(queue=celery_queues.MONITORING, bind=True)
 def create_wfs_monitoring_run(self, name, *args, **kwargs):
     from registry.models.monitoring import (WebFeatureServiceMonitoringRun,
                                             WebFeatureServiceMonitoringSetting)
@@ -136,7 +193,7 @@ def run_csw_monitoring(self, run_pk=None, *args, **kwargs):
     return start_run(run=run, probes=probes, task=run_probe_check)
 
 
-@shared_task(bind=True)
+@shared_task(queue=celery_queues.MONITORING, bind=True)
 def create_csw_monitoring_run(self, name, *args, **kwargs):
     from registry.models.monitoring import (CatalogueServiceMonitoringRun,
                                             CatalogueServiceMonitoringSetting)

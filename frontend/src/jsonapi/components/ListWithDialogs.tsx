@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { DeleteButton, RecordRepresentation, SaveButton, useRedirect, useResourceContext, useResourceDefinition, useTranslate } from "react-admin";
+import { DeleteButton, RecordRepresentation, SaveButton, useCanAccess, useRedirect, useResourceContext, useResourceDefinition, useTranslate } from "react-admin";
 import { Route, Routes, useParams, useLocation } from 'react-router-dom';
 
 import { DialogProps } from "@mui/material";
@@ -71,7 +71,7 @@ const isCurrentResource = useMemo(() => {
     isCreate ? 
     <Fragment>{translate('ra.action.create')} {options.label ?? name}</Fragment>: 
     <Fragment>{translate('ra.action.edit')} <RecordRepresentation /></Fragment>
-  ),[isCreate, options])
+  ),[isCreate, options, translate, name])
 
   const actions = useMemo(()=>(
    <Fragment>
@@ -113,6 +113,37 @@ return (
 );
 };
 
+/**
+ * The create route of #1911, judged by the very native `useCanAccess` answer
+ * the `CreateButton` hides itself by.
+ *
+ * `<Create>` denies a registration by navigating to the access-denied page
+ * from an effect - the form is already committed to the DOM when the answer
+ * arrives - and its loading gate watches the `canAccess` query keyed without
+ * the `enabled` param the create controller adds, so it never observes that
+ * check. A create dialog mounted beside the list therefore has to decide at
+ * the route itself: only a completed grant mounts the dialog; a pending or
+ * denied check leaves the list alone, exactly as if the route were not there.
+ */
+const CreateRoute = ({
+    createGuesserProps,
+}: {
+    createGuesserProps?: CreateGuesserProps;
+}) => {
+    const resource = useResourceContext();
+    const { canAccess } = useCanAccess({ action: "create", resource });
+    if (canAccess !== true) return null;
+    return (
+        <CreateGuesser
+            simpleFormProps={{
+                component: DialogRoute,
+                toolbar: false,
+            }}
+            {...createGuesserProps}
+        />
+    );
+};
+
 export interface ListWithDialogsProps {
   listGuesserProps?: ListGuesserProps
   editGuesserProps?: EditGuesserProps
@@ -151,15 +182,8 @@ const ListWithDialogs = (
           <Route
             path={`create`}
             element={
-            <CreateGuesser
-              simpleFormProps={
-                {
-                  component: DialogRoute,
-                  toolbar: false
-                }
-              }
-              {...createGuesserProps}
-            />}
+              <CreateRoute createGuesserProps={createGuesserProps} />
+            }
           />:
           null
         }

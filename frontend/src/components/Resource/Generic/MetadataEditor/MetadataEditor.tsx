@@ -372,7 +372,13 @@ const EditorPanes = ({
   readOnlyPane,
   sourceCard,
 }: EditorPanesProps): ReactElement => {
-  const values = (useWatch() ?? {}) as Record<string, unknown>;
+  const watched = useWatch();
+  // memo so the `?? {}` fallback isn't a fresh object per render: the
+  // findings and completeness memos below key on `values`
+  const values = useMemo(
+    () => (watched ?? {}) as Record<string, unknown>,
+    [watched],
+  );
 
   const findings = useMemo(
     () => mergeFindings(clientFindings(rules, values), server),
@@ -531,7 +537,7 @@ const readOnlyPaneOf = (
         <Typography variant="body2" color="text.secondary">
           {translate("metadataEditor.relationsReadonly")}
         </Typography>
-        <RecordRelations />
+        <RecordRelations readOnly />
       </Stack>
     );
   }
@@ -577,9 +583,12 @@ const EditorContent = ({
   );
 
   const profile = (record?.profile ?? undefined) as ProfileData | undefined;
-  const profileSections = Array.isArray(profile?.sections)
-    ? (profile.sections as ProfileSection[])
-    : [];
+  // memo so the `: []` branch isn't a fresh array per render: the sections
+  // memo below keys on it
+  const profileSections = useMemo(
+    () => (Array.isArray(profile?.sections) ? (profile.sections as ProfileSection[]) : []),
+    [profile],
+  );
   const sections = useMemo(
     () =>
       buildEditorSections({
@@ -659,8 +668,9 @@ const EditorContent = ({
   );
 
   // a record the user may not edit is not edited: the read-only areas stay
-  // readable, exactly as the show screen leaves them (#1241's canEdit rule)
-  if (!record.canEdit)
+  // readable, exactly as the show screen leaves them (#1241's rule, now
+  // answered by #738's one allowedActions hint)
+  if (!record.allowedActions?.includes("change"))
     return (
       <Stack spacing={2}>
         {header}
@@ -789,9 +799,10 @@ const MetadataEditor = ({ type }: MetadataEditorProps): ReactElement => {
         )
         .map((definition: FieldDefinition) => definition.props.source as string),
     ];
+    const uniqueIncludes = [...new Set(wanted)];
     const include = includeAbleResources
-      ? wanted.filter((name) => includeAbleResources.includes(name))
-      : wanted;
+      ? uniqueIncludes.filter((name) => includeAbleResources.includes(name))
+      : uniqueIncludes;
     const jsonApiParams: Record<string, string> = {
       include: include.join(","),
     };

@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
+from django.core.files.base import ContentFile
 from django.db import models
 from django.db.models import Q
 from django.db.models.deletion import Collector
@@ -12,11 +13,17 @@ from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_celery_beat.models import PeriodicTask
 from extras.scheduling import next_run_expected_at
+from MrMap import celery_queues
 from notify.enums import ProcessNameEnum, ProcessStatusEnum
 from registry.enums.update import UpdateJobStatusEnum, UpdateModeEnum
+from registry.managers.service import configured_relation_fields
 from registry.managers.update import LayerMappingManager
 from registry.mappers.factory import OGCServiceXmlMapper
 from registry.mappers.persistence.handler import PersistenceHandler
+from registry.models.metadata import (FeatureTypeRemoteMetadata,
+                                      LayerRemoteMetadata,
+                                      WebFeatureServiceRemoteMetadata,
+                                      WebMapServiceRemoteMetadata)
 from registry.models.monitoring import WebMapServiceMonitoringSetting
 from registry.models.service import (CatalogueService, FeatureType, Layer,
                                      WebFeatureService, WebMapService)
@@ -107,7 +114,10 @@ class WebMapServiceUpdateSetting(PeriodicTask):
             if not self.task:
                 self.task = "registry.tasks.update.create_wms_update_job"
             if not self.queue:
-                self.queue = "update"
+                # the queue of the update work named by the one module
+                # which holds the names; it must stay what the task this
+                # row fires declares (#1455)
+                self.queue = celery_queues.UPDATE
             if not self.name:
                 self.name = str(uuid4())
             if not self.kwargs or self.kwargs == '{}':
@@ -150,7 +160,10 @@ class WebFeatureServiceUpdateSetting(PeriodicTask):
             if not self.task:
                 self.task = "registry.tasks.update.create_wfs_update_job"
             if not self.queue:
-                self.queue = "update"
+                # the queue of the update work named by the one module
+                # which holds the names; it must stay what the task this
+                # row fires declares (#1455)
+                self.queue = celery_queues.UPDATE
             if not self.name:
                 self.name = str(uuid4())
             if not self.kwargs or self.kwargs == '{}':
@@ -193,7 +206,10 @@ class CatalogueServiceUpdateSetting(PeriodicTask):
             if not self.task:
                 self.task = "registry.tasks.update.create_csw_update_job"
             if not self.queue:
-                self.queue = "update"
+                # the queue of the update work named by the one module
+                # which holds the names; it must stay what the task this
+                # row fires declares (#1455)
+                self.queue = celery_queues.UPDATE
             if not self.name:
                 self.name = str(uuid4())
             if not self.kwargs or self.kwargs == '{}':
@@ -493,7 +509,11 @@ class ServiceUpdateJob(models.Model):
         """Overwrite or merge a m2m or reverse relation field."""
         target = getattr(instance_a, field_name)
         source = getattr(instance_b, field_name)
-        old_ids = set(target.all().values_list("pk", flat=True))
+        # read both sides through ``all()`` so the per-relation prefetches of
+        # ``update_layers``/``update_featuretypes`` answer them: a
+        # ``values_list`` on the related manager would bypass the cache and
+        # pay one read per element and relation (#1393)
+        old_ids = {obj.pk for obj in target.all()}
         new_objects = list(source.all())
         new_ids = {obj.pk for obj in new_objects}
 
@@ -573,6 +593,101 @@ class ServiceUpdateJob(models.Model):
         instance.change_log.bulk_history_create(
             [instance], default_change_reason=self.default_change_reason,
         )
+
+    def adopt_stored_document(self):
+        """Store the capabilities document this update published as the
+        stored document of the service (#1413).
+
+        ``document_equals`` hashes this file against the next answer, #1044
+        reads it network-free and #1150 checks its integrity: all three
+        answer for the service as the update left it only if adoption
+        writes the adopted document. Leaving the backup at the document of
+        the registration made every later cycle of a service which had
+        changed once prove *changed* again - the full candidate was staged,
+        parsed, mapped and thrown away every run, because nothing remembered
+        that the service had settled with the adoption.
+
+        What gets stored is the raw answer this run compared against
+        (``_adopted_capabilities``): ``document_equals`` hashes raw bytes,
+        while the candidate's own backup carries the mapper's serialized
+        edition of them - hashing those against the next raw answer would
+        never prove equal. A resumed review run has no fetched answer in
+        hand and falls back to the candidate's backup; that document is
+        what the adoption published, and one converging cycle later the
+        comparison answers unchanged.
+
+        The file keeps the name it had: the storage renames a colliding
+        write, and a differently named document per cycle would spread
+        copies through the directory and leave the row pointing at a name
+        the operator of #1150 cannot follow. The write therefore goes to the
+        storage directly; the row is only saved when the name really
+        changed, so an adoption which changed nothing else writes no history
+        row either.
+        """
+        document = getattr(self, "_adopted_capabilities", None) \
+            or self.new_service.xml_backup
+        if not document:
+            # nothing was published to adopt; the stored read keeps
+            # answering what it answered before (#1044)
+            return
+        backup = self.service.xml_backup_file
+        name = backup.name
+        base = name.rsplit("/", 1)[-1] if name else "backup.xml"
+        if name:
+            # away first, so the new bytes land under the same name: a
+            # colliding write would be stored under a fresh name
+            backup.delete(save=False)
+        backup.save(base, ContentFile(document), save=False)
+        if self.service.xml_backup_file.name != name:
+            self.service._change_reason = self.default_change_reason
+            self.service.save()
+
+    @staticmethod
+    def _republish_references(service_model, element_model, service,
+                              candidate, re_describe, taken_back=()):
+        """Move the advertised metadata references of an adopted candidate
+        onto the published service (#1413).
+
+        The metadata step of the update (#1274) collects the references
+        which describe the published service and its elements, while the
+        rows a candidate left behind describe the candidate and die with it.
+        Moving them is what makes "this service now advertises these links"
+        durable: after an update the advertised list is exactly what the
+        adopted document advertises - new links come to describe the
+        published elements, links the document dropped are taken back, and
+        an element the adoption newly brings in keeps the rows which already
+        describe it. Records found through a dropped link stay registered;
+        #1261's supersede bookkeeping answers their relations, as it does
+        for every link which resolves elsewhere.
+
+        ``re_describe`` maps each candidate element to the published element
+        which adopts it - mapped pairs only, an adopted new element already
+        describes the live row. ``taken_back`` names the published elements
+        the new document does not carry anymore; their rows go in the same
+        statement as the stale rows of the mapped pairs, before the elements
+        themselves are deleted, so the element deletion's own cascade finds
+        nothing left to take and the whole move costs a constant number of
+        statements - #1393's pair-independent apply phase keeps its shape.
+        """
+        service_model.objects.filter(describes=service).delete()
+        service_model.objects.filter(describes_id=candidate.pk).update(
+            describes=service)
+        element_model.objects.filter(
+            describes__in=[*re_describe.values(), *taken_back]).delete()
+        # the move reads the key of every reference of the adopted elements -
+        # and nothing but the key (#1620): the stored document text of these
+        # rows is a copy of the same capabilities document once per element,
+        # which for a service with thousands of layers paid the whole document
+        # thousands of times into the updating worker between this read and
+        # the bulk update below
+        references = list(
+            element_model.objects.filter(
+                describes__in=list(re_describe)).defer("remote_content"))
+        if references:
+            for reference in references:
+                reference.describes_id = re_describe[reference.describes_id]
+            element_model.objects.bulk_update(
+                references, ["describes_id"], batch_size=500)
 
     def delete_with_reason(self, queryset, model):
         collector = Collector(using=queryset.db, origin=queryset)
@@ -728,11 +843,13 @@ class WebMapServiceUpdateJob(ServiceUpdateJob):
 
     @cached_property
     def old_service(self):
-        return WebMapService.objects.prefetch_whole_service().get(pk=self.service.pk)
+        return WebMapService.objects.for_update_diff(
+            self.update_config).get(pk=self.service.pk)
 
     @cached_property
     def new_service(self):
-        return WebMapService.objects.prefetch_whole_service().get(update_candidate_of=self.service)
+        return WebMapService.objects.for_update_diff(
+            self.update_config).get(update_candidate_of=self.service)
 
     def are_all_layers_updateable(self) -> bool:
         """checks if ther are no update conflicts
@@ -791,6 +908,19 @@ class WebMapServiceUpdateJob(ServiceUpdateJob):
             batch_size=500,
         )
 
+    def _republish_advertised_references(self, mappings, taken_back):
+        """The adopted document's references, told for a WMS: the service
+        and its layers, answered by
+        :meth:`ServiceUpdateJob._republish_references` (#1413).
+        """
+        self._republish_references(
+            WebMapServiceRemoteMetadata, LayerRemoteMetadata,
+            self.service, self.new_service,
+            {mapping.new_layer_id: mapping.old_layer_id
+             for mapping in mappings
+             if mapping.old_layer_id is not None},
+            taken_back)
+
     @atomic
     def update_layers(self):
         if not self.are_all_layers_updateable():
@@ -798,9 +928,18 @@ class WebMapServiceUpdateJob(ServiceUpdateJob):
 
         deleteable_layers = list(
             self.deleteable_layers().values_list("id", flat=True))
+        # the M2M and reverse fields the config names for a Layer are
+        # prefetched per relation onto the mapped elements, so the per-field
+        # comparison below reads them once per relation instead of once per
+        # layer and relation (#1393); the rows only answer for the mapped
+        # elements of this run
+        relations = configured_relation_fields(
+            Layer, self.update_config.get("Layer", {}))
         mappings = list(self.mappings.filter(
             is_confirmed=True, new_layer__isnull=False,
-        ).select_related("new_layer", "old_layer"))
+        ).select_related("new_layer", "old_layer").prefetch_related(
+            *[f"new_layer__{relation}" for relation in relations],
+            *[f"old_layer__{relation}" for relation in relations]))
         # Resolve by candidate ID, so renamed and newly adopted parents both work.
         targets = {
             mapping.new_layer_id: (
@@ -833,8 +972,18 @@ class WebMapServiceUpdateJob(ServiceUpdateJob):
         self.bulk_update_changed(
             updateable_layers, Layer, fields, ("mptt_parent",))
         self._bulk_adopt_layers(adopted_layers)
+        # first the references: the adopted document's rows come onto the
+        # published layers and every stale row of the old state - mapped
+        # pairs as well as layers the new document drops - goes in one
+        # statement, so the deletion below cascades over an empty table and
+        # the apply phase keeps its constant shape (#1413, #1393)
+        self._republish_advertised_references(mappings, deleteable_layers)
         self.delete_with_reason(Layer.objects.filter(
             id__in=deleteable_layers), Layer)
+        # the published service stores what this update published as its own
+        # document (#1413) - while the candidate is still there to hand its
+        # bytes over
+        self.adopt_stored_document()
         # Monitoring settings are user configuration of the service, not of the
         # temporary candidate. They must survive the candidate deletion and
         # continue to point at the published service, but stay disabled until
@@ -872,6 +1021,7 @@ class WebMapServiceUpdateJob(ServiceUpdateJob):
                 self.finish_after_metadata_step()
                 return
 
+            self._adopted_capabilities = remote_capabilities
             self.create_new_service(remote_capabilities)
             self.create_initial_layer_mappings()
 
@@ -989,11 +1139,13 @@ class WebFeatureServiceUpdateJob(ServiceUpdateJob):
 
     @cached_property
     def old_service(self):
-        return WebFeatureService.objects.prefetch_whole_service().get(pk=self.service.pk)
+        return WebFeatureService.objects.for_update_diff(
+            self.update_config).get(pk=self.service.pk)
 
     @cached_property
     def new_service(self):
-        return WebFeatureService.objects.prefetch_whole_service().get(update_candidate_of=self.service)
+        return WebFeatureService.objects.for_update_diff(
+            self.update_config).get(update_candidate_of=self.service)
 
     def are_all_featuretypes_updateable(self) -> bool:
         """checks if ther are no update conflicts
@@ -1031,9 +1183,18 @@ class WebFeatureServiceUpdateJob(ServiceUpdateJob):
         )
         fields = self.get_fields_by_model(FeatureType)
         updateable_featuretypes = []
+        # the configured FeatureType relations ride the mapping read, so the
+        # per-field comparison does not read them per element (#1393)
+        relations = configured_relation_fields(
+            FeatureType, self.update_config.get("FeatureType", {}))
+        prefetches = [
+            f"{side}__{relation}"
+            for relation in relations
+            for side in ("new_featuretype", "old_featuretype")
+        ]
         for mapping in self.mappings.filter(
             is_confirmed=True, new_featuretype__isnull=False,
-        ).select_related("new_featuretype", "old_featuretype"):
+        ).select_related("new_featuretype", "old_featuretype").prefetch_related(*prefetches):
             if mapping.old_featuretype_id is None:
                 mapping.new_featuretype.service = self.service
                 self.adopt_candidate(mapping.new_featuretype)
@@ -1047,14 +1208,41 @@ class WebFeatureServiceUpdateJob(ServiceUpdateJob):
             if changed:
                 updateable_featuretypes.append(target)
         self.bulk_update_changed(updateable_featuretypes, FeatureType, fields)
+        # first the references: the adopted document's rows come onto the
+        # published feature types and every stale row of the old state -
+        # mapped pairs as well as feature types the new document drops -
+        # goes in one statement, so the deletion below cascades over an
+        # empty table and the apply phase keeps its constant shape (#1413,
+        # #1393)
+        self._republish_advertised_references(
+            self.mappings.filter(
+                is_confirmed=True, new_featuretype__isnull=False),
+            deleteable_featuretypes)
         self.delete_with_reason(
             FeatureType.objects.filter(
                 id__in=deleteable_featuretypes), FeatureType,
         )
+        # the published service stores what this update published as its own
+        # document (#1413) - while the candidate is still there to hand its
+        # bytes over
+        self.adopt_stored_document()
         WebFeatureService.objects.filter(
             update_candidate_of=self.service).delete()
         self.mappings.all().delete()
         return UpdateJobStatusEnum.UPDATED
+
+    def _republish_advertised_references(self, mappings, taken_back):
+        """The adopted document's references, told for a WFS: the service
+        and its feature types, answered by
+        :meth:`ServiceUpdateJob._republish_references` (#1413).
+        """
+        self._republish_references(
+            WebFeatureServiceRemoteMetadata, FeatureTypeRemoteMetadata,
+            self.service, self.new_service,
+            {mapping.new_featuretype_id: mapping.old_featuretype_id
+             for mapping in mappings
+             if mapping.old_featuretype_id is not None},
+            taken_back)
 
     def update_service(self):
         return self.update_metadata(WebFeatureService)
@@ -1081,6 +1269,7 @@ class WebFeatureServiceUpdateJob(ServiceUpdateJob):
                 self.finish_after_metadata_step()
                 return
 
+            self._adopted_capabilities = remote_capabilities
             self.create_new_service(remote_capabilities)
             self.create_initial_featuretype_mappings()
 
@@ -1164,11 +1353,13 @@ class CatalogueServiceUpdateJob(ServiceUpdateJob):
 
     @cached_property
     def old_service(self):
-        return CatalogueService.objects.prefetch_whole_service().get(pk=self.service.pk)
+        return CatalogueService.objects.for_update_diff(
+            self.update_config).get(pk=self.service.pk)
 
     @cached_property
     def new_service(self):
-        return CatalogueService.objects.prefetch_whole_service().get(update_candidate_of=self.service)
+        return CatalogueService.objects.for_update_diff(
+            self.update_config).get(update_candidate_of=self.service)
 
     def update_service(self):
         return self.update_metadata(CatalogueService)

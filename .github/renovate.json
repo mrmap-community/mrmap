@@ -1,8 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "semanticCommits": "enabled",
   "enabledManagers": ["npm", "pip_requirements", "dockerfile", "docker-compose", "github-actions"],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "prCreation": "immediate",
   "automerge": false,
   "branchConcurrentLimit": 1,
@@ -19,6 +22,12 @@
     "automerge": false
   },
   "packageRules": [
+    {
+      "description": "Bump override ranges to avoid lockfile-only EOVERRIDE failures (renovatebot/renovate#48298)",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["overrides"],
+      "rangeStrategy": "bump"
+    },
     {
       "description": "Keep TypeScript compatible with typescript-eslint 8.72.0",
       "matchManagers": ["npm"],
@@ -64,6 +73,12 @@
       "description": "The docs image is built by neither compose nor CI, bump it by hand",
       "matchManagers": ["dockerfile"],
       "matchFileNames": ["docker/docs/**"],
+      "enabled": false
+    },
+    {
+      "description": "The docs pins only work as one reviewed combination: #1706 measured that bumping a sphinxcontrib extension without Sphinx (and every 4.x-only recovery on the other side) yields an unbuildable docs environment. Move these pins as a set by hand until #1597 modernizes the docs environment",
+      "matchManagers": ["pip_requirements"],
+      "matchFileNames": ["backend/.requirements/docs.txt"],
       "enabled": false
     }
   ]

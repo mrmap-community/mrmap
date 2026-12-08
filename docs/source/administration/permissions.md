@@ -15,7 +15,7 @@ on the proxy axis grants no write access to the resource, and the permission to 
 resource grants nothing at all when its service is secured. The single point where the two
 touch is a side effect: saving an allowed operation forces `ProxySetting.camouflage` to
 `True` for its service, because MrMap must answer the client itself to be able to restrict
-it. See [Security Proxy](../../architecture.md#security-proxy) for the proxy in the domain
+it. See [Security Proxy](../design/architecture.md#security-proxy) for the proxy in the domain
 overview.
 
 Both axes are about **users, groups and objects**. Neither has roles today, which is what
@@ -43,21 +43,41 @@ name one service instead of all services of that type.
   `GUARDIAN_RENDER_403`. No MrMap view uses those helpers today — the API's 403 answers come
   from the DRF classes below — so this setting currently changes nothing on a MrMap request.
   It is kept as the deployment's stated preference for 403 handling.
+- `DEFAULT_PERMISSION_CLASSES` — `rest_framework.permissions.IsAuthenticatedOrReadOnly`,
+  the **floor** of the API since #1444. It is what a view falls back to when it names no
+  permission class of its own: reading stays open, a write needs an identity. Nothing about
+  it reaches a viewset which already names a class, and it asks an *identity*, not a grant —
+  the guardian classes below are still what decides who may write. Before it, DRF's empty
+  default answered every permission question with "allowed", so the endpoints naming none —
+  the metadata lookups, the historical endpoints, the groups and organizations, the periodic
+  schedules and the authentication records of a service — were writable by an anonymous
+  client. When adding an endpoint, name the class you need: the floor is a fallback, not a
+  decision.
 
-There is no `DEFAULT_PERMISSION_CLASSES` in the `REST_FRAMEWORK` dict. DRF's default is
-`AllowAny`, so **every endpoint that is protected names its permission classes itself**; an
-endpoint which does not is open. When adding an endpoint, this is the first thing to check.
+One view names no permission class on purpose: the security proxy
+(`OgcServiceProxyView` in `backend/registry/proxy/mixins.py`, and with it both concrete
+proxies and the single-resource capabilities endpoints). The XML POST binding of WMS and WFS
+carries a `GetMap` or a `GetFeature` — both reads — over HTTP POST, so a rule keyed on the
+HTTP verb would refuse the anonymous map client those bindings are specified for. What the
+proxy answers is decided on the [proxy axis](#the-proxy-axis), and a refusal there travels as
+an OGC exception report rather than as a JSON:API error.
 
 ### What a request is asked
 
-Three classes carry the registry axis; all of them are used per viewset.
+Three classes carry the registry axis; all of them are used per viewset, and the floor above
+is what a viewset naming none of them falls back to.
 
 - `rest_framework.permissions.DjangoObjectPermissions` — DRF's own class. Used where even
   reading needs an identity: the four proxy-configuration endpoints of
   `backend/registry/views/security.py` (for `AllowedWebMapServiceOperation`,
   `AllowedWebFeatureServiceOperation`, `WebMapServiceProxySetting` and
-  `WebFeatureServiceProxySetting`, each carried by the mixin its nested endpoint shares) and
-  the users endpoint (`backend/accounts/views/users.py`).
+  `WebFeatureServiceProxySetting`, each carried by the mixin its nested endpoint shares),
+  the users endpoint (`backend/accounts/views/users.py`) and the groups and organizations
+  endpoints (`backend/accounts/views/groups.py`, #1448). Those two answered an anonymous
+  `PATCH` of their members relation until then, which handed out whatever the granted role
+  group may do; the members of a group are written by `POST /organizations/{id}/members`
+  (#736), which asks the organization the group belongs to, and the relation of the group
+  serializer is read-only since then.
 - `extras.permissions.DjangoObjectPermissionsOrAnonReadOnly` (`backend/extras/permissions.py`)
   — the same class with `authenticated_users_only = False`. This is the majority of the API,
   including the resource endpoints of `backend/registry/views/service.py`.
@@ -92,7 +112,7 @@ primary key is a UUID compares that text column by casting it to a UUID, and whe
 query plan evaluates the cast only for the rows of the looked-up model is its own decision:
 one row of a model with an integer primary key can make the lookup of a service fail with
 `invalid input syntax for type uuid`. Models which guardian's
-[performance guide](https://django-guardian.readthedocs.io/en/stable/userguide/performance.html#direct-foreign-keys)
+[performance guide](https://django-guardian.readthedocs.io/en/stable/userguide/performance/#direct-foreign-keys)
 calls direct-foreign-key models have a table of their own here, and every model MrMap grants
 something on has one:
 
@@ -226,15 +246,103 @@ see: the resource endpoints of `backend/registry/views/service.py` query
   (`accounts/filters/groups.py`), which uses `accept_global_perms=False` and so ignores a
   global permission.
 
+The two resources which answer *people* are the documented exception, because a row of them is
+a person and not a service: `GET /api/accounts/users` and `GET /api/accounts/groups` answer an
+authenticated caller only the accounts and the groups of the organizations it belongs to or
+administers, and of those accounts only what a picker needs (`username`,
+`stringRepresentation`). `email`, `isStaff`, `isSuperuser`, `lastLogin`, `dateJoined`,
+`settings` and the confirmation flags travel with `accounts.view_user`, and the members of a
+group with `auth.view_group` — the catalogue of #727 decides both, and it names
+`accounts.view_user` for `platform_admin` and `support` and `auth.view_group` for nobody out of
+the box. See `backend/accounts/permissions.py` for the rule and
+`backend/tests/django/accounts/test_account_read_scope.py` for its answers.
+
 The per-user view of a single object travels in the payload instead:
-`extras.serializers.ObjectPermissionCheckerSerializer` answers `is_accessible`, which is the
-`view_<model>` object permission of the requesting user for that object. The checker is built
+`extras.serializers.ObjectPermissionCheckerSerializer` answers `allowedActions`, the actions
+the requesting user may take on that object as one answer of the permission facade
+(`view`, `change`, `delete` and the capabilities the app declares), replacing the retired
+`is_accessible` hint (#738). The checker is built
 once per request by `extras.viewsets.ObjectPermissionCheckerViewSetMixin`
 (`backend/extras/viewsets.py`) and prefetched for exactly the objects the answer shows — the
 page of a list action, the one object of a detail action — which the mixin remembers in
 `paginate_queryset` and `get_object`. A serializer which finds no checker in its context
 builds one per object and logs "slow handling of object permissions detected"; that warning
 means an endpoint is missing the mixin, not that permissions are broken.
+
+## Who may view a resource (visibility)
+
+Every read of a WMS or WFS answers `visibility` with one of three words, derived
+from the guardian grants of the resource and never stored as a column, so the
+list, the detail route and the permission checks cannot disagree about one and
+the same resource (#727 called the disagreement the bug):
+
+- **public** — the `view_<model>` grant over the resource is held by the
+  *anonymous viewer* role group: a PLATFORM-scope, non-assignable role which
+  migration `0009_the_anonymous_viewer_role_group_is_seeded` writes and the
+  `post_migrate` guard of `accounts/apps.py` keeps; guardian's anonymous user
+  row is its only member and nothing ever joins it. Publishing is the only
+  code path that grants onto it — decision Q2 of #727: public is an explicit
+  grant, never a side effect. A public resource is public for logged-in users
+  too: the facade answers the anonymous group's view grant for every caller
+  (`authorized_public_object_grant` in `backend/extras/permissions.py`),
+  because a logged-in user who saw *less* than an anonymous one would rebuild
+  the split on a new axis.
+- **organization-internal** — a role group of the resource's owning
+  organization holds the view grant. This is the state every newly registered
+  resource starts in: the creation bootstrap grants the managing roles of the
+  owner ([What creation grants today](#what-creation-grants-today)) and never
+  the anonymous group.
+- **restricted** — neither: shared with individually named groups or users
+  (#740's sharing surface) or with nobody. A resource which lost its owner
+  lost its internal scope with it.
+
+The answer travels in the `visibility` attribute of the WMS and WFS serializers
+(`registry/serializers/service.py`, mixin `VisibilitySerializerMixin`); on a
+list it is one `CASE` over two `EXISTS` in the page's own SELECT
+(`registry/expressions/visibility.py`) — no query per row, none per role.
+
+A `PATCH` may move a resource across the public axis only:
+
+- `"visibility": "public"` needs `registry.publish_resource` over the resource
+  — held through the `resource_publisher` role of the owning organization;
+- `"visibility": "organization-internal"` takes the grant back and needs that
+  same permission, or `manage_access_rules`;
+- `"restricted"` is refused (400): it is the shape of the *absence* of grants,
+  and shaping it deliberately is #740, not this endpoint.
+
+Because the catalogue grants those two rights to two roles — `resource_editor`
+the `change_` of the model, `resource_publisher` the publish capability — a
+request which speaks about nothing but `visibility` is not gated on the
+`change_` of the model. `registry.views.visibility.VisibilityWritePermissions`,
+carried by the WMS and WFS viewsets, asks the action's own capability for
+exactly that request, the way `ServiceSharePermissions` always asked
+`share_resource` for the share route; any other unsafe request, a mixed
+`PATCH` besides the visibility among its attributes included, keeps the
+viewset's own `change_` gate and therefore needs both axes, as the serializer
+decides it. The two answers cannot drift apart, and neither may move without
+the other: the pair is pinned in
+`tests/django/registry/tests_permission_visibility.py`.
+
+### The rollout switch
+
+Whether a *list* is narrowed to what the caller may view is a deployment
+decision per model:
+
+```
+MRMAP_PERMISSION_FILTERED_LIST_MODELS=registry.WebMapService,registry.WebFeatureService
+```
+
+- **empty (the default)**: lists answer what they always answered — every
+  row — while `visibility` is shown everywhere. Nothing published before the
+  switch is affected and no anonymous access widens by itself.
+- **a model named**: the list, the detail route and the pagination count of
+  that model answer the same `objects_for_user` SQL which decides the detail
+  endpoint (#734) — one statement over guardian's tables, not a query per
+  role.
+- The system check `accounts.E006` refuses naming a model which is not
+  role-managed (`ROLE_MANAGED_MODELS`), because without the owner axis the
+  SQL filter would drop the organization-internal rows it exists to keep.
+- Rollback is the empty value: the annotation stays, the filtering leaves.
 
 ## The proxy axis
 
@@ -293,7 +401,9 @@ Secured services are read through the proxy URLs of `backend/MrMap/urls.py`:
   for the capabilities of a single layer or feature type.
 
 The client's identity is the MrMap user of that HTTP request, authenticated exactly like an
-API request (session, basic auth or a knox token — `DEFAULT_AUTHENTICATION_CLASSES`).
+API request (session, basic auth or a knox token — `DEFAULT_AUTHENTICATION_CLASSES`). The
+floor of `DEFAULT_PERMISSION_CLASSES` asks nothing of it: the proxy names no permission class,
+so a request is refused or answered by the rules below and never by the verb it used.
 `AllowedOgcServiceOperationQuerySet.filter_by_request`
 (`backend/registry/managers/security.py`) matches the rule against the **groups of that
 user**; for an anonymous request it uses the groups of `AnonymousUser`. A client which must
@@ -343,6 +453,16 @@ comments and nothing else.)
 
 ## Roles and memberships
 
+> Updated by #731-#739: the role system the text below describes as missing has
+> since shipped — `RoleDefinition`, `Role` and `RoleMembership` in
+> `backend/accounts/models/roles.py`, the builtin catalogue of
+> `accounts/management/commands/sync_role_definitions.py`, the creation
+> bootstrap of `accounts/signals.py` and the facade of `extras/permissions.py`.
+> The groups named by string concatenation are gone; a role's group is found
+> through its `Role` row (#732). Who may *view* a resource is told by
+> [Who may view a resource](#who-may-view-a-resource-visibility). The rest of
+> this section is kept as the baseline of what was missing and why.
+
 There are none. No role model, no membership model, no role administration screen, and no
 role is applied at creation beyond the groups the bootstrap names above. Who administers
 what is currently derived from group **names** built by string concatenation
@@ -384,9 +504,11 @@ Every name above, with the file it comes from.
 | name | file |
 | --- | --- |
 | `ObjectPermissionBackend`, `GUARDIAN_RAISE_403` | `backend/MrMap/settings.py` |
+| `DEFAULT_PERMISSION_CLASSES` (the floor a view without a declared class falls back to) | `backend/MrMap/settings.py` |
 | `DjangoObjectPermissionsOrAnonReadOnly` | `backend/extras/permissions.py` |
+| `VisibilityWritePermissions` (the route gate of the visibility-only `PATCH`) | `backend/registry/views/visibility.py` |
 | `ObjectPermissionCheckerViewSetMixin` | `backend/extras/viewsets.py` |
-| `ObjectPermissionCheckerSerializer` (`is_accessible`) | `backend/extras/serializers.py` |
+| `ObjectPermissionCheckerSerializer` (`allowedActions`) | `backend/extras/serializers.py` |
 | `CanChangeRelatedResource`, `CanRetryRegistrationReference` | `backend/notify/permissions.py` |
 | one `UserObjectPermissionBase` / `GroupObjectPermissionBase` subclass per model with tables of its own, e.g. `WebMapServiceUserObjectPermission`, `MapContextLayerGroupObjectPermission` | `backend/registry/models/guardian.py` |
 | `OrganizationUserObjectPermission`, `OrganizationGroupObjectPermission`, `GroupUserObjectPermission`, `GroupGroupObjectPermission` | `backend/accounts/models/guardian.py` |
@@ -397,6 +519,13 @@ Every name above, with the file it comes from.
 | `get_objects_for_user` scoping of alerts | `backend/registry/querys/alerts.py` |
 | `get_objects_for_user` scoping of background activity | `backend/notify/managers.py` |
 | `filter[user_has_perm]` | `backend/accounts/filters/groups.py` |
+| `Visibility`, `allowed`, `objects_for_user`, `set_public`, `authorized_public_object_grant` | `backend/extras/permissions.py` |
+| the `anonymous_viewer` slug and the platform group prefix | `backend/accounts/models/roles.py` |
+| the seed of the anonymous viewer's role group and member | `backend/accounts/migrations/0009_the_anonymous_viewer_role_group_is_seeded.py`, guarded by `accounts/apps.py` and `accounts.utils.ensure_anonymous_viewer` |
+| `visibility_expression`, `anonymous_viewer_group_ids` | `backend/registry/expressions/visibility.py` |
+| `PermissionVisibilityMixin` | `backend/extras/viewsets.py` |
+| `VisibilitySerializerMixin`, `VisibilityField` | `backend/registry/serializers/service.py` |
+| `PERMISSION_FILTERED_LIST_MODELS` (`MRMAP_PERMISSION_FILTERED_LIST_MODELS`) and the check `accounts.E006` | `backend/MrMap/settings.py`, `backend/accounts/checks.py` |
 | `AllowedOperation`, `AllowedWebMapServiceOperation`, `AllowedWebFeatureServiceOperation`, `ProxySetting`, `WebMapServiceProxySetting`, `WebFeatureServiceProxySetting` | `backend/registry/models/security.py` |
 | `filter_by_request`, `is_spatial_secured`, `allowed_area_union` | `backend/registry/managers/security.py` |
 | `OgcServiceProxyView` (`get_and_post`, `_test_as_user`) | `backend/registry/proxy/mixins.py` |

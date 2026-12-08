@@ -67,8 +67,11 @@ MESSAGES_CACHE_KEY = "mrmap-capacity-messages"
 
 #: the keys the redis transport parks a message under once a worker has
 #: taken it out of its queue but not acked it (the driver keys of kombu, as
-#: ``registry.tasks.harvest`` already reads them, #972)
-UNACKED_LIST_KEY = "unacked"
+#: ``registry.tasks.harvest`` already reads them, #972). They are **not**
+#: lists: ``unacked`` is a hash (uuid to message body) and ``unacked_index``
+#: its zset index - #1423 counted the hash with ``LLEN`` and every read of a
+#: busy broker died with WRONGTYPE
+UNACKED_HASH_KEY = "unacked"
 UNACKED_INDEX_KEY = "unacked_index"
 
 #: the vocabulary of ``gaps`` entries a reader may match on; plain strings
@@ -85,6 +88,10 @@ GAP_SCHEDULES_TRUNCATED = "schedules_truncated"
 GAP_SCHEDULE_UNREADABLE = "schedule_definition_unreadable"
 GAP_MEASUREMENT_WINDOW_EMPTY = "no_measured_samples_in_window"
 GAP_ARRIVAL_RATE_UNOBSERVED = "nonperiodic_arrival_rate_unobserved"
+#: a beat schedule whose measured p95 costs more than the interval it fires on
+#: (#1827): its dispatches are being dropped by the singleton lock, so the
+#: cadence the deployment configured is not the cadence its rows are current
+GAP_SCHEDULE_UNREACHABLE = "schedule_interval_unreachable"
 
 #: every gap entry a build may answer - the documented vocabulary of the
 #: endpoint's fail-closed states
@@ -94,7 +101,8 @@ GAPS = (
     GAP_WORKER_ROUTING_UNKNOWN, GAP_ZERO_CONSUMER_QUEUE,
     GAP_COST_INCOMPLETE, GAP_WALK_BUDGET_EXHAUSTED,
     GAP_SCHEDULES_TRUNCATED, GAP_SCHEDULE_UNREADABLE,
-    GAP_MEASUREMENT_WINDOW_EMPTY, GAP_ARRIVAL_RATE_UNOBSERVED)
+    GAP_MEASUREMENT_WINDOW_EMPTY, GAP_ARRIVAL_RATE_UNOBSERVED,
+    GAP_SCHEDULE_UNREACHABLE)
 
 #: stated instead of measured, as the issue asks: rho below the threshold is
 #: a reason to look, not a theorem of safety
@@ -227,6 +235,33 @@ def observe_message_backlog(force=False):
     return verdict
 
 
+def _delivery_backlog(client):
+    """The unacked backlog, counted with the verbs the keys actually want.
+
+    ``unacked`` is a **hash** and ``unacked_index`` the matching **zset** of
+    the redis transport, so the counts are ``HLEN`` and ``ZCARD`` - an
+    ``LLEN`` against the hash raises WRONGTYPE the moment any message is
+    unacked, which is exactly the live-broker case of #1423. Each key is
+    read on its own: a key the broker cannot answer for stays ``null`` with
+    its reason while the other key keeps its answer - and the queue depths,
+    read by the caller outside this helper, are never lost to a surprise on
+    one of these two keys.
+    """
+    backlog = {"unacked": None, "unacked_index": None, "reason": None}
+    for name, key, verb in (
+            ("unacked", UNACKED_HASH_KEY, "hlen"),
+            ("unacked_index", UNACKED_INDEX_KEY, "zcard")):
+        try:
+            backlog[name] = int(getattr(client, verb)(key))
+        except Exception as error:
+            backlog[name] = None
+            backlog["reason"] = f"the backlog key {key} could not be " \
+                                f"read: {error}"
+            logger.debug("capacity backlog: read of %s failed: %s",
+                         key, error)
+    return backlog
+
+
 def observe_queue_depths(declared):
     """The integer message count of every declared queue, from the broker.
 
@@ -253,10 +288,10 @@ def observe_queue_depths(declared):
                     depths[name]["depth"] = int(client.llen(name))
                 except Exception as error:
                     depths[name]["reason"] = f"unreadable: {error}"
-            backlog = {
-                "unacked": int(client.llen(UNACKED_LIST_KEY)),
-                "unacked_index": int(client.zcard(UNACKED_INDEX_KEY)),
-            }
+            # the backlog has its own read, and the keys their own verbs:
+            # #1423 died right here, one wrong Redis verb away from
+            # disabling the whole section over a correct depths read
+            backlog = _delivery_backlog(client)
     except Exception as error:  # broker down: the whole section is unknown
         logger.debug("capacity depths: broker read failed: %s", error)
         return {
@@ -308,6 +343,17 @@ def build_capacity_snapshot(at=None, horizon_days=None):
     costs = capacity_demand.measured_costs(since=since, until=at)
     demand = capacity_demand.periodic_demand(
         at, horizon_days=horizon_days, costs=costs, task_routes=routes)
+    # the reachability panel of #1827: every short-interval beat schedule
+    # beside the p95 of the runs ITS row dispatched and the fires the singleton
+    # lock dropped in the same window. This is where an operator learns that a
+    # cadence the deployment configured is not being met at all - the question
+    # the demand side above cannot ask, because a dropped fire contributes no
+    # occurrence to any expected-dispatch count.
+    reachability = capacity_demand.schedule_reachability(
+        since=at - timedelta(
+            minutes=int(_setting("CAPACITY_REACHABILITY_WINDOW_MINUTES",
+                                 6 * 60))),
+        until=at)
 
     topology = capacity_topology.observe_topology()
     messages = observe_message_backlog()
@@ -318,6 +364,9 @@ def build_capacity_snapshot(at=None, horizon_days=None):
     gaps = set()
     if not messages.get("available"):
         gaps.add(GAP_MESSAGE_BACKLOG_UNOBSERVED)
+    if any(entry["verdict"] == "unreachable"
+           for entry in reachability["schedules"].values()):
+        gaps.add(GAP_SCHEDULE_UNREACHABLE)
 
     pools = _pools(topology, gaps)
     fleet_slots = _fleet_slot_seconds(pools, horizon_seconds)
@@ -387,6 +436,11 @@ def build_capacity_snapshot(at=None, horizon_days=None):
         },
         "demand": demand,
         "costs": costs,
+        # the schedule-side answer of #1827: per short-interval beat row its
+        # own measured p95, its interval and the share of its fires the
+        # singleton lock dropped. "reachable" is only ever answered from a
+        # measurement, never from the interval alone.
+        "reachability": reachability,
         "build": {
             "cost_seconds": (timezone.now() - started).total_seconds(),
             "occurrences_counted": demand["totals"]["occurrences"],

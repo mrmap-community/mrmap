@@ -13,6 +13,7 @@ from pygeofilter.parsers.ecql import parse as parse_ecql
 from pygeofilter.parsers.fes.parser import parse as parse_fes
 from pygeofilter.parsers.fes.util import NodeParsingError
 from registry.enums.service import OGCOperationEnum
+from registry.helper.xml import parse_untrusted
 from registry.ows_lib.client.exceptions import (InvalidFilterParam,
                                                 InvalidPagingParam,
                                                 MissingBboxParam,
@@ -20,7 +21,7 @@ from registry.ows_lib.client.exceptions import (InvalidFilterParam,
 from registry.ows_lib.csw.builder import CSWBuilder
 from registry.ows_lib.request.utils import (
     construct_polygon_from_bbox_query_param, get_requested_feature_types,
-    get_requested_layers, get_requested_records)
+    get_requested_layers, get_requested_query_layers, get_requested_records)
 from registry.ows_lib.response.exceptions import (
     InvalidParameterValueException,
     MissingConstraintLanguageParameterException,
@@ -99,7 +100,7 @@ class OGCRequest(Request):
             self.service_type: str = self.ogc_query_params.get("SERVICE", "")
         elif self.method == "POST" and self.data and isinstance(self.data, bytes):
             try:
-                self._xml_request = etree.fromstring(self.data)
+                self._xml_request = parse_untrusted(self.data)
             except XMLSyntaxError as e:
                 # a request body which is not well-formed XML is no request to
                 # analyse; the error is kept for the parsing-error report the
@@ -139,6 +140,20 @@ class OGCRequest(Request):
         )
         return ogc_request
 
+    def _requested_wms_layers(self) -> list[str]:
+        """The layers a WMS request requests, drawn ones and queried ones.
+
+        A GetFeatureInfo names the layers it asks the information of in
+        ``QUERY_LAYERS`` of its own, which the caller fills itself: they are part
+        of what the request requests and an allowed operation has to cover them
+        like it covers the drawn ones (#1471).
+        """
+        layers = get_requested_layers(params=self.ogc_query_params)
+        if self.is_get_feature_info_request:
+            queried = get_requested_query_layers(params=self.ogc_query_params)
+            layers += [layer for layer in queried if layer not in layers]
+        return layers
+
     @property
     def requested_entities(self) -> list[str]:
         """Returns the list of requested entities
@@ -150,8 +165,7 @@ class OGCRequest(Request):
         """
         if not self._requested_entities:
             if self.is_wms:
-                self._requested_entities.extend(
-                    get_requested_layers(params=self.ogc_query_params))
+                self._requested_entities.extend(self._requested_wms_layers())
             elif self.is_get_feature_request:
                 self._requested_entities.extend(
                     get_requested_feature_types(
@@ -550,7 +564,8 @@ class OGCRequest(Request):
 
         xml = unescape(self.ogc_query_params.get("FILTER", ""))
         try:
-            filter_element = etree.fromstring(xml.encode("utf-8")) if xml else None
+            filter_element = (
+                parse_untrusted(xml.encode("utf-8")) if xml else None)
         except XMLSyntaxError as e:
             raise InvalidFilterParam(str(e))
 
@@ -614,7 +629,7 @@ class OGCRequest(Request):
 
     def _get_feature_request_document(self):
         if self.is_post:
-            return etree.fromstring(self.data)
+            return parse_untrusted(self.data)
         elif self.is_get:
             # FUTURE: depending on version, different xml mapper are needed...
             return self.build_get_feature_from_get()
@@ -623,7 +638,7 @@ class OGCRequest(Request):
         """Take the posted document as this request's xml, or let the GET
         builder install whatever it built from the query parameters."""
         if self.is_post:
-            self._xml_request = etree.fromstring(self.data)
+            self._xml_request = parse_untrusted(self.data)
         elif self.is_get:
             build_from_get()
 

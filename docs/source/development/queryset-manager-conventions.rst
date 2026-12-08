@@ -1,8 +1,8 @@
 .. _queryset-manager-conventions:
 
-========================================
+==========================================
 QuerySet and Manager conventions for tasks
-========================================
+==========================================
 
 This page is the convention of #1397: where the read queries of a Celery task
 (or any other background consumer) are built, how such a method is named and
@@ -41,6 +41,8 @@ Name the method for the **intent of the consumer**, not for the ORM mechanics:
 
 - ``for_monitoring_task()`` — the plan of the ``run_*_monitoring`` tasks;
 - ``for_harvest_import()`` — the plan of one stored file's import;
+- ``for_client_access()`` — the plan of the tasks which build a harvest
+  job's catalogue client (#1392, shipped with the download reads);
 - ``for_probe_execution()``, ``for_update_diff()``, ``for_cleanup_batch()`` —
   the proposals of #1398's follow-ups, named after who asks.
 
@@ -115,7 +117,7 @@ Worked examples
   read ``...objects.for_monitoring_task().get(pk=run_pk)``; the SQL is the
   SQL of the inline chain it replaced, one row, one join.
 - ``TemporaryMdMetadataFileQuerySet.for_harvest_import()``
-  (``registry/managers/havesting.py``): as described above — the plan of
+  (``registry/managers/harvesting.py``): as described above — the plan of
   ``import_md_metadata_file``, both the chunk importer and the single-row
   seam, 1 row and three one-to-one joins per import.
 

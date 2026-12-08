@@ -1,5 +1,5 @@
 # django-celery-beat 2.9.0 requires Django<6.1.
-Django==6.0.10
+Django==6.0.11
 # adds runserver_plus
 django-extensions==4.1
 # adds history models
@@ -21,7 +21,7 @@ psycopg==3.3.9
 psycopg[binary]==3.3.9
 psycopg[pool]==3.3.9
 # library to process xml
-lxml==6.1.3
+lxml==6.2.1
 # ISO 8601 date/time parser
 isodate==0.7.2
 # Python Imaging Library to create security images for example
@@ -29,9 +29,9 @@ Pillow==13.0.0
 # http client lib
 requests==2.34.2
 # wsgi application server
-gunicorn==26.2.0
+gunicorn==27.0.1
 # asgi application server
-uvicorn==0.54.0
+uvicorn==0.56.0
 # adds rest based views
 djangorestframework==3.18.3
 # adds geojson filters
@@ -40,7 +40,7 @@ djangorestframework-gis==1.3.0
 djangorestframework-jsonapi==9.0.0
 # adds redis cache backed
 # BLOCKING: websockets (channels) are timedout
-redis==8.1.0
+redis==8.2.0
 # adds background task processing 
 celery==5.7.0
 # BLOCKING: django-celery-beat 2.9.0 depends on Django<6.1 and >=2.2
@@ -53,8 +53,8 @@ channels[daphne]==4.3.2
 channels-redis==4.3.0
 django-cte==5.0.1
 drf-spectacular-jsonapi==0.7.0
-camel-converter==6.0.1
-django-rest-knox==5.1.1
+camel-converter==6.0.2
+django-rest-knox==6.0.0
 django-pgviews-redux==1.3.0
 # manages the keyword maintenance triggers through migrations (#1009)
 django-pgtrigger==4.17.0
@@ -62,3 +62,7 @@ autobahn>=26.10.2,<27.0.0
 pygeofilter==0.4.0
 pygml==0.3.2
 django-epsg-cache==0.2.1
+# the optional OpenTelemetry integration of #1779; with MRMAP_OTEL_ENABLED unset
+# nothing of it is imported, patched or started (see the file for why it ships
+# installed so that the switch is an operator decision and not a rebuild)
+-r observability.txt

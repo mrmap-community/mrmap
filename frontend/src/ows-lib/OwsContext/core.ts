@@ -252,25 +252,21 @@ export class OWSContext implements IOWSContext {
   private isAlreadyInPlace(source: OWSResource, target: OWSResource, position: Position): boolean {
     if (source.isSiblingOf(target)){
       if (position === Position.left && source.getFolderIndex() === target.getFolderIndex() -1){
-        //console.log('no move needed. source is left sibling of target')
         return true
       }
       if (position === Position.right && source.getFolderIndex() - 1 === target.getFolderIndex()){
-        //console.log('no move needed. source is right sibling of target.')
         return true
       }
     }
 
     if (position === Position.firstChild && source.isChildOf(target)) {
       if (source.getFolderIndex() === 0){
-        //console.log('no move needed. source is the first child of target')
         return true
       } 
     }
 
     if (position === Position.lastChild && source.isChildOf(target)) {
       if (source.getFolderIndex() === this.getLastChildFoderIndex(target)){
-        //console.log('no move needed. source is the last child of target')
         return true
       } 
     }
@@ -471,7 +467,7 @@ export class OWSContext implements IOWSContext {
   getIndeterminateStateOf(target: OWSResource) {
     if (this.properties.active === true) return false
     const descendants = this.getDescandantsOf(target)
-    return descendants.length > 0 && descendants.some(feature => feature.properties.active === true)
+    return descendants.some(feature => feature.properties.active === true)
   }
 
   isLeafNode(target: OWSResource) {
@@ -559,7 +555,7 @@ export class OWSContext implements IOWSContext {
   }
 
   getSiblingsOf(target: OWSResource, include_self = false, withSubtrees = false) {
-    const parentFolder = target.getParentFolder()?.replace('/', '\\/') ?? ''
+    const parentFolder = target.getParentFolder()?.replace('/', String.raw`\/`) ?? ''
     const regex = withSubtrees ? String.raw`^${parentFolder}(\/\d+)+$` : String.raw`^${parentFolder}(\/\d+){1}$`
 
     return this.features.filter(node => {

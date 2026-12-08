@@ -1,6 +1,14 @@
 import { TranslationMessages } from "ra-core";
 
 const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
+  // die Sitzungszustände aus #834: warum die Login-Seite erschien und was eine
+  // abgelehnte Aktion für eine gültige Sitzung bedeutet
+  auth: {
+    sessionExpired: "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
+    sessionRevoked:
+      "Ihre Anmeldung wurde vom Server widerrufen. Bitte melden Sie sich erneut an.",
+    forbidden: "Sie haben für diese Aktion keine Rechte mehr.",
+  },
   // die Organisationsverwaltung aus #737: Mitglieder und Rollen einer
   // ausgewählten Organisation, gateiert über den Berechtigungs-Snapshot aus #836
   administration: {
@@ -28,6 +36,10 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       revokeFailed: "Die Rolle konnte nicht entzogen werden.",
       selfRevoked:
         "Sie haben Ihre eigene Administratorrolle entzogen; die Verwaltungsseiten stehen Ihnen nicht mehr zur Verfügung.",
+    },
+    audit: {
+      roles: "Verlauf der Rollendefinitionen",
+      memberships: "Verlauf der Rollenmitgliedschaften",
     },
     roles: {
       title: "Rollen",
@@ -145,6 +157,8 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     selectLayer: "Wählen Sie einen Layer im Baum, um Deckkraft, Stil und Dimensionen zu bearbeiten.",
     edit: "%{layer} bearbeiten",
     title: "Layer-Einstellungen",
+    mapSettings: "Karteneinstellungen",
+    wmsList: "WMS-Liste",
     opacity: "Deckkraft",
     opacityValue: "%{percent}%",
     pin: "Zeitleiste anheften",
@@ -444,7 +458,23 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     "loadFailed": "Verknüpfungen konnten nicht geladen werden.",
     "describesEdge": "beschreibt %{kind}",
     "describesColumn": "Beschreibt %{kind}",
-    "relationMeaning": "Jede Verknüpfung sagt, dass dieser Datensatz das verknüpfte Element beschreibt; die Herkunft der Verknüpfung zeigt, woher sie stammt.",
+    // die Aussage zweier Metadatensätze zueinander, wie ISO 19139 sie als
+    // srv:operatesOn ausliefert (#985)
+    "operatesOnEdge": "operiert auf %{kind}",
+    "operatesOnColumn": "Operiert auf %{kind}",
+    // dieselbe Paar-Zeile, von dem Ende gelesen, das operiert wird
+    "operatedOnByEdge": "wird operiert von %{kind}",
+    "operatedOnByColumn": "Wird operiert von %{kind}",
+    "relationMeaning": "Jede Verknüpfung sagt, was dieser Datensatz behauptet: dass er das verknüpfte Element beschreibt, oder — zwischen zwei Metadatensätzen — dass der Dienstdatensatz auf dem Datensatz-Metadatensatz operiert. Die Herkunft der Verknüpfung zeigt, woher sie stammt.",
+    "declareRelation": "Verknüpfung anlegen",
+    "partnerKind": "Art der Verknüpfung",
+    "partner": "Partner",
+    "declareHint": "%{record} ist das eine Ende der Verknüpfung, die gewählte Ressource das andere. Kombinationen, die das Modell nicht speichern kann, weist die API zurück.",
+    "declared": "Die Verknüpfung wurde angelegt.",
+    "takeBack": "Zurücknehmen",
+    "takeBackConfirm": "Diese Verknüpfung zurücknehmen? Die Referenz, die das Dokument des Datensatzes veröffentlicht, entfällt damit.",
+    "takeBackDeleted": "Die Verknüpfung wurde zurückgenommen.",
+    "takeBackFailed": "Die Verknüpfung konnte nicht zurückgenommen werden.",
     "groupCount": "%{smart_count} Verknüpfung |||| %{smart_count} Verknüpfungen",
     "showAllGroup": "Alle dieser Gruppe anzeigen",
     "allGroups": "Alle Gruppen",
@@ -805,6 +835,9 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     recent: "Die 10 neuesten Prozesse",
     empty: "Noch keine Hintergrundprozesse vorhanden.",
     loadError: "Hintergrundaktivität konnte nicht geladen werden.",
+    // the answer of a create the backend took over: the registration is queued
+    // as a process, the record itself comes later (#1910)
+    registrationAccepted: "Die Registrierung wurde angenommen und im Hintergrund gestartet. Der Fortschritt ist in den Hintergrundjobs sichtbar.",
     process: "Prozess #%{id}",
     progress: "Fortschritt des Prozesses",
     steps: "%{done} von %{total} Schritten",
@@ -896,18 +929,175 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     },
   },
   dashboard: {
+    activity: {
+      resourceNames: {
+        DatasetMetadataRecord: "Datenmetadatensätze",
+        ServiceMetadataRecord: "Dienstemetadatensätze",
+        Layer: "Ebenen",
+        FeatureType: "Objektarten",
+        Organization: "Organisationen",
+        User: "Benutzer",
+      },
+      title: "Änderungen an Diensten und Metadaten",
+      yAxis: "Anzahl Änderungen",
+      scope: "Neuaufnahmen, Aktualisierungen und Löschungen, pro Tag und je Ressource gezählt — Protokollereignisse, keine verschiedenen Objekte. Nur Ressourcen mit verifiziertem Dashboard-Verlauf werden dargestellt.",
+      days: "Letzte %{days} Tage",
+      coverage: "Abdeckung des Verlaufs",
+      complete: "Vollständig für den gewählten Zeitraum",
+      unavailable: "%{resources} kann derzeit nicht antworten und wird nicht dargestellt.",
+      excluded: "Kein verifizierter Dashboard-Verlauf: %{resources}",
+      window: "%{from} – %{to} (%{days} Kalendertage, Europe/Berlin)",
+      events: "Ereignisse",
+      empty: "Keine Änderungen in diesem Zeitraum erfasst.",
+      noSeries: "Blenden Sie eine Ressource in der Legende ein, um das Diagramm anzuzeigen.",
+    },
+    // die kritischen Zustände der Bereitstellung über den Warteschlangen und
+    // dem Bestand (#1816): die Namen der Komponenten sind die Worte des
+    // Systemstatus, diese Karte sagt nur, wie viele von ihnen den Zustand haben
+    criticalAlerts: {
+      down: "%{smart_count} Komponente der Bereitstellung ist gestoppt |||| %{smart_count} Komponenten der Bereitstellung sind gestoppt",
+      degraded: "%{smart_count} Komponente der Bereitstellung ist eingeschränkt |||| %{smart_count} Komponenten der Bereitstellung sind eingeschränkt",
+    },
+    // der einzelne Kopf des Dashboards (#1820): der Bildschirm beantwortet
+    // einen Zeitraum und eine Aktualisierung, damit keine zwei Karten
+    // desselben Bildschirms zwei Fenster nennen
+    header: {
+      title: "Dashboard",
+      description: "Der Bestand dieser Bereitstellung, ihre Änderungen und die wartende Arbeit — gezählt über alles, was Sie sehen dürfen.",
+      period: "Zeitraum",
+      refresh: "Aktualisieren",
+      refreshed: "Letzte Aktualisierung %{moment}",
+    },
+    // der Bestand, den eine Ressource an jedem Tag des Fensters zählte
+    // (#1820): das Gegenstück des Aktivitätsdiagramms, das Ereignisse zählt -
+    // ein erfundener Bestand ist die eine Antwort, die diese Karte nie geben darf
+    inventory: {
+      title: "Ressourcenbestand über die Zeit",
+      yAxis: "Anzahl registrierter Ressourcen",
+      scope: "Der Bestand, den jede Ressource an den Tagen des gewählten Zeitraums zählte — registrierte Ressourcen, weder Protokollereignisse noch verschiedene reale Objekte. Nur Ressourcen mit nachweisbarer Bestandshistorie werden dargestellt.",
+      coverage: "Bestandsabdeckung",
+      verified: "Verifizierter Bestand, zählt heute %{count}",
+      unverified: "Der Bestand lässt sich für diesen Zeitraum nicht nachweisen und wird nicht dargestellt",
+      unavailable: "%{resources} kann seinen Bestand derzeit nicht beantworten und wird nicht dargestellt.",
+      empty: "Keine registrierten Ressourcen der verifizierten Arten in diesem Zeitraum.",
+    },
+    // die gestapelten täglichen Änderungen (#1820): dieselben verifizierten
+    // Ereigniszahlen wie im Aktivitätsdiagramm, nur gestapelt statt als eigene
+    // Linien gezeichnet
+    changes: {
+      title: "Tägliche Änderungen nach Ressource",
+      yAxis: "Anzahl Ereignisse",
+      scope: "Neuaufnahmen, Aktualisierungen und Löschungen der verifizierten Ressourcen, pro Tag gestapelt — dieselben Protokollereignisse wie im Aktivitätsdiagramm, über die letzten %{days} Tage.",
+      total: "%{events} Ereignisse über %{days} Tage",
+    },
+    // die Verteilung des registrierten Bestands (#1820): der Nenner ist immer
+    // die Summe der beantworteten Anzahlen, nie die gesamte Bereitstellung,
+    // und die Liste neben dem Kreis beantwortet die exacten Zahlen
+    distribution: {
+      title: "Ressourcenverteilung",
+      scope: "Anteil der registrierten Ressourcen jeder Art heute — registrierte Ressourcen, keine verschiedenen realen Objekte.",
+      denominator: "%{total} registrierte Ressource aus %{resources} Art gezählt |||| %{total} registrierte Ressourcen aus %{resources} Arten gezählt",
+      other: "Sonstige",
+      empty: "Diese Bereitstellung registriert noch keine Ressourcen.",
+      unavailable: "%{resources} kann seine Anzahl derzeit nicht beantworten und fehlt im Nenner.",
+      explain: "Genaue Anteile von %{resources} Arten anzeigen",
+      group: "Anteile unter %{threshold}% zusammenfassen",
+    },
+    kpi: {
+      delta: "Veränderung %{delta}",
+      percent: "%{percent} gegenüber Periodenanfang",
+      noPercent: "Prozentsatz bei Null-Ausgangswert nicht verfügbar",
+      noTrend: "Keine Bestandstrenddaten",
+      sparkline: "Bestandstrend für %{resource}",
+    },
+    // die kompakte Meldungs- und Aktivitätstabelle des Dashboards (#1819): die
+    // Zeilen sind Datensätze der Meldungen und der Änderungshistorien, ihre
+    // Worte sind also die dieser Screens - diese Karte nennt nur die Zustände,
+    // die eine Quelle der Tabelle beantworten kann, von denen keiner „keine
+    // Meldungen dieser Art“ bedeutet
+    notices: {
+      title: "Letzte Meldungen und Aktivitäten",
+      window: "Neueste Meldungen vom %{from} bis %{to} (%{days} Tage) — nicht die gesamte Historie",
+      truncated: "Die neuesten %{rows} Meldungen der Bereitstellung",
+      loading: "Die Meldungen der Bereitstellung werden gelesen ...",
+      loadError: "Die Meldungen konnten nicht gelesen werden.",
+      empty: "Keine Meldungen in diesem Zeitraum.",
+      unsupported: "Keine Meldung der Bereitstellung kann gelesen werden.",
+      noTime: "ohne Datum",
+      noDetail: "Die Api beantwortet keine Beschreibung für diese Meldung.",
+      loadingSource: "%{resource}: die Meldungen werden noch gelesen.",
+      errorSource: "%{resource}: die Meldungen konnten nicht gelesen werden.",
+      forbiddenSource: "%{resource}: Sie dürfen diese Meldungen nicht lesen.",
+      unsupportedSource: "%{resource}: für diese Ressource werden keine Meldungen beantwortet.",
+      viewHistory: "Alle Änderungen an %{resource}",
+      columns: {
+        time: "Zeit",
+        type: "Art",
+        description: "Beschreibung",
+        target: "Betroffener Dienst / Datensatz",
+      },
+    },
+    // die kompakte Gesundheit der Bereitstellung: eine Zeile je Warteschlange,
+    // die ihren Zustand neben ihrer Zahl beantwortet (#1816). Keiner Zustand,
+    // der nicht gelesen werden durfte oder konnte, beantwortet ein Erfolgswort
     workQueue: {
-      title: "Wartende Arbeit",
-      scope: "Gezählt über alles, was Sie sehen dürfen",
-      alerts: "Dienste mit einer Meldung",
-      updateReviews: "Aktualisierungen zur Prüfung",
-      harvestAlerts: "Kataloge mit Harvesting-Meldungen",
-      runningWork: "Laufende Hintergrundarbeit",
-      runningHarvests: "Laufende Harvestings (alle Kataloge)",
-      failedWork: "Fehlgeschlagene Hintergrundarbeit",
+      scope: {
+        loading: "Die Warteschlangen der Bereitstellung werden gelesen ...",
+        down: "Die Mechanik der Bereitstellung läuft nicht",
+        partial: "Einige Warteschlangen konnten nicht gelesen werden, die übrigen gezählt über alles, was Sie sehen dürfen",
+        unreadable: "Keine der Warteschlangen konnte gelesen werden",
+        watch: "Etwas wartet auf Sie - gezählt über alles, was Sie sehen dürfen",
+        running: "Die Bereitstellung arbeitet - gezählt über alles, was Sie sehen dürfen",
+        healthy: "Nichts wartet - gezählt über alles, was Sie sehen dürfen",
+        idle: "Nichts läuft und nichts wartet - gezählt über alles, was Sie sehen dürfen",
+      },
+      runningWork: "Hintergrundverarbeitung",
+      runningHarvests: "Harvestings (alle Kataloge)",
+      updateReviews: "Updates (WMS/WFS/CSW)",
+      harvestAlerts: "Kataloge mit Harvesting-Warnungen",
+      failedWork: "Hintergrundarbeit mit Fehlern",
+      running: "Läuft",
+      waiting: "Wartend",
+      idle: "Ohne Arbeit",
+      none: "Keine",
+      notPermitted: "Nicht erlaubt",
+      unreadable: "Nicht lesbar",
+    },
+    // die kompakte Tabelle der Arbeit der Bereitstellung, unten rechts auf dem
+    // Dashboard (#1815). Die Zeilen sind ein begrenzter Blick auf die Fenster
+    // des Hintergrund-Job-Centers, deshalb behauptet der Text nie mehr, als
+    // diese Fenster beantworten können - und kein Zustand einer Lesart antwortet
+    // ein Erfolgswort, denn eine unlesbare Bereitstellung darf nie leer aussehen
+    backgroundProcesses: {
+      title: "Aktive Hintergrundprozesse",
+      type: "Prozess",
+      status: "Status",
+      started: "Start",
+      progress: "Fortschritt",
+      scope: {
+        loading: "Die Arbeit der Bereitstellung wird gelesen ...",
+        forbidden: "Sie dürfen die Hintergrundprozesse dieser Bereitstellung nicht sehen",
+        error: "Die Hintergrundprozesse konnten nicht gelesen werden",
+        partial: "Nur ein Teil der Arbeit konnte gelesen werden, die Tabelle antwortet nur diesen Teil",
+        empty: "Nichts läuft und nichts wartet",
+        running: "Die Bereitstellung arbeitet",
+        waiting: "Arbeit wartet auf eine Worker",
+        history: "Gerade läuft nichts, die Zeilen unten haben kürzlich entschieden",
+      },
+      none: "Nichts zu tun",
+      justFailed: "Gerade fehlgeschlagen: %{count}",
+      partialBadge: "Unvollständige Antwort",
+      bounded: "%{shown} von %{total} Prozessen angezeigt",
+      unknown: "unbekannt",
+      notReported: "nicht gemeldet",
+      notStarted: "nicht gestartet",
+      noMoment: "kein Zeitpunkt gemeldet",
+      failedBefore: "früher fehlgeschlagen",
+      decidedBefore: "früher entschieden",
     },
   },
   historyChart: {
+    partial: "Unvollständige Statistik für diesen Zeitraum.",
     total: "Bestand %{unit}",
     new: "Neuaufnahmen",
     updated: "Aktualisierungen",
@@ -1006,6 +1196,7 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     noRecentEvents: "Für diesen Dienst wurde noch keine Aktualisierung ausgeführt.",
   },
   resources: {
+
     ServiceAlert: {
       name: "Handlungsbedarf",
       fields: {
@@ -1162,6 +1353,13 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     count: "%{smart_count} Hinweis |||| %{smart_count} Hinweise",
     viewAll: "Alle Hinweise anzeigen",
     viewCatalogueAlerts: "Hinweise der Kataloge anzeigen",
+    // der Abruf der Hinweise ist unterwegs: eine Karte, die einfach fehlt,
+    // würde als Bereitstellung ohne Hinweise gelesen (#1816)
+    checking: "Die Hinweise der Dienste werden geprüft…",
+    // der Abruf der Hinweise ist fehlgeschlagen: die Bereitstellung kann
+    // Hinweise haben, die gerade niemand zahlen kann, also sagt die Karte das
+    // statt eine Bereitstellung ohne Hinweise zu antworten (#1816)
+    loadError: "Die Hinweise konnten nicht geladen werden.",
     error: "Fehler",
     warning: "Warnung",
     categories: {
@@ -1176,6 +1374,47 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       harvest_schedule_too_tight: "Harvesting-Zeitplan zu eng",
       capabilities_backup_missing: "Capabilities-Dokument fehlt",
     },
+  },
+  // das Störungszentrum der App-Leiste (#1321): die Wörter der aktiven und
+  // der behobenen Fenster; Quellen fallen auf den Rohcode der API zurück,
+  // bis die Geber aus #1320 ihre Werte festlegen
+  incidentCenter: {
+    title: "Störungen",
+    subtitle: "Betriebliche Fehler, Wiederholungen und blockierte Arbeit",
+    privacyNote: "Gezählt und gelistet ist nur, was Sie sehen dürfen – die Entscheidung trifft der Server, der Client lockert sie nie.",
+    activeCount: "%{smart_count} aktive Störung |||| %{smart_count} aktive Störungen",
+    tabs: {
+      active: "Aktuell",
+      resolved: "Behoben",
+    },
+    facets: {
+      severity: "Schweregrad:",
+      state: "Zustand:",
+      source: "Quelle:",
+    },
+    severities: {
+      warning: "Warnung",
+      error: "Fehler",
+    },
+    states: {
+      retrying: "Wiederholungsversuch",
+      stalled: "Vermutlich blockiert",
+      failed: "Gescheitert",
+      resolved: "Behoben",
+    },
+    occurrences: "%{count}-mal gesehen",
+    occurrenceBadge: "%{count}×",
+    firstSeen: "Erstmals",
+    resolvedAt: "Behoben",
+    retryCount:
+      "%{smart_count} Wiederholung gemeldet |||| %{smart_count} Wiederholungen gemeldet",
+    nextAttempt: "nächster Versuch bis %{time}",
+    openTarget: "Betroffene Ressource öffnen",
+    loadError: "Die für Sie sichtbaren Störungen konnten nicht geladen werden.",
+    emptyActive: "Derzeit braucht nichts Ihre Aufmerksamkeit.",
+    emptyResolved: "Noch keine behobene Störung.",
+    emptyFiltered: "Keine Störung passt zu diesen Filtern.",
+    truncated: "Gezeigt werden die %{shown} neuesten von %{total} Störungen.",
   },
   serviceAttention: {
     title: "Aufmerksamkeit dieses Dienstes",
@@ -1211,7 +1450,8 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
   contextualIncidents: {
     activeLabel: "Aktive Vorfälle zu dieser Ressource",
     viewDetails: "Details anzeigen",
-    retry: "Wiederholung %{attempt}/%{total}",
+    retry:
+      "%{smart_count} Wiederholung gemeldet |||| %{smart_count} Wiederholungen gemeldet",
     nextAttempt: "nächster Versuch",
     occurrences: "%{smart_count} Auftreten insgesamt |||| %{smart_count} Auftreten insgesamt",
     moreActive: "%{smart_count} weiterer aktiver Vorfall |||| %{smart_count} weitere aktive Vorfälle",
@@ -1227,9 +1467,9 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     },
     sources: {
       harvesting: "Erfassung",
-      csw: "CSW",
       update: "Aktualisierung",
       monitoring: "Überwachung",
+      system: "System",
     },
   },
   monitoringRun: {
@@ -1442,6 +1682,30 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     },
     metadata: "Metadaten",
     capabilities: "GetCapabilities-URL",
+    // die drei Antworten, die das Backend aus den Guardian-Rechten des Diensts
+    // selbst ableitet (#739); ein Dienst ohne diese Antwort, etwa ein Katalog,
+    // zeigt gar keine Sichtbarkeit
+    visibility: "Sichtbarkeit",
+    visibilityValues: {
+      public: "Öffentlich",
+      "organization-internal": "Organisationsintern",
+      restricted: "Eingeschränkt",
+    },
+    visibilityHints: {
+      public: "Diesen Dienst darf jeder einsehen, auch ohne Anmeldung.",
+      "organization-internal":
+        "Nur die Rollen der Organisation, der der Dienst gehört, dürfen ihn einsehen.",
+      restricted:
+        "Nur einzeln benannte Gruppen oder Personen dürfen diesen Dienst einsehen.",
+    },
+    // die Organisation, der der Dienst gehört (#733); die Relation wird
+    // schreibgeschützt beantwortet, ein Dienst aus der Zeit vor der
+    // Eigentümerschaft nennt also keine, und wer nicht Mitglied ist, kann sie
+    // gar nicht lesen
+    owner: "Eigentümerorganisation",
+    ownerNone:
+      "Keine Eigentümerorganisation gespeichert. Dieser Dienst wurde registriert, bevor die Eigentümerschaft gespeichert wurde.",
+    ownerUnavailable: "nicht lesbar",
     operationUrls: "Operations-URLs",
     layers: "Layer",
     featureTypes: "Feature-Typen",
@@ -1472,6 +1736,11 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     bbox_lat_lon__contains: "Begrenzungsrahmen ist enthalten in",
     bbox_lat_lon__covers: "Begrenzungsrahmen überdeckt",
     bbox_lat_lon__equals: "Begrenzungsrahmen entspricht",
+  },
+  footer: {
+    "appVersion": "MrMap-Anwendungsversion %{version}",
+    "versionMismatch": "Das Frontend hat %{frontend}, das Backend antwortet mit %{backend} – diese Bereitstellung mischt zwei Builds",
+    "devRevision": "Entwicklungsrevision"
   },
   systemInfo: {
     "title": "Systeminformationen",

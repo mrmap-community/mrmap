@@ -1,4 +1,5 @@
 import base64
+import itertools
 import json
 import os
 import threading
@@ -27,6 +28,7 @@ from registry.enums.harvesting import (HarvestingPhaseEnum, LogLevelEnum,
                                        LogKindEnum)
 from registry.exceptions.harvesting import InternalServerError
 from registry.exceptions.service import CapabilitiesBackupMissing
+from registry.helper.xml import parse_untrusted_document
 from registry.ows_lib.client.exceptions import (InitialError,
                                                 RedirectChainError)
 from requests.exceptions import RequestException
@@ -639,11 +641,17 @@ def resume_stale_import_run(job, registered_ids, origin):
 
 @worker_ready.connect
 def recover_harvests_after_restart(sender, **kwargs):
-    # Database state also covers a crash between commit and publishing a chord.
-    sender.app.send_task("registry.tasks.harvest.recover_harvesting_jobs")
+    # Database state also covers a crash between commit and publishing a
+    # chord. Addressed by name, the call is a remote call: the queue is
+    # part of it - the declaration of the task is not what routes such a
+    # call (Celery's calling docs; #1455). The queue named here is the one
+    # the task declares below.
+    sender.app.send_task(
+        "registry.tasks.harvest.recover_harvesting_jobs",
+        queue=celery_queues.DEFAULT)
 
 
-@shared_task(queue="default", base=HarvestingTask)
+@shared_task(queue=celery_queues.DEFAULT, base=HarvestingTask)
 def recover_harvesting_jobs():
     """Resume the harvests which did not end while no worker was running.
 
@@ -1535,9 +1543,12 @@ def sweep_ended_harvest_temp_files(*args, **kwargs):
         # whose chord died between commit and publish waits for nothing
         # else but this pass and the worker start (#1263). The singleton
         # deduplicates it against that hook; its refusal here is only a
-        # deferred pass, never a lost recovery.
+        # deferred pass, never a lost recovery. Addressed by name, the call
+        # is a remote call: the queue is part of it, and what it names is
+        # the queue of #1263's isolation the task declares (#1455).
         app.send_task(
-            "registry.tasks.service.recover_registration_reference_work")
+            "registry.tasks.service.recover_registration_reference_work",
+            queue=celery_queues.DB_ROUTINES)
     except Exception:
         logger.warning(
             f"could not schedule the registration reference recovery; the "
@@ -1568,7 +1579,7 @@ def schedule_cleanup_of_harvest_temp_files(harvesting_job_id):
     transaction.on_commit(_publish)
 
 
-@shared_task(queue="default", bind=True, base=HarvestingTask)
+@shared_task(queue=celery_queues.DEFAULT, bind=True, base=HarvestingTask)
 def create_harvesting_job(self, *args, **kwargs):
     from registry.models.harvest import HarvestingJob
     from registry.models.service import CatalogueService
@@ -1623,13 +1634,21 @@ def call_fetch_total_records(*args, **kwargs):
 
     try:
         with transaction.atomic():
-            harvesting_job = HarvestingJob.objects.select_for_update().get(pk=kwargs.get("harvesting_job_id"))
+            # the plan of #1392 reads job, catalogue and auth in one
+            # statement; ``of=("self",)`` keeps the lock exactly on the job
+            # row it was on before the join - a download must not lock the
+            # catalogue of the platform
+            harvesting_job = HarvestingJob.objects.for_client_access() \
+                .select_for_update(of=("self",)) \
+                .get(pk=kwargs.get("harvesting_job_id"))
             if harvesting_job.done_at is not None or harvesting_job.phase > HarvestingPhaseEnum.DOWNLOAD_RECORDS:
                 return harvesting_job.total_records
             # Reuse the original snapshot's count when recovering downloads.
             recovering = harvesting_job.phase == HarvestingPhaseEnum.DOWNLOAD_RECORDS
             if not recovering or harvesting_job.total_records is None:
                 harvesting_job.fetch_total_records()
+            if harvesting_job.done_at is not None:
+                return harvesting_job.total_records
             harvesting_job.handle_total_records_defined(recovering=recovering)
             harvesting_job.save(skip_history_when_saving=False)
             return harvesting_job.total_records
@@ -1660,7 +1679,7 @@ def call_fetch_total_records(*args, **kwargs):
 def call_fetch_records(self, *args, **kwargs):
     from registry.models.harvest import HarvestingJob
 
-    harvesting_job = HarvestingJob.objects.select_related("service", "service__auth").get(
+    harvesting_job = HarvestingJob.objects.for_client_access().get(
         pk=kwargs.get("harvesting_job_id"))
     if harvesting_job.done_at is not None or harvesting_job.phase > HarvestingPhaseEnum.DOWNLOAD_RECORDS:
         return 0
@@ -1676,12 +1695,21 @@ def iter_md_metadata_file_chunks(ids, batch_size=None):
 
     The fan-out which writes harvested records to the database is bounded by this:
     one task per chunk instead of one task per record (#859).
+
+    The ids are consumed as far as the yielded chunk needs them and no further
+    (#1620): the chord build hands this a server-side-cursor iterator over the
+    backlog, and a chunker which materialised the whole iterable first would
+    put the peak of the old per-record fan-out back into the building worker.
+    The chunk itself - at most ``batch_size`` ids - is the whole working set.
     """
     size = batch_size or settings.HARVEST_IMPORT_BATCH_SIZE
-    ids = list(ids)
     size = max(1, size)
-    for start in range(0, len(ids), size):
-        yield ids[start:start + size]
+    remaining = iter(ids)
+    while True:
+        chunk = list(itertools.islice(remaining, size))
+        if not chunk:
+            return
+        yield chunk
 
 
 @shared_task(queue=celery_queues.DB_ROUTINES, base=HarvestingTask)
@@ -1707,11 +1735,28 @@ def call_chord_md_metadata_file_to_db(*args, **kwargs):
         # the progress already reported belongs to that bound (#958)
         resuming = harvesting_job.phase == HarvestingPhaseEnum.RECORDS_TO_DB
         http_request = kwargs.get("http_request") or harvesting_job._http_request()
-        ids = list(TemporaryMdMetadataFile.objects.filter(
-            job_id=harvesting_job_id, has_import_error=False).values_list("pk", flat=True))
+        # the backlog walks past the worker as a server-side cursor instead of
+        # arriving as a list (#1620): django's chunked fetch opens a named
+        # cursor, so the ids arrive bounded by the fetch size instead of all at
+        # once. The statement is the same values-list read of #886, answered by
+        # its ``["job_id", "has_import_error"]`` index, which the guard in
+        # ``tests_task_sql_harvesting`` pins.
+        #
+        # The READ is what this bounds. A chord needs its whole header up front,
+        # so the signatures below hold the backlog back as they accumulate -
+        # ~44 B per id measured (#1620). Bounding that means dispatching the
+        # chord in bounded groups, which is a follow-up, not this change.
+        ids = TemporaryMdMetadataFile.objects.filter(
+            job_id=harvesting_job_id, has_import_error=False).values_list(
+                "pk", flat=True).iterator()
         task_ids = []
         to_db_tasks = []
+        # the backlog walked past as an iterator has no len(): the build counts
+        # its chunks as it goes, which is the durable total the process names
+        # and the reconciliation of #958 compares against (#1620)
+        backlog = 0
         for chunk in iter_md_metadata_file_chunks(ids):
+            backlog += len(chunk)
             task_id = uuid4()
             task = call_md_metadata_files_to_db.s(
                 md_metadata_file_ids=chunk,
@@ -1732,7 +1777,7 @@ def call_chord_md_metadata_file_to_db(*args, **kwargs):
             harvesting_job.append_celery_task_ids(task_ids + [callback_id])
             harvesting_job.save(skip_history_when_saving=False)
             if resuming:
-                reconcile_import_progress(harvesting_job, len(ids))
+                reconcile_import_progress(harvesting_job, backlog)
             else:
                 # the steps of the harvest stay granular by record, as the annotations of
                 # TemporaryMdMetadataFileQuerySet.with_process_info derive them from the
@@ -1741,7 +1786,7 @@ def call_chord_md_metadata_file_to_db(*args, **kwargs):
                 harvesting_job.report_process(
                     ProcessStatusEnum.RUNNING,
                     phase=str(HarvestingPhaseEnum.RECORDS_TO_DB.label),
-                    total_steps=len(ids) + 1)
+                    total_steps=backlog + 1)
             transaction.on_commit(lambda: chord(to_db_tasks, callback).apply_async(max_retries=300, interval=1))
         else:
             complete_harvest(harvesting_job_id)
@@ -1808,12 +1853,25 @@ def reconcile_import_progress(job, waiting):
         BackgroundProcess.objects.raise_steps(job.background_process_id, target)
 
 
-def import_md_metadata_file(md_metadata_file_id, on_handled=None):
+def import_md_metadata_file(md_metadata_file_id, on_handled=None,
+                            shared_service=None):
     """Write a single stored metadata file to the database and return what it created.
 
     Answers None when there is nothing to import: the row of a successful import is deleted, so
     its absence is the proof that it was imported. The chunk task relies on this to work through
     its ids again after a retry without importing a record twice.
+
+    ``shared_service`` is the chunk's one service instance (#1392): a chunk
+    of a catalogue harvest hands the very same instance to each of its
+    records, so the ``client`` cached_property is built - and with it the
+    stored capabilities document is read and parsed - once per chunk and not
+    once per record. The document going missing mid-run then surfaces at the
+    first build past the boundary rather than at the next record: the run
+    still ends with one loud report and an unflagged backlog (#1044), one
+    chunk later. The file's own ``job`` row stays the freshly locked read, so
+    the abort check of an import keeps its per-record freshness; only the
+    service behind it is shared. ``None`` (the single-file task) keeps
+    today's per-record read.
 
     Only errors of the record itself are terminal and documented on the file. Everything the
     task base of the importing tasks retries is re-raised, so the file is redelivered with the
@@ -1838,6 +1896,12 @@ def import_md_metadata_file(md_metadata_file_id, on_handled=None):
             # Successful imports delete the row. Errors remain for inspection.
             if temporary_md_metadata_file is None or temporary_md_metadata_file.has_import_error:
                 return
+            if (shared_service is not None
+                    and temporary_md_metadata_file.job.service_id == shared_service.pk):
+                # the pk guard keeps a shared instance from ever answering
+                # for another job's row; assigning to the loaded FK replaces
+                # the cache, the instance is never saved
+                temporary_md_metadata_file.job.service = shared_service
             if temporary_md_metadata_file.job.phase in [HarvestingPhaseEnum.ABORT, HarvestingPhaseEnum.ABORTED]:
                 return
             results = temporary_md_metadata_file.md_metadata_file_to_db()
@@ -1901,11 +1965,25 @@ def call_md_metadata_files_to_db(*args, **kwargs):
     """
     imported = []
     progress_pk = import_progress_pk(kwargs)
+    # one service instance for the whole chunk (#1392): its cached client
+    # stands for the capabilities-document read and parse which the per-file
+    # instances each paid on their own; one extra read per chunk bounds it.
+    # The job's own rows stay read per file by the import itself - the abort
+    # check keeps its per-record freshness, only the service is shared.
+    from registry.models.harvest import HarvestingJob
+
+    shared_service = None
+    harvesting_job_id = kwargs.get("harvesting_job_id")
+    if harvesting_job_id:
+        harvesting_job = HarvestingJob.objects.for_client_access().filter(
+            pk=harvesting_job_id).first()
+        shared_service = harvesting_job.service if harvesting_job else None
     try:
         for md_metadata_file_id in kwargs.get("md_metadata_file_ids") or ():
             results = import_md_metadata_file(
                 md_metadata_file_id,
-                on_handled=lambda: credit_import_progress(progress_pk))
+                on_handled=lambda: credit_import_progress(progress_pk),
+                shared_service=shared_service)
             if results:
                 imported.extend(results)
     finally:
@@ -1964,7 +2042,7 @@ def _store_dropped_md_metadata(dirpath, filename, file, dt, idx, collected):
     from registry.models.harvest import TemporaryMdMetadataFile
 
     try:
-        xml = etree.parse(filename)
+        xml = parse_untrusted_document(filename)
         md_metadatas = xml.xpath(
             "//*[local-name()='MD_Metadata']")
         for md_metadata in md_metadatas:

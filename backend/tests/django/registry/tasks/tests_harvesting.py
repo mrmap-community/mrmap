@@ -3,11 +3,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TransactionTestCase
 from django.test.utils import override_settings
+from lxml import etree
 from MrMap.settings import BASE_DIR
-from registry.enums.harvesting import (LogKindEnum, LogLevelEnum)
+from registry.enums.harvesting import (HarvestingPhaseEnum, LogKindEnum,
+                                       LogLevelEnum)
 from registry.exceptions.harvesting import InternalServerError
 from registry.models.harvest import (HarvestingJob, HarvestingLog,
                                      TemporaryMdMetadataFile)
@@ -54,6 +57,19 @@ def logging_response(request, content, status_code):
     return response
 
 
+def counting_parses(counter):
+    """a wrapper for the parse seam of ``lxml.etree`` which counts only the parses of
+    GetRecords answers and returns the real tree - so the assertion counts this flow,
+    not every parse in the process (audit #1408: one parse per answer, #1412)"""
+    real = etree.fromstring
+
+    def counted(content, *args, **kwargs):
+        if isinstance(content, bytes) and b"GetRecordsResponse" in content:
+            counter.append(content)
+        return real(content, *args, **kwargs)
+    return counted
+
+
 TOTAL_RECORDS = 30
 MAX_RECORDS_PARAM = re.compile(r"maxRecords=(\d+)")
 START_POSITION_PARAM = re.compile(r"startPosition=(\d+)")
@@ -68,6 +84,19 @@ def get_records_document(start_position, answered, total=TOTAL_RECORDS):
         f'<gmd:MD_Metadata gco:id="r{start_position + i}"/>' for i in range(answered))
     return ('<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"'
             ' xmlns:gmd="http://www.isotc211.org/2005/gmd"'
+            ' xmlns:gco="http://www.isotc211.org/2005/gco">'
+            f'<csw:SearchResults numberOfRecordsMatched="{total}"'
+            f' numberOfRecordsReturned="{answered}" elementSet="full" nextRecord="0">'
+            f'{records}</csw:SearchResults></csw:GetRecordsResponse>')
+
+
+def get_profile_records_document(start_position, answered, total=TOTAL_RECORDS):
+    """A CSW result whose profile names the metadata root CHE_MD_Metadata."""
+    records = "".join(
+        f'<che:CHE_MD_Metadata gco:id="r{start_position + i}"/>'
+        for i in range(answered))
+    return ('<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"'
+            ' xmlns:che="http://www.geocat.ch/2008/che"'
             ' xmlns:gco="http://www.isotc211.org/2005/gco">'
             f'<csw:SearchResults numberOfRecordsMatched="{total}"'
             f' numberOfRecordsReturned="{answered}" elementSet="full" nextRecord="0">'
@@ -224,6 +253,52 @@ class HarvestingGetHitsTaskTest(TransactionTestCase):
         self.assertEqual(errors.first().kind, LogKindEnum.REMOTE_ERROR.value)
         self.assertEqual(HarvestingJob.objects.get(pk=1).total_records, 0)
 
+    @patch("registry.models.harvest.app.control.revoke")
+    def test_unusable_count_answers_abort_instead_of_completing(self, revoke):
+        for content, code in ((OWS_EXCEPTION_REPORT, 200), ("Forbidden", 403)):
+            with self.subTest(status=code), patch.object(
+                    OgcClient, "send_request",
+                    side_effect=lambda request, timeout: logging_response(request, content, code)) as send:
+                job = HarvestingJob.objects.get(pk=1)
+                job.done_at = None
+                job.phase = HarvestingPhaseEnum.GET_TOTAL_RECORDS_COUNT.value
+                job.total_records = None
+                job.save()
+                self.assertEqual(call_fetch_total_records.run(harvesting_job_id=1), 0)
+                job.refresh_from_db()
+                self.assertEqual(job.phase, HarvestingPhaseEnum.ABORTED.value)
+                self.assertIsNotNone(job.done_at)
+                job.save()
+                job.refresh_from_db()
+                self.assertEqual(job.phase, HarvestingPhaseEnum.ABORTED.value)
+                self.assertEqual(send.call_count, 1)
+
+    @patch("registry.models.harvest.app.control.revoke")
+    def test_missing_or_invalid_fallback_count_aborts(self, revoke):
+        for attribute in ("", ' numberOfRecordsMatched="broken"', ' numberOfRecordsMatched="-1"'):
+            with self.subTest(attribute=attribute):
+                document = ('<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2">'
+                            f'<csw:SearchResults{attribute}/></csw:GetRecordsResponse>')
+                job = HarvestingJob.objects.get(pk=1)
+                job.done_at = None
+                job.phase = HarvestingPhaseEnum.GET_TOTAL_RECORDS_COUNT.value
+                job.total_records = None
+                job.save()
+                with patch.object(OgcClient, "send_request", side_effect=lambda request, timeout:
+                                  logging_response(request, document, 200)) as send:
+                    self.assertEqual(call_fetch_total_records.run(harvesting_job_id=1), 0)
+                job.refresh_from_db()
+                self.assertEqual(job.phase, HarvestingPhaseEnum.ABORTED.value)
+                self.assertEqual(send.call_count, 2)
+
+    @patch.object(OgcClient, "send_request")
+    def test_valid_empty_count_completes_without_error(self, send):
+        send.side_effect = lambda request, timeout: logging_response(request, ZERO_RECORDS, 200)
+        self.assertEqual(call_fetch_total_records.run(harvesting_job_id=1), 0)
+        job = HarvestingJob.objects.get(pk=1)
+        self.assertEqual(job.phase, HarvestingPhaseEnum.COMPLETED.value)
+        self.assertFalse(job.logs.filter(level=LogLevelEnum.ERROR.value).exists())
+
     def test_server_error_status_is_compared_as_a_range(self):
         """'>= 500 <= 600' is a chained comparison which simply means '>= 500'; a status outside the
         server error class is an answer to read, not a reason to retry (#689)"""
@@ -306,15 +381,79 @@ class HarvestingGetHitsTaskTest(TransactionTestCase):
         response = logging_response(
             SimpleNamespace(url="https://example.org/csw?REQUEST=GetRecords"),
             NO_SEARCH_RESULTS, status.HTTP_200_OK)
-        self.assertEqual(HarvestingJob().get_total_records(response), 0)
+        harvesting_job = HarvestingJob()
+        checked = harvesting_job._check_answer(response)
+        self.assertEqual(harvesting_job.get_total_records(checked.document), 0)
+
+    def test_total_records_is_read_from_the_one_parsed_answer(self):
+        """the count of an answer is read out of the document its check parsed: one GetRecords
+        answer costs one parse, not one for the check and a second for the count (audit R3 of
+        #1408 counted both, #1412)"""
+        counter = []
+        response = logging_response(
+            SimpleNamespace(url="https://example.org/csw?REQUEST=GetRecords"),
+            get_records_document(1, 3), status.HTTP_200_OK)
+        harvesting_job = HarvestingJob()
+        with patch("registry.models.harvest.etree.fromstring", new=counting_parses(counter)):
+            checked = harvesting_job._check_answer(response)
+            total = harvesting_job.get_total_records(checked.document)
+        self.assertTrue(checked.ok)
+        self.assertEqual(total, TOTAL_RECORDS)
+        self.assertEqual(len(counter), 1,
+                         "the answer is parsed once; the count reads its tree")
 
 
+@override_settings(CACHES={"default": {
+    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    "LOCATION": "harvesting-get-records-tests",
+}})
 class HarvestingGetRecordsTaskTest(TransactionTestCase):
 
     fixtures = ['test_users.json', 'test_keywords.json', 'test_csw.json']
 
     def setUp(self):
+        cache.clear()
         setup_capabilitites_file()
+
+    @patch.object(OgcClient, "send_request")
+    def test_profile_records_are_stored_and_warned_without_page_halving(self, send):
+        send.side_effect = lambda request, timeout: logging_response(
+            request, get_profile_records_document(1, 5), 200)
+        job = HarvestingJob.objects.get(pk=1)
+        self.assertEqual(job.fetch_records(1), 5)
+        self.assertEqual(send.call_count, 1)
+        files = TemporaryMdMetadataFile.objects.filter(job=job)
+        self.assertEqual(files.count(), 5)
+        self.assertEqual(files.filter(has_import_error=False).count(), 5)
+        with files.first().md_metadata_file.open("rb") as record:
+            self.assertEqual(etree.fromstring(record.read()).tag,
+                             "{http://www.geocat.ch/2008/che}CHE_MD_Metadata")
+        warning = job.logs.get(description="GetRecords returned non-standard metadata roots")
+        self.assertEqual(warning.level, LogLevelEnum.WARNING.value)
+        self.assertIn("CHE_MD_Metadata", warning.extented_description.read().decode())
+
+    @patch.object(OgcClient, "send_request")
+    def test_unsupported_profile_keeps_inspectable_import_errors(self, send):
+        send.side_effect = lambda request, timeout: logging_response(
+            request, get_profile_records_document(1, 1), 200)
+        self.assertEqual(HarvestingJob.objects.get(pk=1).fetch_records(1), 1)
+        record = TemporaryMdMetadataFile.objects.get(job_id=1)
+        with self.assertRaisesMessage(ValueError, "No MD_Metadata elements found"):
+            record.md_metadata_file_to_db()
+        record.refresh_from_db()
+        self.assertTrue(record.has_import_error)
+        self.assertIn("No MD_Metadata elements found", record.import_error)
+        self.assertTrue(record.md_metadata_file.storage.exists(record.md_metadata_file.name))
+
+    @patch.object(OgcClient, "send_request")
+    def test_nested_metadata_is_not_downloaded_as_an_extra_record(self, send):
+        document = get_profile_records_document(1, 1).replace(
+            '<che:CHE_MD_Metadata gco:id="r1"/>',
+            '<che:CHE_MD_Metadata xmlns:gmd="http://www.isotc211.org/2005/gmd">'
+            '<gmd:MD_Metadata/></che:CHE_MD_Metadata>')
+        send.side_effect = lambda request, timeout: logging_response(request, document, 200)
+        self.assertEqual(HarvestingJob.objects.get(pk=1).fetch_records(1), 1)
+        self.assertEqual(TemporaryMdMetadataFile.objects.filter(job_id=1).count(), 1)
 
     @override_settings(CELERY_TASK_EAGER_PROPAGATES=True,
                        CELERY_TASK_ALWAYS_EAGER=True,
@@ -357,6 +496,41 @@ class HarvestingGetRecordsTaskTest(TransactionTestCase):
         call_fetch_records.delay(harvesting_job_id=1, start_position=1, recovering=True)
 
         self.assertEqual(send_request.call_count, 1)
+
+    @override_settings(CELERY_TASK_EAGER_PROPAGATES=True,
+                       CELERY_TASK_ALWAYS_EAGER=True,
+                       BROKER_BACKEND='memory')
+    @patch.object(OgcClient, "send_request", side_effect=side_effect)
+    def test_one_answered_page_is_parsed_once(self, mocked_send_request):
+        """the page a run stores is read once: the check of the answer and the storage work on
+        the same tree, where the audit's R3 counted two parses of the same bytes per page
+        (#1412) - and the stored records of the page stay what they were"""
+        counter = []
+        with patch("registry.models.harvest.etree.fromstring", new=counting_parses(counter)):
+            call_fetch_records.delay(harvesting_job_id=1, start_position=1)
+
+        self.assertEqual(mocked_send_request.call_count, 1)
+        self.assertEqual(len(counter), 1,
+                         "one answered page is one parse")
+        self.assertEqual(TemporaryMdMetadataFile.objects.filter(job_id=1).count(), 10)
+
+    @override_settings(CELERY_TASK_EAGER_PROPAGATES=True,
+                       CELERY_TASK_ALWAYS_EAGER=True,
+                       BROKER_BACKEND='memory')
+    @patch.object(OgcClient, "send_request", side_effect=side_effect)
+    def test_redelivered_page_costs_no_parse(self, mocked_send_request):
+        """the redelivery of a stored page asks nothing and parses nothing: #688's
+        deduplication keeps the answer away from the parser as well as away from the
+        remote service"""
+        call_fetch_records.delay(harvesting_job_id=1, start_position=1)
+
+        counter = []
+        with patch("registry.models.harvest.etree.fromstring", new=counting_parses(counter)):
+            call_fetch_records.delay(harvesting_job_id=1, start_position=1, recovering=True)
+
+        self.assertEqual(mocked_send_request.call_count, 1)
+        self.assertEqual(counter, [],
+                         "a page which is stored is not read again")
 
     @override_settings(CELERY_TASK_EAGER_PROPAGATES=True,
                        CELERY_TASK_ALWAYS_EAGER=True,
@@ -440,12 +614,20 @@ class TemporaryMdMetadataFileToDbTaskTest(TransactionTestCase):
         self.assertEqual(DatasetMetadataRecord.objects.count(), 1)
 
 
+@override_settings(CACHES={"default": {
+    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    "LOCATION": "harvesting-step-size-tests",
+}})
 class HarvestingStepSizeTest(TransactionTestCase):
     """the page size a run works with is what the catalogue answers (#694)"""
 
     fixtures = ['test_users.json', 'test_keywords.json', 'test_csw.json']
 
     def setUp(self):
+        # Parallel test databases reuse the fixture job IDs. Page claims must
+        # stay local to this worker, and must not outlive an individual test.
+        cache.clear()
+        self.addCleanup(cache.clear)
         setup_capabilitites_file()
 
     @staticmethod

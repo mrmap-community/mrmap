@@ -15,17 +15,6 @@ services:
     ports:
       - 5556:6379
 
-  inspire-validator:
-    build:
-      context: ./docker/inspire-validator
-    ports:
-      - "5557:8080"
-    networks:
-      - mrmap-internal
-    extra_hosts:
-      - host.docker.internal:host-gateway
-
-
   mapserver:
     image: camptocamp/mapserver:8.6
     hostname: "mrmap-mapserver"
@@ -55,6 +44,9 @@ services:
     environment:
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
       DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?Please configure DJANGO_SECRET_KEY in the .env file}"
+      # the credential of the shared redis instance (#1473), which these
+      # services talk to through REDIS_HOST of docker/backend/.mrmap.env
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}"
       MRMAP_USER: "${DJANGO_ADMIN_USER:?Please configure DJANGO_ADMIN_USER in the .env file}"
       MRMAP_PASSWORD: "${DJANGO_ADMIN_PASSWORD:?Please configure DJANGO_ADMIN_PASSWORD in the .env file}"
       SQL_USER: "${DB_USER:?Please configure DB_PASSWORD in the .env file}"
@@ -97,6 +89,9 @@ services:
     environment:
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
       DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?Please configure DJANGO_SECRET_KEY in the .env file}"
+      # the credential of the shared redis instance (#1473), which these
+      # services talk to through REDIS_HOST of docker/backend/.mrmap.env
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}"
       MRMAP_USER: "${DJANGO_ADMIN_USER:?Please configure DJANGO_ADMIN_USER in the .env file}"
       MRMAP_PASSWORD: "${DJANGO_ADMIN_PASSWORD:?Please configure DJANGO_ADMIN_PASSWORD in the .env file}"
       SQL_USER: "${DB_USER:?Please configure DB_PASSWORD in the .env file}"
@@ -137,22 +132,56 @@ services:
     # step never looks for and every line only a worker executed is silently missing from the XML
     # that CI uploads - the command still exits 0. Together with `concurrency = multiprocessing`
     # in backend/setup.cfg, both facts are pinned by scripts/test_coverage_parallel_data.py.
+    # The optional docker-compose.test-low-memory.yml supplies MRMAP_TEST_WORKERS=1.
+    # $$ defers expansion to the container shell, including `run -e` overrides.
+    # MRMAP_TEST_SHARDS splits the suite over several CI runners; the shard index
+    # MRMAP_TEST_SHARD then names the coverage files, because three runners writing
+    # .coverage.unit each into this one bind mount would overwrite each other and
+    # backend-coverage would combine whatever landed last while every job still read
+    # green. With the default of one shard nothing is renamed: local runs and the
+    # artifact contract of the workflow stay exactly as they were.
+    # The labels come from `manage.py list_test_shards`, which discovers them the way
+    # the test runner does - a checked-in list would silently stop covering new files,
+    # and a shard that runs nothing is green. They are read back from a file instead of a
+    # command substitution, because modules imported during discovery print: a capture
+    # hands that prose to the test runner as labels, which is how the first CI run of this
+    # command ended up loading `server` and `reachable` as tests. The single-shard branch
+    # never calls the command and still names /opt/mrmap/tests/, so `docker compose run
+    # django-tests` is what it always was - scripts/test_test_memory_mode.py asserts the
+    # command line of exactly that branch. $$ defers all of this to the container shell.
     command: >
-      /bin/sh -c "COVERAGE_FILE=.coverage.unit python -m coverage run --data-file=.coverage.unit ./manage.py test -v 3 /opt/mrmap/tests/ --noinput --parallel=4 && python -m coverage xml --data-file=.coverage.unit -o unit-tests-coverage-report.xml"
+      /bin/sh -c "S=$${MRMAP_TEST_SHARD:-0}; N=$${MRMAP_TEST_SHARDS:-1};
+      if [ \"$${N}\" -gt 1 ]; then python manage.py list_test_shards --shard \"$${S}\" --of \"$${N}\" --output /tmp/mrmap-test-shard-$${S}.labels || exit 1;
+      L=$$(cat /tmp/mrmap-test-shard-$${S}.labels); F=.coverage.unit.$${S}; X=unit-tests-coverage-report-$${S}.xml;
+      else L=/opt/mrmap/tests/; F=.coverage.unit; X=unit-tests-coverage-report.xml; fi;
+      COVERAGE_FILE=$${F} python -m coverage run --data-file=$${F} ./manage.py test -v 3 $${L} --noinput --parallel=$${MRMAP_TEST_WORKERS:-4} && python -m coverage xml --data-file=$${F} -o $${X}"
     hostname: "mrmap-django-tests"
     volumes:
       - type: bind
         source: ./backend
         target: /opt/mrmap
+      # the Grafana provisioning of the stack is a deployment artifact under
+      # test: tests.django.system.test_task_performance_dashboard checks the
+      # shipped dashboard of #1391 against the exporter it reads, and the
+      # backend mount above is the only other view this container has of the
+      # checkout
+      - type: bind
+        source: ./docker/grafana/provisioning
+        target: /opt/mrmap-deployment/grafana/provisioning
+        read_only: true
     networks:
       - mrmap-internal
     env_file:
       - ./docker/backend/.mrmap.env
     environment:
+      MRMAP_GRAFANA_PROVISIONING_DIR: /opt/mrmap-deployment/grafana/provisioning
       DJANGO_DEBUG: 1
       MRMAP_PRODUCTION: False
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"
       DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?Please configure DJANGO_SECRET_KEY in the .env file}"
+      # the credential of the shared redis instance (#1473), which these
+      # services talk to through REDIS_HOST of docker/backend/.mrmap.env
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}"
       MRMAP_USER: "${DJANGO_ADMIN_USER:?Please configure DJANGO_ADMIN_USER in the .env file}"
       MRMAP_PASSWORD: "${DJANGO_ADMIN_PASSWORD:?Please configure DJANGO_ADMIN_PASSWORD in the .env file}"
       SQL_USER: "${DB_USER:?Please configure DB_PASSWORD in the .env file}"
@@ -185,16 +214,16 @@ services:
     ports:
       - "0.0.0.0:8001:8001"
     # The websockets of #1032. The development server of the frontend answers
-    # without nginx and points at port 8001 of this service (frontend/.env), so
-    # that flow needs nothing here. The stack of the "mrmap startup" task does:
-    # its frontend is the same nginx container with the same
-    # docker/nginx/mrmap.conf which docker-compose.yml bind-mounts and this file
-    # only rebuilds, and the bundle that container serves takes its addresses
-    # from the VITE_API_* build args which docker-compose.yml derives from
-    # EXTERNAL_* - so that page asks the edge, for its api as for its socket,
-    # and the conf of the edge names port 8002 for /ws in every stack. Without
-    # this, the notification bus of a page on EXTERNAL_PORT answers 502 while
-    # runserver waits on 8001 for a question that page does not ask.
+    # without nginx and points at port 8001 of this service
+    # (frontend/.env.development), so that flow needs nothing here. The stack of
+    # the "mrmap startup" task does: its frontend is the same nginx container
+    # with the same docker/nginx/mrmap.conf which docker-compose.yml bind-mounts
+    # and this file only rebuilds, and since #1873 the bundle that container
+    # serves asks that container's own origin for its api as for its socket - so
+    # the page on EXTERNAL_PORT asks the edge, and the conf of the edge names
+    # port 8002 for /ws in every stack. Without this, the notification bus of
+    # such a page answers 502 while runserver waits on 8001 for a question that
+    # page does not ask.
     # The autoreloader of runserver does not reach this second process: restart
     # the service after changing a consumer.
     # The autoreloader of runserver does not reach this second process: restart
@@ -256,16 +285,29 @@ services:
     hostname: "mrmap-frontend-tests"
     container_name: "mrmap-frontend-tests"
     working_dir: /opt/mrmap/frontend
+    entrypoint: /usr/local/bin/mrmap-frontend-bootstrap
     volumes:
+      - type: bind
+        source: ./docker/frontend/tests-entrypoint.sh
+        target: /usr/local/bin/mrmap-frontend-bootstrap
+        read_only: true
       - type: bind
         source: ./frontend
         target: /opt/mrmap/frontend
+      # The canonical version file (#1579): vite.config.mjs reads it at
+      # ../VERSION - the parent of /opt/mrmap/frontend - on every vitest and
+      # build run, so the specs measure the same file the image bakes in.
+      - type: bind
+        source: ./VERSION
+        target: /opt/mrmap/VERSION
+        read_only: true
       # Keeps npm dependencies out of the host checkout and warm between runs.
       - type: volume
         source: frontend-node-modules
         target: /opt/mrmap/frontend/node_modules
-    command: >
-      /bin/sh -c "npm ci --no-audit --no-fund && npm run test -- --run"
+    # Bootstrap runs even when an explicit command replaces this default,
+    # including the VS Code development server task.
+    command: npm run test -- --run
     networks:
       - mrmap-internal
 

@@ -1,5 +1,5 @@
 # django-celery-beat 2.9.0 requires Django<6.1.
-Django==6.0.10
+Django==6.0.11
 # adds runserver_plus
 django-extensions==4.1
 # adds history models
@@ -21,7 +21,7 @@ psycopg==3.3.9
 psycopg[binary]==3.3.9
 psycopg[pool]==3.3.9
 # library to process xml
-lxml==6.1.3
+lxml==6.2.1
 # ISO 8601 date/time parser
 isodate==0.7.2
 # Python Imaging Library to create security images for example
@@ -31,7 +31,7 @@ requests==2.34.2
 # wsgi application server
 gunicorn==27.0.1
 # asgi application server
-uvicorn==0.54.0
+uvicorn==0.56.0
 # adds rest based views
 djangorestframework==3.18.3
 # adds geojson filters
@@ -62,3 +62,7 @@ autobahn>=26.10.2,<27.0.0
 pygeofilter==0.4.0
 pygml==0.3.2
 django-epsg-cache==0.2.1
+# the optional OpenTelemetry integration of #1779; with MRMAP_OTEL_ENABLED unset
+# nothing of it is imported, patched or started (see the file for why it ships
+# installed so that the switch is an operator decision and not a rebuild)
+-r observability.txt

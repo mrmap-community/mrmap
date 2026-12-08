@@ -108,24 +108,40 @@ The phases and what each one proves
    to publish, which is the develop-first rule proven rather than claimed.
 
 ``build-and-gate`` (actor: CI)
-   ``release_gates.py promote`` on the candidate with the report files of #1583 -
-   the one attester of the evidence binding, whose digest and provenance contract
-   #1799 and #1800 own. Red half on a version move without its folded changelog
+   The three gates of #1583 on the candidate - the contract identity of its own
+   OpenAPI document, the bump policy and migration notes the range owes, and the
+   upgrade surface. Red half on a version move without its folded changelog
    section: ``publish`` refuses the candidate and writes no tag and no release.
-   Green half: the attestation binds the candidate SHA, and the version identity check
-   of the candidate document is asserted from both sides - the candidate's own
-   document passes, a document that says another version is refused. That second
-   half is the mock documentation gate contract the scope boundary of #1586
-   names.
+   Green half: the version identity check of the candidate document is asserted
+   from both sides - the candidate's own document passes, a document that says
+   another version is refused. That second half is the mock documentation gate
+   contract the scope boundary of #1586 names. Whether the candidate may be
+   *published* is decided by the ``needs`` graph of the promotion, not by anything
+   the gate tool writes and not by a step of its own (#1800); the graph is read in
+   ``promote`` below.
 
 ``promote`` (actor: human, protected environment ``release-stable``)
    The walk performs the reviewed ``develop`` -> ``master`` merge on behalf of a
    person and checks that master carries the candidate's tree without being the
    candidate. Then the ``verify`` step of the workflow accepts the merge - its
-   merge commit is master's tip and carries the dispatched version - and the
-   ``publish`` step rehearses: with publication disabled, the default until
-   #1799/#1800 wire their jobs in front of it, it writes no tag and no release.
-   Red half: evidence with a missing class, and evidence gathered for another SHA.
+   merge commit is master's tip and carries the dispatched version - and the walk
+   reads the shape that decides publication: the one writing job needs every
+   required job of the run itself, is the only job holding a git write permission
+   and the only job behind a protected environment, and no verdict job sits
+   between. That is a property of the graph rather than a verdict a walk could
+   supply, so reading it is the honest half; the ``publish`` job's own summary
+   step is what gets executed, driven with the conclusions Actions hands it, and
+   shown to name every required job, both digests and the verified commit. Then
+   the ``publish`` step rehearses: with publication disabled, the default a
+   person flips, it writes no tag and no release. Red half: each required job
+   driven through ``failure``, ``skipped``, ``cancelled`` and the empty answer of
+   a job that never scheduled - each stays readable on the run the approval waits
+   for, and none of them writes anything; a build that handed out no digest, and
+   a digest that is not one, each refuse the write on their own. Each way the
+   graph itself could rot - a needed job dropped from ``needs``, a second writer,
+   a second protected environment, a verdict job reintroduced - is read out of a
+   mutated copy of the workflow, so the reader is shown to answer rather than to
+   agree.
 
 ``verify-on-master`` (actor: CI)
    The ``publish`` step with publication on, in the one run the workflow
@@ -208,13 +224,13 @@ What a dry run cannot decide offline
 ====================================
 
 The second half of the report, which the acceptance criteria require. Nothing in
-it is a hardcoded list: every entry is derived from a constant of the tooling -
-``release_gates.REQUIRED_EVIDENCE``, the CI job names of the walk's payload, the
-images whose digests the attestation binds, the gate reports the promoter
-demands, the protected environment of the lifecycle's own ``promote`` phase and
-the oldest supported baseline of the #1180 constraint file. A mechanism that
-becomes drivable offline therefore drops out of the blocked list by itself
-instead of sitting there unnoticed.
+it is a hardcoded list: every entry is derived from the tooling itself - the
+required jobs read out of the promotion workflow's own ``needs``, the images
+whose digests its publishing step demands, the oldest supported baseline of the
+#1180 constraint file and the protected environment of the lifecycle's own
+``promote`` phase. A mechanism that becomes drivable offline therefore drops out
+of the blocked list by itself instead of sitting there unnoticed - which is what
+happened to the attestation parser #1800 removed.
 
 .. list-table::
    :header-rows: 1
@@ -223,17 +239,21 @@ instead of sitting there unnoticed.
    * - What stays blocked
      - Why an offline walk cannot decide it
      - Who owns it
-   * - Runtime evidence of the promotion gate
+   * - The required jobs a promotion needs green
      - The candidate OpenAPI document needs GDAL and ``manage.py spectacular``,
-       and the evidence classes come from real CI runs; the walk feeds a saved
-       payload through ``release_gates.py promote``'s own ``--evidence`` seam.
-     - the CI jobs behind those classes - today ``unit-tests``,
-       ``acceptance-tests``, ``sonarcloud`` and ``SonarCloud Code Analysis``,
-       the names the walk's payload carries
-   * - The built images the attestation binds
-     - The digests of ``mrmap-backend`` and ``mrmap-frontend`` are published by
-       #1799; well-formed digests pass the workflow's own ``artifacts`` input
-       but cannot be pulled here.
+       the suites need Docker and services, and the analyses need their own
+       runners. The walk reads the ``needs`` graph that makes a red job fatal and
+       prints each job's *conclusion* for the approval, but it cannot run the
+       jobs - and a graph is a fact about the workflow, not an input the walk
+       could fabricate.
+     - the workflows the promotion calls with the verified commit - the
+       ``uses:`` of each required job, named by the report itself
+   * - The built images whose digests the release names
+     - The digests of ``mrmap-backend`` and ``mrmap-frontend`` are outputs of the
+       build that pushes to a registry; well-formed digests pass the summary and
+       publishing steps but cannot be built, pushed or pulled here - which is why
+       the publishing step asks the registry whether a digest resolves instead of
+       trusting the text.
      - #1799 (build and promote images by digest)
    * - The CI upgrade run from the oldest supported baseline
      - The upgrade gate checks the migration graph and the #1180 boundaries

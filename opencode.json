@@ -6,26 +6,18 @@
       "startup": 90000
     },
     "servers": {
-      "django-docs": {
+      "context7": {
         "type": "remote",
-        "url": "https://gitmcp.io/django/django/6.0.8/mcp",
-        "oauth": false,
-        "$comment": "Django 6.0.8 docs+source (GitMCP, read-only, hosted)."
-      },
-      "react-admin-docs": {
-        "type": "remote",
-        "url": "https://gitmcp.io/marmelab/react-admin/5.15.5/mcp",
+        "url": "https://mcp.context7.com/mcp",
         "oauth": false
       },
-      "mui-docs": {
-        "type": "remote",
-        "url": "https://gitmcp.io/mui/material-ui/v9.5.0/mcp",
-        "oauth": false
-      },
-      "mui-x-docs": {
-        "type": "remote",
-        "url": "https://gitmcp.io/mui/mui-x/v9.16.0/mcp",
-        "oauth": false
+      "mui-mcp": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@mui/mcp@0.1.11"
+        ]
       },
       "orm-lens": {
         "type": "local",

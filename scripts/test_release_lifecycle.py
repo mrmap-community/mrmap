@@ -38,6 +38,17 @@ def check(name, ok, detail=""):
     print(f"  {'ok  ' if ok else 'FAIL'}  {name}" + (f"  - {detail}" if detail and not ok else ""))
 
 
+def code(path):
+    """A workflow's text with whole-line comments out.
+
+    These workflows document the commands they forbid ("never `imagetools create`
+    here"), so a check that something is ABSENT must read the code and not the
+    prose, or the file that explains the rule best fails it.
+    """
+    return "\n".join(l for l in read(path).splitlines()
+                      if not l.lstrip().startswith("#"))
+
+
 def read(path):
     try:
         return path.read_text(encoding="utf-8")
@@ -133,8 +144,8 @@ def main():
     # front of it, so its default - not a description that claims it - is what the
     # lifecycle's "publishing" note depends on.
     publish_input = re.search(r"^      publish:\n(?:^        .*\n)+", wf, re.MULTILINE)
-    check("the promotion writes with gh and git, and nothing is published by default",
-          "gh release create" in wf and "git tag" in wf
+    check("the promotion creates the GitHub release and nothing is published by default",
+          "gh release create" in wf
           and bool(publish_input) and "default: false" in publish_input.group(0),
           (publish_input.group(0)[-80:] if publish_input else "no publish input"))
     check("the phase's declared mechanism names the files that actually decide it",
@@ -156,6 +167,23 @@ def main():
           build["evidence"] == stable_images["published_by"]
           and (ROOT / stable_images["published_by"]).is_file(),
           build["evidence"])
+    # #1800 review: the lifecycle must say WHO names a release, and only one file
+    # may be able to. If the build ever regained a version-tag job the two keys
+    # would still each name a real file, so the check reads the writing side of
+    # both workflows rather than trusting the pointer: the promotion is the only
+    # place a stable ref is written.
+    version_writer = stable_images["version_tags_published_by"]
+    check("the lifecycle names the promotion as the writer of the version tags",
+          version_writer == ".github/workflows/release-promotion.yml"
+          and (ROOT / version_writer).is_file()
+          and "docker buildx imagetools create"
+          in read(ROOT / version_writer)
+          and "docker buildx imagetools create"
+          not in code(ROOT / stable_images["published_by"]),
+          version_writer)
+    check("and the build workflow holds no protected environment of its own",
+          "environment:" not in code(ROOT / stable_images["published_by"]),
+          "a build behind an approval could name a release before the gates ran")
     check("the images are published by the official Docker actions and nothing else",
           all(action in build_wf for action in
               ("docker/setup-buildx-action@", "docker/metadata-action@",

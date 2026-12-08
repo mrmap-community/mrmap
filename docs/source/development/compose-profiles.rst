@@ -306,7 +306,7 @@ published port, keep their data on the named volumes ``vm-data`` and ``vt-data``
 read only by Grafana over ``mrmap-internal`` - through the two datasources provisioned
 read-only from ``docker/grafana/provisioning/datasources/``, which is why the two
 ``victoriametrics-*`` plugins are pinned to an exact version and named explicitly in
-``GF_PLUGINS_PREINSTALL``. An OTLP/HTTP client which reaches either store directly has
+``GF_PLUGINS_PREINSTALL_SYNC``. An OTLP/HTTP client which reaches either store directly has
 to be inside that network, so nothing which crosses the edge can push a metric or a span
 into them: there is no ingestion port to hit.
 

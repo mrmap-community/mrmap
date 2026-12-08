@@ -129,7 +129,7 @@ templates_path = ["_templates"]
 # ``build`` and ``_build`` are excluded so that a generated artifact inside the
 # tree can never be picked up as source. That keeps authored content and
 # generated output separate even when someone builds in place, which is what the
-# docs Makefile and the ``pre_build`` job of ``.readthedocs.yaml`` both do.
+# docs Makefile and the docs image of ``docker/docs`` both do.
 exclude_patterns = ["build", "_build", ".doctrees", "locale", "**/.ipynb_checkpoints"]
 
 # -- MyST configuration ------------------------------------------------------
@@ -193,6 +193,17 @@ StandaloneHTMLBuilder.supported_image_types = [
 
 linkcheck_timeout = 30
 
+# Three consumers run this builder and they gate differently, on purpose:
+# ``.github/workflows/docs.yml`` reports the result, ``docker/docs/entrypoint.sh``
+# makes it a condition of that image, and Read the Docs does not run it at all -
+# a published version must not depend on an external host answering at the
+# moment of its build (#1800). The generated release notes are why the hosted
+# build is the one to leave out: ``CHANGELOG.md`` gains a
+# ``.../compare/vX.Y.(z-1)...vX.Y.Z`` link when a release is prepared, so the range
+# names a tag that exists only once the promotion has run, and the disposable
+# repository of a rehearsal carries neither that tag nor the issues the notes
+# quote. Everything else - ordinary links included, and the compare range of any
+# already released version - is still checked by the two consumers above.
 linkcheck_ignore = [
     r"http://localhost\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)",
     r"https://localhost\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)",

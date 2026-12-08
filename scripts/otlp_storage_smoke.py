@@ -74,7 +74,15 @@ For each committed store, out of the resolved ``docker-compose.yml``:
     store really implements, pointed at the internal URL through the proxy -
     and every plugin those datasources need is pinned to an exact
     ``id@version``, because an unpinned plugin is what makes a deployment
-    irreproducible.
+    irreproducible;
+  * the provisioned #1781 HTTP latency dashboard: the stable uid, the
+    datasource addressed by uid, expressions which read only the verified
+    histogram family and the two bounded dimensions the View of #1779
+    projects onto, the slow cutoff computed as the total count minus the
+    cumulative le=0.4 bucket, the percentiles interpolated over the bucket
+    series, the failed requests found by the 5xx spelling of the ingested
+    status label - and no path from "no series" to a fabricated zero, which
+    ADR-0003 forbids.
 
 The live half (docker, a project of its own)
 --------------------------------------------
@@ -92,10 +100,18 @@ with no client library:
   * the exported histogram is **queryable** through the Prometheus-compatible
     query API Grafana's datasource uses, with the 0.4 s boundary present among
     the ``le`` buckets and the observation count intact - the property #1781's
-    slow request detection is built on;
+    slow request detection is built on. The export carries known fast, slow
+    and failed requests under the two bounded dimensions, and the two
+    expressions the #1781 dashboard runs - strictly-above-cutoff as the total
+    count minus the cumulative le=0.4 bucket, and the 5xx filter of the
+    ingested status label - are evaluated by the store against those known
+    numbers;
   * two writers with distinct ``service.instance.id`` stay two cumulative
     series instead of overwriting each other, ADR-0003's condition for
-    accepting fleet aggregation;
+    accepting fleet aggregation, and a restart of one writer - a fresh
+    cumulative era below its last count - keeps the series, the writer pair
+    and the dashboard's slow query intact, which is what the panels'
+    counter-aware ``rate()`` and ``increase()`` read;
   * the exported trace is **queryable** through the Tempo query API the
     built-in Grafana datasource speaks and through the Jaeger query API.
 
@@ -105,9 +121,9 @@ configuration level. What it does *not* claim is written into the ``--json``
 evidence as ``limitations`` rather than left implicit.
 
 The offline rules have their own offline suite,
-``scripts/test_otlp_storage_smoke.py``, which answers every one of them against
-a synthetic configuration - including the failures - and which CI runs through
-``scripts/check_repo_tooling.sh``.
+``scripts/test_otlp_storage_smoke.py``, which answers the payload and dashboard
+rules against synthetic configurations - including the failures - and which CI
+runs through ``scripts/check_repo_tooling.sh``.
 """
 
 import argparse
@@ -135,6 +151,25 @@ BASE = "docker-compose.yml"
 LIGHTWEIGHT = "docker-compose.lightweight.yml"
 NETWORK = "mrmap-internal"
 GRAFANA_DATASOURCES = "docker/grafana/provisioning/datasources"
+GRAFANA_DASHBOARDS = "docker/grafana/provisioning/dashboards"
+
+# The one provisioning change of #1781: the native HTTP latency dashboard the
+# provider of that directory reads, and the contract its panels keep. The uid
+# is stable for the same reason the datasource uids are - panels, links and a
+# future alert rule are written against it.
+DASHBOARD = f"{GRAFANA_DASHBOARDS}/jsons/mrmap_http_latency.json"
+DASHBOARD_PROVIDER = f"{GRAFANA_DASHBOARDS}/mrmap.yml"
+DASHBOARD_UID = "mrmap-http-latency"
+# What a panel expression may contain besides the verified histogram family:
+# the two bounded dimensions of the View of #1779 and the bucket label, in the
+# spelling ``-opentelemetry.usePrometheusNaming`` gives them at the store, and
+# the MetricsQL functions and Grafana variables the panels use. An allowlist,
+# so a panel which reaches for another metric family - or for a dimension the
+# View drops, like the request method - fails here rather than in front of an
+# operator.
+DASHBOARD_LABELS = ("http_route", "http_response_status_code", "le")
+DASHBOARD_TOKENS = ("sum", "rate", "increase", "histogram_quantile", "by")
+DASHBOARD_VARIABLES = ("__rate_interval", "__range")
 
 # The two stores of #1778 and the contract each has to keep. Every value here is
 # what the committed file has to say for itself; no check below fills a gap in
@@ -198,6 +233,24 @@ OBSERVATIONS_PER_WRITER = (FAST_OBSERVATIONS + SLOW_OBSERVATIONS
 FAST_VALUE = 0.05
 SLOW_VALUE = 0.9
 BEYOND_VALUE = 30.0
+# the two bounded dimensions the View of #1779 projects the histogram onto,
+# in the OTLP spelling the exporter writes; the store converts the dots to
+# underscores on ingestion, and that ingested spelling - http_route and
+# http_response_status_code - is what the #1781 dashboard filters and groups
+# by. The route is a template of this project's URLconf, the same one the
+# trace payload names.
+ROUTE = "/api/v1/resources"
+# the known successful and failed requests the export carries, so the
+# error-rate query of #1781 has a 5xx series to find and the slow query a
+# failed observation above the cutoff to count
+OK_STATUS = "200"
+FAILED_STATUS = "500"
+FAILED_FAST_OBSERVATIONS = 1
+FAILED_SLOW_OBSERVATIONS = 1
+FAILED_OBSERVATIONS = FAILED_FAST_OBSERVATIONS + FAILED_SLOW_OBSERVATIONS
+# one writer restarting: a fresh cumulative era whose count is below its last
+# point - the reset the dashboard's rate() and increase() panels must ride over
+RESET_OBSERVATIONS = 2
 SERVICE_NAME = "mrmap-otlp-smoke"
 # the image the live half issues its HTTP requests from: the metrics store's
 # own, because it ships busybox `nc` and `printf` and is already a pin of this
@@ -582,6 +635,164 @@ def grafana_checks(config):
           "the only reader of these APIs", not published, published)
 
 
+def dashboard_panels(document):
+    """``(panel, target)`` pairs of every query the provisioned dashboard runs."""
+    return [(panel, target)
+            for panel in (document.get("panels") or [])
+            for target in (panel.get("targets") or [])]
+
+
+def dashboard_exprs(document):
+    """Every expression the dashboard runs, in panel order."""
+    return [target.get("expr") or "" for _, target in dashboard_panels(document)]
+
+
+def dashboard_foreign_tokens(document):
+    """Identifiers of a panel expression which are neither the verified
+    histogram family, a bounded label nor a known function or variable.
+
+    The family is matched with its permitted Prometheus suffixes only, so a
+    look-alike family fails as a foreign token rather than reading as the
+    histogram; the bare family name is answered separately by
+    :func:`dashboard_bare_family`, because the Prometheus-compatible API of
+    the store does not serve it at all.
+    """
+    family = re.compile(re.escape(HTTP_DURATION_METRIC)
+                        + r"(?:_bucket|_sum|_count)?\b")
+    allowed = (set(DASHBOARD_LABELS) | set(DASHBOARD_TOKENS)
+               | set(DASHBOARD_VARIABLES))
+    foreign = []
+    for _, target in dashboard_panels(document):
+        rest = family.sub(" ", target.get("expr") or "")
+        foreign += [token for token in re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", rest)
+                    if token not in allowed]
+    return foreign
+
+
+def dashboard_bare_family(document):
+    """Expressions querying the histogram family without a Prometheus suffix."""
+    bare = re.compile(re.escape(HTTP_DURATION_METRIC)
+                      + r"(?!_bucket|_sum|_count)\b")
+    return [target.get("expr") for _, target in dashboard_panels(document)
+            if bare.search(target.get("expr") or "")]
+
+
+def dashboard_slow_formulas(document):
+    """Expressions computing strictly-above-cutoff as total minus le=0.4.
+
+    The cumulative ``le`` bucket counts what is *at or below* the boundary, so
+    the total count minus that bucket is what is strictly above it - the same
+    boundary the legacy middleware draws at 400 ms (strictly greater), which is
+    what makes the two streams comparable.
+    """
+    cutoff = f'le="{SLOW_CUTOFF}"'
+    return [expr for expr in dashboard_exprs(document)
+            if f"{HTTP_DURATION_METRIC}_count" in expr
+            and f"{HTTP_DURATION_METRIC}_bucket{{{cutoff}}}" in expr
+            and "-" in expr]
+
+
+def dashboard_zero_faking(document):
+    """The ways the dashboard could turn "no series" into a healthy zero.
+
+    Neither is allowed (ADR-0003: an absent series is never a healthy zero):
+    an expression which fabricates a zero for an empty result, and a stat
+    which renders no-data as a value instead of leaving it visibly empty.
+    """
+    faked = [expr for expr in dashboard_exprs(document)
+             if "vector(0)" in expr or " or vector" in expr]
+    faked += [f"{panel.get('title')}: noValue={panel['options']['noValue']!r}"
+              for panel in (document.get("panels") or [])
+              if panel.get("type") == "stat"
+              and (panel.get("options") or {}).get("noValue")
+              not in (None, "", "N/A")]
+    return faked
+
+
+def dashboard_checks():
+    """The provisioned #1781 dashboard reads the stream this check verifies.
+
+    The dashboard is the one provisioning change of #1781, and the offline
+    half is what pins it to the contract before a human opens Grafana: the
+    metric the live half proves the store ingests, under the name the ADR
+    pins, with the slow cutoff expressed as the total count minus the
+    cumulative le=0.4 bucket, the percentiles interpolated over the bucket
+    series, the failed requests found by the 5xx spelling of the ingested
+    status label - and no path from "no series" to a healthy zero.
+    """
+    print("\nthe provisioned HTTP latency dashboard of #1781")
+    path = ROOT / DASHBOARD
+    if not check(f"{DASHBOARD} exists for the provider of {DASHBOARD_PROVIDER}",
+                 path.is_file()):
+        return
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        check(f"{DASHBOARD} is valid JSON", False, error)
+        return
+    check(f"{DASHBOARD} is valid JSON", True)
+    provider_text = (ROOT / DASHBOARD_PROVIDER).read_text(encoding="utf-8") \
+        if (ROOT / DASHBOARD_PROVIDER).is_file() else ""
+    check("the file provider still reads the directory this dashboard lives in",
+          "path: /etc/grafana/provisioning/dashboards/jsons" in provider_text
+          and path.parent.name == "jsons", ROOT / DASHBOARD_PROVIDER)
+    check("the dashboard carries the stable uid its panels and a future alert "
+          "rule are written against",
+          document.get("uid") == DASHBOARD_UID, document.get("uid"))
+    check("the dashboard is tagged into the MrMap folder of the provider",
+          "mrmap" in (document.get("tags") or []), document.get("tags"))
+
+    source = STORES["victoria-metrics"]["datasource"]
+    wrong_source = [(panel.get("title"), given)
+                    for panel, target in dashboard_panels(document)
+                    for given in (panel.get("datasource"),
+                                  target.get("datasource"))
+                    if (given or {}).get("uid") != source["uid"]
+                    or (given or {}).get("type") != source["type"]]
+    check("every panel and every target addresses the provisioned "
+          "VictoriaMetrics datasource by its stable uid",
+          bool(dashboard_panels(document)) and not wrong_source, wrong_source)
+
+    check("every panel expression reads only the verified histogram family "
+          "and the bounded dimensions - no other metric, no dimension the "
+          "View of #1779 does not project",
+          not dashboard_foreign_tokens(document),
+          dashboard_foreign_tokens(document))
+    check("no panel queries the bare histogram family, which the "
+          "Prometheus-compatible API of the store does not serve",
+          not dashboard_bare_family(document), dashboard_bare_family(document))
+
+    exprs = dashboard_exprs(document)
+    check("the request-rate panels take the rate of the observation count",
+          any(f"rate({HTTP_DURATION_METRIC}_count[" in expr for expr in exprs),
+          exprs)
+    check("the error panels find the failed requests by the 5xx spelling of "
+          "the ingested status label",
+          any('http_response_status_code=~"5.."' in expr for expr in exprs),
+          exprs)
+    quantiles = [expr for expr in exprs if "histogram_quantile" in expr]
+    check("the dashboard answers p50, p95 and p99, interpolated over the "
+          "bucket series grouped by le",
+          bool(quantiles)
+          and all(any(f"histogram_quantile({q}," in expr for expr in quantiles)
+                  for q in ("0.5", "0.95", "0.99"))
+          and all("by (le)" in expr for expr in quantiles),
+          quantiles)
+    slow = dashboard_slow_formulas(document)
+    check("every slow-request panel - the rate, the in-range count and the "
+          "per-route table - computes strictly-above-0.4 s as the total "
+          "count minus the cumulative le=0.4 bucket - the same boundary the "
+          "legacy middleware draws at 400 ms",
+          len([expr for expr in slow if re.search(r"\)\s*-\s*sum\(", expr)]) >= 3,
+          slow)
+    check("the per-route slow panel groups both sides of that subtraction by "
+          "the bounded http_route dimension",
+          any("by (http_route)" in expr for expr in slow), slow)
+    check("nothing on the dashboard can display no-data as a healthy zero - "
+          "no fabricated vector(0), no stat noValue",
+          not dashboard_zero_faking(document), dashboard_zero_faking(document))
+
+
 def payload_checks():
     """Decode what the check would export, before it ever reaches a store.
 
@@ -625,13 +836,38 @@ def payload_checks():
                                        "deployment.environment.name",
                                        "service.instance.id"},
           sorted(decoded["resource"]))
-    check("the data point carries the two bounded request attributes",
-          set(decoded["attributes"]) == {"http.request.method", "http.route"},
+    check("the data point carries the two bounded dimensions the View of "
+          "#1779 projects the histogram onto",
+          set(decoded["attributes"]) == {"http.route",
+                                         "http.response.status_code"}
+          and decoded["attributes"]["http.response.status_code"] == OK_STATUS,
           sorted(decoded["attributes"]))
     check("no arbitrary dimension of a caller can reach the metric",
           "user" not in decoded["attributes"]
           and "session" not in decoded["resource"],
           decoded["attributes"])
+    failed = decoded_metrics(otlp_metrics_payload(
+        "writer-a", status=FAILED_STATUS,
+        fast=FAILED_FAST_OBSERVATIONS, slow=FAILED_SLOW_OBSERVATIONS,
+        beyond=0))
+    check("the failed-request export is the same histogram under the failed "
+          "status - the shape the error-rate panels of #1781 query",
+          failed["name"] == decoded["name"]
+          and failed["unit"] == decoded["unit"]
+          and failed["bounds"] == list(HTTP_DURATION_BOUNDARIES)
+          and failed["attributes"].get("http.response.status_code")
+          == FAILED_STATUS
+          and failed["count"] == FAILED_OBSERVATIONS,
+          f"{failed['attributes']} count {failed['count']}")
+    restart = decoded_metrics(otlp_metrics_payload(
+        "writer-a", fast=RESET_OBSERVATIONS, slow=0, beyond=0))
+    check("the restart export is the same series with a fresh era below its "
+          "last count - the reset the dashboard's rate() and increase() "
+          "panels have to ride over",
+          restart["attributes"] == decoded["attributes"]
+          and restart["count"] == RESET_OBSERVATIONS
+          and restart["count"] < decoded["count"],
+          f"count {restart['count']} vs {decoded['count']}")
     try:
         span = decoded_traces(otlp_traces_payload(b"\xaa" * 16, b"\xbb" * 8))
     except (ValueError, IndexError, KeyError) as error:
@@ -660,6 +896,7 @@ def offline_checks():
     startup_dependency_checks(config)
     lightweight_checks()
     grafana_checks(config)
+    dashboard_checks()
     payload_checks()
 
 
@@ -764,13 +1001,19 @@ def histogram_buckets(boundaries=HTTP_DURATION_BOUNDARIES,
 def otlp_metrics_payload(instance_id, boundaries=HTTP_DURATION_BOUNDARIES,
                          fast=FAST_OBSERVATIONS, slow=SLOW_OBSERVATIONS,
                          beyond=BEYOND_OBSERVATIONS,
-                         metric=HTTP_DURATION_METRIC):
+                         metric=HTTP_DURATION_METRIC, status=OK_STATUS):
     """One cumulative explicit-bucket histogram, as an OTLP/HTTP protobuf body.
 
     The observations are placed so the query half has an exact expectation at
     every interesting position: ``fast`` at 0.05 s clearly below the 0.4 s
     cutoff, ``slow`` at 0.9 s clearly above it, and ``beyond`` at 30 s slower
-    than the slowest boundary.
+    than the slowest boundary. The data point carries the two bounded
+    dimensions the View of #1779 projects the histogram onto - the store
+    ingests them as ``http_route`` and ``http_response_status_code``, which is
+    what the #1781 dashboard filters and groups by. One data point per payload
+    is the contract the exemplar injector of ``otel_runtime_smoke`` rebuilds,
+    so a second series - the failed requests, or the restart of one writer -
+    is a second export of the same metric, not a second point.
     """
     buckets, count = histogram_buckets(boundaries, fast, slow, beyond)
     total = (fast * FAST_VALUE + slow * SLOW_VALUE + beyond * BEYOND_VALUE)
@@ -781,8 +1024,8 @@ def otlp_metrics_payload(instance_id, boundaries=HTTP_DURATION_BOUNDARIES,
              + _fixed64(5, total)                            # sum
              + _fixed64(3, now_ns)                           # time_unix_nano
              + _fixed64(2, now_ns - 30_000_000_000)          # start_time_unix_nano
-             + _key_values(9, {"http.request.method": "GET",
-                               "http.route": "/api/v1/resources"}))
+             + _key_values(9, {"http.route": ROUTE,
+                               "http.response.status_code": status}))
     histogram = _bytes(1, point) + _int(2, 2)     # data_points, CUMULATIVE
     # Metric{1 name, 3 unit, 9 histogram} -> ScopeMetrics{1 scope, 2 metrics}
     # -> ResourceMetrics{1 resource, 2 scope_metrics}
@@ -1189,6 +1432,61 @@ def prometheus_query_until(project, files, query, expected):
         time.sleep(POLL_SECONDS)
 
 
+def scalar_value(result):
+    """The one number of an aggregated instant-query result, or ``None``.
+
+    The fleet-wide expressions of the #1781 dashboard aggregate to a single
+    label-less series; anything else - no series, several, an unreadable
+    value - is "not the answer yet" rather than an answer.
+    """
+    if len(result) != 1:
+        return None
+    try:
+        return float(result[0]["value"][1])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def prometheus_scalar_until(project, files, query, expected):
+    """Poll one instant query until its single value is ``expected``.
+
+    An aggregated expression answers as soon as *both* sides have data, which
+    is earlier than the answer being right: after the restart export the slow
+    query keeps returning the pre-reset total until the new point leaves the
+    WAL. The value, not the presence of a series, is the assertion.
+    """
+    deadline = time.time() + VISIBILITY_TIMEOUT
+    status, value = None, None
+    while True:
+        status, result = prometheus_query(project, files, query)
+        value = scalar_value(result)
+        if value == expected or time.time() >= deadline:
+            return status, value
+        time.sleep(POLL_SECONDS)
+
+
+def expected_strictly_slow(reset=False):
+    """The strictly-above-cutoff observations the live export puts on the wire.
+
+    Per writer that is the successful observations above the cutoff plus the
+    failed ones above it; ``reset`` models ``writer-a`` having restarted with
+    a fresh era of :data:`RESET_OBSERVATIONS` observations, all below the
+    cutoff, so its successful series contributes nothing above it any more -
+    while its failed series, a separate export, is untouched by the restart.
+    """
+    per_writer = ((OBSERVATIONS_PER_WRITER - FAST_OBSERVATIONS)
+                  + (FAILED_OBSERVATIONS - FAILED_FAST_OBSERVATIONS))
+    if reset:
+        return float((WRITER_COUNT - 1) * per_writer
+                     + (FAILED_OBSERVATIONS - FAILED_FAST_OBSERVATIONS))
+    return float(WRITER_COUNT * per_writer)
+
+
+def expected_failed_total():
+    """The 5xx observations the live export puts on the wire."""
+    return float(WRITER_COUNT * FAILED_OBSERVATIONS)
+
+
 def wait_until_ready(project, files, name, contract):
     """Poll a store's own health endpoint until it answers or patience ends.
 
@@ -1253,15 +1551,26 @@ def live_checks(project, keep):
             check(f"{name} answers its own health endpoint from inside the "
                   f"network", ready, f"not ready within {READY_TIMEOUT}s")
 
-        for writer in ("writer-a", "writer-b"):
+        # the known fast, slow and failed requests of the acceptance: one
+        # successful and one failed histogram per writer, each a single data
+        # point under the two bounded dimensions the View of #1779 projects
+        # the stream onto.
+        exports = [(writer, kind, payload)
+                   for writer in ("writer-a", "writer-b")
+                   for kind, payload in (
+                       ("successful", otlp_metrics_payload(writer)),
+                       ("failed", otlp_metrics_payload(
+                           writer, status=FAILED_STATUS,
+                           fast=FAILED_FAST_OBSERVATIONS,
+                           slow=FAILED_SLOW_OBSERVATIONS, beyond=0)))]
+        for writer, kind, payload in exports:
             status, body = request(
                 project, files, "victoria-metrics",
                 STORES["victoria-metrics"]["port"], "POST",
-                STORES["victoria-metrics"]["otlp_path"],
-                otlp_metrics_payload(writer))
+                STORES["victoria-metrics"]["otlp_path"], payload)
             check(f"victoria-metrics accepts a direct OTLP/HTTP export of the "
-                  f"ADR-0003 histogram from {writer}", status == 200,
-                  f"{status} {str(body)[:120]}")
+                  f"ADR-0003 histogram ({kind} requests) from {writer}",
+                  status == 200, f"{status} {str(body)[:120]}")
 
         trace_id = bytes(random.randrange(256) for _ in range(16))
         span_id = bytes(random.randrange(256) for _ in range(8))
@@ -1276,38 +1585,127 @@ def live_checks(project, keep):
         # the query half: the API Grafana's metrics datasource speaks. Note the
         # `_count` suffix: with `-opentelemetry.usePrometheusNaming` an OTLP
         # histogram becomes the `_bucket`, `_sum` and `_count` series of
-        # Prometheus convention, and the bare family name queries nothing.
+        # Prometheus convention, and the bare family name queries nothing. The
+        # status dimension arrives as `http_response_status_code` - the same
+        # conversion of the dots the metric name went through, and the
+        # spelling the #1781 dashboard queries.
         status, series = prometheus_query_until(
-            project, files, f"{HTTP_DURATION_METRIC}_count", WRITER_COUNT)
-        check("the exported histogram is queryable through the "
+            project, files, f"{HTTP_DURATION_METRIC}_count",
+            WRITER_COUNT * 2)  # one successful and one failed series per writer
+        check("the exported histograms are queryable through the "
               "Prometheus-compatible query API", status == 200 and bool(series),
               f"{status} {str(series)[:160]}")
         writers = {item.get("metric", {}).get("service_instance_id")
                    for item in series} - {None}
-        check("the two writers stay two cumulative series rather than "
-              "overwriting one another", len(writers) == WRITER_COUNT,
+        check("the two writers stay two distinct cumulative streams rather "
+              "than overwriting one another", len(writers) == WRITER_COUNT,
               sorted(writers))
-        counts = [float(item["value"][1]) for item in series
-                  if str(item.get("metric", {}).get("__name__", "")).endswith("_count")]
-        check(f"each writer's cumulative count is the {OBSERVATIONS_PER_WRITER} "
-              f"observations it exported, so the pair neither double-counts nor "
-              f"loses one",
-              len(counts) == WRITER_COUNT
-              and all(value == OBSERVATIONS_PER_WRITER for value in counts),
-              f"{counts} expected {OBSERVATIONS_PER_WRITER} per writer")
+
+        def counts_by_status(result, status_value):
+            return sorted(
+                float(item["value"][1]) for item in result
+                if str(item.get("metric", {}).get("__name__", "")).endswith(
+                    "_count")
+                and item.get("metric", {}).get("http_response_status_code")
+                == status_value)
+
+        check(f"each writer's cumulative count is the observations it exported "
+              f"({OBSERVATIONS_PER_WRITER} successful, {FAILED_OBSERVATIONS} "
+              f"failed), so the pair neither double-counts nor loses one",
+              counts_by_status(series, OK_STATUS)
+              == [float(OBSERVATIONS_PER_WRITER)] * WRITER_COUNT
+              and counts_by_status(series, FAILED_STATUS)
+              == [float(FAILED_OBSERVATIONS)] * WRITER_COUNT,
+              f"ok {counts_by_status(series, OK_STATUS)} failed "
+              f"{counts_by_status(series, FAILED_STATUS)}")
         status, buckets = prometheus_query_until(
             project, files, f"{HTTP_DURATION_METRIC}_bucket",
-            WRITER_COUNT * (len(HTTP_DURATION_BOUNDARIES) + 1))
+            WRITER_COUNT * 2 * (len(HTTP_DURATION_BOUNDARIES) + 1))
         boundaries = {item.get("metric", {}).get("le") for item in buckets} - {None}
         check(f"the {SLOW_CUTOFF} s boundary of ADR-0003 is a queryable bucket "
               f"of the exported histogram", "0.4" in boundaries,
               f"status {status}, {len(boundaries)} le values seen")
-        slow_counts = [float(item["value"][1]) for item in buckets
-                       if item.get("metric", {}).get("le") == "0.4"]
-        check("the count at le=0.4 is the observations at or below the cutoff",
-              bool(slow_counts) and all(
-                  value == FAST_OBSERVATIONS for value in slow_counts),
-              f"{slow_counts} expected {FAST_OBSERVATIONS} per writer")
+
+        def le_at(result, le_value, status_value):
+            return sorted(
+                float(item["value"][1]) for item in result
+                if item.get("metric", {}).get("le") == le_value
+                and item.get("metric", {}).get("http_response_status_code")
+                == status_value)
+
+        check("the count at le=0.4 is the observations at or below the cutoff, "
+              "per writer and per status",
+              le_at(buckets, str(SLOW_CUTOFF), OK_STATUS)
+              == [float(FAST_OBSERVATIONS)] * WRITER_COUNT
+              and le_at(buckets, str(SLOW_CUTOFF), FAILED_STATUS)
+              == [float(FAILED_FAST_OBSERVATIONS)] * WRITER_COUNT,
+              f"ok {le_at(buckets, str(SLOW_CUTOFF), OK_STATUS)} failed "
+              f"{le_at(buckets, str(SLOW_CUTOFF), FAILED_STATUS)}")
+
+        # the two expressions the #1781 dashboard runs, evaluated by the store
+        # against the known export: strictly above the cutoff is the total
+        # count minus the cumulative le=0.4 bucket, and the failed requests
+        # are the count under the 5xx spelling of the ingested status label.
+        slow_query = (f"sum({HTTP_DURATION_METRIC}_count) - "
+                      f"sum({HTTP_DURATION_METRIC}_bucket"
+                      f"{{le=\"{SLOW_CUTOFF}\"}})")
+        expected_slow = expected_strictly_slow()
+        status, value = prometheus_scalar_until(project, files, slow_query,
+                                                expected_slow)
+        check("the slow-request query of the #1781 dashboard - total count "
+              "minus the cumulative le=0.4 bucket - returns exactly the "
+              "observations above the cutoff",
+              value == expected_slow,
+              f"{status} {value} expected {expected_slow}")
+        error_query = (f"sum({HTTP_DURATION_METRIC}_count"
+                       f"{{http_response_status_code=~\"5..\"}})")
+        expected_failed = expected_failed_total()
+        status, value = prometheus_scalar_until(project, files, error_query,
+                                                expected_failed)
+        check("the error-rate query of the #1781 dashboard finds the failed "
+              "requests by the 5xx spelling of the ingested status label",
+              value == expected_failed,
+              f"{status} {value} expected {expected_failed}")
+
+        # the reset half of the cumulative contract: one writer restarts - a
+        # fresh era whose count is below its last point - and the stream has
+        # to survive it: same series identity, the new count as the latest
+        # value, still exactly two writers, and the dashboard's slow query
+        # still evaluating. The panels read the stream through rate() and
+        # increase(), the counter-aware rollups MetricsQL documents; what the
+        # store owes them is that a reset neither breaks nor merges series.
+        status, body = request(
+            project, files, "victoria-metrics",
+            STORES["victoria-metrics"]["port"], "POST",
+            STORES["victoria-metrics"]["otlp_path"],
+            otlp_metrics_payload("writer-a", fast=RESET_OBSERVATIONS,
+                                 slow=0, beyond=0))
+        check("victoria-metrics accepts a restart of one writer as a new "
+              "cumulative era of the same series", status == 200,
+              f"{status} {str(body)[:120]}")
+        status, value = prometheus_scalar_until(
+            project, files,
+            f'{HTTP_DURATION_METRIC}_count{{service_instance_id="writer-a",'
+            f'http_response_status_code="{OK_STATUS}"}}',
+            float(RESET_OBSERVATIONS))
+        check("the restarted writer's series keeps its identity and answers "
+              "with the post-reset count rather than the pre-reset one",
+              value == float(RESET_OBSERVATIONS), f"{status} {value}")
+        status, after = prometheus_query(project, files,
+                                         f"{HTTP_DURATION_METRIC}_count")
+        writers_after = {item.get("metric", {}).get("service_instance_id")
+                         for item in after} - {None}
+        check("the restart neither merged the two cumulative writers nor "
+              "invented a third", writers_after == writers,
+              sorted(writers_after))
+        expected_after = expected_strictly_slow(reset=True)
+        status, value = prometheus_scalar_until(project, files, slow_query,
+                                                expected_after)
+        check("the slow-request query of the dashboard still evaluates after "
+              "the reset - the panels' rate() and increase() are the "
+              "counter-aware rollups of MetricsQL",
+              value == expected_after,
+              f"{status} {value} expected {expected_after}")
 
         # and the two query APIs of the trace store
         status, reply = get_json(project, files, "victoria-traces",
@@ -1345,15 +1743,25 @@ def live_checks(project, keep):
               "query API", status == 200 and bool(found),
               f"{status} {str(reply)[:160]}")
 
-        measure("otlp metric exports accepted", 2, "exports",
-                "one per writer, each 200 with an OTLP reply body")
+        measure("otlp metric exports accepted", len(exports) + 1, "exports",
+                "successful and failed per writer, plus the restart of one; "
+                "each 200 with an OTLP reply body")
         measure("histogram boundaries stored", len(boundaries), "le buckets",
                 "the explicit boundaries of ADR-0003, queried back")
         measure("observations per cumulative writer", OBSERVATIONS_PER_WRITER,
                 "count", f"{FAST_OBSERVATIONS} below and {SLOW_OBSERVATIONS} "
-                         f"above the {SLOW_CUTOFF} s cutoff")
+                         f"above the {SLOW_CUTOFF} s cutoff, plus "
+                         f"{FAILED_OBSERVATIONS} failed per writer")
         measure("cumulative writers distinguished", len(writers), "series",
                 "two service.instance.id writers of one stream")
+        measure("strictly-slow observations (total minus le=0.4)",
+                expected_slow, "count",
+                "the slow-request query of #1781 against the known export")
+        measure("failed observations (5xx)", expected_failed, "count",
+                "the error-rate query of #1781 against the known export")
+        measure("cumulative reset survived", 1, "restart",
+                "one writer restarted below its last count; the series, the "
+                "writer pair and the dashboard's slow query survived")
 
         print("\nunavailable mode")
         docker_compose(project, files, "--profile", "observability", "stop",
@@ -1391,10 +1799,16 @@ LIMITATIONS = [
     "all; the check therefore proves retrievability by id and by service "
     "rather than the search box, and whoever reviews the tier should confirm "
     "which search mode the provisioned tempo datasource ends up using",
-    "Grafana's own render of the two provisioned datasources is not automated "
-    "here; the check pins the plugin versions and asserts the datasource "
-    "definitions and the store APIs behind them, and a reviewer with the tier "
-    "up should open Explore once per datasource",
+    "Grafana's own render of the two provisioned datasources and of the #1781 "
+    "dashboard is not automated here; the check pins the plugin versions, "
+    "asserts the datasource definitions, the store APIs behind them and the "
+    "dashboard's own queries against the store, and a reviewer with the tier "
+    "up should open the dashboard and Explore once per datasource",
+    "the reset check proves the store's half of a worker restart - a fresh "
+    "cumulative era continues the series and the dashboard's counter-aware "
+    "queries keep evaluating; that the application begins such an era after "
+    "its own restart is the SDK's cumulative contract of #1779 and the "
+    "outage half of #1780",
     "the OTLP payload is written against the published wire format rather than "
     "through the OpenTelemetry SDK on purpose: the question is what the store "
     "accepts, and #1779 owns the SDK pins",
@@ -1422,7 +1836,7 @@ def git_revision():
 
 def write_evidence(path, live):
     payload = {
-        "issue": 1778,
+        "issues": [1778, 1781],
         "adr": "docs/architecture/decisions/ADR-0003-low-overhead-observability.md",
         "revision": git_revision(),
         "live": bool(live),

@@ -371,6 +371,95 @@ No outbound request carries a trace header. The client-side instrumentors are no
 installed at all, so nothing injects one into an OGC request, a harvest fetch or a
 redirect of either.
 
+The HTTP latency dashboard (#1781)
+==================================
+
+The metrics side of this integration becomes readable through one provisioned
+Grafana dashboard: ``docker/grafana/provisioning/dashboards/jsons/mrmap_http_latency.json``,
+uid ``mrmap-http-latency``, picked up by the file provider of
+``docker/grafana/provisioning/dashboards/mrmap.yml`` and addressed to the
+``victoriametrics`` datasource of ``docker/grafana/provisioning/datasources/vm.yml``.
+That file is the whole of the #1781 change: no custom panel backend, no API,
+no alert rule - the native query support of the store answers every panel.
+
+What it reads is the stream the live half of ``scripts/otlp_storage_smoke.py``
+proves is ingested: the seconds histogram ``http.server.request.duration`` of
+#1779 arrives at the OTLP receiver of VictoriaMetrics and is stored under its
+Prometheus-compatible names ``http_server_request_duration_seconds_bucket``,
+``_sum`` and ``_count``, with the View's two dimensions as the labels
+``http_route`` and ``http_response_status_code`` and the bucket boundary as
+``le``. Nothing else is queried - no method, no raw path, no user - because
+the View of #1779 projects those two dimensions and nothing else.
+
+.. list-table:: the panels and the one formula family they run
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Panel
+     - Query, all on the histogram family and filtered by
+       ``service_instance_id=~".+"``
+   * - Request rate
+     - ``sum(rate(..._count[$__rate_interval]))``
+   * - Error rate (5xx)
+     - the same rate under ``http_response_status_code=~"5.."``
+   * - p50, p95, p99 (stats, and all three again as one timeseries)
+     - ``histogram_quantile(q, sum(rate(..._bucket[$__rate_interval])) by (le))``
+   * - Slow rate (> 0.4 s)
+     - ``sum(rate(..._count[...])) - sum(rate(..._bucket{le="0.4"}[...]))``
+   * - Slow requests in range (> 0.4 s)
+     - the same subtraction over ``increase(...[$__range])``
+   * - Slow rate by route (> 0.4 s)
+     - the rate subtraction grouped ``by (http_route)``, as a table
+
+The slow panels carry the dashboard's one business rule, and it is the same
+boundary the legacy ``LogSlowRequestsMiddleware`` draws: the cumulative
+``le="0.4"`` bucket counts what is *at or below* 0.4 s, so the total count
+minus that bucket is what is *strictly above* it - the same strictness as the
+middleware's ``> threshold_ms`` at its 400 ms default. Two boundaries of
+comparison are worth knowing before reading a difference as a discrepancy:
+
+* the middleware warns only for requests whose response it sees, and measures
+  to the return of the response object - a streaming response is timed to its
+  headers, not to its last byte; the native histogram counts every request
+  the WSGI instrumentor sees, failed and streamed ones included. The
+  dashboard's slow count is therefore expected to be greater or equal, never
+  smaller;
+* the legacy dumps stay the authoritative slow-request evidence until #1782
+  retires them. The dashboard is the readable aggregate, not the record.
+
+No-data never renders as a healthy zero, which ADR-0003 requires of any
+reader of this stream: no expression fabricates a value for an empty result
+(no ``or vector(0)`` anywhere), and every stat leaves no-data as ``N/A``
+rather than as a value. A stopped writer disappears from the dashboard
+instead of smiling.
+
+The panels carry no trace links. Exemplars are off by design (#1779) and
+traces arrive at the 0.01 sampler rate, so a link from a percentile to "the"
+trace would name a coincidence; the correlation this deployment reads runs
+through ``otel_trace_id`` of the slow request dump. The dashboard's own text
+panel says so, so the reader learns it where they would otherwise look for
+the link.
+
+These rules are executable, not prose. The offline half of
+``scripts/otlp_storage_smoke.py`` reads the committed JSON through the
+provider's directory and rejects a foreign metric, a look-alike counter
+family, a bare family reference (which the Prometheus-compatible API of the
+store does not serve at all), a fabricated zero, a stat which renders no-data
+as a value, a quantile without ``by (le)``, a slow formula without the
+``le="0.4"`` term, and a target on another datasource. Its live half exports
+known fast, slow and failed observations from two writers and asserts the
+store's answers to the dashboard's own expressions - eight strictly slow and
+four failed - and re-asserts them after one writer restarts, so a reset
+neither breaks nor merges the cumulative series the panels read.
+``scripts/test_otlp_storage_smoke.py`` pins that each rule fires on the
+defect it forbids and runs in CI through ``scripts/check_repo_tooling.sh``.
+
+::
+
+    python3 scripts/otlp_storage_smoke.py             # offline: compose contract, payloads, dashboard rules
+    flock -x /tmp/mrmap-test.lock -c \
+      'python3 scripts/otlp_storage_smoke.py --live --json evidence.json'
+
 Deferred, and what to do about it
 =================================
 

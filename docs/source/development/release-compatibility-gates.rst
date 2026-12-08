@@ -89,8 +89,8 @@ The pull request that edits one of them IS the review - the tool reads the
 answer, it never re-asks it and never accepts an answer at the command line.
 
 ``scripts/release_contract_baseline.json``
-    The contract baseline. Two modes. **pre-baseline** (today, and the honest
-    reading of #1578's measurement: 0 tags, 0 releases) declares that no
+    The contract baseline. Two modes. **pre-baseline** (the reading #1578
+    measured when it decided the policy: 0 tags, 0 releases) declares that no
     previously supported stable release exists to diff against, and declares
     where the 0.x reading comes from — the recorded answers of #1578 (Q1..Q6
     Accepted on 2026-11-25, policy in ADR-0002) plus the evidence #1583 owes a
@@ -100,7 +100,13 @@ answer, it never re-asks it and never accepts an answer at the command line.
     version, its source tag and the committed snapshot of its OpenAPI
     document; cutting the first stable release replaces the manifest in its
     own reviewed pull request, and from that moment ``api`` is a full contract
-    diff with no mode switch of its own.
+    diff with no mode switch of its own. ``v0.2.0`` is that baseline (#1940):
+    the manifest names the version, the tag it was published under and the
+    snapshot the promotion of that release produced, together with the
+    provenance that names where the snapshot came from. The snapshot is the
+    published artifact and never a document regenerated from a branch — a
+    regenerated one would grade the next candidate against what this checkout
+    happens to expose today, which is the opposite of a baseline.
 
 ``scripts/release_contract_exceptions.json``
     The reviewed exceptions ledger. A breaking contract finding, or a
@@ -244,9 +250,9 @@ Deliberate limits, named
   classification and the migration graph were already reused from
   :ref:`canonical-version`, ``scripts/pr_classify`` and
   ``scripts/migration_graph_smoke.py`` rather than reimplemented.
-* The version-bump and contract-diff halves run in pre-baseline mode while no
-  tag exists, and that is a measurement, not a question: Q1..Q6 of #1578 are
-  recorded as Accepted (ADR-0002) and still no release exists, so what turns
-  the released half on is cutting the first release - #1798..#1801 and #1610
-  in front of it - never a knob an agent gets to set. ``version`` and
-  ``upgrade`` enforce what a breaking change owes in both modes.
+* The mode of the version-bump and contract-diff halves is a measurement and
+  never a knob: while no tag existed they ran pre-baseline — Q1..Q6 of #1578 were
+  already recorded as Accepted (ADR-0002) and still no release existed — and the
+  published ``v0.2.0`` turned the released half on, which is the answer the
+  manifest of #1940 carries. What an agent gets to set is neither of them;
+  ``version`` and ``upgrade`` enforce what a breaking change owes in both modes.

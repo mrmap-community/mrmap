@@ -528,15 +528,34 @@ def test_changelog_heading_boundaries():
 
 
 def test_current_changelog_shape_is_accepted():
+    """The reviewed CHANGELOG.md of a checkout whose range was published.
+
+    #1940 published the migration notes of the release range with v0.2.0, so
+    they belong to the released section and the Unreleased section must not
+    carry them a second time. The notes gate only demands notes for what a
+    range *adds*, so the "no published note is repeated" rule is pinned here
+    against the committed file.
+    """
     module = gates_module()
     root = HERE.parent
-    section = module.unreleased_section(root)
-    notes = module.migration_notes_section(section)
-    check("changelog: current develop Unreleased and Migration notes "
-          "shape parses",
+    text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    check("changelog: the Unreleased section is present for the next change",
+          re.search(r"^## Unreleased[ \t]*$", text, re.M) is not None,
+          text[:200])
+    published = re.search(r"^## \[0\.2\.0\][^\n]*\n(.*?)(?=^## |\Z)",
+                          text, re.M | re.S)
+    check("changelog: the v0.2.0 baseline section is published",
+          published is not None, text[:200])
+    notes = module.migration_notes_section(published.group(1)) if published else None
+    check("changelog: the published v0.2.0 section keeps the migration notes "
+          "of the release range",
           (notes or "").startswith("### Migration notes")
           and "registry.0064_remove_metadatarelation" in (notes or ""),
           repr(notes[:300] if notes else notes))
+    check("changelog: the Unreleased section does not repeat a note the "
+          "v0.2.0 baseline already published",
+          module.migration_notes_section(module.unreleased_section(root)) is None,
+          repr(module.unreleased_section(root)[:300]))
 
 
 def test_committed_baseline_and_ledger_are_valid():
@@ -675,15 +694,26 @@ def test_version_breaking_needs_a_breaking_line():
 
 
 def _released_repo(tmp, policy=None, version="0.2.0"):
-    """A fixture whose baseline manifest names a released 0.1.0; the
-    changelog already carries the '**Breaking:**' line so these tests decide
-    the BUMP question and not the note question."""
-    repo = make_repo(tmp, changelog_notes=True, version=version)
+    """A fixture whose baseline manifest names a released 0.1.0 that the
+    checkout also carries as the published tag, with the candidate version
+    committed on top of it. The changelog already carries the '**Breaking:**'
+    line so these tests decide the BUMP question and not the note question.
+
+    The tag is not decoration: a `--promotion` run resolves the baseline through
+    `refs/tags/v0.1.0` and reads the baseline version off that commit, which is
+    what makes the fixture answer the same question the published release does.
+    """
+    repo = make_repo(tmp, changelog_notes=True)
     (repo / "CHANGELOG.md").write_text(
         (repo / "CHANGELOG.md").read_text(encoding="utf-8").replace(
             "### Added", "### Changed\n- **Breaking:** the fixture change\n\n"
             "### Added"), encoding="utf-8")
     _set_manifest(repo, policy)
+    commit_all(repo, "chore(release): the reviewed manifest of the published 0.1.0")
+    git(repo, "tag", "v0.1.0", "HEAD")
+    if version != "0.1.0":
+        (repo / "VERSION").write_text(version + "\n", encoding="utf-8")
+        commit_all(repo, "chore(release): the version of the candidate")
     return repo
 
 
@@ -737,8 +767,9 @@ def test_version_equal_and_backwards():
         commit_all(repo, "feat: a feature")
         code, out, err = run_gates(["version", "--base", "develop",
                                     "--promotion"], repo)
-        check("version: a feature with no version movement fails",
-              code == 1 and "same precedence" in err, err)
+        check("version: a promotion cannot publish the baseline version again",
+              code == 2 and "Baseline must precede the candidate" in err
+              and "Traceback" not in err, err)
         # The state of develop right after a release was published: the
         # baseline manifest is the release, VERSION is still that release
         # because only the planner's release pull request moves it (#1581), and
@@ -767,6 +798,37 @@ def test_version_equal_and_backwards():
         code, out, err = run_gates(["version", "--base", "develop"], repo)
         check("version: a candidate behind its baseline fails",
               code == 1 and "BEHIND" in err, err)
+
+
+def test_a_released_baseline_naming_the_wrong_tag_is_refused():
+    """A released manifest whose source is not `v<version>` names a baseline that
+    does not exist, so a promotion must not resolve its range through it.
+
+    Naming the candidate's own tag is the realistic mistake, and it is the one
+    that would measure the candidate against itself; it has to be refused as the
+    mismatch it is instead of being read as a boundary.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = _released_repo(tmp)
+        branch_from_develop(repo)
+        (repo / "backend" / "notify" / "x.py").write_text("X = 1\n",
+                                                          encoding="utf-8")
+        commit_all(repo, "feat: a feature")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a promotion is measured from the tag its baseline names",
+              code == 0, f"{out}{err}")
+        manifest = json.loads((repo / "scripts" /
+                               "release_contract_baseline.json"
+                               ).read_text(encoding="utf-8"))
+        manifest["source"] = "v0.2.0"
+        (repo / "scripts" / "release_contract_baseline.json").write_text(
+            json.dumps(manifest), encoding="utf-8")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a baseline whose source is not v<version> cannot run, "
+              "instead of taking the candidate's own tag as its boundary",
+              code == 2 and "source tag does not match version" in err, err)
 
 
 def test_semver_precedence_not_dot_splitting():
@@ -828,8 +890,15 @@ def test_version_prerelease_candidate():
                                                           encoding="utf-8")
         commit_all(repo, "feat: a feature")
         code, out, err = run_gates(["version", "--base", "develop"], repo)
-        check("version: build metadata does not move a version ahead",
-              code == 1 and "same precedence" in err
+        check("version: build metadata does not move a version ahead, and an "
+              "ordinary pull request is only told so",
+              code == 0 and "same precedence" in out
+              and "Traceback" not in err, f"{out}{err}")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: build metadata does not move a version ahead, and a "
+              "promotion cannot publish it",
+              code == 2 and "Baseline must precede the candidate" in err
               and "Traceback" not in err, err)
 
 
@@ -1397,6 +1466,7 @@ def main():
             test_version_breaking_needs_a_breaking_line,
             test_version_bump_policy,
             test_version_equal_and_backwards,
+            test_a_released_baseline_naming_the_wrong_tag_is_refused,
             test_semver_precedence_not_dot_splitting,
             test_version_prerelease_candidate,
             test_version_baseline_must_be_stable,

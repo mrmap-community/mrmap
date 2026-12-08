@@ -184,6 +184,7 @@ jobs:
     env:
       # The first parent is master immediately before the reviewed release merge.
       GATE_BASE: ${{ inputs.sha != '' && 'HEAD^1' || 'origin/develop' }}
+      GATE_PROMOTION: ${{ inputs.sha != '' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -224,13 +225,41 @@ jobs:
           [ "$head" = "$INPUT_SHA" ] \
             || { echo "checked out $head, not the reviewed $INPUT_SHA"; exit 1; }
 
+      - name: Verify the published release baseline
+        if: inputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          manifest=scripts/release_contract_baseline.json
+          mode="$(jq -er '.mode' "$manifest")"
+          if [ "$mode" = "released" ]; then
+            tag="$(jq -er '.source' "$manifest")"
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+              --json tagName,isDraft,isPrerelease,publishedAt |
+              jq -e --arg tag "$tag" '
+                .tagName == $tag and
+                .isDraft == false and
+                .isPrerelease == false and
+                .publishedAt != null
+              '
+          fi
+
       - name: Bump policy and migration notes for the range
         run: |
-          python3 scripts/release_gates.py version --base "$GATE_BASE" --report release-version.json
+          args=()
+          if [ "$GATE_PROMOTION" = "true" ]; then
+            args+=(--promotion)
+          fi
+          python3 scripts/release_gates.py version --base "$GATE_BASE" "${args[@]}" --report release-version.json
 
       - name: Migration graph, #1180 boundaries, fake and destructive migrations
         run: |
-          python3 scripts/release_gates.py upgrade --base "$GATE_BASE" --report release-upgrade.json
+          args=()
+          if [ "$GATE_PROMOTION" = "true" ]; then
+            args+=(--promotion)
+          fi
+          python3 scripts/release_gates.py upgrade --base "$GATE_BASE" "${args[@]}" --report release-upgrade.json
 
       - name: Upload the gate reports
         if: always()

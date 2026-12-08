@@ -315,6 +315,7 @@ def base_files(version):
         files[rel] = (REPO / rel).read_text(encoding="utf-8")
     for tool in TOOLS:
         files[f"scripts/{tool}"] = (HERE / tool).read_text(encoding="utf-8")
+    files["scripts/release_contract_exceptions.json"] = json.dumps({"exceptions": []})
     return files
 
 

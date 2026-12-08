@@ -115,6 +115,15 @@ upgrade   The migration and upgrade surface, statically: (1) the graph gate of
           QA containers - this gate decides what such a run may assume, it
           does not duplicate the suites.
 
+The release range (#1936)
+-------------------------
+Ordinary PR checks use the merge-base with develop.
+Promotion checks explicitly pass --promotion and use the reviewed baseline
+manifest. The first release uses its version-specific range_boundary.
+Subsequent releases use the reviewed previous release tag, verified by the
+promotion workflow. Missing or inconsistent boundaries fail closed.
+Corrective merges cannot narrow the release range.
+
 There is no ``promote`` here any more (#1800, epic #1577)
 -----------------------------------------------------------------
 The tool used to consume a JSON file a promotion workflow wrote by hand -
@@ -153,6 +162,7 @@ EXIT_OK, EXIT_FAIL, EXIT_CANNOT = 0, 1, 2
 BASELINE_DEFAULT = "scripts/release_contract_baseline.json"
 EXCEPTIONS_DEFAULT = "scripts/release_contract_exceptions.json"
 UPGRADE_BASELINE_DEFAULT = "scripts/release_upgrade_baseline.json"
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 # What a schema diff cannot see. Named once, printed in every api report: the
 # release notes carry their acknowledgment, the diff must not pretend.
@@ -639,16 +649,76 @@ def git(root, *args):
     return proc.stdout
 
 
-def resolve_base(root, base):
-    for ref in (base, "develop", "origin/develop"):
-        proc = subprocess.run(("git", "-C", str(root), "rev-parse", "--verify",
-                               f"{ref}^{{commit}}"),
-                              capture_output=True, text=True)
-        if proc.returncode == 0:
-            return git(root, "merge-base", proc.stdout.strip(), "HEAD").strip()
-    raise GateCannotRun(
-        f"neither {base} nor develop resolves in {root}: this gate decides "
-        "about a range and refuses to guess one")
+def canonical_candidate_version(root):
+    """The candidate's version, decided by the one canonical reader (#1579)."""
+    code, out, err = run_tool(
+        [sys.executable, str(root / "scripts/canonical_version.py"),
+         "--print", "--root", str(root)], cwd=str(root))
+    if code != 0:
+        raise GateCannotRun(f"canonical_version --print failed: {err.strip()}")
+    return out.strip()
+
+
+def release_range_boundary(root, base, baseline, baseline_path):
+    """Use the reviewed baseline, never infer it from tag history."""
+    candidate = canonical_candidate_version(root)
+
+    if semver_parse(candidate, "VERSION")[3]:
+        raise GateCannotRun("A promotion cannot publish a prerelease")
+
+    if baseline["mode"] == "pre-baseline":
+        pin = baseline.get("range_boundary") or {}
+        ref = pin.get("commit", "")
+        if not SHA_RE.fullmatch(ref) or not pin.get("declared_on"):
+            raise GateCannotRun(
+                f"{baseline_path}: missing reviewed range_boundary")
+        if candidate != pin.get("version"):
+            raise GateCannotRun(
+                "The bootstrap boundary belongs to another release version")
+        source = "reviewed range boundary"
+    else:
+        version = baseline["version"]
+        tag = baseline.get("source")
+        if tag != f"v{version}":
+            raise GateCannotRun("Baseline source tag does not match version")
+        if semver_cmp(version, candidate, "baseline", "candidate") >= 0:
+            raise GateCannotRun("Baseline must precede the candidate")
+        ref = f"refs/tags/{tag}"
+        source = f"published release tag {tag}"
+
+    try:
+        boundary = git(root, "rev-parse", "--verify",
+                       f"{ref}^{{commit}}").strip()
+    except GateCannotRun as error:
+        raise GateCannotRun(
+            f"{ref} is not a commit of this checkout") from error
+
+    if baseline["mode"] == "released":
+        if git(root, "show", f"{boundary}:VERSION").strip() != version:
+            raise GateCannotRun("Baseline tag VERSION mismatch")
+
+    if git(root, "merge-base", boundary, base).strip() != boundary:
+        raise GateCannotRun(
+            f"{boundary} is not an ancestor of the candidate's base")
+
+    return boundary, source
+
+
+def resolve_base(root, base, *, baseline=None,
+                 baseline_path=BASELINE_DEFAULT, promotion=False):
+    refs = (base,) if promotion else (base, "develop", "origin/develop")
+    for ref in refs:
+        try:
+            resolved = git(root, "rev-parse", "--verify",
+                           f"{ref}^{{commit}}").strip()
+        except GateCannotRun:
+            continue
+        base_commit = git(root, "merge-base", resolved, "HEAD").strip()
+        if promotion:
+            return release_range_boundary(
+                root, base_commit, baseline, baseline_path)
+        return base_commit, None
+    raise GateCannotRun(f"Cannot resolve the requested base: {base}")
 
 
 MIGRATION_ADDED_RE = re.compile(r"backend/([^/]+)/migrations/(\d+_[^/]+)\.py$")
@@ -747,14 +817,11 @@ def migration_notes_section(section):
 def cmd_version(args):
     root = Path(args.root)
     baseline = read_baseline(root, args.baseline, document_required=False)
-    code, out, err = run_tool(
-        [sys.executable, str(root / "scripts/canonical_version.py"),
-         "--print", "--root", str(root)], cwd=str(root))
-    if code != 0:
-        raise GateCannotRun(f"canonical_version --print failed: {err.strip()}")
-    candidate_version = out.strip()
+    candidate_version = canonical_candidate_version(root)
 
-    merge_base = resolve_base(root, args.base)
+    merge_base, range_source = resolve_base(
+        root, args.base, baseline=baseline,
+        baseline_path=args.baseline, promotion=args.promotion)
     rng = f"{merge_base}..HEAD"
     count = int(git(root, "rev-list", "--count", rng).strip() or "0")
     if count:
@@ -870,6 +937,7 @@ def cmd_version(args):
         "gate": "version", "ok": not problems,
         "mode": baseline["mode"], "candidate_version": candidate_version,
         "baseline_version": baseline_version, "required_bump": required,
+        "range": rng, "range_base": merge_base, "range_base_source": range_source,
         "breaking": len(breaking), "features": len(features),
         "new_migrations": [f"{m['app']}.{m['name']}" for m in migrations],
         "new_required_config": configs,
@@ -878,6 +946,8 @@ def cmd_version(args):
     if args.report:
         Path(args.report).write_text(json.dumps(report, indent=2) + "\n",
                                      encoding="utf-8")
+    print(f"version: range {rng} "
+          f"({range_source or 'merge-base of ' + args.base + ' and HEAD'})")
     for advisory in advisories:
         print(f"version: note - {advisory}")
     for problem in problems:
@@ -919,6 +989,14 @@ def inspect_migration(path):
                 detail = "/".join(
                     a.value if isinstance(a, ast.Constant) and isinstance(a.value, str)
                     else "?" for a in node.args) or "?"
+                if detail == "?":
+                    detail = "/".join(
+                        kw.value.value
+                        for kw in node.keywords
+                        if kw.arg in ("model_name", "name", "old_name", "new_name")
+                        and isinstance(kw.value, ast.Constant)
+                        and isinstance(kw.value.value, str)
+                    ) or "?"
                 destructive.append({"op": name, "detail": detail})
             elif name == "RunSQL":
                 for arg in node.args:
@@ -1032,7 +1110,10 @@ def cmd_upgrade(args):
                 "Django application again by:\n  " + "\n  ".join(hits))
 
     # 3) + 4) what the ADDED migrations of the range are
-    merge_base = resolve_base(root, args.base)
+    merge_base, range_source = resolve_base(
+        root, args.base, baseline=read_baseline(root, args.baseline, document_required=False),
+        baseline_path=args.baseline, promotion=args.promotion)
+    rng = f"{merge_base}..HEAD"
     new = new_migration_files(root, merge_base)
     destructive_targets = []
     for migration in new:
@@ -1055,20 +1136,43 @@ def cmd_upgrade(args):
                     f"destructive change without approval: {target} - name it"
                     f" in {args.exceptions} with the issue a human reviewed")
 
-    # stale destructive exceptions are as dangerous as stale api ones
-    new_nodes = {f"{m['app']}.{m['name']}" for m in new}
-    for entry in exceptions:
-        if entry["kind"] != "destructive-migration":
-            continue
-        if entry["target"].split(":", 1)[0] not in new_nodes \
-                and not entry["target"].endswith("*"):
+    # PRs may carry approvals for migrations already on develop.
+    # Promotions validate approvals against the entire release range.
+    known_targets = set(destructive_targets)
+    migration_exceptions = [
+        entry for entry in exceptions
+        if entry["kind"] == "destructive-migration"
+    ]
+
+    if not args.promotion and migration_exceptions:
+        for path in (root / "backend").glob("*/migrations/*.py"):
+            node = f"{path.parent.parent.name}.{path.stem}"
+            if not any(
+                entry["target"].startswith(node + ":")
+                or (entry["target"].endswith("*")
+                    and node.startswith(entry["target"][:-1]))
+                for entry in migration_exceptions
+            ):
+                continue
+            for found in inspect_migration(path)["destructive"]:
+                known_targets.add(
+                    f"{node}: {found['op']} {found['detail']}")
+
+    for entry in migration_exceptions:
+        if not any(
+            match_exception("destructive-migration", target, [entry])
+            for target in known_targets
+        ):
             problems.append(
-                f"stale exception {entry['id']}: {entry['target']} reviews a "
-                "destructive change of a migration this range does not add")
+                f"stale exception {entry['id']}: {entry['target']} "
+                "matches no destructive operation")
 
     report = {
         "gate": "upgrade", "ok": not problems,
-        "graph": graph.get("ok"), "new_migrations": [
+        "graph": graph.get("ok"),
+        "range": rng, "range_base": merge_base,
+        "range_base_source": range_source,
+        "new_migrations": [
             f"{m['app']}.{m['name']}" for m in new],
         "destructive": destructive_targets,
         "oldest_supported_baseline": constraints.get(
@@ -1078,6 +1182,8 @@ def cmd_upgrade(args):
     if args.report:
         Path(args.report).write_text(json.dumps(report, indent=2) + "\n",
                                      encoding="utf-8")
+    print(f"upgrade: range {merge_base}..HEAD "
+          f"({range_source or 'merge-base of ' + args.base + ' and HEAD'})")
     for problem in problems:
         print(f"upgrade: FAIL - {problem}", file=sys.stderr)
     if problems:
@@ -1107,6 +1213,18 @@ def main(argv=None):
         p.add_argument("--report", default=None,
                        help="also write the machine-readable verdict here")
 
+    def range_args(p):
+        p.add_argument("--base", default="origin/develop",
+                       help="the ref HEAD is merged into (default origin/develop)")
+        p.add_argument("--promotion", action="store_true",
+                       help="this run promotes a release: judge the WHOLE release "
+                            "range, from the published release this candidate "
+                            "follows, and not just what the last merge added "
+                            "(#1936). The promotion workflow's release call "
+                            "passes it; a pull request run must not, or it "
+                            "would be judged on commits it does not ship")
+
+
     p = sub.add_parser("api", help="diff the candidate OpenAPI document "
                                    "against the reviewed contract baseline")
     common(p)
@@ -1120,8 +1238,7 @@ def main(argv=None):
     p = sub.add_parser("version", help="decide the bump and the migration "
                                        "notes of the range")
     common(p)
-    p.add_argument("--base", default="origin/develop",
-                   help="the ref HEAD is merged into (default origin/develop)")
+    range_args(p)
     p.set_defaults(func=cmd_version)
 
     p = sub.add_parser("upgrade", help="graph, #1180 constraints, fake and "
@@ -1129,7 +1246,7 @@ def main(argv=None):
     common(p)
     p.add_argument("--constraints", default=UPGRADE_BASELINE_DEFAULT)
     p.add_argument("--head", default="HEAD")
-    p.add_argument("--base", default="origin/develop")
+    range_args(p)
     p.set_defaults(func=cmd_upgrade)
 
     args = parser.parse_args(argv)

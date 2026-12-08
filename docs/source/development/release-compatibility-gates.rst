@@ -47,7 +47,7 @@ decides against the candidate, **2** the gate could not run and refuses to
 pretend otherwise. CI runs the three candidate gates on every pull request,
 merge-queue entry and develop/master push in
 ``.github/workflows/release-gates.yml``; the offline suite
-``scripts/test_release_gates.py`` (70 checks) runs in
+``scripts/test_release_gates.py`` runs in
 ``scripts/check_repo_tooling.sh`` and drives each gate red with its intentional
 failure and green with the review added - a gate nobody woke up red is a
 decoration.
@@ -61,56 +61,25 @@ way CI does it:
         run --rm pre-commit-check python manage.py spectacular \
         --file /opt/mrmap/openapi-candidate.json --format openapi-json
 
-The range the two range gates judge
-===================================
+The release range
+=================
 
-``version`` and ``upgrade`` judge a *range* of commits, and on a promotion the
-range is not the merge that was just pushed: it is everything the release adds
-over the last **published** release. Which of the two a run is, is *said* by the
-caller with ``--promotion``; it is never read out of the shape of ``--base``.
-The promotion workflow passes ``HEAD^1``, but so may a branch, and a mode
-inferred from a ref spelling would widen a pull request or narrow a promotion on
-a coincidence. A promotion that was not declared as one judges the correction
-alone, so the release call of ``.github/workflows/release-gates.yml`` has to
-carry the flag; a pull request, a merge-queue entry and a develop push keep
-judging their own diff - a PR is not behind on migration notes it does not owe,
-and a PR is not a release.
+Ordinary PR checks use the merge-base with develop.
+Release promotions explicitly pass ``--promotion`` and use the reviewed
+contract baseline manifest:
 
-For a promotion the boundary is chosen in this order (#1936):
+* First release: the version-specific ``range_boundary`` commit.
+* Subsequent releases: the reviewed previous stable release tag, verified
+  against GitHub Releases by the workflow.
+* Missing or inconsistent boundaries fail closed.
 
-1. the published tag of the release this one follows: a tag matching the
-   ``tag_pattern`` of ``scripts/release_lifecycle.json``, peeled to its commit,
-   whose ``VERSION`` is a stable version strictly **below** the candidate's, and
-   whose commit is an ancestor of the requested base. The tag of the candidate's
-   own version names the release being cut, so it can never be the boundary
-   below it. The boundary is the *highest* such version - the release a release
-   follows is a version question, not a distance one, so nothing is measured
-   along the graph to find it;
-2. failing that, the reviewed pin ``range_boundary`` of
-   ``scripts/release_contract_baseline.json`` - the commit the last published
-   release left the tree at, declared by a pull request rather than guessed.
-   While no tag exists this is the only honest boundary, which is the state of
-   the 0.2.0 promotion: nothing was published, so nothing is tagged. Being
-   reviewed is not being true: the pin has to be a commit of this checkout and
-   an ancestor of the base, or the run is a *cannot run*;
-3. neither available is a *cannot run* too. Two tags of that highest version
-   that point at different commits are ambiguous, and an ambiguous boundary is a
-   human decision, not a coin flip. A promotion whose ``VERSION`` is missing or
-   a prerelease cannot run either: there is no version to compare the published
-   releases against.
+A corrective merge after a failed promotion must not narrow the release
+range. Both gates report their selected boundary.
 
-Why it is written this way: the failed 0.2.0 promotion merged a correction to
-``master`` and retried, and the base of that retry resolved to the correction's
-parent - the range narrowed to the correction alone, the migration notes the
-release owed were no longer in it, and the version gate passed a candidate that
-still had nothing to show an operator. The same narrowing makes a destructive
-migration the *release* added look stale on the retry, because the corrective
-commit adds no migration at all: an approved ledger entry the release carries is
-only in range when the range is the release. The graph question of
-``scripts/migration_graph_smoke.py`` stays a tree question: the upgrade gate
-still hands it the requested base, and widens only the range its own rules
-judge. Every report records the range it judged under ``range``, with the
-boundary in ``range_base`` and how it was found in ``range_base_source``.
+Destructive migration approvals remain valid in ordinary PR checks when
+the named operations still exist. Promotions validate them against the
+complete release range. Retire obsolete approvals when advancing the
+reviewed baseline after publication.
 
 The reviewed baselines are files
 ================================
@@ -131,10 +100,7 @@ answer, it never re-asks it and never accepts an answer at the command line.
     version, its source tag and the committed snapshot of its OpenAPI
     document; cutting the first stable release replaces the manifest in its
     own reviewed pull request, and from that moment ``api`` is a full contract
-    diff with no mode switch of its own. It also carries ``range_boundary``:
-    the commit the last published release left the tree at, which the two
-    range gates fall back to while no tag is reachable — see *Which range the
-    two range gates judge*.
+    diff with no mode switch of its own.
 
 ``scripts/release_contract_exceptions.json``
     The reviewed exceptions ledger. A breaking contract finding, or a

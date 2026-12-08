@@ -115,31 +115,14 @@ upgrade   The migration and upgrade surface, statically: (1) the graph gate of
           QA containers - this gate decides what such a run may assume, it
           does not duplicate the suites.
 
-The range the two range gates judge (#1936)
--------------------------------------------
-`version` and `upgrade` judge a RANGE, and which range they judge decides whether
-they can see anything at all. A pull request or a merge queue entry is judged by
-what it adds to develop, so its range starts at the merge-base of its base and
-HEAD. A promotion is judged by what the RELEASE ships, so its range starts at a
-published release boundary - never at a commit of the candidate's own history. The
-failed promotion of #1933 asked for `HEAD^1`, and the corrective merge that re-ran
-it made `HEAD^1` the failed candidate itself: the retry judged only the correction
-and went green while the migration notes of the candidate's own migrations were
-still missing. Which of the two ranges a run judges is therefore said by the
-caller with `--promotion`, never read out of the shape of `--base`: the promotion
-passes `HEAD^1`, but so may a branch run, and a mode inferred from a ref spelling
-would widen one or narrow the other on a coincidence. The boundary of a promotion
-range is the nearest published stable tag below the candidate's VERSION that is an
-ancestor of the candidate - the tag of the candidate's own version is not a
-boundary below it - and, while no published tag is reachable yet, the reviewed
-`range_boundary` pin of the baseline manifest, whichever of the two the manifest's
-reviewed `policy.mode` names. Either way the answer is verified before it is
-trusted: it has to resolve, be an ancestor of HEAD, and reach at least as far back
-as the PR range of `--base`, so a corrective merge cannot narrow the release to its
-own correction. A boundary that is missing, unverifiable or ambiguous is a
-cannot-run, not a guess: a range this gate invented would judge nothing. The judged
-range is printed and recorded in the report, so a human sees what was judged and
-who named its start.
+The release range (#1936)
+-------------------------
+Ordinary PR checks use the merge-base with develop.
+Promotion checks explicitly pass --promotion and use the reviewed baseline
+manifest. The first release uses its version-specific range_boundary.
+Subsequent releases use the reviewed previous release tag, verified by the
+promotion workflow. Missing or inconsistent boundaries fail closed.
+Corrective merges cannot narrow the release range.
 
 There is no ``promote`` here any more (#1800, epic #1577)
 -----------------------------------------------------------------
@@ -179,7 +162,6 @@ EXIT_OK, EXIT_FAIL, EXIT_CANNOT = 0, 1, 2
 BASELINE_DEFAULT = "scripts/release_contract_baseline.json"
 EXCEPTIONS_DEFAULT = "scripts/release_contract_exceptions.json"
 UPGRADE_BASELINE_DEFAULT = "scripts/release_upgrade_baseline.json"
-LIFECYCLE_DEFAULT = "scripts/release_lifecycle.json"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 # What a schema diff cannot see. Named once, printed in every api report: the
@@ -677,267 +659,66 @@ def canonical_candidate_version(root):
     return out.strip()
 
 
-def version_at(root, revision):
-    """The core version (`major.minor.patch`) a revision ships, read from the
-    VERSION file of THAT revision.
+def release_range_boundary(root, base, baseline, baseline_path):
+    """Use the reviewed baseline, never infer it from tag history."""
+    candidate = canonical_candidate_version(root)
 
-    `scripts/canonical_version.py` reads the working tree - it is also the
-    writer of the projection - so a historical revision is asked of git, and
-    the answer is read with the same SEMVER_RE as any other version here. None
-    when the revision carries no readable VERSION: a tag that names no version
-    published no release of this repository.
-    """
-    proc = subprocess.run(("git", "-C", str(root), "show", f"{revision}:VERSION"),
-                          capture_output=True, text=True)
-    if proc.returncode != 0:
-        return None
-    match = SEMVER_RE.match(proc.stdout.strip())
-    if not match:
-        return None
-    major, minor, patch, _, _ = match.groups()
-    return f"{major}.{minor}.{patch}"
+    if semver_parse(candidate, "VERSION")[3]:
+        raise GateCannotRun("A promotion cannot publish a prerelease")
 
+    if baseline["mode"] == "pre-baseline":
+        pin = baseline.get("range_boundary") or {}
+        ref = pin.get("commit", "")
+        if not SHA_RE.fullmatch(ref) or not pin.get("declared_on"):
+            raise GateCannotRun(
+                f"{baseline_path}: missing reviewed range_boundary")
+        if candidate != pin.get("version"):
+            raise GateCannotRun(
+                "The bootstrap boundary belongs to another release version")
+        source = "reviewed range boundary"
+    else:
+        version = baseline["version"]
+        tag = baseline.get("source")
+        if tag != f"v{version}":
+            raise GateCannotRun("Baseline source tag does not match version")
+        if semver_cmp(version, candidate, "baseline", "candidate") >= 0:
+            raise GateCannotRun("Baseline must precede the candidate")
+        ref = f"refs/tags/{tag}"
+        source = f"published release tag {tag}"
 
-def is_ancestor(root, ancestor, descendant):
-    """git's own answer to "is `ancestor` reachable from `descendant"`"."""
-    return subprocess.run(
-        ("git", "-C", str(root), "merge-base", "--is-ancestor",
-         ancestor, descendant), capture_output=True, text=True).returncode == 0
-
-
-def stable_tag_pattern(root, lifecycle):
-    """The reviewed shape of a published release tag. Owned by the lifecycle
-    manifest, which is also what names the tag the promotion pushes - the gate
-    does not invent a second spelling of "published release"."""
-    manifest = load_json(root / lifecycle, "release lifecycle manifest")
-    pattern = manifest.get("tag_pattern")
-    if not isinstance(pattern, str) or not pattern:
-        raise GateCannotRun(
-            f"{lifecycle} names no tag_pattern: which tag counts as a published "
-            "release is a reviewed fact, not something this gate guesses")
     try:
-        return re.compile(pattern)
-    except re.error as error:
-        raise GateCannotRun(f"{lifecycle}: tag_pattern {pattern!r} is not a "
-                            f"regular expression ({error})")
-
-
-def published_release_tags(root, lifecycle):
-    """Every tag that names a published stable release, as (name, commit).
-
-    The tag is peeled to its commit (an annotated tag points at an object, not
-    at a commit), and a tag pointing at nothing, or at a tree that carries no
-    readable VERSION, is not a release of this repository.
-    """
-    pattern = stable_tag_pattern(root, lifecycle)
-    listing = git(root, "for-each-ref", "refs/tags", "--format=%(refname:short)")
-    tags = []
-    for name in sorted(listing.splitlines()):
-        if not pattern.match(name):
-            continue
-        peel = subprocess.run(
-            ("git", "-C", str(root), "rev-parse", "-q", "--verify",
-             f"refs/tags/{name}^{{commit}}"), capture_output=True, text=True)
-        if peel.returncode != 0:
-            continue
-        tags.append((name, peel.stdout.strip()))
-    return tags
-
-
-def reviewed_range_boundary(manifest, baseline_path):
-    """The reviewed pin naming where the first release's range starts, for the
-    window in which NO published tag exists yet - the measured state of #1578
-    (0 tags, 0 releases). A pin without a full commit or without the decision
-    that reviewed it is a boundary nobody approved, so it is a cannot-run
-    rather than a guess."""
-    pin = (manifest or {}).get("range_boundary")
-    if pin is None:
-        return None
-    commit = pin.get("commit") if isinstance(pin, dict) else None
-    declared = pin.get("declared_on") if isinstance(pin, dict) else None
-    if not isinstance(commit, str) or not SHA_RE.match(commit):
+        boundary = git(root, "rev-parse", "--verify",
+                       f"{ref}^{{commit}}").strip()
+    except GateCannotRun as error:
         raise GateCannotRun(
-            f"{baseline_path}: range_boundary.commit must be a full "
-            f"{SHA_RE.pattern[1:-1]} sha, not {commit!r} - an abbreviated one "
-            "names a different commit in a shallow clone")
-    if not declared:
+            f"{ref} is not a commit of this checkout") from error
+
+    if baseline["mode"] == "released":
+        if git(root, "show", f"{boundary}:VERSION").strip() != version:
+            raise GateCannotRun("Baseline tag VERSION mismatch")
+
+    if git(root, "merge-base", boundary, base).strip() != boundary:
         raise GateCannotRun(
-            f"{baseline_path}: range_boundary must name 'declared_on', the "
-            "issue or decision that reviewed this boundary")
-    stated = ", ".join(declared) if isinstance(declared, list) else str(declared)
-    return commit, f"reviewed range boundary declared on {stated}"
+            f"{boundary} is not an ancestor of the candidate's base")
+
+    return boundary, source
 
 
-def release_version_at(root, revision="HEAD"):
-    """The raw VERSION string a revision ships, or None when it carries none.
-
-    The whole string, prerelease included: whether a promotion publishes a
-    STABLE release is decided by what HEAD's own VERSION says, and the
-    core-only reading of version_at would call `0.2.0-rc.1` the release
-    `0.2.0` - the release the tag of that name would then have to be below.
-    """
-    proc = subprocess.run(("git", "-C", str(root), "show", f"{revision}:VERSION"),
-                          capture_output=True, text=True)
-    if proc.returncode != 0:
-        return None
-    return proc.stdout.strip() or None
-
-
-def published_tag_boundary(root, candidate, pr_base, lifecycle):
-    """The published release the candidate follows, as (commit, source).
-
-    A tag counts only when every part of "published release" holds: its name
-    matches the lifecycle's reviewed tag_pattern, it peels to a commit, that
-    commit carries a readable VERSION, its version is strictly BELOW the
-    candidate's - the tag of the candidate's own version names the release
-    being cut, so it can never be the boundary below it - and its commit is
-    reachable from the base the candidate sits on, because a tag of history
-    the candidate does not ship published nothing this release ships.
-
-    The boundary is the HIGHEST such version: that is the release this one
-    follows. Nothing is measured along the graph to find it - a distance would
-    make the boundary depend on how the history happens to be shaped, and the
-    release a release follows is a version question, not a distance one. Two
-    tags of that highest version that point at different commits leave a human
-    to say which one was published.
-    """
-    below, rejected = [], []
-    for name, commit in published_release_tags(root, lifecycle):
-        version = version_at(root, commit)
-        if version is None:
-            rejected.append(f"{name} points at no readable VERSION")
-            continue
-        if semver_cmp(version, candidate, f"tag {name}", "the candidate") >= 0:
-            rejected.append(f"{name} is {version}, which is not below the "
-                            f"candidate {candidate}")
-            continue
-        if not is_ancestor(root, commit, pr_base):
-            rejected.append(f"{name} ({commit[:12]}) is not an ancestor of "
-                            "the candidate's base")
-            continue
-        below.append((version, name, commit))
-    if not below:
-        return None, "; ".join(rejected)
-    highest = max(below, key=lambda found: semver_precedence(found[0], "tag"))
-    rivals = {commit for version, _, commit in below
-              if version == highest[0]}
-    if len(rivals) > 1:
-        raise GateCannotRun(
-            f"the release range of this promotion is ambiguous: {highest[1]} "
-            f"and its rivals point at {', '.join(sorted(c[:12] for c in rivals))}; "
-            "two commits cannot both be the published release of "
-            f"{highest[0]}, so a human names which one the range starts at")
-    version, name, commit = highest
-    return (commit, f"published release tag {name} ({version})")
-
-
-def reviewed_boundary(root, baseline, baseline_path, pr_base):
-    """The reviewed pin of the baseline manifest, verified against this checkout.
-
-    The pin is the boundary for the window in which no published tag answers
-    the question - the measured state of #1578 (0 tags, 0 releases) and of the
-    failed 0.2.0 promotion, which published nothing. Being reviewed is not
-    being true: a pin that is not in this checkout, or that the candidate does
-    not descend from, or that sits INSIDE the range this run is called on,
-    would make the range judge nothing, so it is a cannot-run and not a
-    fallback. A gate that answered a promotion with the commit the promotion
-    itself was asked about is how #1936 went green on a correction alone.
-    """
-    pin = reviewed_range_boundary(baseline, baseline_path)
-    if pin is None:
-        return None
-    commit, source = pin
-    if subprocess.run(("git", "-C", str(root), "cat-file", "-e",
-                       f"{commit}^{{commit}}"),
-                      capture_output=True, text=True).returncode != 0:
-        raise GateCannotRun(
-            f"{baseline_path}: range_boundary.commit {commit} is not a commit "
-            "of this checkout - the reviewed boundary has to be fetched before "
-            "the promotion can be judged against it (a shallow clone that "
-            "stopped short of it cannot answer)")
-    if not is_ancestor(root, commit, pr_base):
-        raise GateCannotRun(
-            f"{baseline_path}: range_boundary.commit {commit} ({source}) is "
-            f"not an ancestor of the candidate's base {pr_base}: the release "
-            "range would start after commits the candidate ships, so a human "
-            "reconciles the reviewed pin with the history")
-    return commit, source
-
-
-def release_range_boundary(root, pr_base, lifecycle, baseline, baseline_path):
-    """The commit the range of a promotion starts at, and who named it.
-
-    A promotion ships everything since the last published release (#1936), so
-    its boundary is a published release boundary and never a commit of the
-    candidate's own history that a retry could move. The published tag of the
-    release this one follows answers the question as soon as one exists; while
-    none does, the reviewed pin of the baseline manifest answers it. What
-    answers is not chosen by a heuristic over the graph: a tag is evidence
-    somebody published a release, and the pin is evidence a human named the
-    start on an issue. Neither is available is a cannot-run - a range this
-    gate invented would judge nothing.
-    """
-    candidate = release_version_at(root)
-    if candidate is None:
-        raise GateCannotRun(
-            "HEAD carries no readable VERSION: a promotion publishes the "
-            "version its own tree names, and without it no published release "
-            "can be recognised as the one below this candidate")
-    if semver_parse(candidate, "HEAD's VERSION")[3]:
-        raise GateCannotRun(
-            f"HEAD's VERSION {candidate!r} is a prerelease: a promotion "
-            "publishes a stable release, and the tag of a prerelease is not a "
-            "published release a range could start at")
-    commit, source = published_tag_boundary(root, candidate, pr_base, lifecycle)
-    if commit is not None:
-        return commit, source
-    pinned = reviewed_boundary(root, baseline, baseline_path, pr_base)
-    if pinned:
-        return pinned
-    raise GateCannotRun(
-        f"no published release tag of {lifecycle}'s tag_pattern is below the "
-        f"candidate and an ancestor of {pr_base}"
-        + (f" ({source})" if source else "")
-        + f", and {baseline_path} names no verified range_boundary: the "
-        "release range of this candidate has no reviewed start, and a range "
-        "this gate invented would judge nothing")
-
-
-def resolve_base(root, base, *, lifecycle=LIFECYCLE_DEFAULT, baseline=None,
+def resolve_base(root, base, *, baseline=None,
                  baseline_path=BASELINE_DEFAULT, promotion=False):
-    """The commit the judged range starts at, and who named it.
-
-    For a pull request or a merge queue entry this is the merge-base of the
-    requested base and HEAD: such a run is judged by what it adds. For a
-    promotion run it is the published release boundary of
-    release_range_boundary, which no retry can narrow (#1936).
-
-    Which of the two a run is is SAID by the caller with `promotion`, never
-    read out of the shape of `base`: the promotion passes `HEAD^1`, but a
-    branch may pass a HEAD-relative ref too, and a mode inferred from a ref
-    spelling would widen a pull request or narrow a promotion on a
-    coincidence. A promotion that was not declared as one judges the
-    correction alone - which is the failure this function exists to prevent,
-    so `.github/workflows/release-gates.yml` has to pass `--promotion` for its
-    release call.
-    """
-    resolved = None
-    for ref in (base, "develop", "origin/develop"):
-        proc = subprocess.run(("git", "-C", str(root), "rev-parse", "--verify",
-                               f"{ref}^{{commit}}"),
-                              capture_output=True, text=True)
-        if proc.returncode == 0:
-            resolved = proc.stdout.strip()
-            break
-    if not resolved:
-        raise GateCannotRun(
-            f"neither {base} nor develop resolves in {root}: this gate decides "
-            "about a range and refuses to guess one")
-    base_commit = git(root, "merge-base", resolved, "HEAD").strip()
-    if not promotion:
+    refs = (base,) if promotion else (base, "develop", "origin/develop")
+    for ref in refs:
+        try:
+            resolved = git(root, "rev-parse", "--verify",
+                           f"{ref}^{{commit}}").strip()
+        except GateCannotRun:
+            continue
+        base_commit = git(root, "merge-base", resolved, "HEAD").strip()
+        if promotion:
+            return release_range_boundary(
+                root, base_commit, baseline, baseline_path)
         return base_commit, None
-    return release_range_boundary(root, base_commit, lifecycle, baseline,
-                                  baseline_path)
+    raise GateCannotRun(f"Cannot resolve the requested base: {base}")
 
 
 MIGRATION_ADDED_RE = re.compile(r"backend/([^/]+)/migrations/(\d+_[^/]+)\.py$")
@@ -1039,7 +820,7 @@ def cmd_version(args):
     candidate_version = canonical_candidate_version(root)
 
     merge_base, range_source = resolve_base(
-        root, args.base, lifecycle=args.lifecycle, baseline=baseline,
+        root, args.base, baseline=baseline,
         baseline_path=args.baseline, promotion=args.promotion)
     rng = f"{merge_base}..HEAD"
     count = int(git(root, "rev-list", "--count", rng).strip() or "0")
@@ -1208,6 +989,14 @@ def inspect_migration(path):
                 detail = "/".join(
                     a.value if isinstance(a, ast.Constant) and isinstance(a.value, str)
                     else "?" for a in node.args) or "?"
+                if detail == "?":
+                    detail = "/".join(
+                        kw.value.value
+                        for kw in node.keywords
+                        if kw.arg in ("model_name", "name", "old_name", "new_name")
+                        and isinstance(kw.value, ast.Constant)
+                        and isinstance(kw.value.value, str)
+                    ) or "?"
                 destructive.append({"op": name, "detail": detail})
             elif name == "RunSQL":
                 for arg in node.args:
@@ -1322,8 +1111,7 @@ def cmd_upgrade(args):
 
     # 3) + 4) what the ADDED migrations of the range are
     merge_base, range_source = resolve_base(
-        root, args.base, lifecycle=args.lifecycle,
-        baseline=read_baseline(root, args.baseline, document_required=False),
+        root, args.base, baseline=read_baseline(root, args.baseline, document_required=False),
         baseline_path=args.baseline, promotion=args.promotion)
     rng = f"{merge_base}..HEAD"
     new = new_migration_files(root, merge_base)
@@ -1348,23 +1136,36 @@ def cmd_upgrade(args):
                     f"destructive change without approval: {target} - name it"
                     f" in {args.exceptions} with the issue a human reviewed")
 
-    # Stale destructive exceptions are as dangerous as stale api ones - and
-    # just as range-dependent (#1936): "stale" may only ever be decided against
-    # the range this run actually judges. On a promotion that is the WHOLE
-    # release range, so the reviewed approval of a migration the candidate
-    # brought in stays live across a docs-only corrective merge. Judged against
-    # the correction alone it would read as stale, the corrective PR could not
-    # pass, and the way out would be to delete the approval of a destructive
-    # migration the release still ships.
-    new_nodes = {f"{m['app']}.{m['name']}" for m in new}
-    for entry in exceptions:
-        if entry["kind"] != "destructive-migration":
-            continue
-        if entry["target"].split(":", 1)[0] not in new_nodes \
-                and not entry["target"].endswith("*"):
+    # PRs may carry approvals for migrations already on develop.
+    # Promotions validate approvals against the entire release range.
+    known_targets = set(destructive_targets)
+    migration_exceptions = [
+        entry for entry in exceptions
+        if entry["kind"] == "destructive-migration"
+    ]
+
+    if not args.promotion and migration_exceptions:
+        for path in (root / "backend").glob("*/migrations/*.py"):
+            node = f"{path.parent.parent.name}.{path.stem}"
+            if not any(
+                entry["target"].startswith(node + ":")
+                or (entry["target"].endswith("*")
+                    and node.startswith(entry["target"][:-1]))
+                for entry in migration_exceptions
+            ):
+                continue
+            for found in inspect_migration(path)["destructive"]:
+                known_targets.add(
+                    f"{node}: {found['op']} {found['detail']}")
+
+    for entry in migration_exceptions:
+        if not any(
+            match_exception("destructive-migration", target, [entry])
+            for target in known_targets
+        ):
             problems.append(
-                f"stale exception {entry['id']}: {entry['target']} reviews a "
-                f"destructive change of a migration {rng} does not add")
+                f"stale exception {entry['id']}: {entry['target']} "
+                "matches no destructive operation")
 
     report = {
         "gate": "upgrade", "ok": not problems,
@@ -1422,10 +1223,7 @@ def main(argv=None):
                             "(#1936). The promotion workflow's release call "
                             "passes it; a pull request run must not, or it "
                             "would be judged on commits it does not ship")
-        p.add_argument("--lifecycle", default=LIFECYCLE_DEFAULT,
-                       help="the reviewed lifecycle manifest whose tag_pattern "
-                            "names a published release (default "
-                            f"{LIFECYCLE_DEFAULT})")
+
 
     p = sub.add_parser("api", help="diff the candidate OpenAPI document "
                                    "against the reviewed contract baseline")

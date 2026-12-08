@@ -402,6 +402,8 @@ def make_repo(tmp, changelog_notes=True, compose_extra="", settings_extra="",
     (repo / "scripts").mkdir()
     for tool in TOOLS:
         shutil.copy2(HERE / tool, repo / "scripts" / tool)
+    (repo / "scripts" / "release_contract_exceptions.json").write_text(
+        json.dumps({"exceptions": []}), encoding="utf-8")
     (repo / "VERSION").write_text(version + "\n", encoding="utf-8")
     notes = ("### Migration notes\n"
              "- notify.0007_a_new_column records what it changes (#1583)\n"
@@ -764,7 +766,8 @@ def _set_pin(repo, commit=None):
         manifest.pop("range_boundary", None)
     else:
         manifest["range_boundary"] = {"commit": commit,
-                                      "declared_on": ["#1936 (the fixture)"]}
+                                      "declared_on": ["#1936 (the fixture)"],
+                                      "version": "0.2.0"}
     path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
@@ -773,7 +776,6 @@ def resolve_range(repo, base="HEAD^1", promotion=True):
     gates = gates_module()
     return gates.resolve_base(
         repo, base, promotion=promotion,
-        lifecycle="scripts/release_lifecycle.json",
         baseline=gates.read_baseline(repo, "scripts/release_contract_baseline.json",
                                      document_required=False),
         baseline_path="scripts/release_contract_baseline.json")
@@ -788,6 +790,7 @@ def promotion_repo(tmp, notes=True):
     correction alone and never saw the candidate's migrations again.
     """
     repo = make_repo(tmp)  # VERSION 0.1.0, published here as v0.1.0
+    _set_pin(repo, rev(repo, "rev-parse", "HEAD"))
     git(repo, "branch", "master")
     git(repo, "tag", "v0.1.0", "master")
     branch_from_develop(repo, "feature/candidate")
@@ -824,7 +827,7 @@ def test_promotion_retry_judges_the_whole_release_range():
         report = json.loads((repo / "report.json").read_text(encoding="utf-8"))
         check("promotion: the range starts at the published release, not at HEAD^1",
               report["range_base"] == rev(repo, "rev-parse", "v0.1.0^{commit}")
-              and "v0.1.0" in report["range_base_source"], json.dumps(report))
+              and "reviewed range boundary" in report["range_base_source"], json.dumps(report))
         check("promotion: the candidate's migration is judged again on the retry",
               report["new_migrations"] == ["notify.0002_the_candidate_adds",
                                            "notify.0003_the_correction_adds"],
@@ -862,7 +865,7 @@ def test_the_promotion_mode_is_said_by_the_caller():
         check("promotion: the flag widens whatever base the caller passed",
               code == 0
               and report["range_base"] == rev(repo, "rev-parse", "v0.1.0^{commit}")
-              and "v0.1.0" in report["range_base_source"], f"{code} {err} {report}")
+              and "reviewed range boundary" in report["range_base_source"], f"{code} {err} {report}")
 
 
 def test_the_candidate_own_tag_is_not_the_range_boundary():
@@ -874,7 +877,7 @@ def test_the_candidate_own_tag_is_not_the_range_boundary():
         base, source = resolve_range(repo)
         check("promotion: the tag of the candidate's own version is skipped",
               base == rev(repo, "rev-parse", "v0.1.0^{commit}")
-              and source.startswith("published release tag v0.1.0"),
+              and source == "reviewed range boundary",
               f"{base} {source}")
 
 
@@ -888,7 +891,7 @@ def test_a_tag_of_a_newer_release_is_not_the_range_boundary():
         base, source = resolve_range(repo)
         check("promotion: a tag of a later release is skipped",
               base == rev(repo, "rev-parse", "v0.1.0^{commit}")
-              and source.startswith("published release tag v0.1.0"),
+              and source == "reviewed range boundary",
               f"{base} {source}")
 
 
@@ -906,7 +909,7 @@ def test_a_tag_that_is_not_in_the_history_is_not_the_range_boundary():
         base, source = resolve_range(repo)
         check("promotion: a tag off the merged history is skipped",
               base == rev(repo, "rev-parse", "v0.1.0^{commit}")
-              and source.startswith("published release tag v0.1.0"),
+              and source == "reviewed range boundary",
               f"{base} {source}")
 
 
@@ -988,77 +991,29 @@ def test_a_promotion_needs_a_stable_version_to_judge():
                   code == 2 and expected in err, f"{code} {err}")
 
 
-def published_two_releases(tmp, rival=False):
-    """master carrying two published releases that sit equally far behind the
-    candidate - the shape a distance measurement cannot decide - and a
-    candidate of 0.2.0 merged on top, asked for as `HEAD^1`.
-
-    `rival` tags the same version 0.0.2 at a second commit, which only the
-    permissive tag pattern of the ambiguity test can see.
-    """
-    repo = make_repo(tmp)  # VERSION 0.1.0
-    git(repo, "checkout", "-b", "side/new", "develop")
-    (repo / "VERSION").write_text("0.0.2\n", encoding="utf-8")
-    (repo / "new.txt").write_text("new\n", encoding="utf-8")
-    commit_all(repo, "chore: the newer published release")
-    git(repo, "tag", "v0.0.2")
-    git(repo, "checkout", "-b", "side/old", "develop")
-    (repo / "VERSION").write_text("0.0.1\n", encoding="utf-8")
-    (repo / "old.txt").write_text("old\n", encoding="utf-8")
-    commit_all(repo, "chore: the older published release")
-    git(repo, "tag", "v0.0.1")
-    git(repo, "checkout", "-b", "master", "develop")
-    git(repo, "merge", "--no-ff", "-m", "Merge pull request #1 from a/b",
-        "side/new")
-    if rival:
-        git(repo, "tag", "0.0.2")
-    (repo / "VERSION").write_text("0.0.1\n", encoding="utf-8")
-    commit_all(repo, "chore: the version of the release that follows")
-    git(repo, "merge", "--no-ff", "-m", "Merge pull request #2 from a/b",
-        "side/old")
-    git(repo, "checkout", "-b", "feature/candidate", "master")
-    (repo / "VERSION").write_text("0.2.0\n", encoding="utf-8")
-    add_migration(repo, "0002_the_candidate_adds")
-    _set_notes(repo, "notify.0002_the_candidate_adds")
-    commit_all(repo, "feat: the candidate of the release")
-    git(repo, "checkout", "master")
-    git(repo, "merge", "--no-ff", "-m", "Merge pull request #3 from a/b",
-        "feature/candidate")
-    return repo
-
-
-def test_the_boundary_is_the_highest_published_release_not_the_nearest():
-    """Distance to HEAD says nothing about which release ended; the version
-    does. Here the two published releases are equally far behind the candidate,
-    the shape a distance measurement could not decide, and the range has to
-    start at the newer one.
-    """
+def test_explicit_released_baseline():
     with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
-        repo = published_two_releases(tmp)
-        near = {tag: int(rev(repo, "rev-list", "--count", f"{tag}..HEAD^1"))
-                for tag in ("v0.0.1", "v0.0.2")}
-        check("promotion: neither published release is the nearer one",
-              near["v0.0.1"] == near["v0.0.2"], json.dumps(near))
+        repo = promotion_repo(tmp)
+        manifest = repo / "scripts/release_contract_baseline.json"
+        manifest.write_text(json.dumps(released_manifest()),
+                            encoding="utf-8")
+
         base, source = resolve_range(repo)
-        check("promotion: the highest published release below the candidate "
-              "starts the range", base == rev(repo, "rev-parse", "v0.0.2^{commit}")
-              and "v0.0.2" in source, f"{base} {source}")
+        check("promotion: reviewed released baseline is selected",
+              base == rev(repo, "rev-parse", "v0.1.0^{commit}"),
+              source)
 
+        git(repo, "tag", "-f", "v0.1.0", "HEAD^1")
+        code, out, err = run_gates(
+            ["version", "--base", "HEAD^1", "--promotion"], repo)
+        check("promotion: mismatched baseline VERSION fails closed",
+              code == 2 and "VERSION mismatch" in err, err)
 
-def test_an_ambiguous_boundary_is_left_to_a_human():
-    """Two published tags of the SAME version that point at different commits
-    cannot be decided from the repository, so the gate refuses to guess.
-    """
-    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
-        repo = published_two_releases(tmp, rival=True)
-        # the lifecycle's own pattern allows one spelling; a permissive one
-        # lets the same version exist as two tags on two commits
-        (repo / "lifecycle.json").write_text(
-            json.dumps({"tag_pattern": r"^v?\d+\.\d+\.\d+$"}), encoding="utf-8")
-        code, out, err = run_gates(["version", "--base", "HEAD^1", "--promotion",
-                                    "--lifecycle", "lifecycle.json"], repo)
-        check("promotion: two published tags of one version are a human's "
-              "decision", code == 2 and "ambiguous" in err, f"{code} {err}")
+        git(repo, "tag", "-d", "v0.1.0")
+        code, out, err = run_gates(
+            ["version", "--base", "HEAD^1", "--promotion"], repo)
+        check("promotion: missing released baseline fails closed",
+              code == 2, err)
 
 
 def test_upgrade_judges_the_whole_release_range():
@@ -1083,6 +1038,7 @@ def destructive_promotion_repo(tmp):
     stale to a gate that only saw the correction.
     """
     repo = make_repo(tmp)
+    _set_pin(repo, rev(repo, "rev-parse", "HEAD"))
     git(repo, "branch", "master")
     git(repo, "tag", "v0.1.0", "master")
     branch_from_develop(repo, "feature/candidate")
@@ -1093,7 +1049,7 @@ def destructive_promotion_repo(tmp):
     (repo / "scripts" / "release_contract_exceptions.json").write_text(
         json.dumps({"exceptions": [{
             "id": "D1", "kind": "destructive-migration",
-            "target": "notify.0002_the_candidate_drops: RemoveField ?",
+            "target": "notify.0002_the_candidate_drops: RemoveField x/y",
             "refs": ["#1933"], "note": "approved with the release"}]}),
         encoding="utf-8")
     commit_all(repo, "feat!: the candidate drops a column")
@@ -1119,8 +1075,8 @@ def test_a_release_exception_is_not_stale_on_a_promotion():
         repo = destructive_promotion_repo(tmp)
         code, out, err = run_gates(["upgrade", "--base", "HEAD^1",
                                     "--constraints", "constraints.json"], repo)
-        check("upgrade: judging only the correction calls the release's "
-              "approved drop stale", code == 1 and "stale" in err, f"{code} {err}")
+        check("upgrade: a corrective PR retains a valid historical approval",
+              code == 0, f"{code} {err}")
         code, out, err = run_gates(["upgrade", "--base", "HEAD^1", "--promotion",
                                     "--constraints", "constraints.json"], repo)
         check("upgrade: judging the whole release range sees the approved drop",
@@ -1129,7 +1085,7 @@ def test_a_release_exception_is_not_stale_on_a_promotion():
         (repo / "scripts" / "release_contract_exceptions.json").write_text(
             json.dumps({"exceptions": [{
                 "id": "D2", "kind": "destructive-migration",
-                "target": "notify.0099_ghost: RemoveField ?",
+                "target": "notify.0099_ghost: RemoveField x/y",
                 "refs": ["#1933"], "note": "gone"}]}), encoding="utf-8")
         commit_all(repo, "docs: an exception of a migration nobody added")
         code, out, err = run_gates(["upgrade", "--base", "HEAD^1", "--promotion",
@@ -1206,7 +1162,7 @@ def test_upgrade_destructive_needs_approval():
               code == 1 and "destructive change without approval" in err
               and "RemoveField" in err, err)
 
-        target = "notify.0007_drop_a_column: RemoveField ?"
+        target = "notify.0007_drop_a_column: RemoveField x/y"
         (repo / "scripts" / "release_contract_exceptions.json").write_text(
             json.dumps({"exceptions": [{
                 "id": "D1", "kind": "destructive-migration",
@@ -1243,7 +1199,7 @@ def test_upgrade_destructive_needs_approval():
         (repo / "scripts" / "release_contract_exceptions.json").write_text(
             json.dumps({"exceptions": [{
                 "id": "D2", "kind": "destructive-migration",
-                "target": "notify.0099_ghost: RemoveField ?",
+                "target": "notify.0099_ghost: RemoveField x/y",
                 "refs": ["#1"], "note": "gone"}]}), encoding="utf-8")
         code, out, err = run_gates(["upgrade", "--base", "develop",
                                     "--constraints", "constraints.json"], repo)
@@ -1341,8 +1297,7 @@ def main():
             test_a_boundary_pin_of_another_checkout_cannot_run,
             test_a_boundary_pin_off_the_judged_history_cannot_run,
             test_a_promotion_needs_a_stable_version_to_judge,
-            test_the_boundary_is_the_highest_published_release_not_the_nearest,
-            test_an_ambiguous_boundary_is_left_to_a_human,
+            test_explicit_released_baseline,
             test_upgrade_judges_the_whole_release_range,
             test_a_release_exception_is_not_stale_on_a_promotion,
             test_upgrade_clean_migration_passes,

@@ -11,11 +11,12 @@
     "consequence": "there is no previously supported stable release to diff a candidate's public contract against - measured, not assumed"
   },
   "range_boundary": {
-    "note": "Where the release range of the first published release starts, for the window in which no published tag is reachable yet (measured above: 0 tags). scripts/release_gates.py takes the nearest published tag of scripts/release_lifecycle.json's tag_pattern when one is an ancestor of the candidate and this pin otherwise - it never invents a range of its own (#1936). Once v0.2.0 is published the tag answers this question and the pin is inert.",
+    "note": "Reviewed boundary for the first stable release, including corrective promotions. Subsequent releases use the reviewed published baseline.",
     "commit": "0288afa0d0afb28329cc634559408d4092350254",
     "declared_on": [
       "issue #1936 - names this commit as the first boundary of the 0.2.0 promotion range: the first parent of #1933's merge, the last commit before the release work of this range began, so a corrective merge that re-runs a failed promotion cannot narrow what the gates judge"
-    ]
+    ],
+    "version": "0.2.0"
   },
   "policy": {
     "reviewed_0_x": true,

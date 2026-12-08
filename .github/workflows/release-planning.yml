@@ -13,9 +13,8 @@ name: Release Planning
 # from creating a tag or a GitHub release here. This branch carries no release
 # and no tag - cutting those is the promotion of a reviewed version onto the
 # release branch, issue #1584, and an act of people. A release PR merged on
-# `develop` without that promotion is why the planner then reports
-# "untagged, merged release PRs outstanding": the planner waits, it does not
-# invent a tag.
+# `develop` without that promotion must defer planning. The preflight below
+# checks publication and tag ancestry before invoking release-please (#1935).
 #
 # The knobs of the plan - which commit classes land under which Keep a
 # Changelog heading, how versions bump, what anchors the window - live in
@@ -65,9 +64,70 @@ jobs:
     if: github.repository == 'mrmap-community/mrmap'
     runs-on: ubuntu-latest
     steps:
-      # The action clones the repository itself; no checkout step is needed
-      # and none would be read.
-      #
+      - name: Checkout current develop
+        uses: actions/checkout@v6
+        with:
+          ref: develop
+          fetch-depth: 0
+
+      - name: Verify the last release is published and synchronized
+        id: last_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git fetch --tags origin +refs/heads/develop:refs/remotes/origin/develop; then
+            echo "::error::Could not fetch develop"
+            exit 1
+          fi
+          git checkout --detach refs/remotes/origin/develop
+          version="$(python3 scripts/canonical_version.py --print)"
+          tag="v$version"
+          tags="$(git tag --list 'v*')"
+          if [[ "$version" == 0.1.0 && -z "$tags" ]]; then
+            echo "Historical initial release may be planned."
+            echo "plan=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if release="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,publishedAt 2>&1)"; then
+            :
+          elif [[ "$release" == "release not found" ]]; then
+            echo "Release $tag does not exist; defer planning."
+            echo "plan=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            echo "::error::Could not read the GitHub release $tag"
+            exit 1
+          fi
+          jq -e '(.isDraft | type == "boolean") and (.isPrerelease | type == "boolean") and has("publishedAt")' <<< "$release" >/dev/null
+          if jq -e '.isDraft or .isPrerelease or (.publishedAt == null)' <<< "$release" >/dev/null; then
+            echo "Release $tag is a draft, prerelease or not published; defer planning."
+            echo "plan=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          jq -e '.publishedAt | type == "string" and length > 0' <<< "$release" >/dev/null
+          if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "::error::Published tag $tag is not in the repository"
+            exit 1
+          fi
+          if ! commit="$(git rev-parse --verify "refs/tags/$tag^{commit}")"; then
+            echo "::error::Tag $tag does not resolve to a commit"
+            exit 1
+          fi
+          if git merge-base --is-ancestor "$commit" refs/remotes/origin/develop; then
+            echo "Release $tag is published and synchronized; the next version may be planned."
+            echo "plan=true" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [[ "$status" != 1 ]]; then
+              echo "::error::Could not tell whether develop carries $tag"
+              exit 1
+            fi
+            echo "Current develop does not carry $tag; synchronize master into develop first."
+            echo "plan=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Note for reviewers of the PR this opens: it is created with the
       # workflow token, and checks do not run automatically on a first push of
       # a pull request that GITHUB_TOKEN created. The checks run on every
@@ -75,6 +135,7 @@ jobs:
       # That is GitHub's rule for token-created pull requests, not a setting
       # of this workflow.
       - name: plan the next release of develop
+        if: steps.last_release.outputs.plan == 'true'
         uses: googleapis/release-please-action@v5.0.0
         with:
           target-branch: develop

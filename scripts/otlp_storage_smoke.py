@@ -77,11 +77,12 @@ For each committed store, out of the resolved ``docker-compose.yml``:
     irreproducible;
   * the provisioned #1781 HTTP latency dashboard: the stable uid, the
     datasource addressed by uid, every selector scoped to the service the http
-    role instruments, the slow cutoff computed as the total count minus the
-    cumulative le=0.4 bucket, the percentiles interpolated over the bucket
-    series, the failed requests found by the 5xx spelling of the ingested
-    status label, single numbers asked for as instant queries - and no path
-    from "no series" to a fabricated zero, which ADR-0003 forbids.
+    role instruments and reading the verified histogram family, the slow
+    cutoff computed as the total count minus the cumulative le=0.4 bucket, the
+    percentiles interpolated over the bucket series, the failed requests found
+    by the 5xx spelling of the ingested status label, single numbers asked for
+    as instant queries - and no path from "no series" to a fabricated zero,
+    which ADR-0003 forbids.
 
 The live half (docker, a project of its own)
 --------------------------------------------
@@ -220,6 +221,12 @@ HTTP_DURATION_BOUNDARIES = (0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.4,
                             0.5, 0.75, 1, 2.5, 5, 7.5, 10)
 SLOW_CUTOFF = 0.4
 HTTP_DURATION_METRIC = "http_server_request_duration_seconds"
+# The series names the store is verified to hold for that histogram: the three
+# a cumulative OTel histogram produces. A panel expression that reads any other
+# name is not backed by that verification.
+DASHBOARD_FAMILY = (f"{HTTP_DURATION_METRIC}_bucket",
+                    f"{HTTP_DURATION_METRIC}_sum",
+                    f"{HTTP_DURATION_METRIC}_count")
 WRITER_COUNT = 2
 FAST_OBSERVATIONS = 8
 SLOW_OBSERVATIONS = 2
@@ -716,6 +723,26 @@ def dashboard_bare_family(document):
             if bare.search(target.get("expr") or "")]
 
 
+def dashboard_foreign_families(document):
+    """Selectors of the dashboard whose metric name is not the verified
+    histogram family.
+
+    The store is verified for ``DASHBOARD_FAMILY`` alone, so a selector that
+    reads any other name has no verified data behind it - not an unrelated
+    metric, and not a look-alike family of the same base name either: a counter
+    like ``<base>_total`` carries a different unit and no ``le`` buckets, so the
+    panels would render a number that means something else.
+    """
+    # a metric selector is a name followed by its label set and/or its range
+    # window; every other identifier of an expression is a function or keyword
+    selector = re.compile(r"([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(?:\{[^{}]*\}|\[)")
+    return sorted({f"{panel.get('title')}: {name}"
+                   for panel, target in dashboard_panels(document)
+                   for expr in [target.get("expr") or ""]
+                   for name in selector.findall(expr)
+                   if name not in DASHBOARD_FAMILY})
+
+
 def dashboard_slow_formulas(document):
     """Expressions computing strictly-above-cutoff as total minus le=0.4.
 
@@ -822,6 +849,10 @@ def dashboard_checks():
     check("no panel queries the bare histogram family, which the "
           "Prometheus-compatible API of the store does not serve",
           not dashboard_bare_family(document), dashboard_bare_family(document))
+    check("every selector of every panel reads the verified histogram family, "
+          "so no panel is fed by an unrelated metric or a look-alike family of "
+          "it", not dashboard_foreign_families(document),
+          dashboard_foreign_families(document))
 
     exprs = dashboard_exprs(document)
     check("the request-rate panels take the rate of the observation count",

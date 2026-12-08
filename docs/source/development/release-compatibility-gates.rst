@@ -66,33 +66,47 @@ The range the two range gates judge
 
 ``version`` and ``upgrade`` judge a *range* of commits, and on a promotion the
 range is not the merge that was just pushed: it is everything the release adds
-over the last **published** release. The boundary is chosen in this order
-(#1936):
+over the last **published** release. Which of the two a run is, is *said* by the
+caller with ``--promotion``; it is never read out of the shape of ``--base``.
+The promotion workflow passes ``HEAD^1``, but so may a branch, and a mode
+inferred from a ref spelling would widen a pull request or narrow a promotion on
+a coincidence. A promotion that was not declared as one judges the correction
+alone, so the release call of ``.github/workflows/release-gates.yml`` has to
+carry the flag; a pull request, a merge-queue entry and a develop push keep
+judging their own diff - a PR is not behind on migration notes it does not owe,
+and a PR is not a release.
 
-1. the newest stable tag (the ``tag_pattern`` of
-   ``scripts/release_lifecycle.json``, peeled to its commit) that is an
-   ancestor of the requested base and whose ``VERSION`` is not the candidate's
-   own - a tag is the only evidence that a version was actually published;
+For a promotion the boundary is chosen in this order (#1936):
+
+1. the published tag of the release this one follows: a tag matching the
+   ``tag_pattern`` of ``scripts/release_lifecycle.json``, peeled to its commit,
+   whose ``VERSION`` is a stable version strictly **below** the candidate's, and
+   whose commit is an ancestor of the requested base. The tag of the candidate's
+   own version names the release being cut, so it can never be the boundary
+   below it. The boundary is the *highest* such version - the release a release
+   follows is a version question, not a distance one, so nothing is measured
+   along the graph to find it;
 2. failing that, the reviewed pin ``range_boundary`` of
    ``scripts/release_contract_baseline.json`` - the commit the last published
    release left the tree at, declared by a pull request rather than guessed.
-   While no tag exists this is the only honest boundary;
-3. neither available is a *cannot run*. Two equally near tags on different
-   commits are ambiguous, and an ambiguous boundary is a human decision, not a
-   coin flip.
-
-The widening only happens when the invocation is a promotion: the requested
-base is a relative HEAD name (``HEAD^1``, what
-``.github/workflows/release-gates.yml`` passes for a ``workflow_dispatch``
-promotion) **and** it resolves to HEAD's first parent. A pull request, a
-merge-queue entry and a develop push keep judging their own diff - a PR is not
-behind on migration notes it does not owe, and a PR is not a release.
+   While no tag exists this is the only honest boundary, which is the state of
+   the 0.2.0 promotion: nothing was published, so nothing is tagged. Being
+   reviewed is not being true: the pin has to be a commit of this checkout and
+   an ancestor of the base, or the run is a *cannot run*;
+3. neither available is a *cannot run* too. Two tags of that highest version
+   that point at different commits are ambiguous, and an ambiguous boundary is a
+   human decision, not a coin flip. A promotion whose ``VERSION`` is missing or
+   a prerelease cannot run either: there is no version to compare the published
+   releases against.
 
 Why it is written this way: the failed 0.2.0 promotion merged a correction to
 ``master`` and retried, and the base of that retry resolved to the correction's
 parent - the range narrowed to the correction alone, the migration notes the
 release owed were no longer in it, and the version gate passed a candidate that
-still had nothing to show an operator. The graph question of
+still had nothing to show an operator. The same narrowing makes a destructive
+migration the *release* added look stale on the retry, because the corrective
+commit adds no migration at all: an approved ledger entry the release carries is
+only in range when the range is the release. The graph question of
 ``scripts/migration_graph_smoke.py`` stays a tree question: the upgrade gate
 still hands it the requested base, and widens only the range its own rules
 judge. Every report records the range it judged under ``range``, with the

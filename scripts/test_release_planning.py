@@ -50,7 +50,7 @@ REPO = HERE.parent
 sys.path.insert(0, str(HERE))
 import canonical_version as cv  # noqa: E402
 from workflow_steps import (WorkflowReadingError, job_block, region, scalar,  # noqa: E402
-                            step_script, step_scripts)
+                            step_script)
 
 RESULTS = []
 
@@ -429,14 +429,9 @@ def checkout_inputs(workflow):
 
 def preflight_checks(workflow):
     try:
-        step_scripts(workflow, PREFLIGHT_JOB)
+        step_script(workflow, PREFLIGHT_JOB, PREFLIGHT_STEP)
     except WorkflowReadingError as error:
-        # The step itself is the maintainer-owned half of #1935: .github/
-        # workflows/ belongs to @jokiefer. Until it lands, these checks say so
-        # out loud instead of passing silently - the honest-green rule the
-        # window check above already follows.
-        RESULTS.append(('the preflight step of #1935 is in the workflow', None,
-                        f'SKIP: {error}; every check of it needs that step'))
+        check('the preflight step of #1935 is in the workflow', False, str(error))
         return
 
     # Wiring first: a step that runs but gates nothing prevents nothing.
@@ -484,6 +479,13 @@ def preflight_checks(workflow):
                                    lambda gh: gh(absent=True))
     check('the initial release is planned without a published release',
           code == 0 and outputs.get('plan') == 'true' and 'initial release' in log,
+          f'exit {code}, outputs {outputs}, log {log.strip()!r}')
+
+    # No tags alone does not authorize another bootstrap at a later version.
+    code, outputs, log = preflight(workflow, '0.2.0', lambda world: None,
+                                   lambda gh: gh(absent=True))
+    check('an untagged non-bootstrap version defers planning',
+          code == 0 and outputs.get('plan') == 'false' and 'does not exist' in log,
           f'exit {code}, outputs {outputs}, log {log.strip()!r}')
 
     # A promotion that has not finished: a draft, or a prerelease, is not a

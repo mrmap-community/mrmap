@@ -201,8 +201,7 @@ the SHA it was created at - and asks of the version ``VERSION`` carries:
 =============================================  =========  ==========================================
 state of the release ``v<VERSION>``            the step   because
 =============================================  =========  ==========================================
-no ``v*`` tag has ever been cut                plan       the bootstrap of #1578: no previous release
-                                                          to wait for
+``VERSION=0.1.0`` and no ``v*`` tags           plan       the historical bootstrap of #1578
 the GitHub release does not exist              skip       ``release-promotion.yml`` has not published
                                                           this version yet
 the release is a draft or a prerelease         skip       it is not a published stable release
@@ -214,11 +213,9 @@ anything the step cannot read                  **fail**   a guard that skips on 
                                                           unpublished version gets planned again
 =============================================  =========  ==========================================
 
-Two rows carry a decision worth naming. The bootstrap exemption is *"no*
-``v*`` *tag exists at all"*, not "no tag for this version": measured on the
-defect, ``VERSION`` was ``0.2.0`` and the only tag in the repository was
-``v0.1.0``, so a per-version exemption would have planned 0.3.0 exactly as
-before. And the fourth skip is the synchronisation half of the issue's title -
+Two rows carry a decision worth naming. The bootstrap exemption is limited to the approved historical ``0.1.0``
+version with no ``v*`` tags. A missing tag for a later version, even in a
+repository with no version tags, does not authorize planning. And the fourth skip is the synchronisation half of the issue's title -
 the promotion of #1584 cuts the tag on the release branch, so the tag reaches
 ``develop`` only with the ``master`` → ``develop`` merge that follows a release.
 A plan made before that merge is the duplicate of #1934: the same commits,

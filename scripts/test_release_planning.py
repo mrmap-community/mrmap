@@ -50,7 +50,7 @@ REPO = HERE.parent
 sys.path.insert(0, str(HERE))
 import canonical_version as cv  # noqa: E402
 from workflow_steps import (WorkflowReadingError, job_block, region, scalar,  # noqa: E402
-                            step_script, step_scripts)
+                            step_script)
 
 RESULTS = []
 

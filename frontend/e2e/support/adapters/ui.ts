@@ -1,18 +1,69 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import type { ListShape } from "../paths";
+import type { ListShape, ResourceScreen } from "../paths";
 
 // The UI adapter (#1688): the only place of the Gherkin layer that knows how the
 // SPA renders. Steps call these methods; a step that reaches for a CSS selector
 // is a failed review. When the UI changes, exactly this module changes.
 //
 // Every locator here is a react-admin contract: role based (`getByRole`) or the
-// accessible text of a field label — not a generated class name. The two
-// exceptions are the documented ones of the #1688 *Selector policy* and name
-// themselves at the method: the row selectors of `support/paths.ts` (which the
-// list-answer steps of `steps/then.ts` consume), and the result-row anchor the
-// metadata explorer itself uses to keep its compact result list and its map
-// selection in sync (a DOM contract of the app, not a styling class).
+// accessible text of a field label — not a generated class name. The exceptions
+// are the documented ones of the #1688 *Selector policy* and each names itself
+// at the method. They are all literal classes or ids of the *pinned* components,
+// i.e. DOM contracts of the app rather than styling: `RaList-main` of `ListView`
+// (the region of a list), `RaDatagrid-tbody` of `DatagridBody` and
+// `column-<source>` of `DatagridRow` (the rows of a datagrid and the cell of a
+// field), the `dataset-result-<pk>` anchor `ExplorerView` gives its own result
+// rows, the `MuiTypography-subtitle1` title element `ExplorerView` renders in
+// the row's `ListItemButton` (`explorerRowContaining`), the `Mui-selected` state
+// class which is the only rendered fact of an explorer row's selection
+// (`explorerRowSelected`), and the element a dialog's `aria-labelledby` names
+// (`dialogFor`) — an ARIA reference rather than a class.
+
+/**
+ * The two languages the application offers — `getLocales()` of
+ * `providers/i18nProvider.ts`, whose `name` is what the app-bar button and the
+ * language menu render. A scenario switches by naming the one which is *not*
+ * current and asserting the label which changed.
+ */
+const LANGUAGES = { en: "english", de: "deutsch" } as const;
+
+/** Escape a word from a step before it anchors a name match — a step argument
+ *  is data, never a pattern. */
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The exact accessible name of a control, anchored and escaped. Case is not
+ * significant because MUI renders toolbar labels uppercased through CSS
+ * (`EXPORT` is the rendered name of the label "export") — an unanchored or
+ * unescaped match would let "Exportieren" stand in for "export" or a step word
+ * with a regex character reach the matcher as syntax (#1690 review, finding 3).
+ */
+const exactName = (name: string) => new RegExp(`^${escapeRegExp(name)}$`, "i");
+
+/**
+ * An accessible name which *begins* with the business value the scenario names,
+ * on a word boundary. The metadata explorer names the selecting `ListItemButton`
+ * of a result after the whole content of its row — title, abstract, coverage
+ * chip, date — so the title is the beginning of that name. The row itself is
+ * identified by its title element (`explorerRowContaining`); this keeps the
+ * select on the row's own selecting control (#1690 review, finding 1).
+ */
+const beginsWithName = (name: string) => new RegExp(`^${escapeRegExp(name)}(?:\\s|$)`, "i");
+
+/** A column `source` is mapping content, never step content: a name which is
+ *  not a single class token is a broken table row, reported as one. */
+const columnClass = (source: string) => {
+  if (!/^[A-Za-z0-9_-]+$/.test(source))
+    throw new Error(`"${source}" is not a column source — expected a single class token`);
+  return `column-${source}`;
+};
+
+/** The business row actions a step may name; anything else is a typo. */
+const ROW_ACTIONS = ["show", "edit", "select"] as const;
+
+/** The dialog actions a step may name; anything else is a typo. */
+const DIALOG_ACTIONS = ["create", "edit", "delete"] as const;
 
 export class UiAdapter {
   constructor(private readonly page: Page) {}
@@ -30,7 +81,7 @@ export class UiAdapter {
    * accepts "any card-like element" is satisfied on a healthy stack whose list
    * is empty, which #1688 calls a harness bug ("an assertion whose failure no
    * report can show"). Both branches therefore name the row element of their
-   * list and nothing else:
+   * list, inside the region of the list (`listRegion()`), and nothing else:
    *
    * - `datagrid`: the body rows of the react-admin table, and only of the branch
    *   which holds records. `Datagrid` answers `isPending === true` with
@@ -58,27 +109,238 @@ export class UiAdapter {
     // only on DatagridBody; the loading skeleton of DatagridLoading renders an
     // unclassed <tbody> with five placeholder rows, which must not count as a
     // list answer. rowContaining() inherits this through this method.
-    return this.page.locator("tbody.RaDatagrid-tbody > tr");
+    return this.listRegion().locator("tbody.RaDatagrid-tbody > tr");
   }
 
   /** Documented exception (explorer rows): the app's own result-row anchor. */
   explorerRows(): Locator {
-    return this.page.locator("[id^='dataset-result-']");
+    return this.listRegion().locator("[id^='dataset-result-']");
   }
 
-  /** A datagrid row whose cells carry `text` — the record a scenario names. */
-  rowContaining(text: string): Locator {
-    return this.datagridRows().filter({ hasText: text });
+  /**
+   * A datagrid row whose *title cell* carries exactly `text` — the record a
+   * scenario names.
+   *
+   * `DatagridRow` gives every cell the class `column-<source>` of the field it
+   * renders, so the lookup names the cell of the column the resource shows its
+   * title in (`titleSource` of the mapping) and not "any descendant of any
+   * row": a row whose abstract happens to equal another record's title, and a
+   * title which is the prefix of another ("WMS1" beside "WMS10"), must not
+   * identify the wrong row (#1690 review, finding 1). An exact match lands on
+   * the element the field renders inside that cell, never on a sentence which
+   * merely contains the value.
+   */
+  rowContaining(text: string, source: string): Locator {
+    return this.datagridRows().filter({
+      has: this.page.locator(`td.${columnClass(source)}`).getByText(exactName(text)),
+    });
   }
 
-  /** An explorer result row whose title or abstract carries `text`. */
+  /**
+   * An explorer result row whose *title element* carries exactly `text`.
+   *
+   * `ExplorerView` renders the title as a `Typography variant="subtitle1"`
+   * inside the row's selecting `ListItemButton`, before the abstract, the
+   * coverage chip and the date. Matching that one element by exact text is
+   * what singles the row out (#1690 review): the button name of the row is
+   * its whole content, so a name prefix combined with an exact text anywhere
+   * in the row lets a row titled "WMS1 Ost" whose abstract reads "WMS1"
+   * answer "WMS1" — its name begins with the value and the row holds the
+   * value exactly, yet its title is neither. The abstract is a
+   * `MuiTypography-body2` element and cannot answer a title lookup.
+   *
+   * Documented exception (explorer title): `MuiTypography-subtitle1` is the
+   * literal class of the pinned MUI `Typography` which `ExplorerView` gives
+   * the title, scoped to the `ListItemButton` it renders inside.
+   */
   explorerRowContaining(text: string): Locator {
-    return this.explorerRows().filter({ hasText: text });
+    return this.explorerRows().filter({
+      has: this.page.locator(".MuiListItemButton-root .MuiTypography-subtitle1", {
+        hasText: exactName(text),
+      }),
+    });
   }
 
-  /** A row of the screen's shape whose cells carry `text`. */
-  listRowContaining(shape: ListShape, text: string): Locator {
-    return shape === "explorer" ? this.explorerRowContaining(text) : this.rowContaining(text);
+  /** A row of the screen's shape whose title carries `text`. */
+  listRowContaining(screen: ResourceScreen, text: string): Locator {
+    return screen.shape === "explorer"
+      ? this.explorerRowContaining(text)
+      : this.rowContaining(text, screen.titleSource);
+  }
+
+  /**
+   * The explorer row the scenario named, in its selected state.
+   *
+   * Documented exception (explorer selection state): MUI 9.5's `ListItemButton`
+   * renders its `selected` prop as the `Mui-selected` class and answers no ARIA
+   * state for it, so the class the application itself puts on the row is the
+   * rendered fact of "this record is the result selected for the coverage map"
+   * (`ExplorerView.tsx`). Absence of the class is absence of the selection.
+   */
+  explorerRowSelected(text: string): Locator {
+    return this.explorerRowContaining(text).locator(".MuiListItemButton-root.Mui-selected");
+  }
+
+  // ---- generic screen steps of #1690 -------------------------------------
+  //
+  // Everything below serves the resource-neutral steps of `steps/when.ts` and
+  // `steps/then.ts`. Two rules decide their shape (#1690 review, findings 1 and
+  // 2):
+  //
+  // - No counting of our own. `Locator` is strict and every action and assertion
+  //   below waits for actionability, so a control which renders late is waited
+  //   for and a control which is present twice is an error by itself. A locator
+  //   that must be unique is asserted with `expect(…, message).toHaveCount(1)`
+  //   or used directly; nothing calls `count()` to decide whether to proceed.
+  // - A region is the element the *application* names, never a positional pick.
+  //   A missing region is a red scenario with the region's name in the message —
+  //   it never silently widens to the whole page, and nothing uses `first()` or
+  //   `last()` to escape ambiguity.
+
+  /**
+   * The content region of a screen: the `<main>` react-admin's `Layout.tsx`
+   * renders, which holds the screen and excludes the app bar.
+   *
+   * Not the page: a region a screen does not have must fail the step, not widen
+   * to the whole document.
+   */
+  screenRegion(): Locator {
+    return this.page.getByRole("main");
+  }
+
+  /**
+   * The region of one list: `ListView` renders `RaList-main` around the toolbar
+   * above the records, the card which holds them and the pagination, and mounts
+   * the aside of the screen *beside* it — so the changelog table of an aside, or
+   * any other table a screen puts next to its list, can never answer a lookup
+   * which is about the list (#1690 review, finding 1).
+   *
+   * Documented exception (list region): `RaList-main` (`ListView.tsx`) is a
+   * literal class of the pinned react-admin and the only rendered fact which
+   * divides the list from the aside of the same screen.
+   *
+   * A list-level control belongs here and never inside `listRows()`: the
+   * toolbar of a list — `EXPORT`, `ADD FILTER`, the search box — renders above
+   * the table, so a lookup inside the rows cannot reach it (#1690 review,
+   * finding 2). Records go the other way: only through `listRows()` /
+   * `listRowContaining()`, which name the row element of the screen's shape.
+   */
+  listRegion(): Locator {
+    return this.screenRegion().locator(".RaList-main");
+  }
+
+  /**
+   * A list-level control of the screen's list region — strict and auto-waiting.
+   * The name is the label the scenario observes in the current language,
+   * matched exactly ("export" beside "Exportieren", never one for the other).
+   */
+  listControl(kind: "button", name: string): Locator {
+    return this.listRegion().getByRole(kind, { name: exactName(name) });
+  }
+
+  /**
+   * The app bar: MUI renders `AppBar` as a `<header>`, which is the `banner`
+   * landmark, and react-admin mounts the language control in it
+   * (`components/Layout/AppBarToolbar.tsx`). Two landmarks therefore divide the
+   * screen — `main` for the screen under test, `banner` for the chrome around
+   * it — so a control is never looked for in whichever half happens to hold a
+   * control of that name.
+   */
+  appBarRegion(): Locator {
+    return this.page.getByRole("banner");
+  }
+
+  /**
+   * The control of one record which opens it.
+   *
+   * Scoped to the row identified by the business value the scenario names
+   * (exact title cell, `listRowContaining`), so a control which exists once per
+   * row can never resolve to "some row" and an action rendered outside the row
+   * — in the toolbar or an aside — never satisfies it (#1690 review, finding 1).
+   * The vocabulary is validated at runtime: an unknown action is a typo in a
+   * feature file, reported as one rather than as a locator silently matching
+   * nothing.
+   *
+   * Which control opens a record is a fact of the pinned components:
+   *
+   * - `show` / `edit`: react-admin 5.15's `ShowButton` and `EditButton`
+   *   (`ra-ui-materialui/src/button/`) render `component={LinkBase}` — an `<a>`
+   *   whose `aria-label` is exactly the translated action word. The accessible
+   *   role is therefore `link`, never `button`; a `<button>` of that name is
+   *   the wrong control and must not resolve.
+   * - `select`: the metadata explorer opens no record screen — its row is one
+   *   MUI `ListItemButton` (role `button`) which selects the record for the
+   *   coverage map, named after the content of the row. The row is identified
+   *   by its title element (`explorerRowContaining`); matching the control's
+   *   name against the record value (`beginsWithName`) keeps the lookup on that
+   *   selecting control — the coverage chips are spans and the row's own
+   *   show/edit actions are links, so neither can answer this lookup either.
+   */
+  rowAction(screen: ResourceScreen, text: string, opens: string): Locator {
+    if (!(ROW_ACTIONS as readonly string[]).includes(opens))
+      throw new Error(`unknown row action "${opens}" — known: ${ROW_ACTIONS.join(", ")}`);
+    const row = this.listRowContaining(screen, text);
+    return opens === "select"
+      ? row.getByRole("button", { name: beginsWithName(text) })
+      : row.getByRole("link", { name: exactName(opens) });
+  }
+
+  /**
+   * The dialog the app opened for one action of one record, identified by the
+   * exact text of its own title.
+   *
+   * The create and edit dialogs of `jsonapi/components/ListWithDialogs.tsx`
+   * title themselves "<action> <identity>" — the create dialog names the
+   * resource label, the edit dialog the record representation — and
+   * `components/Dialog/DialogHeader.tsx` renders that text in the element the
+   * dialog's `aria-labelledby` names, beside its close button. The exact text
+   * is matched on *that element alone*: matching any descendant would let a
+   * dialog headed "Edit WMS10" whose body reads "Edit WMS1" answer "WMS1",
+   * and matching the dialog's accessible name would pull the close control's
+   * label into the match. Anchoring both ends keeps a dialog of a longer-named
+   * record out of it: "Edit WMS10" is not the dialog of "WMS1", and no
+   * arbitrary suffix of the identity is accepted (#1690 review, finding 2). A
+   * dialog which names another record, or no record at all, is not the
+   * intended one, and two open dialogs of the same title are Playwright's
+   * strict-mode error rather than a silent pick. MUI portals dialogs to the
+   * end of `<body>`, so the lookup is page-scoped by role — the scoping that
+   * matters is the title.
+   */
+  dialogFor(action: string, identity: string): Locator {
+    if (!(DIALOG_ACTIONS as readonly string[]).includes(action))
+      throw new Error(`unknown dialog action "${action}" — known: ${DIALOG_ACTIONS.join(", ")}`);
+    return this.page.getByRole("dialog").filter({
+      has: this.page.locator("xpath=./*[@id = ../@aria-labelledby]", {
+        hasText: exactName(`${action} ${identity}`),
+      }),
+    });
+  }
+
+  /** The name the app bar shows for a locale, e.g. `de` → "deutsch". */
+  languageName(locale: string): string {
+    const name = LANGUAGES[locale as keyof typeof LANGUAGES];
+    if (!name) throw new Error(`unknown language "${locale}" — known: ${Object.values(LANGUAGES).join(", ")}`);
+    return name;
+  }
+
+  /**
+   * The language control of the app bar — react-admin's `LocalesMenuButton`,
+   * whose label is the name of the locale which is currently active.
+   *
+   * Switching the language means clicking this control and the language entry
+   * inside the menu it opens: that is the path of a user, and it goes through
+   * `i18nProvider.changeLocale`, which is the only place the catalog is swapped
+   * (`providers/i18nProvider.ts`). Writing `RaStore.locale` into localStorage
+   * would leave the rendered labels untouched, so the harness never does it
+   * (#1690 review, finding 3).
+   */
+  languageButton(name: RegExp | string): Locator {
+    return this.appBarRegion().getByRole("button", { name, exact: typeof name === "string" });
+  }
+
+  /** One entry of the language menu; the caller asserts the visible change. */
+  languageEntry(name: string): Locator {
+    return this.page.getByRole("menuitem", { name, exact: true });
   }
 
   field(label: string): Locator {

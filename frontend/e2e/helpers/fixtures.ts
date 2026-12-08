@@ -16,6 +16,11 @@ export const WMS_TITLE = 'WMS1';
 
 export const CSW_PK = '9cc4889d-0cd4-4c3b-8975-58de6d30db41';
 
+// A term of `registry/fixtures/test_keywords.json`, which the acceptance seed
+// loads with the other behave fixtures. The first page of the keyword list is
+// sorted, so this one is always rendered.
+export const KEYWORD_NAME = 'meteorology';
+
 // The search term of the acceptance run on /search: it matches the valid
 // dataset record (title and copied abstract) and not the others.
 export const SEARCH_TERM = 'Niederschlag';

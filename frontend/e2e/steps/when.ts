@@ -4,7 +4,7 @@ import { createBdd, defineParameterType } from "playwright-bdd";
 import { test } from "../support/fixtures";
 import { resolveFormValue } from "../support/formValues";
 import { resolveNamedValue } from "../support/namedValues";
-import { SCREEN_NAMES, screenPath } from "../support/paths";
+import { SCREEN_NAMES, resourceScreen, screenPath } from "../support/paths";
 
 // The When category of the step grammar (#1688). Exactly one action per step,
 // because an action with a different expected outcome belongs in a different
@@ -30,8 +30,11 @@ When("I open the {screen} screen", async ({ world }, screen) => {
 });
 
 When("I open the list of {word}", async ({ world }, resource) => {
+  // The name of the step is resolved through the resource table; a step which
+  // built `/${resource}` would put a route into the step library, which the
+  // selector policy of #1688 forbids (#1690).
   world.resetResponses();
-  await world.ui.goto(`/${resource}`);
+  await world.ui.goto(screenPath(resourceScreen(resource).screen));
 });
 
 When("I open the path {string}", async ({ world }, path) => {
@@ -74,7 +77,39 @@ When("I refresh the page", async ({ world }) => {
 
 When("I open the create form of {word}", async ({ world }, resource) => {
   world.resetResponses();
-  await world.ui.goto(`/${resource}/create`);
+  await world.ui.goto(`${screenPath(resourceScreen(resource).screen)}/create`);
+});
+
+When("I open the record {string} of {word}", async ({ world }, value, resource) => {
+  // The row action of the resource (support/paths.ts), scoped to the row which
+  // carries the exact title the step names, on the screen the resource names.
+  // The row has to answer *first*, as exactly one row: two rows of the same
+  // title where only one renders the requested action would otherwise let the
+  // click resolve to the right control of the wrong record (#1690 review,
+  // finding 1). `click()` is then an actionability wait: a control which renders
+  // late is waited for, and a control present twice is Playwright's own
+  // strict-mode error — no `count()` of ours decides anything and nothing picks
+  // `first()`.
+  const screen = resourceScreen(resource);
+  const text = resolveNamedValue(value);
+  world.expectOnScreen(screen);
+  await expect(
+    world.ui.listRowContaining(screen, text),
+    `${screen.screen}: the ${resource} list answers no single row named "${text}"`,
+  ).toHaveCount(1, { timeout: 30_000 });
+  await world.ui.rowAction(screen, text, screen.opens).click();
+});
+
+When("I switch the language to {word}", async ({ world }, language) => {
+  // The real language control of the app bar. The click goes through
+  // `i18nProvider.changeLocale`, which is the only place the catalog is swapped;
+  // the scenario then asserts the label which changed (#1690 review, finding 3).
+  // The button is identified by the two language names the application offers,
+  // so the step does not have to assume which language is currently active — and
+  // strictness still reports a second such button.
+  const names = new RegExp(`^(${world.ui.languageName("en")}|${world.ui.languageName("de")})$`, "i");
+  await world.ui.languageButton(names).click();
+  await world.ui.languageEntry(language).click();
 });
 
 When("I fill the form field {string} with {string}", async ({ world }, label, value) => {

@@ -98,7 +98,6 @@ SUMMARY_STEP = "Summarise the evidence this publication stands on"
 TIME_BUDGET_S = float(os.environ.get("RELEASE_DRY_RUN_TIMEOUT_S", "600"))
 TOOLS = ["release_gates.py", "canonical_version.py",
          "pr_classify", "migration_graph_smoke.py",
-         "release_contract_baseline.json", "release_contract_exceptions.json",
          "release_upgrade_baseline.json", "release_lifecycle.json"]
 # the runtime facts the promotion gate owes, and which nothing here may fabricate
 BACKEND_DIGEST = "sha256:" + "a" * 64
@@ -276,12 +275,28 @@ def commit_all(root, message):
 BASE_VERSION = "0.1.0"
 CANDIDATE_VERSION = "0.2.0"
 PRERELEASE_VERSION = "0.2.0-rc.1"
+# The walk's own contract baseline, written into every throw-away repo instead of
+# the reviewed manifest of this checkout. Copying that manifest coupled the walk to
+# whichever reading the last release left behind: with the baseline of #1940
+# published it read every scenario as a released 0.2.0 whose candidate was BEHIND.
+# A lifecycle walk starts from a project that has never published, so that is the
+# state it declares for itself; the released reading stays a state each scenario
+# moves to on its own terms (bump_walk, the advisory scenario).
+BASELINE_FIXTURE = {
+    "mode": "pre-baseline",
+    "policy": {"reviewed_0_x": True,
+               "breaking_below_1_0": "minor",
+               "declared_on": ["#1578", "#1800"]},
+}
+# No range_boundary: the bootstrap pin is only read by a `--promotion` version
+# run, and this walk drives a promotion through the workflow's own steps. The
+# gate-level rule is exercised where the pin is real, in test_release_gates.py.
 
 
 def base_files(version):
-    """The mrmap-shaped base: the real tools, the real reviewed contract content
-    of this checkout, a canonical version with its projection, and the migration
-    baseline the upgrade gate protects."""
+    """The mrmap-shaped base: the real tools, the walk's own contract baseline,
+    a canonical version with its projection, and the migration baseline the
+    upgrade gate protects."""
     files = {
         "VERSION": version + "\n",
         "backend/MrMap/version.py": CANON.render_projection(version),
@@ -309,13 +324,13 @@ def base_files(version):
         previous = name
     files["backend/registry/migrations/0001_initial.py"] = migration_file(
         [], ADD_FIELD)
-    for rel in ("scripts/release_contract_baseline.json",
-                "scripts/release_contract_exceptions.json",
-                "scripts/release_upgrade_baseline.json"):
-        files[rel] = (REPO / rel).read_text(encoding="utf-8")
+    files["scripts/release_contract_baseline.json"] = (
+        json.dumps(BASELINE_FIXTURE, indent=2) + "\n")
+    # an empty ledger of its own: the reviewed one guards the migration graph of
+    # a real upgrade, and a throw-away walk has no released range to be inside
+    files["scripts/release_contract_exceptions.json"] = json.dumps({"exceptions": []})
     for tool in TOOLS:
         files[f"scripts/{tool}"] = (HERE / tool).read_text(encoding="utf-8")
-    files["scripts/release_contract_exceptions.json"] = json.dumps({"exceptions": []})
     return files
 
 
@@ -1416,13 +1431,10 @@ def bump_walk(tmp, name, message, version, *, notes=None, policy=None):
     `policy` overrides the 0.x knob, which is how the manifest's own reading is
     exercised without editing the reviewed file of this checkout.
     """
-    committed = json.loads(
-        (REPO / "scripts" / "release_contract_baseline.json").read_text(
-            encoding="utf-8"))
-    manifest = dict(committed, mode="released", version=BASE_VERSION,
+    manifest = dict(BASELINE_FIXTURE, mode="released", version=BASE_VERSION,
                     source="v" + BASE_VERSION, document=None)
     if policy:
-        manifest["policy"] = dict(committed["policy"], **policy)
+        manifest["policy"] = dict(BASELINE_FIXTURE["policy"], **policy)
     w = DryRun(tmp, name)
     w.write({"scripts/release_contract_baseline.json":
              json.dumps(manifest, indent=2) + "\n"})

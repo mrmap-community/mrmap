@@ -47,7 +47,7 @@ decides against the candidate, **2** the gate could not run and refuses to
 pretend otherwise. CI runs the three candidate gates on every pull request,
 merge-queue entry and develop/master push in
 ``.github/workflows/release-gates.yml``; the offline suite
-``scripts/test_release_gates.py`` (57 checks) runs in
+``scripts/test_release_gates.py`` (70 checks) runs in
 ``scripts/check_repo_tooling.sh`` and drives each gate red with its intentional
 failure and green with the review added - a gate nobody woke up red is a
 decoration.
@@ -60,6 +60,43 @@ way CI does it:
     $ docker compose -f docker-compose.yml -f docker-compose.dev.yml \
         run --rm pre-commit-check python manage.py spectacular \
         --file /opt/mrmap/openapi-candidate.json --format openapi-json
+
+The range the two range gates judge
+===================================
+
+``version`` and ``upgrade`` judge a *range* of commits, and on a promotion the
+range is not the merge that was just pushed: it is everything the release adds
+over the last **published** release. The boundary is chosen in this order
+(#1936):
+
+1. the newest stable tag (the ``tag_pattern`` of
+   ``scripts/release_lifecycle.json``, peeled to its commit) that is an
+   ancestor of the requested base and whose ``VERSION`` is not the candidate's
+   own - a tag is the only evidence that a version was actually published;
+2. failing that, the reviewed pin ``range_boundary`` of
+   ``scripts/release_contract_baseline.json`` - the commit the last published
+   release left the tree at, declared by a pull request rather than guessed.
+   While no tag exists this is the only honest boundary;
+3. neither available is a *cannot run*. Two equally near tags on different
+   commits are ambiguous, and an ambiguous boundary is a human decision, not a
+   coin flip.
+
+The widening only happens when the invocation is a promotion: the requested
+base is a relative HEAD name (``HEAD^1``, what
+``.github/workflows/release-gates.yml`` passes for a ``workflow_dispatch``
+promotion) **and** it resolves to HEAD's first parent. A pull request, a
+merge-queue entry and a develop push keep judging their own diff - a PR is not
+behind on migration notes it does not owe, and a PR is not a release.
+
+Why it is written this way: the failed 0.2.0 promotion merged a correction to
+``master`` and retried, and the base of that retry resolved to the correction's
+parent - the range narrowed to the correction alone, the migration notes the
+release owed were no longer in it, and the version gate passed a candidate that
+still had nothing to show an operator. The graph question of
+``scripts/migration_graph_smoke.py`` stays a tree question: the upgrade gate
+still hands it the requested base, and widens only the range its own rules
+judge. Every report records the range it judged under ``range``, with the
+boundary in ``range_base`` and how it was found in ``range_base_source``.
 
 The reviewed baselines are files
 ================================
@@ -80,7 +117,10 @@ answer, it never re-asks it and never accepts an answer at the command line.
     version, its source tag and the committed snapshot of its OpenAPI
     document; cutting the first stable release replaces the manifest in its
     own reviewed pull request, and from that moment ``api`` is a full contract
-    diff with no mode switch of its own.
+    diff with no mode switch of its own. It also carries ``range_boundary``:
+    the commit the last published release left the tree at, which the two
+    range gates fall back to while no tag is reachable — see *Which range the
+    two range gates judge*.
 
 ``scripts/release_contract_exceptions.json``
     The reviewed exceptions ledger. A breaking contract finding, or a

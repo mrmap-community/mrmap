@@ -17,9 +17,9 @@ argon2-cffi==25.1.0
 # adds cors header middleware for django to configure wildcard cors
 django-cors-headers==4.9.0
 # postgres sql adapter
-psycopg==3.3.9
-psycopg[binary]==3.3.9
-psycopg[pool]==3.3.9
+psycopg==3.3.10
+psycopg[binary]==3.3.10
+psycopg[pool]==3.3.10
 # library to process xml
 lxml==6.2.1
 # ISO 8601 date/time parser

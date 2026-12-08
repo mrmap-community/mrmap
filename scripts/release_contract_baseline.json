@@ -10,6 +10,14 @@
     "measured_by": "#1578 (docs/source/development/release-versioning-baseline.rst)",
     "consequence": "there is no previously supported stable release to diff a candidate's public contract against - measured, not assumed"
   },
+  "range_boundary": {
+    "note": "Reviewed boundary for the first stable release, including corrective promotions. Subsequent releases use the reviewed published baseline.",
+    "commit": "0288afa0d0afb28329cc634559408d4092350254",
+    "declared_on": [
+      "issue #1936 - names this commit as the first boundary of the 0.2.0 promotion range: the first parent of #1933's merge, the last commit before the release work of this range began, so a corrective merge that re-runs a failed promotion cannot narrow what the gates judge"
+    ],
+    "version": "0.2.0"
+  },
   "policy": {
     "reviewed_0_x": true,
     "breaking_below_1_0": "minor",

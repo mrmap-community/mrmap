@@ -36,7 +36,8 @@ HERE = Path(__file__).resolve().parent
 GATES = HERE / "release_gates.py"
 TOOLS = ["release_gates.py", "pr_classify", "migration_graph_smoke.py",
          "canonical_version.py", "release_contract_baseline.json",
-         "release_contract_exceptions.json", "release_upgrade_baseline.json"]
+         "release_contract_exceptions.json", "release_upgrade_baseline.json",
+         "release_lifecycle.json"]
 
 RESULTS = []
 
@@ -401,6 +402,8 @@ def make_repo(tmp, changelog_notes=True, compose_extra="", settings_extra="",
     (repo / "scripts").mkdir()
     for tool in TOOLS:
         shutil.copy2(HERE / tool, repo / "scripts" / tool)
+    (repo / "scripts" / "release_contract_exceptions.json").write_text(
+        json.dumps({"exceptions": []}), encoding="utf-8")
     (repo / "VERSION").write_text(version + "\n", encoding="utf-8")
     notes = ("### Migration notes\n"
              "- notify.0007_a_new_column records what it changes (#1583)\n"
@@ -736,6 +739,361 @@ def test_version_baseline_must_be_stable():
               and "Traceback" not in err, err)
 
 
+# ------------------------------------------------- the release range of a promotion
+
+
+def rev(repo, *args):
+    """The answer of a read-only git question, stripped."""
+    return subprocess.run(("git", "-C", str(repo)) + args, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def _set_notes(repo, *tokens):
+    """UNRELEASED's migration notes, naming exactly `tokens`."""
+    (repo / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## Unreleased\n\n### Migration notes\n"
+        + "".join(f"- {t} is named for the operator\n" for t in tokens)
+        + "\n### Added\n- a thing (#1)\n\n## [0.1.0] - 2023-03-23\n\n- old\n",
+        encoding="utf-8")
+
+
+def _set_pin(repo, commit=None):
+    """The reviewed range boundary of the baseline manifest: named, or removed
+    to ask what the gate does when nobody named one."""
+    path = repo / "scripts" / "release_contract_baseline.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if commit is None:
+        manifest.pop("range_boundary", None)
+    else:
+        manifest["range_boundary"] = {"commit": commit,
+                                      "declared_on": ["#1936 (the fixture)"],
+                                      "version": "0.2.0"}
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def resolve_range(repo, base="HEAD^1", promotion=True):
+    """The range start the gates would judge, asked of the tool directly."""
+    gates = gates_module()
+    return gates.resolve_base(
+        repo, base, promotion=promotion,
+        baseline=gates.read_baseline(repo, "scripts/release_contract_baseline.json",
+                                     document_required=False),
+        baseline_path="scripts/release_contract_baseline.json")
+
+
+def promotion_repo(tmp, notes=True):
+    """master where a release was published, a promotion failed and a
+    corrective merge re-ran it - the shape of #1936.
+
+    HEAD is the corrective merge, so `HEAD^1`, the ref the promotion workflow
+    asks for, IS the failed candidate: a gate that trusted that ref judged the
+    correction alone and never saw the candidate's migrations again.
+    """
+    repo = make_repo(tmp)  # VERSION 0.1.0, published here as v0.1.0
+    _set_pin(repo, rev(repo, "rev-parse", "HEAD"))
+    git(repo, "branch", "master")
+    git(repo, "tag", "v0.1.0", "master")
+    branch_from_develop(repo, "feature/candidate")
+    (repo / "VERSION").write_text("0.2.0\n", encoding="utf-8")
+    add_migration(repo, "0002_the_candidate_adds")
+    commit_all(repo, "feat: the candidate of the release")
+    git(repo, "checkout", "master")
+    git(repo, "merge", "--no-ff", "-m", "Merge pull request #1933 from a/b",
+        "feature/candidate")
+    git(repo, "checkout", "develop")
+    add_migration(repo, "0003_the_correction_adds",
+                  deps=(("notify", "0002_the_candidate_adds"),))
+    _set_notes(repo, *(("notify.0002_the_candidate_adds",
+                        "notify.0003_the_correction_adds") if notes else
+                       ("notify.0003_the_correction_adds",)))
+    commit_all(repo, "docs: the migration notes of the range")
+    git(repo, "checkout", "master")
+    git(repo, "merge", "--no-ff", "-m", "Merge pull request #1936 from a/b",
+        "develop")
+    return repo
+
+
+def test_promotion_retry_judges_the_whole_release_range():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        candidate = rev(repo, "rev-parse", "HEAD^1")
+        check("promotion: HEAD^1 of the retry is the failed candidate itself",
+              rev(repo, "merge-base", "HEAD^1", "HEAD") == candidate,
+              f"{candidate} {rev(repo, 'merge-base', 'HEAD^1', 'HEAD')}")
+        code, out, err = run_gates(["version", "--base", "HEAD^1", "--promotion",
+                                    "--report", "report.json"], repo)
+        check("promotion: the retry of a failed promotion is green",
+              code == 0, err)
+        report = json.loads((repo / "report.json").read_text(encoding="utf-8"))
+        check("promotion: the range starts at the published release, not at HEAD^1",
+              report["range_base"] == rev(repo, "rev-parse", "v0.1.0^{commit}")
+              and "reviewed range boundary" in report["range_base_source"], json.dumps(report))
+        check("promotion: the candidate's migration is judged again on the retry",
+              report["new_migrations"] == ["notify.0002_the_candidate_adds",
+                                           "notify.0003_the_correction_adds"],
+              json.dumps(report["new_migrations"]))
+
+
+def test_promotion_retry_still_demands_the_candidate_notes():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp, notes=False)
+        code, out, err = run_gates(["version", "--base", "HEAD^1", "--promotion"],
+                                   repo)
+        check("promotion: a retry whose notes name only the correction fails",
+              code == 1 and "notify.0002_the_candidate_adds" in err,
+              f"{code} {err}")
+
+
+def test_the_promotion_mode_is_said_by_the_caller():
+    """The spelling of --base is not the question the workflow answers: a
+    branch run may pass HEAD^1 too, and a promotion may pass a SHA. Only the
+    caller at the trusted boundary knows which of the two it is.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        code, out, err = run_gates(["version", "--base", "HEAD^1", "--report",
+                                    "report.json"], repo)
+        report = json.loads((repo / "report.json").read_text(encoding="utf-8"))
+        check("promotion: without the flag a HEAD^1 ask keeps its merge-base",
+              code == 0
+              and report["range_base"] == rev(repo, "rev-parse", "HEAD^1")
+              and report["range_base_source"] is None, f"{code} {err} {report}")
+        git(repo, "update-ref", "refs/remotes/origin/develop", "develop")
+        code, out, err = run_gates(["version", "--base", "origin/develop",
+                                    "--promotion", "--report", "report.json"], repo)
+        report = json.loads((repo / "report.json").read_text(encoding="utf-8"))
+        check("promotion: the flag widens whatever base the caller passed",
+              code == 0
+              and report["range_base"] == rev(repo, "rev-parse", "v0.1.0^{commit}")
+              and "reviewed range boundary" in report["range_base_source"], f"{code} {err} {report}")
+
+
+def test_the_candidate_own_tag_is_not_the_range_boundary():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        # the candidate's own version, tagged at the failed candidate: a
+        # boundary has to be BELOW the release it judges
+        git(repo, "tag", "v0.2.0", "HEAD^1")
+        base, source = resolve_range(repo)
+        check("promotion: the tag of the candidate's own version is skipped",
+              base == rev(repo, "rev-parse", "v0.1.0^{commit}")
+              and source == "reviewed range boundary",
+              f"{base} {source}")
+
+
+def test_a_tag_of_a_newer_release_is_not_the_range_boundary():
+    """A tag at or above the version being judged is not a boundary of its
+    range, whoever pushed it and wherever it points.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        git(repo, "tag", "v0.3.0", "HEAD^1")
+        base, source = resolve_range(repo)
+        check("promotion: a tag of a later release is skipped",
+              base == rev(repo, "rev-parse", "v0.1.0^{commit}")
+              and source == "reviewed range boundary",
+              f"{base} {source}")
+
+
+def test_a_tag_that_is_not_in_the_history_is_not_the_range_boundary():
+    """A published tag on an unmerged branch did not end any release that this
+    range contains.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        git(repo, "checkout", "-b", "side/unmerged", "v0.1.0")
+        (repo / "side.txt").write_text("side\n", encoding="utf-8")
+        commit_all(repo, "chore: a release nobody merged")
+        git(repo, "tag", "v0.1.5")
+        git(repo, "checkout", "master")
+        base, source = resolve_range(repo)
+        check("promotion: a tag off the merged history is skipped",
+              base == rev(repo, "rev-parse", "v0.1.0^{commit}")
+              and source == "reviewed range boundary",
+              f"{base} {source}")
+
+
+def test_the_reviewed_pin_starts_the_range_while_no_tag_exists():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        published = rev(repo, "rev-parse", "v0.1.0^{commit}")
+        git(repo, "tag", "-d", "v0.1.0")
+        _set_pin(repo, published)
+        base, source = resolve_range(repo)
+        check("promotion: with no published tag the reviewed pin names the start",
+              base == published and "reviewed range boundary" in source,
+              f"{base} {source}")
+
+
+def test_a_promotion_without_a_boundary_cannot_run():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        git(repo, "tag", "-d", "v0.1.0")
+        _set_pin(repo, None)
+        code, out, err = run_gates(["version", "--base", "HEAD^1", "--promotion"],
+                                   repo)
+        check("promotion: no tag and no reviewed pin is a cannot-run, not a guess",
+              code == 2 and "range_boundary" in err, f"{code} {err}")
+
+
+def test_a_boundary_pin_of_another_checkout_cannot_run():
+    """A pin that is not a commit of this checkout makes rev-list answer
+    'unknown revision', which is not a decision about the candidate.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        git(repo, "tag", "-d", "v0.1.0")  # the pin is the only boundary left
+        elsewhere = Path(tmp) / "elsewhere"
+        elsewhere.mkdir()
+        git(repo, "init", "-b", "main", str(elsewhere))
+        git(elsewhere, "config", "user.email", "t@example.invalid")
+        git(elsewhere, "config", "user.name", "t")
+        (elsewhere / "VERSION").write_text("0.0.9\n", encoding="utf-8")
+        commit_all(elsewhere, "chore: an unrelated history")
+        for pin in (rev(elsewhere, "rev-parse", "HEAD"),
+                    "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"):
+            _set_pin(repo, pin)
+            code, out, err = run_gates(
+                ["version", "--base", "HEAD^1", "--promotion"], repo)
+            check(f"promotion: a pin that is not a commit of this checkout "
+                  f"cannot run ({pin[:8]})", code == 2
+                  and "not a commit of this checkout" in err, f"{code} {err}")
+
+
+def test_a_boundary_pin_off_the_judged_history_cannot_run():
+    """A pin that is not an ancestor of the PR base cannot delimit the range
+    the gate is being asked to judge.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        git(repo, "tag", "-d", "v0.1.0")  # the pin is the only boundary left
+        _set_pin(repo, rev(repo, "rev-parse", "HEAD^2"))
+        code, out, err = run_gates(["version", "--base", "HEAD^1", "--promotion"],
+                                   repo)
+        check("promotion: a pin that is not an ancestor of the base cannot run",
+              code == 2 and "not an ancestor of the candidate's base" in err,
+              f"{code} {err}")
+
+
+def test_a_promotion_needs_a_stable_version_to_judge():
+    """Without a version there is no 'below the candidate' question, and a
+    prerelease is not a promotion candidate.
+    """
+    for version, expected in (("", "VERSION"),
+                              ("0.2.0-rc.1", "prerelease")):
+        with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+            repo = promotion_repo(tmp)
+            (repo / "VERSION").write_text(version + "\n", encoding="utf-8")
+            commit_all(repo, "chore: the version of the candidate")
+            code, out, err = run_gates(["version", "--base", "HEAD^1",
+                                        "--promotion"], repo)
+            check(f"promotion: a candidate version of {version!r} cannot run",
+                  code == 2 and expected in err, f"{code} {err}")
+
+
+def test_explicit_released_baseline():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        manifest = repo / "scripts/release_contract_baseline.json"
+        manifest.write_text(json.dumps(released_manifest()),
+                            encoding="utf-8")
+
+        base, source = resolve_range(repo)
+        check("promotion: reviewed released baseline is selected",
+              base == rev(repo, "rev-parse", "v0.1.0^{commit}"),
+              source)
+
+        git(repo, "tag", "-f", "v0.1.0", "HEAD^1")
+        code, out, err = run_gates(
+            ["version", "--base", "HEAD^1", "--promotion"], repo)
+        check("promotion: mismatched baseline VERSION fails closed",
+              code == 2 and "VERSION mismatch" in err, err)
+
+        git(repo, "tag", "-d", "v0.1.0")
+        code, out, err = run_gates(
+            ["version", "--base", "HEAD^1", "--promotion"], repo)
+        check("promotion: missing released baseline fails closed",
+              code == 2, err)
+
+
+def test_upgrade_judges_the_whole_release_range():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = promotion_repo(tmp)
+        code, out, err = run_gates(["upgrade", "--base", "HEAD^1", "--promotion",
+                                    "--constraints", "constraints.json",
+                                    "--report", "report.json"], repo)
+        check("upgrade: the retry of a failed promotion is green", code == 0, err)
+        report = json.loads((repo / "report.json").read_text(encoding="utf-8"))
+        check("upgrade: its range is the release range too",
+              report["range_base"] == rev(repo, "rev-parse", "v0.1.0^{commit}")
+              and report["new_migrations"] == ["notify.0002_the_candidate_adds",
+                                               "notify.0003_the_correction_adds"],
+              json.dumps(report))
+
+
+def destructive_promotion_repo(tmp):
+    """promotion_repo() where the migration the RELEASE added drops a column
+    and its ledger entry was approved with the release. The corrective merge
+    adds no migration, which is the shape that made a reviewed exception look
+    stale to a gate that only saw the correction.
+    """
+    repo = make_repo(tmp)
+    _set_pin(repo, rev(repo, "rev-parse", "HEAD"))
+    git(repo, "branch", "master")
+    git(repo, "tag", "v0.1.0", "master")
+    branch_from_develop(repo, "feature/candidate")
+    (repo / "VERSION").write_text("0.2.0\n", encoding="utf-8")
+    add_migration(repo, "0002_the_candidate_drops",
+                  ops="        migrations.RemoveField("
+                      "model_name='x', name='y'),\n")
+    (repo / "scripts" / "release_contract_exceptions.json").write_text(
+        json.dumps({"exceptions": [{
+            "id": "D1", "kind": "destructive-migration",
+            "target": "notify.0002_the_candidate_drops: RemoveField x/y",
+            "refs": ["#1933"], "note": "approved with the release"}]}),
+        encoding="utf-8")
+    commit_all(repo, "feat!: the candidate drops a column")
+    git(repo, "checkout", "master")
+    git(repo, "merge", "--no-ff", "-m", "Merge pull request #1933 from a/b",
+        "feature/candidate")
+    git(repo, "checkout", "develop")
+    _set_notes(repo, "notify.0002_the_candidate_drops")
+    commit_all(repo, "docs: the migration notes of the range")
+    git(repo, "checkout", "master")
+    git(repo, "merge", "--no-ff", "-m", "Merge pull request #1936 from a/b",
+        "develop")
+    return repo
+
+
+def test_a_release_exception_is_not_stale_on_a_promotion():
+    """The review's second blocking case: the corrective promotion adds no
+    migration, so a gate that judged only the correction called the release's
+    approved destructive migration stale and failed a change that had already
+    been reviewed.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = destructive_promotion_repo(tmp)
+        code, out, err = run_gates(["upgrade", "--base", "HEAD^1",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: a corrective PR retains a valid historical approval",
+              code == 0, f"{code} {err}")
+        code, out, err = run_gates(["upgrade", "--base", "HEAD^1", "--promotion",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: judging the whole release range sees the approved drop",
+              code == 0, err)
+        # an exception for a migration the release never added is still stale
+        (repo / "scripts" / "release_contract_exceptions.json").write_text(
+            json.dumps({"exceptions": [{
+                "id": "D2", "kind": "destructive-migration",
+                "target": "notify.0099_ghost: RemoveField x/y",
+                "refs": ["#1933"], "note": "gone"}]}), encoding="utf-8")
+        commit_all(repo, "docs: an exception of a migration nobody added")
+        code, out, err = run_gates(["upgrade", "--base", "HEAD^1", "--promotion",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: widening the range does not make an out-of-range "
+              "exception pass", code == 1 and "stale" in err, f"{code} {err}")
+
+
 # ---------------------------------------------------------------- upgrade gate
 
 
@@ -804,7 +1162,7 @@ def test_upgrade_destructive_needs_approval():
               code == 1 and "destructive change without approval" in err
               and "RemoveField" in err, err)
 
-        target = "notify.0007_drop_a_column: RemoveField ?"
+        target = "notify.0007_drop_a_column: RemoveField x/y"
         (repo / "scripts" / "release_contract_exceptions.json").write_text(
             json.dumps({"exceptions": [{
                 "id": "D1", "kind": "destructive-migration",
@@ -841,7 +1199,7 @@ def test_upgrade_destructive_needs_approval():
         (repo / "scripts" / "release_contract_exceptions.json").write_text(
             json.dumps({"exceptions": [{
                 "id": "D2", "kind": "destructive-migration",
-                "target": "notify.0099_ghost: RemoveField ?",
+                "target": "notify.0099_ghost: RemoveField x/y",
                 "refs": ["#1"], "note": "gone"}]}), encoding="utf-8")
         code, out, err = run_gates(["upgrade", "--base", "develop",
                                     "--constraints", "constraints.json"], repo)
@@ -928,6 +1286,20 @@ def main():
             test_semver_precedence_not_dot_splitting,
             test_version_prerelease_candidate,
             test_version_baseline_must_be_stable,
+            test_promotion_retry_judges_the_whole_release_range,
+            test_promotion_retry_still_demands_the_candidate_notes,
+            test_the_promotion_mode_is_said_by_the_caller,
+            test_the_candidate_own_tag_is_not_the_range_boundary,
+            test_a_tag_of_a_newer_release_is_not_the_range_boundary,
+            test_a_tag_that_is_not_in_the_history_is_not_the_range_boundary,
+            test_the_reviewed_pin_starts_the_range_while_no_tag_exists,
+            test_a_promotion_without_a_boundary_cannot_run,
+            test_a_boundary_pin_of_another_checkout_cannot_run,
+            test_a_boundary_pin_off_the_judged_history_cannot_run,
+            test_a_promotion_needs_a_stable_version_to_judge,
+            test_explicit_released_baseline,
+            test_upgrade_judges_the_whole_release_range,
+            test_a_release_exception_is_not_stale_on_a_promotion,
             test_upgrade_clean_migration_passes,
             test_upgrade_fake_migration_fails_then_marked_passes,
             test_upgrade_noop_runpython_is_fake,

@@ -47,7 +47,7 @@ decides against the candidate, **2** the gate could not run and refuses to
 pretend otherwise. CI runs the three candidate gates on every pull request,
 merge-queue entry and develop/master push in
 ``.github/workflows/release-gates.yml``; the offline suite
-``scripts/test_release_gates.py`` (57 checks) runs in
+``scripts/test_release_gates.py`` runs in
 ``scripts/check_repo_tooling.sh`` and drives each gate red with its intentional
 failure and green with the review added - a gate nobody woke up red is a
 decoration.
@@ -60,6 +60,26 @@ way CI does it:
     $ docker compose -f docker-compose.yml -f docker-compose.dev.yml \
         run --rm pre-commit-check python manage.py spectacular \
         --file /opt/mrmap/openapi-candidate.json --format openapi-json
+
+The release range
+=================
+
+Ordinary PR checks use the merge-base with develop.
+Release promotions explicitly pass ``--promotion`` and use the reviewed
+contract baseline manifest:
+
+* First release: the version-specific ``range_boundary`` commit.
+* Subsequent releases: the reviewed previous stable release tag, verified
+  against GitHub Releases by the workflow.
+* Missing or inconsistent boundaries fail closed.
+
+A corrective merge after a failed promotion must not narrow the release
+range. Both gates report their selected boundary.
+
+Destructive migration approvals remain valid in ordinary PR checks when
+the named operations still exist. Promotions validate them against the
+complete release range. Retire obsolete approvals when advancing the
+reviewed baseline after publication.
 
 The reviewed baselines are files
 ================================

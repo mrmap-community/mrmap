@@ -24,7 +24,8 @@ import {
   minLength,
   regex,
   type GetValidationMessage,
-  type RaRecord
+  type RaRecord,
+  type Validator
 } from 'react-admin'
 
 import OpenAPIClientAxios, { type OpenAPIV3, type Operation, type ParameterObject } from 'openapi-client-axios'
@@ -435,6 +436,36 @@ const regexMessage: GetValidationMessage = ({ args }) => ({
 const patternValidator = (pattern: RegExp, description?: string) =>
   regex(pattern, description ?? regexMessage);
 
+/** the schemes a capabilities document is served over; the `URLValidator` of
+ *  the backend would also allow ftp, which no mapper of MrMap reads */
+const URL_SCHEMES = ['http:', 'https:'];
+
+/**
+ * The URL validator of a schema-driven field: the WHATWG URL parser decides
+ * what a URL is, as the backend's `URLField` lets its `URLValidator` decide.
+ * The hand-written regex this replaces asked for a dotted domain with a TLD of
+ * up to six letters and refused what the parser and the backend accept - an IP
+ * address, `localhost`, a bracketed IPv6, an explicit port - so the harvest of
+ * an internal service could not be started from the form (#1930). What the
+ * parser is lenient about, this refuses: a value without the `://` of a
+ * network path, which Django's URLValidator requires too, and whitespace,
+ * which the parser drops silently instead of refusing it.
+ */
+const urlValidator = (description?: string): Validator => (value) => {
+  // empty and non-string values belong to the required validator and to the
+  // schema's own type, as they do for react-admin's validators
+  if (typeof value !== 'string' || value === '') return undefined;
+
+  const message = description ?? { message: 'ra.validation.url', args: { value } };
+  if (/\s/.test(value) || !/^[a-z][a-z\d+.-]*:\/\//i.test(value)) return message;
+
+  try {
+    return URL_SCHEMES.includes(new URL(value).protocol) ? undefined : message;
+  } catch {
+    return message;
+  }
+};
+
 /** the text field a schema maps to before its format or type say more about it */
 const textFieldDefinition = (
   source: string,
@@ -481,7 +512,7 @@ const formatFields: Record<string, {
   'uri': {
     input: () => TextInput,
     display: () => UrlField,
-    validators: (schema) => [patternValidator(/^(http(s?):\/\/.)[-a-zA-Z0-9@:%._+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_+.~#?&/=]*)$/, schema.description)]
+    validators: (schema) => [urlValidator(schema.description)]
   },
   'email': { input: () => TextInput, display: () => EmailField, validators: () => [email()] },
   'geojson': { input: () => GeoJsonInput, display: () => GeoJsonField },

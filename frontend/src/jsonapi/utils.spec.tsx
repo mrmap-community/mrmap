@@ -101,7 +101,7 @@ describe("formatted field validation", () => {
     const validators = field.props.validate ?? [];
     expect(validators).toHaveLength(2);
     const validate = (value: string) => validators.map(validator => validator(value, {}, { source: "address" }));
-    expect(validate(format === "email" ? "a@b.co" : "https://a.co").some(Boolean)).toBe(true);
+    expect(validate(format === "email" ? "a@b.co" : "https:/a.co/path").some(Boolean)).toBe(true);
     expect(validate("invalid-value").some(Boolean)).toBe(true);
     expect(validate(format === "email" ? "person@example.com" : "https://example.com").every(value => value === undefined)).toBe(true);
   });
@@ -166,6 +166,76 @@ describe("the helper text of a pattern field (#1911)", () => {
     // arrives as text, never as the "[object Object]" of a RegExp
     expect(helperTextOf(input)).toBe(
       "Must match a specific format (regexp): /^[A-Z].*$/");
+  });
+
+  it("translates the fallback message of a uri which describes nothing", async () => {
+    render(<InvalidField
+      source="getCapabilitiesUrl"
+      schema={{ type: "string", format: "uri" }}
+      value="not-a-url"
+    />);
+
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
+
+    expect(helperTextOf(input)).toBe("Must be a valid http(s) URL");
+  });
+});
+
+/**
+ * The `uri` format was validated by a hand-written regex which knew only
+ * dotted domains with a short TLD. The addresses a MrMap instance serves its
+ * capabilities from - an IP, a docker service name, `localhost` - were refused
+ * by the form while the backend's `URLField` accepted them, so the harvest of
+ * an internal mapserver could not be started at all (#1930).
+ */
+describe("the uri format validates URLs by parsing them (#1930)", () => {
+  const MAPSERVER_QUERY =
+    "?map=/etc/mapserver/mapfiles/wfs_test_data.map&SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0";
+
+  const validateUri = (value: unknown, description?: string) =>
+    (getFieldForFormat(
+      "getCapabilitiesUrl",
+      { type: "string", format: "uri", ...(description && { description }) },
+      true, false, true
+    ).props.validate ?? []).map(validator =>
+      validator(value, {}, { source: "getCapabilitiesUrl" }));
+
+  it.each([
+    ["the host of the issue as a docker service name", `http://mapserver/cgi-bin/mapserv${MAPSERVER_QUERY}`],
+    ["the host of the issue as an IP address", `http://172.23.0.5/cgi-bin/mapserv${MAPSERVER_QUERY}`],
+    ["localhost with an explicit port", "http://localhost:8000/geoserver/wms?SERVICE=WMS&REQUEST=GetCapabilities"],
+    ["a bracketed IPv6 address with a port", "http://[2001:db8::1]:8080/geoserver/wms"],
+    ["a host without any dot", "https://geoserver/geoserver/wfs"],
+    ["a long TLD", "https://geoserver.example.museum/wms"],
+    ["a percent-encoded path", "http://172.23.0.5/cgi-bin/mapserv?map=/etc/map%20server/x.map"],
+  ])("accepts %s", (_case, value) => {
+    expect(validateUri(value).every(error => error === undefined)).toBe(true);
+  });
+
+  it.each([
+    ["a plain word", "not-a-url"],
+    ["a relative path", "/cgi-bin/mapserv?SERVICE=WMS"],
+    ["an address without the separator of a network path", "http:/mapserver/cgi-bin/mapserv"],
+    ["an address with windows separators", "http:\\mapserver\\cgi-bin\\mapserv"],
+    ["a port which is not a number", "http://172.23.0.5:abc/wms"],
+    ["a scheme which is not http(s)", "ftp://mapserver/cgi-bin/mapserv"],
+    ["whitespace the parser would silently drop", "http://localhost:8000/w ms"],
+    ["an address without a host", "http://"],
+  ])("refuses %s", (_case, value) => {
+    expect(validateUri(value).some(Boolean)).toBe(true);
+  });
+
+  it("leaves an optional uri submittable while it is empty", () => {
+    expect(validateUri("").every(error => error === undefined)).toBe(true);
+    expect(validateUri(undefined).every(error => error === undefined)).toBe(true);
+  });
+
+  it("says what the schema requires and falls back to the url message otherwise", () => {
+    expect(validateUri("not-a-url", "a valid get capabilities url."))
+      .toEqual(["a valid get capabilities url."]);
+    expect(validateUri("not-a-url"))
+      .toEqual([{ message: "ra.validation.url", args: { value: "not-a-url" } }]);
   });
 });
 

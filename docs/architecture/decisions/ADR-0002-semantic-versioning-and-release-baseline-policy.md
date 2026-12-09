@@ -203,8 +203,9 @@ block.
 
 Confirming a design decision is not implementation approval, is not the
 `agent: approved` label, and is not a pull request review. **This record
-authorises no publication.** Between it and a `v0.2.0` tag stand the readiness
-gates of #1798 (promotion reconciled with the develop-first policy), #1799
+authorises no publication.** Between a decision of this kind and a published
+release stand the readiness gates of #1798 (promotion reconciled with the
+develop-first policy), #1799
 (reproducible candidate image and digest-based publication), #1800 (compatibility
 verification including the oldest supported baseline, and complete promotion
 evidence), #1801 (end-to-end validation of the first `v0.2.0` candidate) and
@@ -212,8 +213,11 @@ evidence), #1801 (end-to-end validation of the first `v0.2.0` candidate) and
 those are open: the image build of `.github/workflows/release-images.yml`
 still refuses rolling aliases without a reviewed alias ledger (as does the
 promotion workflow, which writes no alias of any kind), and
-`scripts/release_contract_baseline.json` stays in `pre-baseline` mode until the
-first release's own reviewed pull request replaces it.
+`scripts/release_contract_baseline.json` stayed in `pre-baseline` mode until the
+first release's own reviewed pull request replaced it — #1940 did that for the
+published `v0.2.0`, so the manifest now names the released version, its source
+tag and the OpenAPI snapshot that promotion published, identified by provenance
+and never regenerated from a branch.
 
 ## Validation
 

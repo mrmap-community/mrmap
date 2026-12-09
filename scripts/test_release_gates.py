@@ -26,6 +26,7 @@ Exit 0 when every check passes, 1 with the failed ones listed.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -34,9 +35,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 GATES = HERE / "release_gates.py"
+# The sibling tools a fixture checkout needs to run the gates. The reviewed
+# baseline manifest and the exceptions ledger are deliberately NOT copied: a
+# fixture that inherited them would judge its own synthetic range against the
+# production release, and every scenario here would move when a release is
+# published. `make_repo` writes the fixture's own instead, and
+# test_committed_baseline_and_ledger_are_valid is the check of the real ones.
 TOOLS = ["release_gates.py", "pr_classify", "migration_graph_smoke.py",
-         "canonical_version.py", "release_contract_baseline.json",
-         "release_contract_exceptions.json", "release_upgrade_baseline.json",
+         "canonical_version.py", "release_upgrade_baseline.json",
          "release_lifecycle.json"]
 
 RESULTS = []
@@ -402,6 +408,10 @@ def make_repo(tmp, changelog_notes=True, compose_extra="", settings_extra="",
     (repo / "scripts").mkdir()
     for tool in TOOLS:
         shutil.copy2(HERE / tool, repo / "scripts" / tool)
+    # The fixture's OWN reviewed baseline and ledger, never the committed ones
+    # (see TOOLS): these scenarios decide the rules, not the state of a release.
+    (repo / "scripts" / "release_contract_baseline.json").write_text(
+        json.dumps(pre_baseline_manifest()), encoding="utf-8")
     (repo / "scripts" / "release_contract_exceptions.json").write_text(
         json.dumps({"exceptions": []}), encoding="utf-8")
     (repo / "VERSION").write_text(version + "\n", encoding="utf-8")
@@ -518,15 +528,127 @@ def test_changelog_heading_boundaries():
 
 
 def test_current_changelog_shape_is_accepted():
+    """The reviewed CHANGELOG.md of a checkout whose range was published.
+
+    #1940 published the migration notes of the release range with v0.2.0, so
+    they belong to the released section and the Unreleased section must not
+    carry them a second time. The notes gate only demands notes for what a
+    range *adds*, so the "no published note is repeated" rule is pinned here
+    against the committed file.
+    """
     module = gates_module()
     root = HERE.parent
-    section = module.unreleased_section(root)
-    notes = module.migration_notes_section(section)
-    check("changelog: current develop Unreleased and Migration notes "
-          "shape parses",
+    text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    check("changelog: the Unreleased section is present for the next change",
+          re.search(r"^## Unreleased[ \t]*$", text, re.M) is not None,
+          text[:200])
+    published = re.search(r"^## \[0\.2\.0\][^\n]*\n(.*?)(?=^## |\Z)",
+                          text, re.M | re.S)
+    check("changelog: the v0.2.0 baseline section is published",
+          published is not None, text[:200])
+    notes = module.migration_notes_section(published.group(1)) if published else None
+    check("changelog: the published v0.2.0 section keeps the migration notes "
+          "of the release range",
           (notes or "").startswith("### Migration notes")
           and "registry.0064_remove_metadatarelation" in (notes or ""),
           repr(notes[:300] if notes else notes))
+    check("changelog: the Unreleased section does not repeat a note the "
+          "v0.2.0 baseline already published",
+          module.migration_notes_section(module.unreleased_section(root)) is None,
+          repr(module.unreleased_section(root)[:300]))
+
+
+def test_committed_baseline_and_ledger_are_valid():
+    """The two reviewed files of the release gates, as committed.
+
+    The fixtures of this suite carry their own baseline (see TOOLS), so without
+    this check nothing here would notice the committed manifest turning
+    unreadable - and the committed manifest is what every real run of the
+    gates reads. It pins the shape #1940 established: a released baseline that
+    names its version, its tag and the snapshot of that tag, the reviewed 0.x
+    reading that is still in force below 1.0.0, the provenance of the actual
+    publication instead of the 0-tag measurement of #1578, and no leftover
+    bootstrap boundary of the first promotion.
+    """
+    module = gates_module()
+    root = HERE.parent
+    manifest_path = "scripts/release_contract_baseline.json"
+    ledger_path = "scripts/release_contract_exceptions.json"
+    try:
+        manifest = module.read_baseline(root, manifest_path,
+                                        document_required=False)
+        exceptions = module.read_exceptions(root, ledger_path)
+    except module.GateCannotRun as exc:
+        check("baseline: the committed manifest and ledger are readable",
+              False, str(exc))
+        return
+    check("baseline: the committed manifest is a released baseline of the "
+          "first published release",
+          manifest["mode"] == "released"
+          and manifest["version"] == "0.2.0"
+          and manifest["source"] == "v0.2.0",
+          json.dumps({k: manifest.get(k) for k in
+                      ("mode", "version", "source")}))
+    check("baseline: the reviewed 0.x reading is kept while the baseline is "
+          "below 1.0.0 (Q2 of #1578, ADR-0002)",
+          manifest["policy"].get("reviewed_0_x") is True
+          and manifest["policy"].get("breaking_below_1_0") == "minor"
+          and manifest["policy"].get("declared_on"),
+          json.dumps(manifest["policy"].get("declared_on", []))[:200])
+    check("baseline: the bootstrap range_boundary of the first promotion is "
+          "gone - a published baseline names a tag, not a hand-picked commit",
+          "range_boundary" not in manifest
+          and "measured" not in manifest,
+          str(sorted(manifest)))
+    provenance = manifest.get("provenance") or {}
+    check("baseline: the publication is recorded by its real provenance "
+          "(tag commit, promotion run, artifact digest) instead of a "
+          "measurement of 0 tags",
+          module.SHA_RE.fullmatch(provenance.get("tag_commit", ""))
+          and re.fullmatch(r"[0-9a-f]{64}",
+                           provenance.get("artifact_archive_sha256", ""))
+          and provenance.get("promotion_run") and provenance.get("artifact"),
+          json.dumps(provenance)[:200])
+    document = manifest.get("document") or ""
+    check("baseline: the released manifest names the snapshot it diffs "
+          "against, versioned beside the manifest",
+          document.startswith("scripts/release-baselines/")
+          and manifest["version"] in document,
+          document)
+    # The pairing rule, asked of a released baseline in full. A released
+    # baseline whose snapshot was never committed is not a half-checked state
+    # but the state the gate refuses to run in at all (release_gates.py api ->
+    # "cannot run"), so the repository must not carry a manifest naming a
+    # document nobody committed: the snapshot is the published release's own
+    # document, taken from the release promotion's artifact (see the manifest's
+    # provenance), never a regeneration of some branch.
+    if manifest["mode"] == "released":
+        snapshot_path = root / document if document else None
+        committed = bool(snapshot_path and snapshot_path.is_file())
+        check("baseline: a released baseline names a snapshot that is "
+              "committed - the published release's OpenAPI document, taken "
+              "from its release promotion artifact",
+              committed, document or "no document named")
+        snapshot = None
+        if committed:
+            try:
+                snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                check("baseline: the committed snapshot is JSON", False, str(exc))
+        if snapshot is not None:
+            check("baseline: the committed snapshot is the document the manifest "
+                  "names, of the released version",
+                  (snapshot.get("info") or {}).get("version")
+                  == manifest["version"],
+                  str((snapshot.get("info") or {}).get("version")))
+    else:
+        check("baseline: a pre-baseline manifest names no snapshot to compare "
+              "against", not document, document)
+    check("baseline: the committed exceptions ledger is readable and every "
+          "entry names the review that approved it",
+          isinstance(exceptions, list)
+          and all(e.get("refs") for e in exceptions),
+          f"{len(exceptions)} entries")
 
 
 def test_version_migration_needs_a_note():
@@ -584,22 +706,38 @@ def test_version_breaking_needs_a_breaking_line():
               "the breaking change", code == 0, err)
 
 
-def _released_repo(tmp, policy=None, version="0.2.0"):
-    """A fixture whose baseline manifest names a released 0.1.0; the
-    changelog already carries the '**Breaking:**' line so these tests decide
-    the BUMP question and not the note question."""
-    repo = make_repo(tmp, changelog_notes=True, version=version)
+def _released_repo(tmp, policy=None, version="0.2.0", baseline="0.1.0"):
+    """A fixture whose baseline manifest names a released `baseline` that the
+    checkout also carries as the published tag `v<baseline>`, with the candidate
+    version committed on top of it. The changelog already carries the
+    '**Breaking:**' line so these tests decide the BUMP question and not the
+    note question.
+
+    The tag is not decoration: a `--promotion` run resolves the baseline through
+    `refs/tags/v<baseline>` and reads the baseline version off that commit, which
+    is what makes the fixture answer the same question the published release does.
+    """
+    repo = make_repo(tmp, changelog_notes=True, version=baseline)
     (repo / "CHANGELOG.md").write_text(
         (repo / "CHANGELOG.md").read_text(encoding="utf-8").replace(
             "### Added", "### Changed\n- **Breaking:** the fixture change\n\n"
             "### Added"), encoding="utf-8")
-    _set_manifest(repo, policy)
+    _set_manifest(repo, policy, version=baseline)
+    commit_all(repo, "chore(release): the reviewed manifest of the published "
+                     f"{baseline}")
+    git(repo, "tag", f"v{baseline}", "HEAD")
+    if version != baseline:
+        (repo / "VERSION").write_text(version + "\n", encoding="utf-8")
+        commit_all(repo, "chore(release): the version of the candidate")
     return repo
 
 
 def _set_manifest(repo, policy=None, version="0.1.0"):
     policy_default = {"breaking_below_1_0": "major"}
-    manifest = {"mode": "released", "version": version, "source": "v0.1.0",
+    # The source is the tag of the version named, never a fixed one: a promotion
+    # refuses a manifest whose source is not `v<version>`, and the fixture has to
+    # be able to name a published release other than the first one.
+    manifest = {"mode": "released", "version": version, "source": f"v{version}",
                 "document": None,
                 "policy": policy if policy is not None else policy_default}
     (repo / "scripts" / "release_contract_baseline.json").write_text(
@@ -616,15 +754,95 @@ def test_version_bump_policy():
                                                           encoding="utf-8")
         commit_all(repo, "feat!: breaking thing")
         # 0.1.0 -> 0.2.0 while the knob reads major: not enough for breaking
-        code, out, err = run_gates(["version", "--base", "develop"], repo)
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
         check("version: with a released baseline, breaking without a major "
               "bump fails", code == 1 and "major" in err, err)
+        # The same range on an ordinary pull request is not refused: moving
+        # VERSION on develop is the release pull request of the planner
+        # (#1581), so a feature branch that was told what it owes cannot pay it
+        # without taking that act over. It is told, and the promotion that
+        # publishes the version is where the answer is demanded.
+        code, out, err = run_gates(["version", "--base", "develop"], repo)
+        check("version: an ordinary pull request is told about the missing "
+              "bump instead of being refused for it",
+              code == 0 and "major" in out and "note" in out, f"{out}{err}")
 
         # the reviewed 0.x reading (minor while major is 0) accepts it
         _set_manifest(repo, policy={"breaking_below_1_0": "minor"})
-        code, out, err = run_gates(["version", "--base", "develop"], repo)
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
         check("version: the reviewed 0.x minor reading accepts 0.1.0 -> 0.2.0 "
               "for a breaking change", code == 0, err)
+
+
+def test_version_breaking_0_x_minor_reading_still_owes_the_minor_bump():
+    """The reviewed 0.x reading says WHICH bump a breaking change owes while the
+    major is 0 - it is not a waiver of the bump.
+
+    The review of #1940 caught the gate reading it as one: any 0.x-to-0.x move
+    satisfied the breaking requirement, so a promotion published 0.2.1 from
+    0.2.0 with a breaking change inside it. A patch number is the reading SemVer
+    reserves for changes that break nothing, so the minor move the knob names has
+    to be the move that is actually made.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = _released_repo(tmp, policy={"breaking_below_1_0": "minor"},
+                              baseline="0.2.0", version="0.2.1")
+        branch_from_develop(repo)
+        (repo / "backend" / "notify" / "x.py").write_text("X = 1\n",
+                                                          encoding="utf-8")
+        commit_all(repo, "feat!: drop a public field")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a breaking change promoted at a patch move (0.2.0 -> "
+              "0.2.1) is refused under the reviewed 0.x minor reading",
+              code == 1 and "a breaking change requires a minor bump" in err
+              and "Traceback" not in err, err)
+        # The same range on an ordinary pull request stays green: VERSION moves
+        # in the planner's release pull request (#1581), not in the feature
+        # branch that owes the bump, so the pull request is told what the next
+        # release has to become instead of being refused for a move it may not
+        # make. Without this half the rule becomes a demand to bump VERSION on
+        # every feature pull request - circular against #1581.
+        code, out, err = run_gates(["version", "--base", "develop"], repo)
+        check("version: an ordinary pull request that owes that minor bump is "
+              "told, not refused",
+              code == 0 and "note" in out
+              and "a breaking change requires a minor bump" in out,
+              f"{out}{err}")
+
+    # The reading pays for itself where the move it demands is made: the minor
+    # move it names, and the major move of leaving 0.x, are both promotable.
+    for version, why in (("0.3.0", "the minor move the 0.x reading demands"),
+                         ("1.0.0", "the major move out of 0.x")):
+        with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+            repo = _released_repo(tmp, policy={"breaking_below_1_0": "minor"},
+                                  baseline="0.2.0", version=version)
+            branch_from_develop(repo)
+            (repo / "backend" / "notify" / "x.py").write_text(
+                "X = 1\n", encoding="utf-8")
+            commit_all(repo, "feat!: drop a public field")
+            code, out, err = run_gates(["version", "--base", "develop",
+                                        "--promotion"], repo)
+            check(f"version: a breaking change is promoted at 0.2.0 -> "
+                  f"{version} ({why})", code == 0, f"{out}{err}")
+
+    # The other half of the same rule, so that fixing the 0.x reading cannot
+    # quietly drop the requirement: outside it, a breaking change owes the major
+    # move and a patch move is refused too.
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = _released_repo(tmp, baseline="1.0.0", version="1.0.1")
+        branch_from_develop(repo)
+        (repo / "backend" / "notify" / "x.py").write_text("X = 1\n",
+                                                          encoding="utf-8")
+        commit_all(repo, "feat!: drop a public field")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a breaking change promoted at a patch move (1.0.0 -> "
+              "1.0.1) is refused under the major rule",
+              code == 1 and "a breaking change requires a major bump" in err
+              and "Traceback" not in err, err)
 
 
 def test_version_equal_and_backwards():
@@ -634,9 +852,22 @@ def test_version_equal_and_backwards():
         (repo / "backend" / "notify" / "x.py").write_text("X = 1\n",
                                                           encoding="utf-8")
         commit_all(repo, "feat: a feature")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a promotion cannot publish the baseline version again",
+              code == 2 and "Baseline must precede the candidate" in err
+              and "Traceback" not in err, err)
+        # The state of develop right after a release was published: the
+        # baseline manifest is the release, VERSION is still that release
+        # because only the planner's release pull request moves it (#1581), and
+        # the feature that is being merged now is the reason the NEXT release
+        # will move. Refusing it here is a circular demand - the pull request
+        # that may not touch VERSION would have to have touched it.
         code, out, err = run_gates(["version", "--base", "develop"], repo)
-        check("version: a feature with no version movement fails",
-              code == 1 and "same precedence" in err, err)
+        check("version: the first feature after a release is green on an "
+              "ordinary pull request and names the bump the release owes",
+              code == 0 and "same precedence" in out and "minor" in out,
+              f"{out}{err}")
 
     with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
         repo = _released_repo(tmp, version="0.2.0")
@@ -654,6 +885,37 @@ def test_version_equal_and_backwards():
         code, out, err = run_gates(["version", "--base", "develop"], repo)
         check("version: a candidate behind its baseline fails",
               code == 1 and "BEHIND" in err, err)
+
+
+def test_a_released_baseline_naming_the_wrong_tag_is_refused():
+    """A released manifest whose source is not `v<version>` names a baseline that
+    does not exist, so a promotion must not resolve its range through it.
+
+    Naming the candidate's own tag is the realistic mistake, and it is the one
+    that would measure the candidate against itself; it has to be refused as the
+    mismatch it is instead of being read as a boundary.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = _released_repo(tmp)
+        branch_from_develop(repo)
+        (repo / "backend" / "notify" / "x.py").write_text("X = 1\n",
+                                                          encoding="utf-8")
+        commit_all(repo, "feat: a feature")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a promotion is measured from the tag its baseline names",
+              code == 0, f"{out}{err}")
+        manifest = json.loads((repo / "scripts" /
+                               "release_contract_baseline.json"
+                               ).read_text(encoding="utf-8"))
+        manifest["source"] = "v0.2.0"
+        (repo / "scripts" / "release_contract_baseline.json").write_text(
+            json.dumps(manifest), encoding="utf-8")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a baseline whose source is not v<version> cannot run, "
+              "instead of taking the candidate's own tag as its boundary",
+              code == 2 and "source tag does not match version" in err, err)
 
 
 def test_semver_precedence_not_dot_splitting():
@@ -715,8 +977,15 @@ def test_version_prerelease_candidate():
                                                           encoding="utf-8")
         commit_all(repo, "feat: a feature")
         code, out, err = run_gates(["version", "--base", "develop"], repo)
-        check("version: build metadata does not move a version ahead",
-              code == 1 and "same precedence" in err
+        check("version: build metadata does not move a version ahead, and an "
+              "ordinary pull request is only told so",
+              code == 0 and "same precedence" in out
+              and "Traceback" not in err, f"{out}{err}")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: build metadata does not move a version ahead, and a "
+              "promotion cannot publish it",
+              code == 2 and "Baseline must precede the candidate" in err
               and "Traceback" not in err, err)
 
 
@@ -1278,11 +1547,14 @@ def main():
             test_version_missing_unreleased_heading,
             test_changelog_heading_boundaries,
             test_current_changelog_shape_is_accepted,
+            test_committed_baseline_and_ledger_are_valid,
             test_version_migration_needs_a_note,
             test_version_required_config_needs_a_note,
             test_version_breaking_needs_a_breaking_line,
             test_version_bump_policy,
+            test_version_breaking_0_x_minor_reading_still_owes_the_minor_bump,
             test_version_equal_and_backwards,
+            test_a_released_baseline_naming_the_wrong_tag_is_refused,
             test_semver_precedence_not_dot_splitting,
             test_version_prerelease_candidate,
             test_version_baseline_must_be_stable,

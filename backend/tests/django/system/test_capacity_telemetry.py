@@ -641,14 +641,23 @@ class SkippedFireTests(SignalSeamTestsMixin, TestCase):
             outcome=AttemptOutcome.SKIPPED.value).count(), 1)
 
 
-#: the payload secrets of ``PrivacyBoundaryTests``: long, distinct, and each
-#: carrying letters outside ``[0-9a-f]`` - a short hex-looking value can be a
-#: substring of the task uuid, of an object address inside ``vars()`` or of a
-#: timestamp inside the row's repr, which is what turned a green collector red
-#: in run 148182241877, where the canary ``abcd`` matched the generated uuid
-#: ``e94cadc4-3c3b-4218-a2d0-9a23abcd1639`` (#1950)
-CANARY_ARG = "https://svc:ZQXK-ARG-CANARY-WHVLPTNG-9JQW@example.invalid/wms"
+# The payload secrets of ``PrivacyBoundaryTests``: long, distinct, and each
+# carrying letters outside ``[0-9a-f]`` - a short hex-looking value can be a
+# substring of the task uuid, of an object address inside ``vars()`` or of a
+# timestamp inside the row's repr, which is what turned a green collector red
+# in job 148182241877 of workflow run 48269121286, where the canary ``abcd``
+# matched the generated uuid ``e94cadc4-3c3b-4218-a2d0-9a23abcd1639`` (#1950)
+
+#: the credential of the url below, a marker of its own: a collector which
+#: leaks only the password into a free text field must fail as loudly as one
+#: which leaks the whole url, so the two are asserted separately
+CANARY_CREDENTIAL = "ZQXK-CRED-CANARY-WHVLPTNG-9JQW"
+#: that credential as it rides the message of a secured service
+CANARY_ARG = f"https://svc:{CANARY_CREDENTIAL}@example.invalid/wms"
 CANARY_KWARG = "ZQXV-KWARG-CANARY-XMLHTPGQ-7JDN"
+
+#: everything the persisted row must stay free of
+CANARIES = (CANARY_CREDENTIAL, CANARY_ARG, CANARY_KWARG)
 
 #: a canary stays collision-proof against uuids and hex addresses only while
 #: it holds a letter beyond ``f``
@@ -672,14 +681,18 @@ class PrivacyBoundaryTests(SignalSeamTestsMixin, TestCase):
     def record_attempt_with_payload(self):
         """One successful attempt whose message reprs AND real args/kwargs
         carry the canaries; answers the row the collector wrote for it."""
+        args = (CANARY_ARG,)
+        kwargs = {"token": CANARY_KWARG}
         request = make_request(task_id=self.TASK_ID)
-        request.argsrepr = CANARY_ARG
-        request.kwargsrepr = f'{{"token": "{CANARY_KWARG}"}}'
+        # the reprs celery puts on the message, of THE SAME objects the
+        # signals carry below - a canary which lived only in one of the two
+        # would leave half of the payload unobserved
+        request.argsrepr = repr(args)
+        request.kwargsrepr = repr(kwargs)
         task = make_task(request)
         with self._signal_seam():
             task_prerun.send(sender=task, task_id=self.TASK_ID, task=task,
-                             args=(CANARY_ARG,),
-                             kwargs={"token": CANARY_KWARG})
+                             args=args, kwargs=kwargs)
             task_success.send(sender=task, retval=None)
             summary = flush_attempts()
 
@@ -708,28 +721,26 @@ class PrivacyBoundaryTests(SignalSeamTestsMixin, TestCase):
         # execution; the collector never touches args/kwargs at all
         row = self.record_attempt_with_payload()
         blob = repr(vars(row)) + str(row)
-        for canary in (CANARY_ARG, CANARY_KWARG):
+        for canary in CANARIES:
             self.assertNotIn(canary, blob)
 
     def test_payload_canaries_cannot_collide_with_the_row_material(self):
         # the flake of #1950 was the assertion, not the collector: its canary
-        # was a substring of the task uuid. Checked against the material a
-        # row's repr is built of - uuids, object addresses, clock values - so
-        # a canary which could collide is caught here, not in a red CI run.
-        material = "".join([
-            self.TASK_ID,
-            str(uuid.UUID(int=0)),
-            str(uuid.uuid5(uuid.NAMESPACE_DNS, "capacity telemetry")),
-            hex(id(self)), hex(id(CeleryTaskAttempt)),
-            repr(timezone.now()), repr(timezone.now().isoformat()),
-            repr(timezone.now().timestamp()), repr(time.monotonic()),
-        ])
-        for canary in (CANARY_ARG, CANARY_KWARG):
+        # was a substring of the task uuid. Checked against the markers' own
+        # shape and the fixed uuid this test writes its row under, so a canary
+        # which could collide is caught here, not in a red CI run.
+        self.assertIn(CANARY_CREDENTIAL, CANARY_ARG)
+        self.assertEqual(len(set(CANARIES)), len(CANARIES))
+        for canary in CANARIES:
             self.assertTrue(
                 _NON_HEX.search(canary),
                 f"{canary!r} is hex-only and can collide with a uuid or an "
                 "object address (#1950)")
-            self.assertNotIn(canary, material)
+            self.assertNotIn(canary, self.TASK_ID)
+        # the collision of #1950, reproduced deterministically: the canary of
+        # the failing run really is a substring of this uuid, which is exactly
+        # what the loop above rules out for the markers this test uses
+        self.assertIn("abcd", self.TASK_ID)
 
 
 class StorageLifecycleTests(TestCase):

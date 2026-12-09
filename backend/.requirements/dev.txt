@@ -7,7 +7,7 @@ flake8==7.5.0
 watchdog[watchmedo]==7.1.1
 debugpy==1.8.22
 autopep8==2.3.2
-django-debug-toolbar==8.0.0
+django-debug-toolbar==9.0.0
 xmldiff==3.0
 async-timeout==5.0.1
 types-lxml

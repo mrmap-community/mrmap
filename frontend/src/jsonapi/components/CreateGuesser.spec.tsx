@@ -98,6 +98,12 @@ const submitted = async () => {
   await waitFor(() => expect(state.createAccepted).toHaveBeenCalled());
 };
 
+/** the probe of the router is rendered from the first render on, so asking for
+ *  it tells nothing - a spec has to ask for the path the redirect of the
+ *  submission leads to, which the router commits only after the mutation resolved */
+const expectRedirectTo = (path: string) =>
+  waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(path));
+
 beforeEach(() => {
   vi.clearAllMocks();
   state.operation = undefined;
@@ -143,7 +149,7 @@ describe('the create of an asynchronously created resource', () => {
     expect(await screen.findByText(ACCEPTED)).toBeVisible();
     expect(screen.queryByText(/created/i)).not.toBeInTheDocument();
     expect(state.setOpen).toHaveBeenCalledWith(true);
-    expect(await screen.findByTestId('location')).toHaveTextContent('/WebMapService');
+    await expectRedirectTo('/WebMapService');
   });
 
   it('hands the process the api answered to the job center, by its real identity', async () => {
@@ -264,6 +270,6 @@ describe('the create of a synchronously created resource', () => {
       expect.objectContaining({ data: expect.objectContaining({ title: 'a new service' }) }),
     ));
     expect(state.createAccepted).not.toHaveBeenCalled();
-    expect(await screen.findByTestId('location')).toHaveTextContent('/WebMapService');
+    await expectRedirectTo('/WebMapService');
   });
 });

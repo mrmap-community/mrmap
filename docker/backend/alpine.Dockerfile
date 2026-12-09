@@ -3,8 +3,11 @@
 ################################  
 FROM python:3.15.3-alpine3.24 AS compile-image
 ARG MRMAP_PRODUCTION
+# See the runtime stage for why the refresh token has to be named in the RUN.
+ARG MRMAP_ALPINE_REFRESH=""
 
-RUN apk update && \
+RUN echo "alpine os refresh: ${MRMAP_ALPINE_REFRESH:-none}" && \
+    apk upgrade --no-cache && \
     apk add --no-cache build-base gdal libressl-dev
 
 ENV VIRTUAL_ENV=/opt/venv
@@ -24,12 +27,20 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
 ################################    
 FROM python:3.15.3-alpine3.24 AS runtime-image
 ARG MRMAP_PRODUCTION
+# The published image is the OS package set of the base image plus what is
+# added below, so a CVE fixed in the community repository only reaches a
+# deployment once the base image is refreshed AND the installed packages are
+# upgraded to it. The token is named in the RUN so that passing it is what
+# busts this layer's cache: a security rebuild passes a new value together with
+# a fresh base image pull, an ordinary build keeps the cached layer.
+ARG MRMAP_ALPINE_REFRESH=""
 COPY --from=compile-image /opt/venv /opt/venv
 
 # TODO: gettext are only needed for dev environment
 RUN addgroup -g 1000 mrmapgroup \
     && adduser -D -u 1000 -G mrmapgroup mrmapuser \
-    && apk update \
+    && echo "alpine os refresh: ${MRMAP_ALPINE_REFRESH:-none}" \
+    && apk upgrade --no-cache \
     && apk add --no-cache font-dejavu libpq netcat-openbsd yaml gettext gdal geos libressl py3-psycopg postgresql-client\
     && rm -rf /var/cache/apk/* \
     && mkdir -p /var/mrmap/backend/media \

@@ -631,6 +631,30 @@ class ProxyBypassTest(ListeningServerTest):
         self.assertEqual(asked, [], 'the refused address was handed to the proxy')
 
 
+class ProxyKeysTest(SimpleTestCase):
+    """`_proxy_keys`, the keys `requests.utils.select_proxy` answers a proxy from
+
+    `_direct` may only call a destination directly by removing exactly these keys: one key
+    which is missed leaves an excluded destination behind the proxy, which is the bug of
+    #1953. The answer must therefore have the same shape for every URL, host or not.
+    """
+
+    def test_a_hosted_url_answers_the_keys_of_the_lookup_in_its_order(self):
+        self.assertEqual(
+            ssrf._proxy_keys('http://Service.Example:8080/capabilities'),
+            ('http://service.example', 'http', 'all://service.example', 'all'))
+
+    def test_a_url_without_a_host_answers_the_same_keys_as_a_hosted_one(self):
+        """without a host the lookup falls back to the scheme and the "all" entry"""
+        hostless = ssrf._proxy_keys('http:///capabilities')
+        self.assertEqual(len(hostless), len(ssrf._proxy_keys('http://service.example/')))
+        self.assertEqual(
+            ssrf._direct({'http': 'http://proxy:3128', 'all': 'http://other:3128',
+                          'no_proxy': '127.0.0.1'}, 'http:///capabilities'),
+            {'no_proxy': '127.0.0.1'},
+            'a host-less URL kept a proxy which the lookup would have answered')
+
+
 @CLOSED
 class FetchPathPolicyTest(SimpleTestCase):
     """the fetch paths of the registry ask through a session which carries the policy

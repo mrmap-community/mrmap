@@ -215,6 +215,23 @@ class ListeningServerTest(SimpleTestCase):
         thread.join(10)
         server.server_close()
 
+    @staticmethod
+    def _resolve(by_name):
+        """a resolver answering ``by_name`` for names and the real one for literals
+
+        Handing `return_value` to the resolver would answer a *literal* with the address list
+        too, and `create_connection` would then walk that list itself: the test would pass no
+        matter what the guard does, which is the trap a rebinding test has to avoid.
+        """
+        real_getaddrinfo = socket.getaddrinfo
+
+        def resolving(host, port, *args):
+            if _literal_of(host) is None and host in by_name:
+                return by_name[host]
+            return real_getaddrinfo(host, port, *args)
+
+        return resolving
+
 
 class GuardedSessionFetchingTest(ListeningServerTest):
     """a `GuardedSession` never opens a socket towards a refused address"""
@@ -327,23 +344,6 @@ class GuardedSessionFetchingTest(ListeningServerTest):
                 with self.assertRaises(ConnectionError):
                     session.get(f'http://dead.example:{self.port}/capabilities', timeout=1)
         self.assertEqual(self.requested, [])
-
-    @staticmethod
-    def _resolve(by_name):
-        """a resolver answering ``by_name`` for names and the real one for literals
-
-        Handing `return_value` to the resolver would answer a *literal* with the address list
-        too, and `create_connection` would then walk that list itself: the test would pass no
-        matter what the guard does, which is the trap a rebinding test has to avoid.
-        """
-        real_getaddrinfo = socket.getaddrinfo
-
-        def resolving(host, port, *args):
-            if _literal_of(host) is None and host in by_name:
-                return by_name[host]
-            return real_getaddrinfo(host, port, *args)
-
-        return resolving
 
     def _blackhole(self, address):
         """a listening socket on ``address`` whose accept queue is full, so connects stall

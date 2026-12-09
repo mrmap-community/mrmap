@@ -186,8 +186,10 @@ describe("the helper text of a pattern field (#1911)", () => {
  * The `uri` format was validated by a hand-written regex which knew only
  * dotted domains with a short TLD. The addresses a MrMap instance serves its
  * capabilities from - an IP, a docker service name, `localhost` - were refused
- * by the form while the backend's `URLField` accepted them, so the harvest of
- * an internal mapserver could not be started at all (#1930).
+ * by the form, so the harvest of an internal mapserver could not be started at
+ * all (#1930). The form asks no more than the WHATWG parser does; the backend
+ * decides on its own, and refuses a single-label host name which
+ * `URLValidator` of Django requires a dot in - see `urlValidator`.
  */
 describe("the uri format validates URLs by parsing them (#1930)", () => {
   const MAPSERVER_QUERY =
@@ -229,6 +231,22 @@ describe("the uri format validates URLs by parsing them (#1930)", () => {
   it("leaves an optional uri submittable while it is empty", () => {
     expect(validateUri("").every(error => error === undefined)).toBe(true);
     expect(validateUri(undefined).every(error => error === undefined)).toBe(true);
+  });
+
+  it("keeps a required uri required by the mapping, not by the url validator", async () => {
+    // the empty value belongs to `required` and not to the url validator: an
+    // untouched field is refused by the form, never called a malformed url, and
+    // the schema's own words stay readable while nothing is typed
+    render(<InvalidField
+      source="getCapabilitiesUrl"
+      schema={{ type: "string", format: "uri", description: "a valid get capabilities url." }}
+      value=""
+    />);
+
+    const input = await screen.findByRole("textbox");
+    expect(input).toHaveAttribute("required");
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
+    expect(helperTextOf(input)).toBe("a valid get capabilities url.");
   });
 
   it("says what the schema requires and falls back to the url message otherwise", () => {

@@ -438,7 +438,7 @@ const patternValidator = (pattern: RegExp, description?: string) =>
 
 /** the schemes a capabilities document is served over; the `URLValidator` of
  *  the backend would also allow ftp, which no mapper of MrMap reads */
-const URL_SCHEMES = ['http:', 'https:'];
+const URL_SCHEMES = new Set(['http:', 'https:']);
 
 /**
  * The URL validator of a schema-driven field: the WHATWG URL parser decides
@@ -450,6 +450,17 @@ const URL_SCHEMES = ['http:', 'https:'];
  * parser is lenient about, this refuses: a value without the `://` of a
  * network path, which Django's URLValidator requires too, and whitespace,
  * which the parser drops silently instead of refusing it.
+ *
+ * The form is deliberately the more permissive of the two; the backend stays
+ * authoritative and its answer is shown as the response's error. One known
+ * divergence: `URLValidator` of Django 6.0.11 builds its host pattern from
+ * `DomainNameValidator.tld_re`, which begins with a literal dot, so a hostname
+ * of a single label is refused by the API - "Enter a valid URL." - unless it is
+ * `localhost` or an IP literal. A docker service name of one label, as
+ * `http://mapserver/cgi-bin/mapserv`, therefore passes here and is rejected on
+ * submission; the deployment gives it a dot (`mapserver.test`) or uses the
+ * address. Loosening that would mean loosening the field the fetch policy of
+ * #1474 judges the same URL against, so it is not this validator's to decide.
  */
 const urlValidator = (description?: string): Validator => (value) => {
   // empty and non-string values belong to the required validator and to the
@@ -460,7 +471,7 @@ const urlValidator = (description?: string): Validator => (value) => {
   if (/\s/.test(value) || !/^[a-z][a-z\d+.-]*:\/\//i.test(value)) return message;
 
   try {
-    return URL_SCHEMES.includes(new URL(value).protocol) ? undefined : message;
+    return URL_SCHEMES.has(new URL(value).protocol) ? undefined : message;
   } catch {
     return message;
   }

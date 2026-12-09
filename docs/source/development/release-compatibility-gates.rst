@@ -103,8 +103,10 @@ answer, it never re-asks it and never accepts an answer at the command line.
     diff with no mode switch of its own. ``v0.2.0`` is that baseline (#1940):
     the manifest names the version, the tag it was published under and the
     snapshot the promotion of that release produced, together with the
-    provenance that names where the snapshot came from. The snapshot is the
-    published artifact and never a document regenerated from a branch — a
+    provenance that names where the snapshot came from. The snapshot lives at
+    the path the manifest's ``document`` names — for ``v0.2.0`` that is
+    ``scripts/release-baselines/v0.2.0-openapi.json`` — and is the published
+    artifact and never a document regenerated from a branch — a
     regenerated one would grade the next candidate against what this checkout
     happens to expose today, which is the opposite of a baseline.
 

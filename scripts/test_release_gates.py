@@ -615,22 +615,35 @@ def test_committed_baseline_and_ledger_are_valid():
           document.startswith("scripts/release-baselines/")
           and manifest["version"] in document,
           document)
-    # The pairing rule, asked only of bytes that are here: the gate itself is
-    # the authority that refuses to run a released baseline whose snapshot is
-    # missing (release_gates.py api -> cannot run), so this pins what a
-    # committed snapshot must be without being a second verdict on whether it
-    # exists.
-    if document and (root / document).exists():
-        snapshot = json.loads((root / document).read_text(encoding="utf-8"))
-        check("baseline: the committed snapshot is the document the manifest "
-              "names, of the released version",
-              (snapshot.get("info") or {}).get("version")
-              == manifest["version"],
-              str((snapshot.get("info") or {}).get("version")))
+    # The pairing rule, asked of a released baseline in full. A released
+    # baseline whose snapshot was never committed is not a half-checked state
+    # but the state the gate refuses to run in at all (release_gates.py api ->
+    # "cannot run"), so the repository must not carry a manifest naming a
+    # document nobody committed: the snapshot is the published release's own
+    # document, taken from the release promotion's artifact (see the manifest's
+    # provenance), never a regeneration of some branch.
+    if manifest["mode"] == "released":
+        snapshot_path = root / document if document else None
+        committed = bool(snapshot_path and snapshot_path.is_file())
+        check("baseline: a released baseline names a snapshot that is "
+              "committed - the published release's OpenAPI document, taken "
+              "from its release promotion artifact",
+              committed, document or "no document named")
+        snapshot = None
+        if committed:
+            try:
+                snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                check("baseline: the committed snapshot is JSON", False, str(exc))
+        if snapshot is not None:
+            check("baseline: the committed snapshot is the document the manifest "
+                  "names, of the released version",
+                  (snapshot.get("info") or {}).get("version")
+                  == manifest["version"],
+                  str((snapshot.get("info") or {}).get("version")))
     else:
-        check("baseline: a committed snapshot matches the version the "
-              "manifest names (none committed yet - see the manifest's "
-              "provenance for where it comes from)", True, document)
+        check("baseline: a pre-baseline manifest names no snapshot to compare "
+              "against", not document, document)
     check("baseline: the committed exceptions ledger is readable and every "
           "entry names the review that approved it",
           isinstance(exceptions, list)

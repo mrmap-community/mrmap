@@ -1,0 +1,19 @@
+name: Agent review signal
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+# Reviews run in PR context. This signal is deliberately unprivileged:
+# no secrets, no checkout, no artifacts, no access to the controller.
+# The trusted default-branch Agent event relay handles workflow completion.
+permissions: {}
+jobs:
+  signal:
+    if: >-
+      github.repository == 'mrmap-community/mrmap' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'agent/issue-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Review state changed; request trusted reconciliation."

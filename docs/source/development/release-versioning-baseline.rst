@@ -126,7 +126,12 @@ Docs, changelog, and the tag trap
   has no version or brackets (#1581): the release planner inserts generated
   releases before the first version heading. The unreleased section is long and
   contains breaking changes, which is the material the first real release has
-  to curate rather than generate blindly.
+  to curate rather than generate blindly. **Current state:** the first real
+  release did that curation — ``## [0.2.0]`` is published with the migration
+  notes of its range, and the Unreleased section carries none of them a second
+  time (#1940). ``scripts/test_release_gates.py`` pins both halves of that,
+  because a note kept under Unreleased after its release was published is a
+  destructive change documented as if it were still owed.
 * ``docs/source/conf.py:108`` set ``smv_tag_whitelist = r'^v\d+\.\d+$'`` at the
   audit anchor, i.e. ``sphinx_multiversion`` would have picked up tags shaped
   like ``v2.1`` and **silently ignored** ``v0.2.0``. ``smv_branch_whitelist``

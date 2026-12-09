@@ -843,7 +843,7 @@ def cmd_version(args):
     fixes = [e for e in entries if e.get("type") in ("fix", "perf")
              and not e.get("breaking")]
 
-    problems, advisories = [], []
+    problems, advisories, owed = [], [], []
     section = unreleased_section(root)
     notes = migration_notes_section(section)
 
@@ -911,27 +911,49 @@ def cmd_version(args):
                 "become (`0.2.0-rc.1`, the release image build), not the "
                 "baseline's")
         elif order == 0 and required:
-            problems.append(
+            owed = [
                 f"the range is {required}-worthy but {candidate_version} has "
                 f"the same precedence as the baseline {baseline_version} "
                 "(build metadata does not move a version ahead: SemVer "
                 "ignores it for precedence, so a new build of the baseline "
-                "version is not a bump)")
+                "version is not a bump)"]
         else:
             policy = baseline.get("policy", {})
             minor_for_breaking = (policy.get("breaking_below_1_0") == "minor"
                                   and base_parts[0] == 0
                                   and cand_parts[0] == 0)
-            if required == "major" and not moved_major and not minor_for_breaking:
-                problems.append(
-                    f"a breaking change requires a major bump (or the "
-                    f"reviewed 0.x minor reading, which needs "
-                    f"policy.breaking_below_1_0='minor' and major 0): "
-                    f"{baseline_version} -> {candidate_version}")
+            owed = []
+            if required == "major":
+                # The reviewed 0.x reading names WHICH bump a breaking change
+                # owes while the major is 0; it is not an exemption from
+                # bumping, so the minor move has to have been made.
+                if minor_for_breaking:
+                    if not moved_minor:
+                        owed.append(
+                            "a breaking change requires a minor bump (the "
+                            "reviewed 0.x reading of "
+                            "policy.breaking_below_1_0='minor'): "
+                            f"{baseline_version} -> {candidate_version}")
+                elif not moved_major:
+                    owed.append(
+                        f"a breaking change requires a major bump (or the "
+                        f"reviewed 0.x minor reading, which needs "
+                        f"policy.breaking_below_1_0='minor' and major 0): "
+                        f"{baseline_version} -> {candidate_version}")
             elif required == "minor" and not moved_minor:
-                problems.append(
+                owed.append(
                     f"a feature requires a minor bump: {baseline_version} -> "
                     f"{candidate_version}")
+        # Who owes the bump. Moving VERSION on develop is the release pull
+        # request of the planner (#1581), not the act of the feature branch it
+        # collects, so a pull request that cannot make the move without taking
+        # that act over is told what the next release must be. The candidate
+        # that is to become the release answers for it: only the promotion,
+        # which is where a version is judged, is refused for a missing bump.
+        if args.promotion:
+            problems.extend(owed)
+        else:
+            advisories.extend(owed)
 
     report = {
         "gate": "version", "ok": not problems,

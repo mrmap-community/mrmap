@@ -98,12 +98,13 @@ const submitted = async () => {
   await waitFor(() => expect(state.createAccepted).toHaveBeenCalled());
 };
 
-/** the probe answers with the path it holds at the moment it is asked, and the
- *  redirect of a submission lands only after the mutation resolved - so a spec
- *  waits for the list the screen leaves for instead of reading the path once */
-const redirectedToList = async () => {
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/WebMapService$/));
-};
+/** the probe of the router is rendered from the first render on, so asking for
+ *  it tells nothing - a spec has to ask for the path the redirect of the
+ *  submission leads to, which the router commits only after the mutation resolved.
+ *  an anchored regexp keeps the question at the exact route the screen leaves for,
+ *  so a redirect to the record's show page does not answer it as well */
+const expectRedirectTo = (path: string | RegExp) =>
+  waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(path));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -150,7 +151,7 @@ describe('the create of an asynchronously created resource', () => {
     expect(await screen.findByText(ACCEPTED)).toBeVisible();
     expect(screen.queryByText(/created/i)).not.toBeInTheDocument();
     expect(state.setOpen).toHaveBeenCalledWith(true);
-    await redirectedToList();
+    await expectRedirectTo(/^\/WebMapService$/);
   });
 
   it('hands the process the api answered to the job center, by its real identity', async () => {
@@ -271,6 +272,6 @@ describe('the create of a synchronously created resource', () => {
       expect.objectContaining({ data: expect.objectContaining({ title: 'a new service' }) }),
     ));
     expect(state.createAccepted).not.toHaveBeenCalled();
-    await redirectedToList();
+    await expectRedirectTo(/^\/WebMapService$/);
   });
 });

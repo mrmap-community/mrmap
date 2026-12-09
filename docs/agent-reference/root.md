@@ -188,8 +188,10 @@ Backend paths are relative to `backend/`, frontend paths to `frontend/src/`.
   `docs/source/development/observability-integration.rst`. `python3 scripts/test_otel_runtime_smoke.py`
   runs its offline suite; both are part of `scripts/check_repo_tooling.sh`.
   `scripts/release_gates.py` decides what a release candidate may claim (#1583, epic #1577): the
-  OpenAPI/JSON:API contract diff against the committed baseline (today `pre-baseline`, measured 0
-  tags, with the reviewed 0.x reading declared in the manifest), the version bump and the
+  OpenAPI/JSON:API contract diff against the committed baseline (the released baseline of the
+  published `v0.2.0`, whose OpenAPI snapshot is the artifact that promotion published and never a
+  regenerated document, with the reviewed 0.x reading declared in the manifest), the version bump
+  and the
   `### Migration notes` the range owes, the migration graph plus the staged #1180 boundaries and
   fake or unapproved-destructive migrations, and the promotion attestation binding a candidate
   SHA to its tests/Sonar/dependency/artifact evidence; the baseline, ledger and #1180 constraint

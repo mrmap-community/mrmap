@@ -1,31 +1,31 @@
 {
-  "note": "The reviewed contract baseline of the OpenAPI/JSON:API public surface (#1583, epic #1577). The PR that changes this file IS the review: scripts/release_gates.py reads the answer, never re-asks it. When the first stable release is cut, a later reviewed PR flips mode to 'released', names the version and source tag here and commits that release's generated OpenAPI document as the snapshot to diff against.",
-  "mode": "pre-baseline",
-  "version": null,
-  "source": null,
-  "document": null,
-  "measured": {
-    "tags": 0,
-    "github_releases": 0,
-    "measured_by": "#1578 (docs/source/development/release-versioning-baseline.rst)",
-    "consequence": "there is no previously supported stable release to diff a candidate's public contract against - measured, not assumed"
-  },
-  "range_boundary": {
-    "note": "Reviewed boundary for the first stable release, including corrective promotions. Subsequent releases use the reviewed published baseline.",
-    "commit": "0288afa0d0afb28329cc634559408d4092350254",
-    "declared_on": [
-      "issue #1936 - names this commit as the first boundary of the 0.2.0 promotion range: the first parent of #1933's merge, the last commit before the release work of this range began, so a corrective merge that re-runs a failed promotion cannot narrow what the gates judge"
-    ],
-    "version": "0.2.0"
+  "note": "The reviewed contract baseline of the OpenAPI/JSON:API public surface (#1583, epic #1577). The PR that changes this file IS the review: scripts/release_gates.py reads the answer, never re-asks it. 'document' is the OpenAPI snapshot of the released version named by 'version'/'source', committed under scripts/release-baselines/ so a candidate is diffed against bytes a human reviewed and not against a document regenerated from the working tree.",
+  "mode": "released",
+  "version": "0.2.0",
+  "source": "v0.2.0",
+  "document": "scripts/release-baselines/v0.2.0-openapi.json",
+  "provenance": {
+    "note": "v0.2.0 is the first published stable release (Q1 of #1578, ADR-0002). This replaces the measured '0 tags, 0 releases' of #1578, which is what made 'pre-baseline' a measurement rather than an assumption; it is no longer true as of the publication below.",
+    "released_at": "2026-12-08T15:06:27Z",
+    "tag": "v0.2.0",
+    "tag_commit": "eea002b9e9f3f9305ac11db59192f4c0d0c94261",
+    "promotion_run": "48085266326",
+    "artifact": "release-contract-report",
+    "artifact_id": "16179955569",
+    "artifact_archive_sha256": "906d29f99916c68eda8a3680cb96c5383cf068bd0aa73e3a4233ae2387bed1e2",
+    "generated_by": "the api-contract job of .github/workflows/release-gates.yml at the promotion's reviewed SHA: 'docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --build --user \"$(id -u):$(id -g)\" pre-commit-check python manage.py spectacular --file /opt/mrmap/openapi-candidate.json --format openapi-json', i.e. the application's own generator inside the backend image, uploaded as backend/openapi-candidate.json of that artifact",
+    "how_to_reproduce": "gh run download 48085266326 --repo mrmap-community/mrmap --name release-contract-report -p backend/openapi-candidate.json -d <dir>; verify the archive SHA256 above and that the document's info.version is 0.2.0, then commit it to 'document'. Never regenerate the baseline from a working tree: the baseline is the published release, not the checkout.",
+    "verified_by": "GitHub's own record, read anonymously from api.github.com on 2026-12-08: the only tag of the repository is v0.2.0 -> eea002b9e9f3f9305ac11db59192f4c0d0c94261, the GitHub release v0.2.0 is published (not draft, not prerelease) at the time above, and run 48085266326 ('Release promotion', conclusion success) carries the artifact with the digest above"
   },
   "policy": {
     "reviewed_0_x": true,
     "breaking_below_1_0": "minor",
     "declared_on": [
       "Q2 of #1578 - Accepted: A on 2026-11-25 (#1578 comment 7171857760, recorded by scripts/decisions and stated as policy in docs/architecture/decisions/ADR-0002-semantic-versioning-and-release-baseline-policy.md): a breaking change below 1.0.0 is the MINOR this project promised, with a mandatory Breaking Changes note. This knob is the gate's reading of that recorded answer, active only once a released baseline exists.",
-      "Q1/Q5/Q6 of #1578 - Accepted on the same date: first published tag v0.2.0 with vMAJOR.MINOR.PATCH (Q1), a supported upgrade window over explicitly supported and tested baselines (Q5), and one application version with no separate contract version while 0.x (Q6). Until that first tag exists there is still no released baseline to diff against, so pre-baseline stays in force.",
-      "issue #1583 - while no baseline exists, the reviewed evidence a breaking change still owes is the #1580 classification, a '**Breaking:**' line in the changelog, the exceptions ledger and the migration notes"
+      "Q1/Q5/Q6 of #1578 - Accepted on the same date: first published tag v0.2.0 with vMAJOR.MINOR.PATCH (Q1), a supported upgrade window over explicitly supported and tested baselines (Q5), and one application version with no separate contract version while 0.x (Q6). v0.2.0 was published on 2026-12-08, so this manifest names it as the released baseline instead of declaring the pre-baseline fallback.",
+      "issue #1583 - while no baseline exists, the reviewed evidence a breaking change still owes is the #1580 classification, a '**Breaking:**' line in the changelog, the exceptions ledger and the migration notes",
+      "issue #1940 - establishes this published baseline: the snapshot of v0.2.0 is committed under 'document', the obsolete 'range_boundary' of the first promotion (#1936) is removed, and the 0.x reading above stays in force because the baseline is still below 1.0.0"
     ],
-    "note": "pre-baseline refuses to be an anything-goes window: version and upgrade keep enforcing what every breaking change owes. The first published release replaces this manifest in its own reviewed pull request."
+    "note": "The reviewed 0.x reading is kept on purpose: the baseline is 0.2.0, so a breaking change below 1.0.0 is still the MINOR this project promised (Q2 of #1578, ADR-0002), not an unplanned 1.0.0. It is read by 'version' only while both the baseline and the candidate have major 0."
   }
 }

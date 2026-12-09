@@ -587,6 +587,7 @@ jobs:
           echo "release run: SonarCloud analysis of $ORGANIZATION/$PROJECT_KEY will decide this gate"
 
       - name: Analyze code and check the SonarCloud quality gate
+        id: sonar_scan
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -598,3 +599,64 @@ jobs:
             -Dsonar.externalIssuesReportPaths=reports/orm-lint/orm-issues.json
             -Dsonar.qualitygate.wait=true
             ${{ inputs.sha != '' && format('-Dsonar.branch.name=master -Dsonar.scm.revision={0}', inputs.sha) || '' }}
+
+      # Keep the original failed scan as the gate. Only the diagnostic step
+      # is best effort, and only for the same-repository PR analysis.
+      - name: Report SonarCloud PR findings
+        if: failure() && steps.sonar_scan.outcome == 'failure' && inputs.sha == '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError, URLError
+
+          def get(endpoint, **params):
+              url = 'https://sonarcloud.io/api/' + endpoint + '?' + urlencode(params)
+              request = Request(url, headers={'Authorization': 'Bearer ' + os.environ['SONAR_TOKEN']})
+              with urlopen(request, timeout=15) as response:
+                  return json.load(response)
+
+          def emit(kind, data):
+              # One ASCII JSON line, not executable workflow commands or raw API bodies.
+              print('SONAR_DIAGNOSTIC ' + json.dumps({'kind': kind, **data}, ensure_ascii=True))
+
+          try:
+              # Use only the CE task ID from scanner metadata, never a URL from
+              # the checkout. The gate conditions must belong to this analysis.
+              metadata = dict(line.split('=', 1) for line in
+                              Path('.scannerwork/report-task.txt').read_text().splitlines()
+                              if '=' in line)
+              task = get('ce/task', id=metadata['ceTaskId'])['task']
+              if task.get('status') != 'SUCCESS' or not task.get('analysisId'):
+                  emit('unavailable', {'reason': 'No completed analysis for this run'})
+                  raise SystemExit(0)
+              gate = get('qualitygates/project_status', analysisId=task['analysisId'])['projectStatus']
+              emit('gate', {'status': gate['status'], 'conditions': [
+                  {key: condition.get(key) for key in ('metricKey', 'status', 'actualValue', 'errorThreshold')}
+                  for condition in gate.get('conditions', []) if condition.get('status') != 'OK']})
+              # PR issue search represents the latest PR analysis, not a
+              # historical analysis ID. Label the scope explicitly.
+              prs = get('project_pull_requests/list', project=os.environ['PROJECT_KEY'])['pullRequests']
+              pr = next((p for p in prs if str(p['key']) == os.environ['PR_NUMBER']), None)
+              if not pr or pr.get('analysisDate') is None:
+                  emit('unavailable', {'reason': 'PR analysis not visible'})
+                  raise SystemExit(0)
+              result = get('issues/search', componentKeys=os.environ['PROJECT_KEY'],
+                           pullRequest=os.environ['PR_NUMBER'], resolved='false', ps=25, p=1)
+              emit('scope', {'pr': os.environ['PR_NUMBER'], 'expectedHead': os.environ['PR_SHA'],
+                             'note': 'Latest PR findings; verify against current head',
+                             'total': result.get('total'), 'returned': len(result['issues'])})
+              for issue in result['issues']:
+                  emit('issue', {key: issue.get(key) for key in
+                                 ('component', 'line', 'rule', 'severity', 'message')})
+          except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+              emit('unavailable', {'reason': type(error).__name__, 'httpStatus': getattr(error, 'code', None)})
+          PYTHON

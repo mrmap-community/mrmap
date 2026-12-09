@@ -23,10 +23,6 @@ on:
 #   variable AGENT_DISPATCH_APP_CLIENT_ID
 #   secret   AGENT_DISPATCH_APP_PRIVATE_KEY
 permissions: {}
-concurrency:
-  group: mrmap-agent-relay
-  cancel-in-progress: false
-
 jobs:
   wake:
     # Send completions regardless of result: the final successful workflow
@@ -52,6 +48,11 @@ jobs:
            github.event.workflow_run.event == 'push' ||
            github.event.workflow_run.event == 'pull_request_review'))
       )
+    # Only eligible wakeups enter this group; unrelated status-label events
+    # must not replace a pending real wakeup.
+    concurrency:
+      group: mrmap-agent-relay
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: agent-dispatch
     timeout-minutes: 5

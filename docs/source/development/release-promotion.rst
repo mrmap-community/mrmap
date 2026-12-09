@@ -158,17 +158,12 @@ What is not required, and why
 The required set is the four jobs above, and the absence of the others is a
 decision rather than an oversight, so it is named.
 
-* **No security scanner beyond Sonar.** CodeQL was removed from this repository
-  by maintainer decision, and ``quality-assurance.yml`` carries SonarCloud - its
-  quality gate and its ``sonarcloud`` analysis - for every run, so the release
-  inherits the security analysis the ordinary change already gets and adds no
-  second scanner of its own. A scanner that a person has to keep healthy is not
-  a dependency of a publication it cannot inform: the thing the promotion tests
-  is the act of publishing, and the tree it publishes is the tree the QA run
-  analysed.
+* **No additional mandatory release security gate yet.** The QA workflow keeps
+  SonarCloud; CodeQL analysis remains disabled. The separate vulnerability
+  monitoring workflow described below reports findings without making the
+  protected release promotion depend on an unvalidated new scanner.
 * **Dependency scans and coverage uploads** belong to the workflows that own
-  them; the promotion calls the QA workflow, which carries them, and does not
-  re-declare them.
+  them; the promotion does not re-declare them.
 * Anything a person must decide is not a job at all: the merge and the protected
   environment approval stay human acts.
 
@@ -195,6 +190,32 @@ the tag rather than trusting what ``verify`` saw minutes or hours earlier:
   a tag emits no workflow event, so nothing may hinge on catching one later;
 * if the tag and its release already stand where this run would put them, the
   run is a skip and duplicates nothing.
+
+Vulnerability monitoring
+========================
+
+The ``Vulnerability monitoring`` Actions workflow runs on the default
+``develop`` branch at 03:23 UTC every day, on manual dispatch, and when its
+workflow definition changes. It scans the exact backend and frontend digests
+recorded in the latest stable GitHub release notes, and resolves the external
+images from that release's production Compose configuration (including optional
+profiles) at scan time. The image scans cover Linux amd64. Dependency files,
+including both frontend npm lockfiles, are scanned from ``develop``.
+
+Trivy examines a local Docker image archive instead of relying on registry
+SBOMs; none of the scanned images is executed. All reported vulnerability
+severities are retained. The GitHub Security tab's Code scanning alerts show
+the uploaded SARIF results; separate categories distinguish the stable backend,
+frontend, Compose services and develop dependencies. The Actions run summary
+identifies the release and the resolved image digests. JSON, SARIF and
+human-readable reports are retained as artifacts for 30 days.
+
+A failed scan or upload is a failed job, not evidence that the target is clean.
+Inspect the scan evidence and actual installed package versions when a finding
+is uncertain. Dependabot alerts and Renovate continue to cover the dependency
+update workflow. The CodeQL action is used only for SARIF upload, not for
+CodeQL analysis. This monitoring workflow does not modify release artifacts,
+tags or deployments and does not yet gate release promotion.
 
 The protected environment
 =========================

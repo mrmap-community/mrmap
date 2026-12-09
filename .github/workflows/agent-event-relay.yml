@@ -1,0 +1,72 @@
+name: Agent event relay
+on:
+  workflow_dispatch:
+  issues:
+    types: [labeled, unlabeled, reopened, closed, edited]
+  push:
+    branches: [develop]
+  workflow_run:
+    workflows:
+      - Quality Assurance
+      - Release gates
+      - PR Classification
+      - Documentation build
+      - Script tests
+      - Agent review signal
+    types: [completed]
+
+# Trusted default-branch relay. Never check out PR code, download artifacts,
+# interpolate event content in a shell, or forward event payload as task data.
+# Set repository variable AGENT_EVENT_DISPATCH_ENABLED=true after installing
+# the dedicated relay App ONLY on mrmap-agent (Contents: write, Metadata: read).
+# In environment agent-dispatch, restrict deployments to develop and configure:
+#   variable AGENT_DISPATCH_APP_CLIENT_ID
+#   secret   AGENT_DISPATCH_APP_PRIVATE_KEY
+permissions: {}
+concurrency:
+  group: mrmap-agent-relay
+  cancel-in-progress: false
+
+jobs:
+  wake:
+    # Send completions regardless of result: the final successful workflow
+    # can finish after a failed one. The controller checks all current CI.
+    if: >-
+      github.repository == 'mrmap-community/mrmap' &&
+      github.ref == 'refs/heads/develop' &&
+      vars.AGENT_EVENT_DISPATCH_ENABLED == 'true' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        github.event_name == 'push' ||
+        (github.event_name == 'issues' && (
+          github.event.action == 'closed' ||
+          (github.event.action == 'labeled' && github.event.label.name == 'agent: approved') ||
+          (github.event.action == 'unlabeled' && github.event.label.name == 'agent: paused') ||
+          ((github.event.action == 'edited' || github.event.action == 'reopened') &&
+            contains(github.event.issue.labels.*.name, 'agent: approved'))
+        )) ||
+        (github.event_name == 'workflow_run' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          startsWith(github.event.workflow_run.head_branch, 'agent/issue-') &&
+          (github.event.workflow_run.event == 'pull_request' ||
+           github.event.workflow_run.event == 'push' ||
+           github.event.workflow_run.event == 'pull_request_review'))
+      )
+    runs-on: ubuntu-latest
+    environment: agent-dispatch
+    timeout-minutes: 5
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.AGENT_DISPATCH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AGENT_DISPATCH_APP_PRIVATE_KEY }}
+          owner: mrmap-community
+          repositories: mrmap-agent
+          permission-contents: write
+      - name: Wake the controller
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh api --method POST repos/mrmap-community/mrmap-agent/dispatches \
+            -f event_type=mrmap-agent-wakeup

@@ -42,6 +42,13 @@ Through a proxy both ends are judged: the proxy as the peer, and - for a tunneli
 the tunnel target as the endpoint. A *forwarding* proxy is judged as the peer only; it is the
 deployment's own choice, and the endpoint behind it is judged by that proxy.
 
+A deployment which reaches the outside through a proxy names the addresses it can reach itself
+in ``NO_PROXY``. ``requests`` honours that list for the proxies of the *environment* only, never
+for a proxy handed over explicitly - and the registry hands one over explicitly for every
+registration, in ``settings.PROXIES``. `GuardedSession` therefore asks the matcher of
+``requests`` itself for every hop and drops the proxy of an excluded destination, so an internal
+endpoint is reached directly while everything else still goes the configured way.
+
 A refusal is raised as ``requests.exceptions.ConnectionError``, the error every caller which
 already copes with an unreachable endpoint catches: a refused endpoint reads as unreachable,
 which is what the operator sees and what the registration reports.
@@ -57,6 +64,7 @@ from django.conf import settings
 from requests import Session
 from requests.adapters import HTTPAdapter
 from requests.exceptions import ConnectionError
+from requests.utils import should_bypass_proxies
 from urllib3 import connectionpool
 from urllib3.exceptions import ConnectTimeoutError
 
@@ -396,6 +404,34 @@ class GuardedHTTPAdapter(HTTPAdapter):
         return manager
 
 
+def _proxy_keys(url):
+    """The keys of a proxy configuration which can hand a proxy to the request of ``url``
+
+    ``requests.utils.select_proxy`` answers the proxy of a URL from exactly these and in this
+    order, so a destination is reached directly once all of them are gone from the
+    configuration - and not before.
+    """
+    parts = urlsplit(str(url))
+    if parts.hostname is None:
+        return (parts.scheme, 'all')
+    return (f'{parts.scheme}://{parts.hostname}', parts.scheme,
+            f'all://{parts.hostname}', 'all')
+
+
+def _direct(proxies, url):
+    """A copy of ``proxies`` in which ``url`` is reached without a proxy
+
+    A copy and never the argument: the configuration of the session is shared by every request
+    of it and is threaded through the redirect walk, where a hop which is *not* excluded has to
+    find its proxy still in place. ``no_proxy`` is kept, because it is the list the next hop is
+    judged by.
+    """
+    direct = dict(proxies)
+    for key in _proxy_keys(url):
+        direct.pop(key, None)
+    return direct
+
+
 class GuardedSession(Session):
     """A session whose http and https connections pass the host policy
 
@@ -411,3 +447,40 @@ class GuardedSession(Session):
         adapter = GuardedHTTPAdapter()
         self.mount('http://', adapter)
         self.mount('https://', adapter)
+
+    def send(self, request, **kwargs):
+        """Asks ``request``, through the configured proxy except where NO_PROXY excludes its host
+
+        ``requests`` only ever *adds* a proxy to the configuration it is handed: neither
+        ``resolve_proxies`` nor ``merge_environment_settings`` removes a scheme which is already
+        in it. A session configured the way the registry configures the sessions of a
+        registration -- ``session.proxies = settings.PROXIES``, which holds an ``http`` and an
+        ``https`` key whether or not the deployment configured a proxy -- therefore keeps its
+        proxy for a destination the deployment excluded with ``no_proxy``, and the excluded
+        destination is reached *through* the proxy instead of directly. The exclusion is answered
+        here, per hop, by the matcher of ``requests`` itself and only for that hop: the
+        configuration of the session is never modified, so a later hop which is not excluded is
+        proxied again.
+        """
+        proxies = kwargs.get('proxies', self.proxies)
+        if proxies and self.trust_env and should_bypass_proxies(
+                request.url, no_proxy=proxies.get('no_proxy')):
+            kwargs['proxies'] = _direct(proxies, request.url)
+            # The credentials of the proxy belong to the proxy alone. ``rebuild_proxies`` wrote
+            # them into the headers while the hop was still proxied, and a request which now
+            # goes directly would hand them to the endpoint itself.
+            request.headers.pop('Proxy-Authorization', None)
+        return super().send(request, **kwargs)
+
+    def rebuild_proxies(self, prepared_request, proxies):
+        """Re-decides the proxy of a redirect hop from the configuration of the session
+
+        ``requests`` threads the dictionary of the previous hop on to the next one, and the hop
+        above may have dropped the entries which excluded it. Without putting them back, a
+        redirect from an excluded address to one which is not excluded would be asked directly,
+        because the proxy of the deployment is gone from the threaded copy. The configuration of
+        the session is the authoritative one and is restored underneath what the caller handed
+        over, which keeps a proxy of the request itself winning over it.
+        """
+        return super().rebuild_proxies(
+            prepared_request, {**(self.proxies or {}), **(proxies or {})})

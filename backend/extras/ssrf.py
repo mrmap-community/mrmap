@@ -409,13 +409,13 @@ def _proxy_keys(url):
 
     ``requests.utils.select_proxy`` answers the proxy of a URL from exactly these and in this
     order, so a destination is reached directly once all of them are gone from the
-    configuration - and not before.
+    configuration - and not before. A URL without a host has no host-specific entry, so the
+    host part stays empty and the two host keys are the scheme and the "all" entry, which is
+    what ``select_proxy`` answers such a URL from.
     """
     parts = urlsplit(str(url))
-    if parts.hostname is None:
-        return (parts.scheme, 'all')
-    return (f'{parts.scheme}://{parts.hostname}', parts.scheme,
-            f'all://{parts.hostname}', 'all')
+    host = f'://{parts.hostname}' if parts.hostname else ''
+    return (f'{parts.scheme}{host}', parts.scheme, f'all{host}', 'all')
 
 
 def _direct(proxies, url):

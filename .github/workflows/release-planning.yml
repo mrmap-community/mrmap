@@ -136,7 +136,7 @@ jobs:
       # of this workflow.
       - name: plan the next release of develop
         if: steps.last_release.outputs.plan == 'true'
-        uses: googleapis/release-please-action@v5.0.0
+        uses: googleapis/release-please-action@v5.0.1
         with:
           target-branch: develop
           config-file: release-please-config.json

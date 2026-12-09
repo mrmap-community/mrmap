@@ -1966,7 +1966,10 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       email: "Muss eine gültige E-Mail sein",
       oneOf: "Muss eine der folgenden Optionen sein: %{options}",
       regex: "Muss einem gewissen Format entsprechen (regexp): %{pattern}",
-      unique: "Muss eindeutig sein"
+      unique: "Muss eindeutig sein",
+      // the fallback of the schema-driven `uri` format, which only http(s)
+      // URLs satisfy; a schema that describes itself says that instead
+      url: "Muss eine gültige http(s)-URL sein"
     },
     saved_queries: {
       label: "Gespeicherte Anfragen",

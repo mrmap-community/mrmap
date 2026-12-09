@@ -259,4 +259,31 @@ describe("the create gate of #1911 on the WMS list", () => {
     expect(create).not.toHaveBeenCalled();
     expect(createAccepted).not.toHaveBeenCalled();
   });
+
+  it("submits the internal capabilities address of the issue unchanged (#1930)", async () => {
+    // the address the issue could not register: the IP of the stack, the path
+    // of the mapfile and the OGC query - all of which the hand-written regex
+    // of the `uri` format refused as a format error, before a request was sent
+    const capabilitiesUrl = "http://172.23.0.5/cgi-bin/mapserv?map=/etc/mapserver/mapfiles/wfs_test_data.map&SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0";
+    const { authProvider, answered } = persona(EDITOR);
+    const create = vi.fn();
+    const createAccepted = vi.fn().mockResolvedValue({ data: acceptedProcess, accepted: true });
+    renderList("/WebMapService/create", authProvider, create, createAccepted);
+
+    expect(await answered("create", "WebMapService")).toBe(true);
+    await settledCreateAccess("true");
+    const dialog = await screen.findByRole("dialog");
+    const url = within(dialog).getByRole("textbox", { name: "getCapabilitiesUrl" });
+
+    fireEvent.change(url, { target: { value: capabilitiesUrl } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    // the registration is started and the value arrives at the api as it was
+    // typed: the query string and its encoding are left alone by the validator
+    await waitFor(() => expect(createAccepted).toHaveBeenCalledWith("WebMapService", expect.objectContaining({
+      data: expect.objectContaining({ getCapabilitiesUrl: capabilitiesUrl }),
+    })));
+    expect(url).not.toHaveAttribute("aria-invalid", "true");
+    expect(create).not.toHaveBeenCalled();
+  });
 });

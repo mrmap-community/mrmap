@@ -422,10 +422,15 @@ class ProxyBypassTest(ListeningServerTest):
 
     def setUp(self):
         # the proxy of the runner's environment would answer where the settings say nothing,
-        # and a bypass list inherited from it would decide the tests being run
-        with patch.dict(os.environ, {'no_proxy': '', 'NO_PROXY': '', 'http_proxy': '',
-                                     'https_proxy': '', 'all_proxy': '', 'ALL_PROXY': ''}):
-            super().setUp()
+        # and a bypass list inherited from it would decide the tests being run. The patch has
+        # to outlive ``setUp`` and last for the whole test: it is the request itself which asks
+        # the environment, not the session, and both spellings of every variable count.
+        patcher = patch.dict(os.environ, {'no_proxy': '', 'NO_PROXY': '', 'http_proxy': '',
+                                          'HTTP_PROXY': '', 'https_proxy': '', 'HTTPS_PROXY': '',
+                                          'all_proxy': '', 'ALL_PROXY': ''})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
 
     def _proxies(self, proxy, no_proxy):
         """the map of the settings, with the proxy of the test in its scheme entries"""
@@ -630,29 +635,149 @@ class ProxyBypassTest(ListeningServerTest):
         self.assertEqual(seen, [], 'the refused address answered the fetch')
         self.assertEqual(asked, [], 'the refused address was handed to the proxy')
 
+    def test_the_proxy_of_the_request_is_used_and_not_the_proxy_of_the_session(self):
+        """a proxy handed over for one request is the proxy of that request
 
-class ProxyKeysTest(SimpleTestCase):
-    """`_proxy_keys`, the keys `requests.utils.select_proxy` answers a proxy from
+        The map of the session travels along to the transport, so it must not decide where a
+        hop goes which the request itself gave a proxy to.
+        """
+        session_proxy, asked_session = self._proxy()
+        request_proxy, asked_request = self._proxy()
+        service, seen = self._answering('127.0.0.2')
+        url = f'http://127.0.0.2:{service.server_port}/capabilities'
+        session = GuardedSession()
+        self.addCleanup(session.close)
+        session.proxies = self._proxies(session_proxy, '')
+        response = session.get(url, timeout=1, proxies=self._proxies(request_proxy, ''))
 
-    `_direct` may only call a destination directly by removing exactly these keys: one key
-    which is missed leaves an excluded destination behind the proxy, which is the bug of
-    #1953. The answer must therefore have the same shape for every URL, host or not.
-    """
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._asked_for(asked_request), [url],
+                         'the request did not go to the proxy of the request')
+        self.assertEqual(asked_session, [], 'the request was sent to the proxy of the session')
+        self.assertEqual(seen, [], 'the service was reached past the proxy')
 
-    def test_a_hosted_url_answers_the_keys_of_the_lookup_in_its_order(self):
-        self.assertEqual(
-            ssrf._proxy_keys('http://Service.Example:8080/capabilities'),
-            ('http://service.example', 'http', 'all://service.example', 'all'))
+    def test_the_proxy_of_the_request_survives_a_redirect_out_of_the_exclusion(self):
+        """the proxy of the request is the proxy of every hop of a redirect chain
 
-    def test_a_url_without_a_host_answers_the_same_keys_as_a_hosted_one(self):
-        """without a host the lookup falls back to the scheme and the "all" entry"""
-        hostless = ssrf._proxy_keys('http:///capabilities')
-        self.assertEqual(len(hostless), len(ssrf._proxy_keys('http://service.example/')))
-        self.assertEqual(
-            ssrf._direct({'http': 'http://proxy:3128', 'all': 'http://other:3128',
-                          'no_proxy': '127.0.0.1'}, 'http:///capabilities'),
-            {'no_proxy': '127.0.0.1'},
-            'a host-less URL kept a proxy which the lookup would have answered')
+        ``requests`` resolves the chain with the one map of the first hop, so a map which was
+        emptied for the excluded hop leaves the following host without a proxy too - and the
+        session, which still holds its own map, answers where the request said otherwise.
+        """
+        session_proxy, asked_session = self._proxy()
+        request_proxy, asked_request = self._proxy()
+        origin, seen = self._answering('127.0.0.1')
+        hop, redirected = self._redirecting('127.0.0.2', 'http://127.0.0.1:'
+                                                         f'{origin.server_port}/other')
+        url = f'http://127.0.0.2:{hop.server_port}/capabilities'
+        session = GuardedSession()
+        self.addCleanup(session.close)
+        session.proxies = self._proxies(session_proxy, '')
+        request = Request('GET', url)
+        response = session.send(request.prepare(), timeout=1,
+                                proxies=self._proxies(request_proxy, '127.0.0.2'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._asked_for(redirected), ['/capabilities'],
+                         'the first hop was not reached directly')
+        self.assertEqual(self._asked_for(asked_request),
+                         [f'http://127.0.0.1:{origin.server_port}/other'],
+                         'the proxy of the request was lost on the redirect')
+        self.assertEqual(asked_session, [], 'a hop was sent to the proxy of the session')
+        self.assertEqual(seen, [], 'the second hop was reached past the proxy')
+
+    def test_the_proxy_of_the_request_survives_a_redirect_without_a_proxy_of_the_session(self):
+        """the same for a session which configures no proxy of its own
+
+        Without a proxy of the session there is nothing to trade the one of the request for,
+        so a hop which lost it simply goes on its own and the service is reached past it.
+        """
+        request_proxy, asked_request = self._proxy()
+        origin, seen = self._answering('127.0.0.1')
+        hop, redirected = self._redirecting('127.0.0.2', 'http://127.0.0.1:'
+                                                         f'{origin.server_port}/other')
+        url = f'http://127.0.0.2:{hop.server_port}/capabilities'
+        session = GuardedSession()
+        self.addCleanup(session.close)
+        session.proxies = {}
+        response = session.get(url, timeout=1,
+                               proxies=self._proxies(request_proxy, '127.0.0.2'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._asked_for(redirected), ['/capabilities'],
+                         'the first hop was not reached directly')
+        self.assertEqual(self._asked_for(asked_request),
+                         [f'http://127.0.0.1:{origin.server_port}/other'],
+                         'the proxy of the request was lost on the redirect')
+        self.assertEqual(seen, [], 'the second hop was reached past the proxy')
+
+    def test_a_proxy_turned_off_for_the_request_wins_over_the_proxy_of_the_session(self):
+        """a request which turns the proxy off is answered directly, on every hop"""
+        session_proxy, asked_session = self._proxy()
+        origin, seen = self._answering('127.0.0.1')
+        hop, redirected = self._redirecting('127.0.0.2', 'http://127.0.0.1:'
+                                                         f'{origin.server_port}/other')
+        url = f'http://127.0.0.2:{hop.server_port}/capabilities'
+        session = GuardedSession()
+        self.addCleanup(session.close)
+        session.proxies = self._proxies(session_proxy, '')
+        response = session.get(url, timeout=1, proxies={'http': '', 'https': ''})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._asked_for(redirected), ['/capabilities'])
+        self.assertEqual(self._asked_for(seen), ['/other'],
+                         'a hop of a request without proxy was sent to the proxy of the session')
+        self.assertEqual(asked_session, [], 'a turned off proxy was still asked')
+
+    def test_the_no_proxy_of_the_environment_diverts_only_a_session_which_trusts_it(self):
+        """the environment is asked for the bypass only where it is trusted anyway
+
+        The map of these tests carries no bypass list of its own, so the environment is the
+        only one left to answer the question - which is exactly what a session that does not
+        trust it must not be asked about.
+        """
+        os.environ['NO_PROXY'] = '127.0.0.1'
+        for trust_env in (True, False):
+            with self.subTest(trust_env=trust_env):
+                proxy, asked = self._proxy()
+                origin, seen = self._answering('127.0.0.1')
+                url = f'http://127.0.0.1:{origin.server_port}/capabilities'
+                session = GuardedSession()
+                self.addCleanup(session.close)
+                session.trust_env = trust_env
+                session.proxies = {'http': proxy, 'https': proxy}
+                response = session.get(url, timeout=1)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self._asked_for(seen),
+                                 ['/capabilities'] if trust_env else [],
+                                 'the service was not reached directly')
+                self.assertEqual(self._asked_for(asked),
+                                 [] if trust_env else [url],
+                                 'the environment decided the proxy of a session '
+                                 'which does not trust it')
+
+    def test_a_proxy_of_any_key_is_not_asked_for_an_excluded_address(self):
+        """the keys `requests.utils.select_proxy` answers a proxy from
+
+        A proxy is configured per scheme, per scheme and host, or for every scheme, and the
+        bypass has to cover the destination of each of them: one key which is missed leaves an
+        excluded address behind the proxy, which is the bug of #1953. The map holds the proxy
+        under this one key only, so that the lookup has to reach it.
+        """
+        for key in ('http://127.0.0.1', 'http', 'all://127.0.0.1', 'all'):
+            with self.subTest(key=key):
+                proxy, asked = self._proxy()
+                origin, seen = self._answering('127.0.0.1')
+                session = GuardedSession()
+                self.addCleanup(session.close)
+                session.proxies = {key: proxy, 'no_proxy': '127.0.0.1'}
+                request = Request('GET', f'http://127.0.0.1:{origin.server_port}/capabilities')
+                response = session.send(request.prepare(), timeout=1)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self._asked_for(seen), ['/capabilities'])
+                self.assertEqual(asked, [],
+                                 f'the excluded address was sent to the "{key}" proxy')
 
 
 @CLOSED

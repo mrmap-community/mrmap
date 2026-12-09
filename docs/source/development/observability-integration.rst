@@ -371,6 +371,154 @@ No outbound request carries a trace header. The client-side instrumentors are no
 installed at all, so nothing injects one into an OGC request, a harvest fetch or a
 redirect of either.
 
+The HTTP latency dashboard (#1781)
+==================================
+
+The metrics side of this integration becomes readable through one provisioned
+Grafana dashboard: ``docker/grafana/provisioning/dashboards/jsons/mrmap_http_latency.json``,
+uid ``mrmap-http-latency``, picked up by the file provider of
+``docker/grafana/provisioning/dashboards/mrmap.yml`` and addressed to the
+``victoriametrics`` datasource of ``docker/grafana/provisioning/datasources/vm.yml``.
+That file is the only provisioning change of #1781: no custom panel backend, no
+API, no alert rule - the native query support of the store answers every panel.
+
+What it reads is the stream the live half of ``scripts/otlp_storage_smoke.py``
+proves is ingested: the seconds histogram ``http.server.request.duration`` of
+#1779 arrives at the OTLP receiver of VictoriaMetrics and is stored under its
+Prometheus-compatible names ``http_server_request_duration_seconds_bucket``,
+``_sum`` and ``_count``, with the View's two dimensions as the labels
+``http_route`` and ``http_response_status_code`` and the bucket boundary as
+``le``. Nothing else is queried - no method, no raw path, no user - because
+the View of #1779 projects those two dimensions and nothing else.
+
+.. list-table:: the panels and the one formula family they run
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Panel
+     - Query, all on the histogram family, and every selector of every panel
+       carries ``service_name="mrmap-http"``
+   * - Request rate
+     - ``sum(rate(..._count[$__rate_interval]))``
+   * - Error rate (5xx)
+     - the same rate under ``http_response_status_code=~"5.."``
+   * - p50, p95, p99 (stats, and all three again as one timeseries)
+     - ``histogram_quantile(q, sum(rate(..._bucket[$__rate_interval])) by (le))``
+   * - Slow rate (> 0.4 s)
+     - ``sum(rate(..._count[...])) - sum(rate(..._bucket{le="0.4"}[...]))``
+   * - Slow requests in range (> 0.4 s)
+     - the same subtraction over ``increase(...[$__range])``
+   * - Slow rate by route (> 0.4 s)
+     - the rate subtraction grouped ``by (http_route)``, as a table
+
+The service label is a literal of the JSON rather than a dashboard variable, so
+no reader can empty it into a wildcard - and it is the *default* role name.
+``OTEL_SERVICE_NAME`` wins over that name, as the settings table above says, so
+a deployment which names its web tier differently has to write that name into
+the panels; until it does, its requests are not on this dashboard.
+
+The slow panels carry the dashboard's one business rule, and it is the same
+boundary the legacy ``LogSlowRequestsMiddleware`` draws: the cumulative
+``le="0.4"`` bucket counts what is *at or below* 0.4 s, so the total count
+minus that bucket is what is *strictly above* it - the same strictness as the
+middleware's ``request_duration_ms > threshold_ms`` at its 400 ms default
+(``MRMAP_SLOW_REQUEST_THRESHOLD_MS``). That equality is owed to the View of
+#1779, which pins ``0.4`` among the explicit buckets precisely for this
+comparison; a request of exactly 0.4 s is at-or-below on both sides.
+
+Four boundaries of comparison are worth knowing before a difference between the
+two counts is read as a discrepancy:
+
+* the instrumentor inserts its own middleware at the front of ``MIDDLEWARE``
+  (``OTEL_PYTHON_DJANGO_MIDDLEWARE_POSITION``, which this deployment leaves
+  unset and which defaults to ``0``), so its clock runs over every other
+  middleware of this project and the view. The legacy middleware is the *last*
+  entry of ``MIDDLEWARE``, so its clock runs over the view call alone: time
+  spent outside the view is slow on the dashboard and silent in the log line;
+* a view which raises never reaches the middleware's warning branch - it warns
+  only after ``get_response`` returned - while Django turns the exception into
+  a ``500`` response before the instrumentor's response phase runs, so such a
+  request is counted here and not there;
+* both clocks stop at the returned response object, so neither times a
+  streaming body beyond its headers. That is a limitation the two share, not a
+  difference between them;
+* they are not the same clock either: the instrumentor records
+  ``timeit.default_timer()`` seconds into the buckets, the middleware
+  subtracts ``timezone.now()`` and keeps whole milliseconds.
+
+Neither count is sampled: the histogram is recorded for every request the
+instrumentor sees - the 0.01 sampler rate applies to spans only - apart from
+the paths an operator names in ``OTEL_PYTHON_DJANGO_EXCLUDED_URLS``. Each
+expression sums over the replicas of the role, so the panels are the whole
+population of the fleet, not one worker's share.
+
+The legacy dumps stay the authoritative slow-request evidence until #1782
+retires the middleware. The dashboard is the readable aggregate, not the
+record, and #1782 is the issue which has to compare the two counts on real
+traffic - with the four differences above explained rather than averaged away -
+before anything is retired.
+
+No-data never renders as a healthy zero, which ADR-0003 requires of any
+reader of this stream: no expression calls ``vector()``, and every stat leaves
+no-data as ``N/A`` rather than as a value. The error rate is the one panel
+which does answer zero, and it asks twice to keep that zero honest: the 5xx
+rate divided by ``(total > 0)`` - a filter which drops the division when no
+request was counted at all - and, as the ``or`` alternative, that same
+``(total > 0)`` multiplied by zero. Traffic without a single 5xx therefore
+reads an exact 0 %, while no traffic and no telemetry leave both branches
+empty and read ``N/A``. The stats are instant queries, so a writer which
+stopped exporting reads ``N/A`` once the window of its own expression has
+rolled past the last sample the store accepted; until then ``rate()`` answers
+from the samples still inside the window, which is the store's arithmetic
+rather than a dashboard which smiles.
+
+The panels carry no trace links. Exemplars are off by design (#1779) and
+traces arrive at the 0.01 sampler rate, so a link from a percentile to "the"
+trace would name a coincidence. The slow-request record of the legacy
+middleware is no link either: it names its path, duration, status, method and
+the SQL of the request, and carries no trace identifier, so the two streams
+are matched by route and by time rather than by an id. The dashboard's own
+text panel says both of these, so the reader learns it where they would
+otherwise look for the link.
+
+These rules are executable, not prose. The offline half of
+``scripts/otlp_storage_smoke.py`` needs neither docker nor network, is run in CI
+through ``scripts/check_repo_tooling.sh``, reads the committed JSON through the
+provider's directory and rejects a foreign metric, a look-alike counter family,
+a bare family reference (which the Prometheus-compatible API of the store does
+not serve at all), a fabricated zero, a stat which renders no-data as a value,
+a quantile without ``by (le)``, a slow formula without the ``le="0.4"`` term,
+and a target on another datasource. Its live half does not re-check those
+shapes - it runs them. It lays down a schedule it has predicted point by point
+(nine cumulative points per series, fifteen seconds apart, two writers of which
+one restarts inside the window, a successful and a failed series each, carrying
+observations of 0.05 s, of exactly 0.4 s and of 0.9 s) under the service name
+the dashboard selects, and then asks the store the committed expressions
+themselves, verbatim and with their window resolved. The answers have to be the
+rate of that schedule, the count of the observations strictly above the cutoff
+- and not the count which would also read the ones of exactly 0.4 s as slow -
+the same count over ``increase()``, the quantiles the buckets interpolate and
+the failed share of the total; the restarted writer has to read as the writer it
+is rather than as one whose traffic stopped, and the per-route table has to
+group by the route it was exported with. Three further streams pin the empty
+end of the same expressions: traffic without any 5xx answers an exact zero, a
+counter which never grew answers nothing, and a service which never exported
+answers nothing. ``scripts/test_otlp_storage_smoke.py`` pins that each offline
+rule fires on the defect it forbids.
+
+The live half starts containers, so it belongs inside the host-wide test lock
+and it is the step which needs a docker daemon: on a runner without one it
+cannot run, and the acceptance of this section is then an open item for a
+maintainer machine rather than a passed check. Neither half renders the panels
+in Grafana; that stays the manual look, recorded in the harness's own
+``LIMITATIONS``.
+
+::
+
+    python3 scripts/otlp_storage_smoke.py             # offline: compose contract, payloads, dashboard rules
+    flock -x /tmp/mrmap-test.lock -c \
+      'python3 scripts/otlp_storage_smoke.py --live --json evidence.json'
+
 Deferred, and what to do about it
 =================================
 

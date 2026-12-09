@@ -923,12 +923,23 @@ def cmd_version(args):
                                   and base_parts[0] == 0
                                   and cand_parts[0] == 0)
             owed = []
-            if required == "major" and not moved_major and not minor_for_breaking:
-                owed.append(
-                    f"a breaking change requires a major bump (or the "
-                    f"reviewed 0.x minor reading, which needs "
-                    f"policy.breaking_below_1_0='minor' and major 0): "
-                    f"{baseline_version} -> {candidate_version}")
+            if required == "major":
+                # The reviewed 0.x reading names WHICH bump a breaking change
+                # owes while the major is 0; it is not an exemption from
+                # bumping, so the minor move has to have been made.
+                if minor_for_breaking:
+                    if not moved_minor:
+                        owed.append(
+                            "a breaking change requires a minor bump (the "
+                            "reviewed 0.x reading of "
+                            "policy.breaking_below_1_0='minor'): "
+                            f"{baseline_version} -> {candidate_version}")
+                elif not moved_major:
+                    owed.append(
+                        f"a breaking change requires a major bump (or the "
+                        f"reviewed 0.x minor reading, which needs "
+                        f"policy.breaking_below_1_0='minor' and major 0): "
+                        f"{baseline_version} -> {candidate_version}")
             elif required == "minor" and not moved_minor:
                 owed.append(
                     f"a feature requires a minor bump: {baseline_version} -> "

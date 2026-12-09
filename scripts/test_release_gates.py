@@ -706,25 +706,27 @@ def test_version_breaking_needs_a_breaking_line():
               "the breaking change", code == 0, err)
 
 
-def _released_repo(tmp, policy=None, version="0.2.0"):
-    """A fixture whose baseline manifest names a released 0.1.0 that the
-    checkout also carries as the published tag, with the candidate version
-    committed on top of it. The changelog already carries the '**Breaking:**'
-    line so these tests decide the BUMP question and not the note question.
+def _released_repo(tmp, policy=None, version="0.2.0", baseline="0.1.0"):
+    """A fixture whose baseline manifest names a released `baseline` that the
+    checkout also carries as the published tag `v<baseline>`, with the candidate
+    version committed on top of it. The changelog already carries the
+    '**Breaking:**' line so these tests decide the BUMP question and not the
+    note question.
 
     The tag is not decoration: a `--promotion` run resolves the baseline through
-    `refs/tags/v0.1.0` and reads the baseline version off that commit, which is
-    what makes the fixture answer the same question the published release does.
+    `refs/tags/v<baseline>` and reads the baseline version off that commit, which
+    is what makes the fixture answer the same question the published release does.
     """
-    repo = make_repo(tmp, changelog_notes=True)
+    repo = make_repo(tmp, changelog_notes=True, version=baseline)
     (repo / "CHANGELOG.md").write_text(
         (repo / "CHANGELOG.md").read_text(encoding="utf-8").replace(
             "### Added", "### Changed\n- **Breaking:** the fixture change\n\n"
             "### Added"), encoding="utf-8")
-    _set_manifest(repo, policy)
-    commit_all(repo, "chore(release): the reviewed manifest of the published 0.1.0")
-    git(repo, "tag", "v0.1.0", "HEAD")
-    if version != "0.1.0":
+    _set_manifest(repo, policy, version=baseline)
+    commit_all(repo, "chore(release): the reviewed manifest of the published "
+                     f"{baseline}")
+    git(repo, "tag", f"v{baseline}", "HEAD")
+    if version != baseline:
         (repo / "VERSION").write_text(version + "\n", encoding="utf-8")
         commit_all(repo, "chore(release): the version of the candidate")
     return repo
@@ -732,7 +734,10 @@ def _released_repo(tmp, policy=None, version="0.2.0"):
 
 def _set_manifest(repo, policy=None, version="0.1.0"):
     policy_default = {"breaking_below_1_0": "major"}
-    manifest = {"mode": "released", "version": version, "source": "v0.1.0",
+    # The source is the tag of the version named, never a fixed one: a promotion
+    # refuses a manifest whose source is not `v<version>`, and the fixture has to
+    # be able to name a published release other than the first one.
+    manifest = {"mode": "released", "version": version, "source": f"v{version}",
                 "document": None,
                 "policy": policy if policy is not None else policy_default}
     (repo / "scripts" / "release_contract_baseline.json").write_text(
@@ -769,6 +774,75 @@ def test_version_bump_policy():
                                     "--promotion"], repo)
         check("version: the reviewed 0.x minor reading accepts 0.1.0 -> 0.2.0 "
               "for a breaking change", code == 0, err)
+
+
+def test_version_breaking_0_x_minor_reading_still_owes_the_minor_bump():
+    """The reviewed 0.x reading says WHICH bump a breaking change owes while the
+    major is 0 - it is not a waiver of the bump.
+
+    The review of #1940 caught the gate reading it as one: any 0.x-to-0.x move
+    satisfied the breaking requirement, so a promotion published 0.2.1 from
+    0.2.0 with a breaking change inside it. A patch number is the reading SemVer
+    reserves for changes that break nothing, so the minor move the knob names has
+    to be the move that is actually made.
+    """
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = _released_repo(tmp, policy={"breaking_below_1_0": "minor"},
+                              baseline="0.2.0", version="0.2.1")
+        branch_from_develop(repo)
+        (repo / "backend" / "notify" / "x.py").write_text("X = 1\n",
+                                                          encoding="utf-8")
+        commit_all(repo, "feat!: drop a public field")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a breaking change promoted at a patch move (0.2.0 -> "
+              "0.2.1) is refused under the reviewed 0.x minor reading",
+              code == 1 and "a breaking change requires a minor bump" in err
+              and "Traceback" not in err, err)
+        # The same range on an ordinary pull request stays green: VERSION moves
+        # in the planner's release pull request (#1581), not in the feature
+        # branch that owes the bump, so the pull request is told what the next
+        # release has to become instead of being refused for a move it may not
+        # make. Without this half the rule becomes a demand to bump VERSION on
+        # every feature pull request - circular against #1581.
+        code, out, err = run_gates(["version", "--base", "develop"], repo)
+        check("version: an ordinary pull request that owes that minor bump is "
+              "told, not refused",
+              code == 0 and "note" in out
+              and "a breaking change requires a minor bump" in out,
+              f"{out}{err}")
+
+    # The reading pays for itself where the move it demands is made: the minor
+    # move it names, and the major move of leaving 0.x, are both promotable.
+    for version, why in (("0.3.0", "the minor move the 0.x reading demands"),
+                         ("1.0.0", "the major move out of 0.x")):
+        with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+            repo = _released_repo(tmp, policy={"breaking_below_1_0": "minor"},
+                                  baseline="0.2.0", version=version)
+            branch_from_develop(repo)
+            (repo / "backend" / "notify" / "x.py").write_text(
+                "X = 1\n", encoding="utf-8")
+            commit_all(repo, "feat!: drop a public field")
+            code, out, err = run_gates(["version", "--base", "develop",
+                                        "--promotion"], repo)
+            check(f"version: a breaking change is promoted at 0.2.0 -> "
+                  f"{version} ({why})", code == 0, f"{out}{err}")
+
+    # The other half of the same rule, so that fixing the 0.x reading cannot
+    # quietly drop the requirement: outside it, a breaking change owes the major
+    # move and a patch move is refused too.
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = _released_repo(tmp, baseline="1.0.0", version="1.0.1")
+        branch_from_develop(repo)
+        (repo / "backend" / "notify" / "x.py").write_text("X = 1\n",
+                                                          encoding="utf-8")
+        commit_all(repo, "feat!: drop a public field")
+        code, out, err = run_gates(["version", "--base", "develop",
+                                    "--promotion"], repo)
+        check("version: a breaking change promoted at a patch move (1.0.0 -> "
+              "1.0.1) is refused under the major rule",
+              code == 1 and "a breaking change requires a major bump" in err
+              and "Traceback" not in err, err)
 
 
 def test_version_equal_and_backwards():
@@ -1478,6 +1552,7 @@ def main():
             test_version_required_config_needs_a_note,
             test_version_breaking_needs_a_breaking_line,
             test_version_bump_policy,
+            test_version_breaking_0_x_minor_reading_still_owes_the_minor_bump,
             test_version_equal_and_backwards,
             test_a_released_baseline_naming_the_wrong_tag_is_refused,
             test_semver_precedence_not_dot_splitting,

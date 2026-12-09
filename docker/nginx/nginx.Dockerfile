@@ -56,7 +56,7 @@ RUN MRMAP_BUILD_REVISION="${MRMAP_BUILD_REVISION}" npm run build
 # Base build Image for Backend
 ##############################################################
 
-FROM python:3.15.2-alpine3.24 AS backend-compile-image
+FROM python:3.15.3-alpine3.24 AS backend-compile-image
 ARG MRMAP_PRODUCTION
 
 RUN apk update && \

@@ -756,7 +756,7 @@ services:
       - mrmap-internal
 
   pgadmin:
-    image: dpage/pgadmin4:9.19
+    image: dpage/pgadmin4:9.20
     restart: unless-stopped
     hostname: "pgadmin"
     environment:

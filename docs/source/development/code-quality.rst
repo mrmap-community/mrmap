@@ -284,21 +284,59 @@ ignores or duplicate per-CVE issues; remediate the package/image and rerun the w
 Dependency Graph, Dependabot alerts and automated security fixes are repository settings which
 a maintainer owns. Renovate remains the update bot; monitoring does not change that strategy.
 The pinned Trivy FS result currently detects both npm lockfiles. Python coverage is separate:
-``backend/requirements.txt`` is an unpinned dependency manifest in this Trivy mode, not a
-demonstrated lockfile coverage target. Record it explicitly as unsupported until an exported
-lock or compatible scanner is verified. This does not mean binary scanning or a release gate
+``backend/requirements.txt`` includes ``.requirements/base.txt``, ``dev.txt`` and ``docs.txt``;
+these requirements are not demonstrated coverage targets of the current Trivy FS report.
+Python dependency-file coverage is unsupported until an exported lock or compatible scanner
+is verified. This does not mean binary scanning or a release gate
 has been implemented.
 
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Run <https://github.com/mrmap-community/mrmap/actions/runs/48522677645> demonstrates successful
-scan upload infrastructure and retained artifacts, but it does not by itself prove that a
-real known-vulnerable alert closed after a fix. A maintainer must record the Code Scanning alert
-identifier, category/ref, fingerprint, state and reason before and after the controlled change,
-and repeat it for the same logical target. Synthetic findings must not be published under stable
-monitoring categories. Failed, empty or target-missing scans must be retained as evidence and
-must not be used to mark any alert resolved.
+The maintainer's 2026-12-10 verification used the actual GitHub REST API alert and
+instance exports on ``refs/heads/develop`` and the retained reports from
+`monitoring run 48522677645 <https://github.com/mrmap-community/mrmap/actions/runs/48522677645>`_.
+The run scanned both published MrMap images, the nine external stable Compose
+services (PostGIS, Redis, HAProxy, VictoriaLogs, VictoriaMetrics, VictoriaTraces,
+Grafana, pgAdmin and Flower), and both npm lockfiles. Other architectures,
+unpublished candidate images and development-only images are outside this run's scope.
+
+GitHub may group findings with the same rule, package and location across
+categories. The most recent instance alone is therefore not a per-container
+inventory. The following actual alert instances demonstrate independent states
+under the same alert:
+
+* `Alert 146 (BusyBox) <https://github.com/mrmap-community/mrmap/security/code-scanning/146>`_:
+  ``trivy-stable-backend`` and ``trivy-stable-frontend`` were fixed; the PostGIS,
+  Redis, Grafana and pgAdmin categories remained open.
+* `Alert 136 (SQLite) <https://github.com/mrmap-community/mrmap/security/code-scanning/136>`_:
+  the backend category was fixed while PostGIS, pgAdmin and Flower remained open.
+* `Alert 211 (OpenFGA) <https://github.com/mrmap-community/mrmap/security/code-scanning/211>`_
+  and `alert 375 (Go x/net) <https://github.com/mrmap-community/mrmap/security/code-scanning/375>`_
+  showed fixed Grafana instances.
+
+The fixed instances report revision ``fae6278``, while the sampled open instances
+report ``4c462f9``. All sampled instances use the same workflow analysis key
+and develop ref. The evidence supports automatic per-category closure, not an
+exhaustive audit of every finding or a verification of individual SARIF
+fingerprint values.
+
+For a complete per-container assessment, inspect the raw JSON/SARIF artifacts
+and the alert's instances rather than counting only top-level alert records.
+For example, the following read-only command lists an alert's instances:
+
+.. code-block:: console
+
+   gh api --paginate 'repos/mrmap-community/mrmap/code-scanning/alerts/146/instances?per_page=100'
+
+The `failed dependency scan 148412095210 <https://github.com/mrmap-community/mrmap/actions/runs/48334584919/job/148412095210>`_
+shows that SARIF generation and publication were both skipped after the scan
+step failed. The offline regression suite (``python3 scripts/test_vulnerability_monitoring.py``)
+checks the inventory and lockfile guards, including complete zero-finding
+reports and missing or empty inventories. It runs in the existing Script tests
+workflow and requires ``jq``. These checks do not prove every possible scanner
+failure mode. Synthetic findings must not be published under stable monitoring
+categories; failed, empty or target-missing scans must not mark alerts resolved.
 
 Repository settings
 -------------------

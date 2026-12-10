@@ -7,7 +7,7 @@ django-simple-history==3.13.0
 # adds filtersets for use in views
 django-filter==26.2
 # adds object permissions
-django-guardian==3.5.2
+django-guardian==3.5.3
 # adds mptt tree model
 django-mptt2==0.3.0
 # adds redis cache backend for django

@@ -1496,6 +1496,12 @@ SILENT_NOTES = ("# Changelog\n\n## Unreleased\n\n"
                 "## [0.1.0] - 2023-03-23\n\n- the first shape of it all\n")
 
 
+def released_baseline_matches_checkout(manifest, checkout_version):
+    return (manifest.get("mode") == "released"
+            and manifest.get("source") == "v" + manifest["version"]
+            and GATES.semver_cmp(manifest["version"], checkout_version) <= 0)
+
+
 def scenario_bump_policy(tmp):
     """What each commit class demands of a version, against a released baseline.
 
@@ -1508,15 +1514,24 @@ def scenario_bump_policy(tmp):
     tag gets, is asserted from the walk's own fixture rather than from this
     checkout, because #1940 moved the committed manifest to `released`.
     """
-    committed = json.loads(
-        (REPO / "scripts" / "release_contract_baseline.json").read_text(
-            encoding="utf-8"))
-    check("this checkout's committed manifest is the released baseline of #1940",
-          committed["mode"] == "released"
-          and committed["version"] == (REPO / "VERSION").read_text().strip()
-          and committed["source"] == "v" + committed["version"],
-          f"{committed['mode']} {committed.get('version')} "
-          f"{committed.get('source')}")
+    committed = GATES.read_baseline(REPO, GATES.BASELINE_DEFAULT)
+    checkout_version = CANON.read_version(REPO)
+    check("this checkout's released baseline has a matching tag and is no newer than VERSION",
+          released_baseline_matches_checkout(committed, checkout_version),
+          f"{committed.get('mode')} {committed.get('version')} "
+          f"{committed.get('source')} against {checkout_version}")
+
+    for checkout, source, expected in (
+        ("0.3.0", "v0.2.0", True),
+        ("0.2.0", "v0.2.0", True),
+        ("0.1.0", "v0.2.0", False),
+        ("0.3.0", "v0.3.0", False),
+    ):
+        manifest = {"mode": "released", "version": "0.2.0", "source": source}
+        check(f"released baseline 0.2.0 from {source} against {checkout}: "
+              f"expected {'accepted' if expected else 'rejected'}",
+              released_baseline_matches_checkout(manifest, checkout) == expected)
+
     w = DryRun(tmp, "bump-pre-baseline")
     report = w.dir / "pre.json"
     w.write(planned_release_files(CANDIDATE_VERSION))

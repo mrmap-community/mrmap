@@ -75,7 +75,7 @@ RUN /usr/local/bin/python -m pip install --upgrade pip && \
 ##############################################################
 # Final Image
 ##############################################################  
-FROM nginx:1.31.10-alpine-slim AS production-image
+FROM nginx:1.31.11-alpine-slim AS production-image
 
 RUN apk upgrade --no-cache
 

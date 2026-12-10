@@ -58,11 +58,8 @@ RUN MRMAP_BUILD_REVISION="${MRMAP_BUILD_REVISION}" npm run build
 
 FROM python:3.15.3-alpine3.24 AS backend-compile-image
 ARG MRMAP_PRODUCTION
-# See the production stage for why the refresh token has to be named in the RUN.
-ARG MRMAP_ALPINE_REFRESH=""
 
-RUN echo "alpine os refresh: ${MRMAP_ALPINE_REFRESH:-none}" && \
-  apk upgrade --no-cache && \
+RUN apk upgrade --no-cache && \
   apk add --no-cache build-base gdal libressl-dev
 
 ENV VIRTUAL_ENV=/opt/venv
@@ -80,16 +77,7 @@ RUN /usr/local/bin/python -m pip install --upgrade pip && \
 ##############################################################  
 FROM nginx:1.31.10-alpine-slim AS production-image
 
-# This stage ships the OS package set of the nginx base image, so a CVE fixed in
-# the Alpine community repository only reaches a deployment once the base image
-# is refreshed AND the installed packages are upgraded to it. Upgrading before
-# the COPYs keeps the content layers below independent of the package refresh.
-# The token is named in the RUN so that passing it is what busts this layer's
-# cache: a security rebuild passes a new value together with a fresh base image
-# pull, an ordinary build keeps the cached layer.
-ARG MRMAP_ALPINE_REFRESH=""
-RUN echo "alpine os refresh: ${MRMAP_ALPINE_REFRESH:-none}" && \
-  apk upgrade --no-cache
+RUN apk upgrade --no-cache
 
 COPY --from=frontend-compile-image /app/dist /var/www/mrmap/frontend/
 COPY --from=backend-compile-image ./static /var/www/mrmap/backend/

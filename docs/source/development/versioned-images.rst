@@ -297,45 +297,34 @@ Not wired on purpose
 Current OS packages
 ===================
 
-Neither image ships an application runtime of its own: what a scanner reports is
-the package set of the Alpine base image plus what the Dockerfile adds. A CVE
-Alpine has already fixed therefore reaches a deployment only if the build does
-two things, and ``apk update`` alone does neither - it refreshes the index and
-then resolves every *installed* package to the version it already has. Both
-Dockerfiles run ``apk upgrade --no-cache`` in every stage that installs OS
-packages and in both final stages, which ship the base image's packages while
-adding nothing themselves (#1958: busybox, libcrypto3, libssl3 and sqlite-libs of
-the published images trailed the repository). ``--no-cache`` is what makes the
-refresh real: it is apk's ``--cache=no``, so the indexes are fetched again instead
-of being read from a build that ran before the fix existed.
+The final images include the Alpine packages from their base images and any
+packages installed by their Dockerfiles. Both Dockerfiles run
+``apk upgrade --no-cache`` before adding OS packages and in both final stages,
+so vendor fixes can reach the deployed images. ``apk update`` alone only
+refreshes the package index; it does not upgrade installed packages.
 
-An upgrade is a cache-dependent step, so it is pinned to a token the way the
-frontend's api args are (#1027): each stage that upgrades declares
-``ARG MRMAP_ALPINE_REFRESH=""`` and names it in the ``RUN`` that upgrades. An
-ordinary build passes nothing, gets the empty default and stays on its cached
-layer; a security build passes a new value, which changes that instruction's
-cache key and rebuilds the layer and everything above it:
+The two candidate builds in ``release-images.yml`` use the native
+``pull: true`` and ``no-cache: true`` inputs of Docker Build-Push-Action.
+The former refreshes the base images, the latter ensures the OS upgrade
+instructions run even on a repeated build. Release builds do not import or
+export the unused release layer cache. Ordinary development builds retain
+their existing cache policy. The release still promotes the exact smoke-tested
+and attested candidate digests, never a separate rebuild.
+
+To reproduce a fresh production build locally, use the same build contexts and
+production arguments:
 
 .. code:: console
 
-    $ docker build --pull --build-arg MRMAP_ALPINE_REFRESH="$(date +%F)" \
+    $ docker build --pull --no-cache --build-arg MRMAP_PRODUCTION=True \
         -f docker/backend/alpine.Dockerfile ./backend
+    $ docker build --pull --no-cache --build-arg MRMAP_BUILD_REVISION="$(git rev-parse HEAD)" \
+        -f docker/nginx/nginx.Dockerfile .
 
-``--pull`` is the other half of the refresh: without it a builder that still has
-the base image tagged locally never asks the registry for the newer one. The
-frontend image is refreshed the same way with ``-f docker/nginx/nginx.Dockerfile
-./``. Omitting ``--target`` builds the final stage of each file, which is the
-stage that ships the packages.
-
-What the release workflow does *not* do is decide this: ``release-images.yml``
-passes no refresh arg and sets no ``pull`` or ``no-cache`` option, so a release
-build is a cached build and publishes the packages its builder already has. That
-is the right default for a release - the bytes should come from the commit, not
-from the day the runner last pulled - and it means a base image fix is not
-something a release can be waited into. Both base images are pinned by tag
-(``python:3.15.3-alpine3.24``, ``nginx:1.31.10-alpine-slim``), so a candidate that
-has to carry a fix is built with the two flags above, and the scan of the
-published digest is what confirms the versions actually moved.
+Verify the actual installed package versions and scan the final image ID or
+candidate digest with a current Trivy vulnerability database before promoting
+a security release. A successful build alone is not evidence that a CVE is
+fixed.
 
 Guards
 ======
@@ -370,14 +359,11 @@ stops mounting the source over the application. The other asserts the applicatio
 code is copied into the backend image with its ownership intact, which is the fact
 that makes a digest a release rather than a venv.
 
-A further group reads the two Dockerfiles themselves, instruction by instruction
-and stage by stage: a stage that installs OS packages must also
-``apk upgrade --no-cache`` them ahead of its first ``apk add``, both final stages
-must upgrade even where they add nothing, and the upgrade's ``RUN`` must name
-``MRMAP_ALPINE_REFRESH`` - the token whose empty default keeps an ordinary build
-on its cached layer. Restoring the ``apk update`` of #1958 turns the suite red,
-including in the frontend's final stage, which no earlier check had reason to look
-at.
+The Alpine package regression checks require ``apk upgrade --no-cache``
+before the first ``apk add`` in the relevant stages and in both final stages.
+They also require ``pull: true`` and ``no-cache: true`` in the actual inputs
+of both release build steps. Removing any of these requirements fails the
+suite; actual package versions still require a fresh build and scan.
 
 The registry-facing rules need no registry: the fake answers ``imagetools inspect``
 and ``create`` from a state file, so re-publishing identical content reports the

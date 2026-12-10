@@ -859,16 +859,6 @@ def alpine_package_checks() -> None:
             check(f"{dockerfile.name} stage {stage} line {lineno}: apk upgrade refetches the "
                   "repository indexes", "--no-cache" in text,
                   f"a cached index resolves to the same old versions: {text}")
-            # The refresh is a cache-dependent step, so the token that busts the
-            # layer has to sit in the very instruction that upgrades (#1027).
-            check(f"{dockerfile.name} stage {stage} line {lineno}: the upgrade names "
-                  "MRMAP_ALPINE_REFRESH", "MRMAP_ALPINE_REFRESH" in text,
-                  f"without it a security rebuild stays cached: {text}")
-            check(f"{dockerfile.name} stage {stage}: MRMAP_ALPINE_REFRESH is declared in the "
-                  "stage that upgrades",
-                  any(head == "ARG" and re.search(r'\bARG\s+MRMAP_ALPINE_REFRESH=""', text)
-                      for head, text, _ in body),
-                  "an empty default keeps an ordinary build on its cached layer")
             if any(APK_ADD.search(text) for text, _ in runs):
                 # Upgrade and add share a layer on purpose, so the order that
                 # matters is the order of the commands inside the instruction.
@@ -882,6 +872,20 @@ def alpine_package_checks() -> None:
                 check(f"{dockerfile.name} stage {stage}: the apk upgrade runs before the first "
                       "apk add", bool(events) and events[0][2] == "upgrade",
                       f"{[(kind, lineno) for lineno, _, kind in events]}")
+
+    # Inspect the actual inputs of each release build-push step.
+    for job in ("build-backend", "build-frontend"):
+        block = workflow_steps.job_block(read(WORKFLOW), job)
+        lines = block.splitlines()
+        start = next(i for i, line in enumerate(lines)
+                     if "uses: docker/build-push-action@" in line)
+        end = next((i for i in range(start + 1, len(lines))
+                    if lines[i].startswith("      - ")), len(lines))
+        inputs = workflow_steps.region(lines[start:end], "with", 8)
+        for option in ("pull", "no-cache"):
+            check(f"{job}: {option} is enabled for the release image build",
+                  workflow_steps.scalar(inputs, option, 10) == "true",
+                  "\n".join(inputs))
 
     # The upgrade needs root, so it must stay in the root section of the runtime
     # stage: dropping privileges before it would break the image (#1799).

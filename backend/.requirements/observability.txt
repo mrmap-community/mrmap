@@ -5,9 +5,8 @@
 # ever imported (system.telemetry returns before its first SDK import), so the
 # disabled stack runs no telemetry code, thread or request.
 #
-# Pinned to the one release train ADR-0003 evaluated: the API, the SDK and the
-# OTLP/HTTP exporter from the 1.45.2 line, the instrumentors from 0.66b2 of the
-# contrib train. Only what the integration actually calls is listed: the Django
+# The SDK and instrumentors must require the same semantic-conventions version.
+# Only what the integration actually calls is listed: the Django
 # and Celery instrumentors and the OTLP/HTTP exporter. The deferred instrumentors
 # of the ADR - SQL, Redis, the requests/OGC client, the ASGI handler and the log
 # exporter - are deliberately NOT required here, so no deployment can enable one
@@ -15,8 +14,8 @@
 # arrive as a hard dependency of the Django instrumentor, which uses its attribute
 # collection helpers; that is not a second HTTP layer - the Django middleware is
 # the only thing which opens a server span.)
-opentelemetry-api==1.45.2
-opentelemetry-sdk==1.45.2
-opentelemetry-exporter-otlp-proto-http==1.45.2
-opentelemetry-instrumentation-django==0.66b2
-opentelemetry-instrumentation-celery==0.66b2
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-instrumentation-django==0.67b1
+opentelemetry-instrumentation-celery==0.67b1

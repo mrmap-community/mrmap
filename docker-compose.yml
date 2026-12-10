@@ -65,7 +65,7 @@ x-otel-env: &otel-env
 services:
 
   postgis:
-    image: postgis/postgis:18-3.6-alpine
+    image: postgis/postgis:18-3.7-alpine
     # Every service in this file declares the same restart policy (#901): after
     # a host reboot the docker engine brings the whole stack back and the
     # backend's readiness wait plus the healthcheck-gated depends_on converge

@@ -42,6 +42,18 @@ Through a proxy both ends are judged: the proxy as the peer, and - for a tunneli
 the tunnel target as the endpoint. A *forwarding* proxy is judged as the peer only; it is the
 deployment's own choice, and the endpoint behind it is judged by that proxy.
 
+A deployment which reaches the outside through a proxy names the addresses it can reach itself
+in ``NO_PROXY``. ``requests`` honours that list for the proxies of the *environment* only, never
+for a proxy handed over explicitly - and the registry hands one over explicitly for every
+registration, in ``settings.PROXIES``. `GuardedHTTPAdapter` therefore asks the matcher of
+``requests`` itself for every hop and drops the proxy of an excluded destination, so an internal
+endpoint is reached directly while everything else still goes the configured way. The question is
+asked at the transport of a single hop, and not for the request as a whole, because the proxy
+mapping of a request has to reach the redirect chain unmodified: ``requests`` resolves the proxy
+of every hop from it, and a mapping which was emptied for the excluded first hop would send the
+following hops - and a proxy configured for the request itself - straight to the proxy of the
+session.
+
 A refusal is raised as ``requests.exceptions.ConnectionError``, the error every caller which
 already copes with an unreachable endpoint catches: a refused endpoint reads as unreachable,
 which is what the operator sees and what the registration reports.
@@ -57,6 +69,7 @@ from django.conf import settings
 from requests import Session
 from requests.adapters import HTTPAdapter
 from requests.exceptions import ConnectionError
+from requests.utils import select_proxy, should_bypass_proxies
 from urllib3 import connectionpool
 from urllib3.exceptions import ConnectTimeoutError
 
@@ -384,6 +397,11 @@ class GuardedHTTPAdapter(HTTPAdapter):
     keyword argument, because urllib3 builds its pool cache key from exactly the keywords it
     knows: an unknown one is a TypeError on the first request instead of a guarded
     connection. The proxy managers get the same swap, which is what judges the proxy itself.
+
+    ``NO_PROXY`` is decided here too, on the way to the transport of a single hop, and not for
+    the request as a whole: the map ``requests`` threads through the redirect chain has to stay
+    whole, because the proxy of every hop -- including one handed over for the request itself
+    -- is read out of it. See `GuardedHTTPAdapter.send`.
     """
 
     def init_poolmanager(self, *args, **kwargs):
@@ -394,6 +412,37 @@ class GuardedHTTPAdapter(HTTPAdapter):
         manager = super().proxy_manager_for(*args, **kwargs)
         manager.pool_classes_by_scheme = GUARDED_POOL_CLASSES
         return manager
+
+    def send(self, request, *args, proxies=None, **kwargs):
+        """Sends one hop, without a proxy where ``NO_PROXY`` excludes its address
+
+        Only the transport of this hop is built without a proxy, the map is handed on
+        unmodified: ``requests`` resolves the proxy of every redirect hop from that one map, so
+        a map emptied for the excluded hop takes the proxy away from the hops behind it too and
+        trades a proxy which was configured for the request itself for the one of the session.
+
+        The header of a preceding hop is dropped here because ``rebuild_proxies`` wrote it from
+        the map which is still in place, while this hop reaches the endpoint on its own: the
+        credential of a proxy belongs to that proxy alone.
+        """
+        if _bypasses_proxy(request.url, proxies):
+            request.headers.pop('Proxy-Authorization', None)
+            proxies = {}
+        return super().send(request, *args, proxies=proxies, **kwargs)
+
+
+def _bypasses_proxy(url, proxies):
+    """Whether ``url`` is excluded from the proxy which ``proxies`` would send it to
+
+    Both questions are answered by ``requests`` itself, so that the same lookup and the same
+    ``NO_PROXY`` syntax decide here as decide for the transport: the exclusion is asked only
+    for a URL which is routed through a proxy at all -- a destination which needs none has
+    nothing to be excluded from -- and the list it is judged by is the one of the map, or the
+    one of the environment where the map carries none.
+    """
+    if not proxies or not select_proxy(url, proxies):
+        return False
+    return should_bypass_proxies(url, no_proxy=proxies.get('no_proxy'))
 
 
 class GuardedSession(Session):
@@ -411,3 +460,18 @@ class GuardedSession(Session):
         adapter = GuardedHTTPAdapter()
         self.mount('http://', adapter)
         self.mount('https://', adapter)
+
+    def send(self, request, **kwargs):
+        """Sends ``request`` with the proxy of the caller, or the one of the session
+
+        The map is not touched, except where the session does not trust the environment:
+        ``requests`` judges a map which carries no ``no_proxy`` entry by the ``NO_PROXY`` of the
+        environment, and a session which does not trust the environment must not be diverted by
+        it. An empty entry answers that question in the language of ``requests`` itself, and it
+        travels with the redirect chain, where the same question is asked again. The exclusion
+        of a hop is decided by the adapter, see `GuardedHTTPAdapter.send`.
+        """
+        proxies = kwargs.get('proxies', self.proxies)
+        if proxies and not self.trust_env:
+            kwargs['proxies'] = dict(proxies, no_proxy='')
+        return super().send(request, **kwargs)

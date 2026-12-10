@@ -169,20 +169,25 @@ The version policy, which needs a released baseline
 ===================================================
 
 The bump question - patch, minor, major - is decidable only from a released
-baseline, and this checkout has none: Q1 of #1578 names ``v0.2.0`` as the first
-published tag and #1800 verifies the oldest supported baseline in front of it,
-so ``scripts/release_contract_baseline.json`` stays in ``pre-baseline`` mode and the
-committed reading reports the required class as an advisory. The walk alone
-cannot show the class rules, and the suite does not pretend otherwise. It asserts
-the committed pre-baseline reading first, then runs the same tools against a copy
-of the manifest in ``released`` mode at the baseline version - the content the
-first published release will commit - for each class:
+baseline, and this checkout has one: #1940 committed the manifest of the
+published ``v0.2.0`` release, so ``scripts/release_contract_baseline.json`` is in
+``released`` mode and the committed reading is what a promotion of this range is
+judged by. The suite asserts that committed reading first, then runs the same
+tools against a copy of the manifest in ``released`` mode at the baseline version
+- the content the first published release committed - and names the commit that
+carries that version by the tag of its release, so a promotion run resolves its
+range the way the published release does. It then asks each class the two
+questions that belong apart: the promotion, which decides, and the ordinary pull
+request, which records the same verdict as an owed bump. The walk alone cannot
+show the class rules, and the suite does not pretend otherwise.
 
 - a feature demands a minor bump, and ``0.1.0 -> 0.2.0`` is one;
 - a fix demands a patch bump, and ``0.1.0 -> 0.1.1`` is one;
 - a class-less range demands no bump and may keep the baseline version, while a
-  patch-worthy range that keeps it is refused and a candidate behind the baseline
-  is refused rather than floored to it;
+  patch-worthy range that keeps it only owes an ordinary pull request the bump -
+  the promotion of that same candidate is refused, because the baseline still
+  stands in front of it - and a candidate that moved backwards is refused rather
+  than floored to it;
 - a breaking change below 1.0 passes as the reviewed 0.x minor reading of the
   manifest's own ``breaking_below_1_0`` knob - but only with the evidence the
   gate names: the same candidate whose notes stay silent is still refused;

@@ -1656,6 +1656,11 @@ const en = lodashMerge(
         updated_with_errors: "Element updated, but some related items could not be saved |||| %{smart_count} elements updated, but some related items could not be saved",
         created_with_errors: "Element created, but some related items could not be saved |||| %{smart_count} elements created, but some related items could not be saved",
       },
+      validation: {
+        // the fallback of the schema-driven `uri` format, which only http(s)
+        // URLs satisfy; a schema that describes itself says that instead
+        url: "Must be a valid http(s) URL",
+      },
     },
     resources: {
 

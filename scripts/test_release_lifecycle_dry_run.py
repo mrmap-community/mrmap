@@ -98,7 +98,6 @@ SUMMARY_STEP = "Summarise the evidence this publication stands on"
 TIME_BUDGET_S = float(os.environ.get("RELEASE_DRY_RUN_TIMEOUT_S", "600"))
 TOOLS = ["release_gates.py", "canonical_version.py",
          "pr_classify", "migration_graph_smoke.py",
-         "release_contract_baseline.json", "release_contract_exceptions.json",
          "release_upgrade_baseline.json", "release_lifecycle.json"]
 # the runtime facts the promotion gate owes, and which nothing here may fabricate
 BACKEND_DIGEST = "sha256:" + "a" * 64
@@ -276,12 +275,28 @@ def commit_all(root, message):
 BASE_VERSION = "0.1.0"
 CANDIDATE_VERSION = "0.2.0"
 PRERELEASE_VERSION = "0.2.0-rc.1"
+# The walk's own contract baseline, written into every throw-away repo instead of
+# the reviewed manifest of this checkout. Copying that manifest coupled the walk to
+# whichever reading the last release left behind: with the baseline of #1940
+# published it read every scenario as a released 0.2.0 whose candidate was BEHIND.
+# A lifecycle walk starts from a project that has never published, so that is the
+# state it declares for itself; the released reading stays a state each scenario
+# moves to on its own terms (bump_walk, the advisory scenario).
+BASELINE_FIXTURE = {
+    "mode": "pre-baseline",
+    "policy": {"reviewed_0_x": True,
+               "breaking_below_1_0": "minor",
+               "declared_on": ["#1578", "#1800"]},
+}
+# No range_boundary: the bootstrap pin is only read by a `--promotion` version
+# run, and this walk drives a promotion through the workflow's own steps. The
+# gate-level rule is exercised where the pin is real, in test_release_gates.py.
 
 
 def base_files(version):
-    """The mrmap-shaped base: the real tools, the real reviewed contract content
-    of this checkout, a canonical version with its projection, and the migration
-    baseline the upgrade gate protects."""
+    """The mrmap-shaped base: the real tools, the walk's own contract baseline,
+    a canonical version with its projection, and the migration baseline the
+    upgrade gate protects."""
     files = {
         "VERSION": version + "\n",
         "backend/MrMap/version.py": CANON.render_projection(version),
@@ -309,13 +324,13 @@ def base_files(version):
         previous = name
     files["backend/registry/migrations/0001_initial.py"] = migration_file(
         [], ADD_FIELD)
-    for rel in ("scripts/release_contract_baseline.json",
-                "scripts/release_contract_exceptions.json",
-                "scripts/release_upgrade_baseline.json"):
-        files[rel] = (REPO / rel).read_text(encoding="utf-8")
+    files["scripts/release_contract_baseline.json"] = (
+        json.dumps(BASELINE_FIXTURE, indent=2) + "\n")
+    # an empty ledger of its own: the reviewed one guards the migration graph of
+    # a real upgrade, and a throw-away walk has no released range to be inside
+    files["scripts/release_contract_exceptions.json"] = json.dumps({"exceptions": []})
     for tool in TOOLS:
         files[f"scripts/{tool}"] = (HERE / tool).read_text(encoding="utf-8")
-    files["scripts/release_contract_exceptions.json"] = json.dumps({"exceptions": []})
     return files
 
 
@@ -503,6 +518,17 @@ class DryRun:
         return self.sh([sys.executable, str(self.repo / "scripts"
                                             / "release_gates.py"),
                         "--root", str(self.repo), *argv])
+
+    def tag_baseline(self, version, commit):
+        """Name a commit the tag the published release carries.
+
+        A `--promotion` version run resolves the reviewed range pin through
+        `refs/tags/<source>`, so a walk that drives the promotion of a released
+        baseline has to answer the same question the real repository does.
+        """
+        git("tag", "-a", "-m", f"v{version}", f"v{version}", commit,
+            cwd=self.repo)
+        git("push", "-q", "origin", f"refs/tags/v{version}", cwd=self.repo)
 
     # -- driving the promotion workflow -------------------------------------
     #
@@ -1094,8 +1120,9 @@ def scenario_no_release_changes(tmp):
     # the red half of the same rule, and what actually guards it: the bump
     # question is only decidable against a RELEASED baseline (Q1 of #1578 names
     # v0.2.0 as the first one, and #1800 stands in front of it). While the
-    # committed manifest says pre-baseline a missing minor bump is an advisory;
-    # the refusal needs the reviewed manifest that names a version.
+    # manifest says pre-baseline a missing minor bump is an advisory, and so it
+    # stays for an ordinary pull request of a released range - the refusal
+    # belongs to the promotion, which is the only thing that may publish.
     w.write({"app.txt": "a reviewed feature\n"})
     w.commit("feat: something a deployment can ask for")
     proc = w.gates("version", "--report", str(w.dir / "version-advisory.json"))
@@ -1117,10 +1144,15 @@ def scenario_no_release_changes(tmp):
     manifest["source"] = "v" + BASE_VERSION
     w.write({"scripts/release_contract_baseline.json":
              json.dumps(manifest, indent=2) + "\n"})
-    proc = w.gates("version")
-    check("with a released baseline the same feat is refused",
-          proc.returncode == 1 and "same precedence as the baseline" in
+    w.tag_baseline(BASE_VERSION, w.baseline_commit)
+    proc = w.gates("version", "--promotion")
+    check("a promotion is refused the version that never moved past the baseline",
+          proc.returncode == 2 and "Baseline must precede the candidate" in
           proc.stderr, stderr_head(proc))
+    proc = w.gates("version")
+    check("the ordinary pull request of the same range only owes the bump",
+          proc.returncode == 0 and "same precedence as the baseline" in
+          proc.stdout, stderr_head(proc))
     w.git_restore()
 
 
@@ -1406,7 +1438,8 @@ def scenario_prerelease(tmp):
           f"{w.remote_tags()} {w.gh_state()['releases']}")
 
 
-def bump_walk(tmp, name, message, version, *, notes=None, policy=None):
+def bump_walk(tmp, name, message, version, *, notes=None, policy=None,
+              promotion=True):
     """One commit class, planned onto a released baseline; returns its report.
 
     Each class gets its own walk on purpose: the version gate reads the RANGE
@@ -1415,20 +1448,26 @@ def bump_walk(tmp, name, message, version, *, notes=None, policy=None):
     as a feature. One walk per class keeps the answer about one commit.
     `policy` overrides the 0.x knob, which is how the manifest's own reading is
     exercised without editing the reviewed file of this checkout.
+
+    `promotion` runs the gate the way the promotion job runs it: the class rules
+    decide the candidate. An ordinary pull request asks the same questions but
+    only records the answer, which is the half the review of #1940 asked to keep
+    apart - see the stalled candidate the policy scenario walks both ways.
     """
-    committed = json.loads(
-        (REPO / "scripts" / "release_contract_baseline.json").read_text(
-            encoding="utf-8"))
-    manifest = dict(committed, mode="released", version=BASE_VERSION,
+    w = DryRun(tmp, name)
+    # the published baseline is a tag, and a `--promotion` run resolves the
+    # range start through it, so the walk names the commit that carries the
+    # baseline version exactly the way the promotion that published it did.
+    manifest = dict(BASELINE_FIXTURE, mode="released", version=BASE_VERSION,
                     source="v" + BASE_VERSION, document=None)
     if policy:
-        manifest["policy"] = dict(committed["policy"], **policy)
-    w = DryRun(tmp, name)
+        manifest["policy"] = dict(BASELINE_FIXTURE["policy"], **policy)
     w.write({"scripts/release_contract_baseline.json":
              json.dumps(manifest, indent=2) + "\n"})
     w.commit("chore: the reviewed PR that flips the baseline to released")
     git("push", "-q", "origin", "HEAD:refs/heads/develop", cwd=w.repo)
     base = git("rev-parse", "HEAD", cwd=w.repo).stdout.strip()
+    w.tag_baseline(BASE_VERSION, w.baseline_commit)
     w.write({"VERSION": version + "\n",
              "backend/MrMap/version.py": CANON.render_projection(version),
              ".release-please-manifest.json":
@@ -1439,8 +1478,15 @@ def bump_walk(tmp, name, message, version, *, notes=None, policy=None):
     w.commit(message)
     git("push", "-q", "origin", "HEAD:refs/heads/develop", cwd=w.repo)
     path = w.dir / "report.json"
-    proc = w.gates("version", "--base", base, "--report", str(path))
-    return proc, json.loads(path.read_text(encoding="utf-8"))
+    argv = ["version", "--base", base, "--report", str(path)]
+    if promotion:
+        argv.append("--promotion")
+    proc = w.gates(*argv)
+    # a cannot-run writes no report on purpose: a gate that could not decide
+    # leaves no file behind for the promotion to consume.
+    report = (json.loads(path.read_text(encoding="utf-8"))
+              if path.exists() else {})
+    return proc, report
 
 
 BREAKING_NOTES = (
@@ -1450,21 +1496,42 @@ SILENT_NOTES = ("# Changelog\n\n## Unreleased\n\n"
                 "## [0.1.0] - 2023-03-23\n\n- the first shape of it all\n")
 
 
+def released_baseline_matches_checkout(manifest, checkout_version):
+    return (manifest.get("mode") == "released"
+            and manifest.get("source") == "v" + manifest["version"]
+            and GATES.semver_cmp(manifest["version"], checkout_version) <= 0)
+
+
 def scenario_bump_policy(tmp):
     """What each commit class demands of a version, against a released baseline.
 
     The bump question of the version gate is decidable only from a released
-    baseline, and this checkout has none (Q1 of #1578 fixed v0.2.0 as the first
-    published tag and #1800 verifies the oldest baseline before it), so the green
-    walk alone cannot show the class rules of the issue: patch, minor, major and
-    the reviewed 0.x reading. The scenario therefore runs the tools against a
-    copy of the manifest in `released` mode at 0.1.0 - the content the first
-    published release will commit - and asserts the committed pre-baseline
-    reading first, which is what stands in today.
+    baseline, and the strict answer is the one the promotion job gets: an
+    ordinary pull request records the same verdict as an advisory, so the
+    scenario runs the tools against a copy of the manifest in `released` mode at
+    0.1.0 - the content the first published release committed - and asks both
+    ways. The pre-baseline reading, which is what a range before any published
+    tag gets, is asserted from the walk's own fixture rather than from this
+    checkout, because #1940 moved the committed manifest to `released`.
     """
-    committed = json.loads(
-        (REPO / "scripts" / "release_contract_baseline.json").read_text(
-            encoding="utf-8"))
+    committed = GATES.read_baseline(REPO, GATES.BASELINE_DEFAULT)
+    checkout_version = CANON.read_version(REPO)
+    check("this checkout's released baseline has a matching tag and is no newer than VERSION",
+          released_baseline_matches_checkout(committed, checkout_version),
+          f"{committed.get('mode')} {committed.get('version')} "
+          f"{committed.get('source')} against {checkout_version}")
+
+    for checkout, source, expected in (
+        ("0.3.0", "v0.2.0", True),
+        ("0.2.0", "v0.2.0", True),
+        ("0.1.0", "v0.2.0", False),
+        ("0.3.0", "v0.3.0", False),
+    ):
+        manifest = {"mode": "released", "version": "0.2.0", "source": source}
+        check(f"released baseline 0.2.0 from {source} against {checkout}: "
+              f"expected {'accepted' if expected else 'rejected'}",
+              released_baseline_matches_checkout(manifest, checkout) == expected)
+
     w = DryRun(tmp, "bump-pre-baseline")
     report = w.dir / "pre.json"
     w.write(planned_release_files(CANDIDATE_VERSION))
@@ -1472,9 +1539,8 @@ def scenario_bump_policy(tmp):
     git("push", "-q", "origin", "HEAD:refs/heads/develop", cwd=w.repo)
     proc = w.gates("version", "--base", w.baseline_commit, "--report", str(report))
     pre = json.loads(report.read_text(encoding="utf-8"))
-    check("the committed pre-baseline manifest still reports the required class",
+    check("a pre-baseline manifest still reports the required class",
           proc.returncode == 0 and pre["mode"] == "pre-baseline"
-          and committed["mode"] == "pre-baseline"
           and pre["baseline_version"] is None and pre["required_bump"] == "minor"
           and any("no released baseline" in note for note in pre["advisories"]),
           f"{pre['mode']} {pre['required_bump']} {pre['advisories']}")
@@ -1492,22 +1558,39 @@ def scenario_bump_policy(tmp):
           stderr_head(proc))
 
     proc, none = bump_walk(tmp, "bump-none",
-                           "docs: a change of no release class", "0.1.0")
+                           "docs: a change of no release class", "0.1.0",
+                           promotion=False)
     check("a class-less range demands no bump and may keep the baseline version",
           proc.returncode == 0 and none["required_bump"] is None,
           stderr_head(proc))
 
     proc, stalled = bump_walk(tmp, "bump-stalled",
                               "fix: a fix that forgot to move the version",
+                              "0.1.0", promotion=False)
+    check("a patch-worthy range only owes an ordinary pull request a bump",
+          proc.returncode == 0 and stalled["problems"] == []
+          and stalled["required_bump"] == "patch" and stalled["advisories"],
+          f"{proc.returncode} {stalled['problems']} {stalled['advisories']}")
+
+    proc, stalled = bump_walk(tmp, "bump-stalled-promotion",
+                              "fix: a fix that forgot to move the version",
                               "0.1.0")
-    check("a patch-worthy range that keeps the baseline version is refused",
+    check("the same candidate is no release to promote: the baseline still "
+          "stands in front of it",
+          proc.returncode == 2
+          and "Baseline must precede the candidate" in proc.stderr,
+          stderr_head(proc))
+
+    proc, half = bump_walk(tmp, "bump-minor-owed",
+                           "feat: a feature that only moved the patch", "0.1.1")
+    check("a feature that did not move the minor is refused by the promotion",
           proc.returncode == 1
-          and "same precedence as the baseline"
-          in " ".join(stalled["problems"]), stderr_head(proc))
+          and "a feature requires a minor bump" in " ".join(half["problems"]),
+          stderr_head(proc))
 
     proc, back = bump_walk(tmp, "bump-backwards",
                            "fix: a fix that moved the version the wrong way",
-                           "0.0.9")
+                           "0.0.9", promotion=False)
     check("a candidate behind the baseline is refused, not floored to it",
           proc.returncode == 1
           and "BEHIND the baseline" in " ".join(back["problems"]),
@@ -1543,7 +1626,9 @@ def scenario_bump_policy(tmp):
           stderr_head(proc))
     check("the class rules ran on a copy: this checkout's manifest is untouched",
           json.loads((REPO / "scripts" / "release_contract_baseline.json")
-                     .read_text(encoding="utf-8"))["mode"] == "pre-baseline",
+                     .read_text(encoding="utf-8"))
+          == json.loads(git("show", "HEAD:scripts/release_contract_baseline.json",
+                            cwd=REPO).stdout),
           "the scenario edited reviewed content")
 
 
@@ -1771,6 +1856,12 @@ def main(argv=None):
         return 2
 
     tmp = Path(tempfile.mkdtemp(prefix="mrmap-lifecycle-dry-run-"))
+    # the tools must never rewrite the checkout they are run against; the
+    # scenarios below run against copies, so a change here is a real leak
+    untouched_before = {name: (REPO / name).read_bytes()
+                        for name in ("VERSION", "CHANGELOG.md",
+                                     "scripts/release_contract_baseline.json",
+                                     "scripts/release_contract_exceptions.json")}
     try:
         try:
             steps, incomplete = run_green_walk(tmp, lifecycle)
@@ -1796,6 +1887,10 @@ def main(argv=None):
             if timeout:
                 check(f"scenario {name}", False, timeout)
         blocked = blocked_items(lifecycle)
+        for name, before in untouched_before.items():
+            check(f"the dry run left {name} untouched",
+                  (REPO / name).read_bytes() == before,
+                  "a tool rewrote a file of the checkout it was run against")
         interface_checks(lifecycle, steps)
         report = {
             "generated": now(),

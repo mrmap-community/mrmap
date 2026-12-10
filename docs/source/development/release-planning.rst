@@ -87,12 +87,21 @@ The window
        promptly after a promotion.
 
     The merged-but-untagged guard: if a release PR is merged on the target
-    branch and no tag matches it, the planner refuses to open new release PRs
-    ("untagged, merged release PRs outstanding - aborting",
-    ``manifest.js::createPullRequests``). Merging the planner's pull request is
-    therefore not a stand-alone act: it belongs to the promotion run that
-    answers it with a tag. The planner never invents the missing tag itself -
-    which is exactly the property #1581 requires of ``develop``.
+    branch and no tag matches it, the planner is meant to refuse to open new
+    release PRs ("untagged, merged release PRs outstanding - aborting",
+    ``manifest.js::createPullRequests``). That is the behaviour #1581 relied on
+    when it let ``develop`` carry a merged plan with no tag, and it did not
+    hold. Measured on the repository: after the 0.2.0 plan of #1681 merged, the
+    push that merged it opened a second plan, for 0.3.0 (#1934), while the
+    promotion of 0.2.0 (#1933) was still queued and no ``v0.2.0`` tag existed.
+    The two changelogs listed the same commits twice - 157 entries each, 153 of
+    them identical. With no tag to anchor on, the planner had fallen back to
+    ``last-release-sha`` of ``release-please-config.json`` and replanned the
+    whole window, and the guard that reads the pull-request search API never
+    fired. So the planner no longer decides *whether* it runs: the workflow of
+    #1935 asks the question in the open, before the action, and stands down
+    until the version ``develop`` carries is a published stable release whose
+    tag commit ``develop`` carries. See *Deferring the next plan* below.
 
 The parsing
     A commit contributes only what ``conventional-commits-parser`` reads from
@@ -178,6 +187,50 @@ The synthetic suite pins the gap itself (``a bang title alone prepares nothing
 and says so in the log``) so that a future release-please that closes it shows
 up as a failing scenario, not as a silent change of behaviour.
 
+Deferring the next plan
+------------------------
+#1935 moves the answer to "may a new version be planned yet?" out of the
+planner and into ``release-planning.yml``, in front of the action, where the
+offline suite can execute it. The planner still computes the version; it no
+longer decides whether it runs. One step, *Verify the last release is published
+and synchronized*, reads ``develop`` as it is now - a checkout of
+``refs/heads/develop`` at full depth, fetched by name, never the ref or SHA
+that triggered the run, because a queued ``workflow_dispatch`` still carries
+the SHA it was created at - and asks of the version ``VERSION`` carries:
+
+=============================================  =========  ==========================================
+state of the release ``v<VERSION>``            the step   because
+=============================================  =========  ==========================================
+``VERSION=0.1.0`` and no ``v*`` tags           plan       the historical bootstrap of #1578
+the GitHub release does not exist              skip       ``release-promotion.yml`` has not published
+                                                          this version yet
+the release is a draft or a prerelease         skip       it is not a published stable release
+the release is published, the tag is absent    **fail**   a promotion died between its two writes
+the tag's commit is not on ``develop``         skip       publish, then merge ``master`` into
+                                                          ``develop``
+published, and ``develop`` carries the tag     plan       the steady state
+anything the step cannot read                  **fail**   a guard that skips on an outage is how an
+                                                          unpublished version gets planned again
+=============================================  =========  ==========================================
+
+Two rows carry a decision worth naming. The bootstrap exemption is limited to the approved historical ``0.1.0``
+version with no ``v*`` tags. A missing tag for a later version, even in a
+repository with no version tags, does not authorize planning. And the fourth skip is the synchronisation half of the issue's title -
+the promotion of #1584 cuts the tag on the release branch, so the tag reaches
+``develop`` only with the ``master`` → ``develop`` merge that follows a release.
+A plan made before that merge is the duplicate of #1934: the same commits,
+counted a second time. The skip says so, and names the remedy.
+
+A deferred run is green, not red. The step records why it stood down and the
+planner step is skipped by ``if: steps.last_release.outputs.plan == 'true'``,
+which keeps the queue unblocked; the next push to ``develop``, the weekly
+schedule or a manual dispatch asks again. The reviewed ``release_as`` override
+changes *which* version is planned, never *whether* planning is allowed at all.
+The step writes nothing - the release and the tag belong to
+``release-promotion.yml`` - and it asks nothing the job was not already given:
+no new permission, no new secret beyond the job's own ``GITHUB_TOKEN``, no
+script file, no dependency, no state between runs.
+
 Operational notes
 ------------------
 * Checks on the PR the planner opens: GitHub does not run workflows for the
@@ -191,8 +244,10 @@ Operational notes
   ``Release-As`` footer and ``BEGIN_COMMIT_OVERRIDE`` in a description that
   travels into the merge message. Everything else stays the history's answer.
 * Merging the release PR belongs to a promotion run of #1584 (see the guard
-  above); an uncoordinated merge freezes the planner with a loud warning
-  rather than double-planning.
+  above). An uncoordinated merge does not freeze the planner: it measured as a
+  second plan over the same commits (#1934), which then sits unmergeable until
+  the promotion catches up. The preflight of #1935 is what keeps that queue
+  clear now.
 * When the window distance nears ``commit-search-depth``, raise the key - or,
   better, land the promotion that anchors windows on tags; the offline suite
   fails before a truncation can ever happen.
@@ -202,8 +257,9 @@ Running the suites
 .. code-block:: console
 
     $ python3 scripts/test_release_planning.py
-    # config/manifest/workflow/changelog/projection coherence; offline, stdlib,
-    # seconds; part of scripts/check_repo_tooling.sh
+    # config/manifest/workflow/changelog/projection coherence, and the preflight
+    # of #1935 executed against throwaway repositories with a scripted gh;
+    # offline, stdlib, seconds; part of scripts/check_repo_tooling.sh
 
     $ npm install --prefix /tmp/rp release-please@17.11.2
     $ MRMAP_RELEASE_PLEASE_JS=/tmp/rp/node_modules/release-please/build/src/bin/release-please.js \
@@ -219,14 +275,21 @@ the command that makes it real, like the docker-probing suites of
 
 What could not be measured
 ---------------------------
-Two behaviours speak through APIs the offline mock does not carry, and are
-recorded from the tool's source instead of from a run: the merged-but-untagged
-guard (it reads the pull-request search API) and the pull-request link in a
-changelog entry (the local mode used by the dry runs associates pull requests
+One behaviour speaks through an API the offline mock does not carry and is
+recorded from the tool's source instead of from a run: the pull-request link in
+a changelog entry (the local mode used by the dry runs associates pull requests
 by regex on the subject and links the commit; the hosted action reads the
 association from the same GraphQL query that carries the commit message, so
-the entry links the pull request). Both belong to the first real planning run
-on ``develop`` as its first observable, and that run is what review of this
+the entry links the pull request). It belongs to the first real planning run on
+``develop`` as its first observable, and that run is what review of this
 issue's pull request prepares.
+
+The merged-but-untagged guard stood in that list until it was observed on the
+live repository, and what it showed is recorded above: it did not fire, and the
+preflight of #1935 is the answer to that. What remains unmeasured offline is
+the preflight inside the hosted runner. The offline suite runs the step's own
+shell against throwaway repositories, a real ``git`` and a scripted ``gh``,
+which covers every decision it makes; the runner's environment around it - the
+checkout it is handed, the token it is given - is observable only in a run.
 
 .. _release-please: https://github.com/googleapis/release-please

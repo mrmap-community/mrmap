@@ -294,6 +294,38 @@ Not wired on purpose
   starts over.
 * **Multi-arch**, as above: not supported by any build path today.
 
+Current OS packages
+===================
+
+The final images include the Alpine packages from their base images and any
+packages installed by their Dockerfiles. Both Dockerfiles run
+``apk upgrade --no-cache`` before adding OS packages and in both final stages,
+so vendor fixes can reach the deployed images. ``apk update`` alone only
+refreshes the package index; it does not upgrade installed packages.
+
+The two candidate builds in ``release-images.yml`` use the native
+``pull: true`` and ``no-cache: true`` inputs of Docker Build-Push-Action.
+The former refreshes the base images, the latter ensures the OS upgrade
+instructions run even on a repeated build. Release builds do not import or
+export the unused release layer cache. Ordinary development builds retain
+their existing cache policy. The release still promotes the exact smoke-tested
+and attested candidate digests, never a separate rebuild.
+
+To reproduce a fresh production build locally, use the same build contexts and
+production arguments:
+
+.. code:: console
+
+    $ docker build --pull --no-cache --build-arg MRMAP_PRODUCTION=True \
+        -f docker/backend/alpine.Dockerfile ./backend
+    $ docker build --pull --no-cache --build-arg MRMAP_BUILD_REVISION="$(git rev-parse HEAD)" \
+        -f docker/nginx/nginx.Dockerfile .
+
+Verify the actual installed package versions and scan the final image ID or
+candidate digest with a current Trivy vulnerability database before promoting
+a security release. A successful build alone is not evidence that a CVE is
+fixed.
+
 Guards
 ======
 
@@ -326,6 +358,12 @@ still there - the ``!reset`` of the smoke override guards nothing if the base fi
 stops mounting the source over the application. The other asserts the application
 code is copied into the backend image with its ownership intact, which is the fact
 that makes a digest a release rather than a venv.
+
+The Alpine package regression checks require ``apk upgrade --no-cache``
+before the first ``apk add`` in the relevant stages and in both final stages.
+They also require ``pull: true`` and ``no-cache: true`` in the actual inputs
+of both release build steps. Removing any of these requirements fails the
+suite; actual package versions still require a fresh build and scan.
 
 The registry-facing rules need no registry: the fake answers ``imagetools inspect``
 and ``create`` from a state file, so re-publishing identical content reports the

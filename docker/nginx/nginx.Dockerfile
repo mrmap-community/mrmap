@@ -56,11 +56,11 @@ RUN MRMAP_BUILD_REVISION="${MRMAP_BUILD_REVISION}" npm run build
 # Base build Image for Backend
 ##############################################################
 
-FROM python:3.15.2-alpine3.24 AS backend-compile-image
+FROM python:3.15.3-alpine3.24 AS backend-compile-image
 ARG MRMAP_PRODUCTION
 
-RUN apk update && \
-  apk add --no-cache build-base gdal libressl-dev 
+RUN apk upgrade --no-cache && \
+  apk add --no-cache build-base gdal libressl-dev
 
 ENV VIRTUAL_ENV=/opt/venv
 RUN python3 -m venv $VIRTUAL_ENV
@@ -76,6 +76,8 @@ RUN /usr/local/bin/python -m pip install --upgrade pip && \
 # Final Image
 ##############################################################  
 FROM nginx:1.31.10-alpine-slim AS production-image
+
+RUN apk upgrade --no-cache
 
 COPY --from=frontend-compile-image /app/dist /var/www/mrmap/frontend/
 COPY --from=backend-compile-image ./static /var/www/mrmap/backend/

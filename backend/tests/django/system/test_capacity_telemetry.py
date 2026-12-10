@@ -18,6 +18,7 @@ issue:
     all stay bounded.
 """
 
+import re
 import time
 import uuid
 from contextlib import contextmanager
@@ -640,9 +641,69 @@ class SkippedFireTests(SignalSeamTestsMixin, TestCase):
             outcome=AttemptOutcome.SKIPPED.value).count(), 1)
 
 
+# The payload secrets of ``PrivacyBoundaryTests``: long, distinct, and each
+# carrying letters outside ``[0-9a-f]`` - a short hex-looking value can be a
+# substring of the task uuid, of an object address inside ``vars()`` or of a
+# timestamp inside the row's repr, which is what turned a green collector red
+# in job 148182241877 of workflow run 48269121286, where the canary ``abcd``
+# matched the generated uuid ``e94cadc4-3c3b-4218-a2d0-9a23abcd1639`` (#1950)
+
+#: the credential of the url below, a marker of its own: a collector which
+#: leaks only the password into a free text field must fail as loudly as one
+#: which leaks the whole url, so the two are asserted separately
+CANARY_CREDENTIAL = "ZQXK-CRED-CANARY-WHVLPTNG-9JQW"
+#: that credential as it rides the message of a secured service
+CANARY_ARG = f"https://svc:{CANARY_CREDENTIAL}@example.invalid/wms"
+CANARY_KWARG = "ZQXV-KWARG-CANARY-XMLHTPGQ-7JDN"
+
+#: everything the persisted row must stay free of
+CANARIES = (CANARY_CREDENTIAL, CANARY_ARG, CANARY_KWARG)
+
+#: a canary stays collision-proof against uuids and hex addresses only while
+#: it holds a letter beyond ``f``
+_NON_HEX = re.compile(r"[g-zG-Z]")
+
+
 @ENABLED
-class PrivacyBoundaryTests(TestCase):
+class PrivacyBoundaryTests(SignalSeamTestsMixin, TestCase):
     """No argument, url or payload can ever ride a sample row (#1330)."""
+
+    #: the uuid of the failing run, kept as this test's fixed identity: the
+    #: absence assertions are only meaningful for a row which really exists,
+    #: and a deterministic uuid keeps them reproducible (#1950)
+    TASK_ID = "e94cadc4-3c3b-4218-a2d0-9a23abcd1639"
+
+    def setUp(self):
+        reset_collector()
+        self.addCleanup(reset_collector)
+        CeleryTaskAttempt.objects.all().delete()
+
+    def record_attempt_with_payload(self):
+        """One successful attempt whose message reprs AND real args/kwargs
+        carry the canaries; answers the row the collector wrote for it."""
+        args = (CANARY_ARG,)
+        kwargs = {"token": CANARY_KWARG}
+        request = make_request(task_id=self.TASK_ID)
+        # the reprs celery puts on the message, of THE SAME objects the
+        # signals carry below - a canary which lived only in one of the two
+        # would leave half of the payload unobserved
+        request.argsrepr = repr(args)
+        request.kwargsrepr = repr(kwargs)
+        task = make_task(request)
+        with self._signal_seam():
+            task_prerun.send(sender=task, task_id=self.TASK_ID, task=task,
+                             args=args, kwargs=kwargs)
+            task_success.send(sender=task, retval=None)
+            summary = flush_attempts()
+
+        # without this, "the canary is not in the row" would also be answered
+        # by a collector which never wrote the attempt at all
+        self.assertEqual(summary["written"], 1)
+        self.assertEqual(CeleryTaskAttempt.objects.count(), 1)
+        row = CeleryTaskAttempt.objects.get(task_id=self.TASK_ID)
+        self.assertEqual(row.outcome, AttemptOutcome.SUCCESS.value)
+        self.assertEqual(row.task_name, "registry.tasks.test.work")
+        return row
 
     def test_field_inventory_holds_no_payload_field(self):
         names = {field.name for field in CeleryTaskAttempt._meta.fields}
@@ -658,24 +719,28 @@ class PrivacyBoundaryTests(TestCase):
     def test_request_payload_is_never_read_into_the_row(self):
         # the fake request carries an obvious secret in the task ARGS of the
         # execution; the collector never touches args/kwargs at all
-        request = make_request()
-        request.argsrepr = "https://user:hunter2@example.org/service"
-        request.kwargsrepr = '{"token": "abcd"}'
-        task = make_task(request)
-        with override_settings(CAPACITY_TELEMETRY_ENABLED=True,
-                               CAPACITY_TELEMETRY_COLLECT_ANY_PROCESS=True), \
-                patch("MrMap.celery.close_old_connections"), \
-                patch("MrMap.celery.connections.close_all"):
-            task_prerun.send(sender=task, task_id=request.get("id"), task=task,
-                             args=("https://user:hunter2@example.org",),
-                             kwargs={"token": "abcd"})
-            task_success.send(sender=task, retval=None)
-            flush_attempts()
-
-        row = CeleryTaskAttempt.objects.get()
+        row = self.record_attempt_with_payload()
         blob = repr(vars(row)) + str(row)
-        self.assertNotIn("hunter2", blob)
-        self.assertNotIn("abcd", blob)
+        for canary in CANARIES:
+            self.assertNotIn(canary, blob)
+
+    def test_payload_canaries_cannot_collide_with_the_row_material(self):
+        # the flake of #1950 was the assertion, not the collector: its canary
+        # was a substring of the task uuid. Checked against the markers' own
+        # shape and the fixed uuid this test writes its row under, so a canary
+        # which could collide is caught here, not in a red CI run.
+        self.assertIn(CANARY_CREDENTIAL, CANARY_ARG)
+        self.assertEqual(len(set(CANARIES)), len(CANARIES))
+        for canary in CANARIES:
+            self.assertTrue(
+                _NON_HEX.search(canary),
+                f"{canary!r} is hex-only and can collide with a uuid or an "
+                "object address (#1950)")
+            self.assertNotIn(canary, self.TASK_ID)
+        # the collision of #1950, reproduced deterministically: the canary of
+        # the failing run really is a substring of this uuid, which is exactly
+        # what the loop above rules out for the markers this test uses
+        self.assertIn("abcd", self.TASK_ID)
 
 
 class StorageLifecycleTests(TestCase):

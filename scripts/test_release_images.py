@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline regression suite for the release image build (#1799, epic #1577).
+"""Offline regression suite for the release image build (#1799, #1958, epic #1577).
 
 CI is the acceptance instance for this issue — this container cannot start a
 Docker daemon, so nothing here pretends to build an image. What it does instead
@@ -47,6 +47,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "release-images.yml"
 PROMOTION = ROOT / ".github" / "workflows" / "release-promotion.yml"
 COMPOSE = ROOT / "docker-compose.yml"
+BACKEND_DOCKERFILE = ROOT / "docker" / "backend" / "alpine.Dockerfile"
+NGINX_DOCKERFILE = ROOT / "docker" / "nginx" / "nginx.Dockerfile"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_steps  # noqa: E402  (same directory, same stdlib-only rule)
@@ -782,6 +784,123 @@ def image_content_checks() -> None:
 
 
 # --------------------------------------------------------------------------
+# 6b. the published images carry current Alpine OS packages (#1958)
+# --------------------------------------------------------------------------
+
+APK_ADD = re.compile(r"\bapk\s+add\b")
+APK_UPDATE = re.compile(r"\bapk\s+update\b")
+APK_UPGRADE = re.compile(r"\bapk\s+upgrade\b")
+STAGE_NAME = re.compile(r"\bAS\s+(\S+)", re.IGNORECASE)
+
+
+def dockerfile_instructions(path: Path) -> list:
+    """(stage, instruction, text, line) of every real instruction of a Dockerfile.
+
+    Comments and blank lines are dropped and continuation lines are joined with
+    their instruction, so a check can ask which stage a RUN belongs to (#1958).
+    """
+    instructions = []
+    stage = "<before the first FROM>"
+    buffer = []
+    start = 0
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.rstrip()
+        if not buffer and (not line.strip() or line.lstrip().startswith("#")):
+            continue
+        if not buffer:
+            start = lineno
+        buffer.append(line.strip())
+        if line.endswith("\\"):
+            continue
+        text = " ".join(buffer)
+        buffer = []
+        head = text.split(maxsplit=1)[0].upper()
+        if head == "FROM":
+            named = STAGE_NAME.search(text)
+            check(f"{path.name} line {start}: a FROM names its stage", bool(named), text)
+            stage = named.group(1) if named else stage
+        instructions.append((stage, head, text, start))
+    check(f"{path.name}: no instruction is left unterminated", not buffer)
+    return instructions
+
+
+def alpine_package_checks() -> None:
+    print("\n--- the published images carry current Alpine packages ---")
+    # Trivy reported busybox, libcrypto3, libssl3 and sqlite-libs of the
+    # published images as already fixed upstream (#1958). Both images ARE the
+    # package set of their Alpine base image plus their own `apk add`, so an
+    # `apk update` that is followed by no upgrade refreshes the index and
+    # installs nothing newer - the fixed versions never reach the digest.
+    for dockerfile, final_stage in ((BACKEND_DOCKERFILE, "runtime-image"),
+                                    (NGINX_DOCKERFILE, "production-image")):
+        stages = {}
+        for stage, head, text, lineno in dockerfile_instructions(dockerfile):
+            stages.setdefault(stage, []).append((head, text, lineno))
+        for stage, body in stages.items():
+            runs = [(text, lineno) for head, text, lineno in body if head == "RUN"]
+            upgrades = [(text, lineno) for text, lineno in runs if APK_UPGRADE.search(text)]
+            for text, lineno in runs:
+                if APK_UPDATE.search(text):
+                    check(f"{dockerfile.name} stage {stage} line {lineno}: an apk update is "
+                          "followed by an apk upgrade", bool(upgrades),
+                          "an `apk update` alone refreshes the index and installs nothing newer, "
+                          "which is how the fixed versions of #1958 never landed")
+            if not any(APK_ADD.search(text) for text, _ in runs) and stage != final_stage:
+                continue
+            # The final stage ships the base image's packages even where it
+            # installs nothing itself, so it has to upgrade all the same.
+            check(f"{dockerfile.name} stage {stage}: the OS packages of the base image are "
+                  "upgraded", len(upgrades) == 1,
+                  f"expected exactly one apk upgrade, saw lines "
+                  f"{[lineno for _, lineno in upgrades]}")
+            if len(upgrades) != 1:
+                continue
+            text, lineno = upgrades[0]
+            check(f"{dockerfile.name} stage {stage} line {lineno}: apk upgrade refetches the "
+                  "repository indexes", "--no-cache" in text,
+                  f"a cached index resolves to the same old versions: {text}")
+            if any(APK_ADD.search(text) for text, _ in runs):
+                # Upgrade and add share a layer on purpose, so the order that
+                # matters is the order of the commands inside the instruction.
+                events = sorted((lineno, match.start(), "upgrade")
+                                for text, lineno in runs
+                                for match in APK_UPGRADE.finditer(text)) + \
+                    sorted((lineno, match.start(), "add")
+                           for text, lineno in runs
+                           for match in APK_ADD.finditer(text))
+                events.sort()
+                check(f"{dockerfile.name} stage {stage}: the apk upgrade runs before the first "
+                      "apk add", bool(events) and events[0][2] == "upgrade",
+                      f"{[(kind, lineno) for lineno, _, kind in events]}")
+
+    # Inspect the actual inputs of each release build-push step.
+    for job in ("build-backend", "build-frontend"):
+        block = workflow_steps.job_block(read(WORKFLOW), job)
+        lines = block.splitlines()
+        start = next(i for i, line in enumerate(lines)
+                     if "uses: docker/build-push-action@" in line)
+        end = next((i for i in range(start + 1, len(lines))
+                    if lines[i].startswith("      - ")), len(lines))
+        inputs = workflow_steps.region(lines[start:end], "with", 8)
+        for option in ("pull", "no-cache"):
+            check(f"{job}: {option} is enabled for the release image build",
+                  workflow_steps.scalar(inputs, option, 10) == "true",
+                  "\n".join(inputs))
+
+    # The upgrade needs root, so it must stay in the root section of the runtime
+    # stage: dropping privileges before it would break the image (#1799).
+    instructions = dockerfile_instructions(BACKEND_DOCKERFILE)
+    upgrade_line = next((lineno for stage, head, text, lineno in instructions
+                         if stage == "runtime-image" and head == "RUN"
+                         and APK_UPGRADE.search(text)), None)
+    user_line = next((lineno for stage, head, text, lineno in instructions
+                      if stage == "runtime-image" and head == "USER"), None)
+    check("the backend runtime stage drops to mrmapuser only after the apk RUN",
+          upgrade_line is not None and user_line is not None and upgrade_line < user_line,
+          f"upgrade {upgrade_line}, USER {user_line}")
+
+
+# --------------------------------------------------------------------------
 # 7. the smoke override must not read the checkout
 # --------------------------------------------------------------------------
 
@@ -895,6 +1014,7 @@ def main() -> int:
     smoke_checks()
     provenance_checks()
     image_content_checks()
+    alpine_package_checks()
     override_checks()
     handover_checks()
     print(f"\n{'FAILED' if check.failed else 'OK'} "

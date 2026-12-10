@@ -5,17 +5,20 @@ FROM python:3.15.3-alpine3.24 AS compile-image
 ARG MRMAP_PRODUCTION
 
 RUN apk upgrade --no-cache && \
-    apk add --no-cache build-base gdal libressl-dev
+    apk add --no-cache build-base gdal libressl-dev \
+        freetype-dev lcms2-dev libavif-dev libjpeg-turbo-dev libwebp-dev \
+        libxcb-dev openjpeg-dev tiff-dev zlib-dev
 
 ENV VIRTUAL_ENV=/opt/venv
 RUN python3 -m venv $VIRTUAL_ENV
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 
-# build python dependencies    
+# Return to official Pillow wheels once their embedded Brotli is verified fixed.
+# The requirements install bypasses pip's cache, including locally built wheels.
 COPY ./.requirements /.requirements
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
     /usr/local/bin/python -m pip install --upgrade pip && \
-    pip install -r ./.requirements/base.txt
+    pip install --no-cache-dir --no-binary=Pillow -r ./.requirements/base.txt
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
     if [ "${MRMAP_PRODUCTION}" = "False" ] ; then pip install -r ./.requirements/dev.txt && pip install -r ./.requirements/docs.txt; fi
 
@@ -30,7 +33,9 @@ COPY --from=compile-image /opt/venv /opt/venv
 RUN addgroup -g 1000 mrmapgroup \
     && adduser -D -u 1000 -G mrmapgroup mrmapuser \
     && apk upgrade --no-cache \
-    && apk add --no-cache font-dejavu libpq netcat-openbsd yaml gettext gdal geos libressl py3-psycopg postgresql-client\
+    && apk add --no-cache font-dejavu libpq netcat-openbsd yaml gettext gdal geos libressl py3-psycopg postgresql-client \
+        'brotli-libs>=1.2.1' freetype lcms2 libavif libjpeg-turbo libwebp libwebpdemux libwebpmux \
+        libxcb openjpeg tiff zlib \
     && rm -rf /var/cache/apk/* \
     && mkdir -p /var/mrmap/backend/media \
     && mkdir -p /var/log/mrmap/backend \

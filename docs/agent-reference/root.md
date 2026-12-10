@@ -189,7 +189,7 @@ Backend paths are relative to `backend/`, frontend paths to `frontend/src/`.
   runs its offline suite; both are part of `scripts/check_repo_tooling.sh`.
   `scripts/release_gates.py` decides what a release candidate may claim (#1583, epic #1577): the
   OpenAPI/JSON:API contract diff against the committed baseline (the released baseline of the
-  published `v0.2.0`, whose OpenAPI snapshot is the artifact that promotion published and never a
+  published `v0.3.0`, whose OpenAPI snapshot is the artifact that promotion published and never a
   regenerated document, with the reviewed 0.x reading declared in the manifest), the version bump
   and the
   `### Migration notes` the range owes, the migration graph plus the staged #1180 boundaries and

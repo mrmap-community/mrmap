@@ -10,3 +10,5 @@
 .gitignore
 *.env
 .dockerignore
+**/.venv
+**/venv

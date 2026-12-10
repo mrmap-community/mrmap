@@ -271,20 +271,34 @@ image or mount the Docker socket. Dependency findings use the separate
 
 The workflow uploads SARIF to GitHub Code Scanning only after the complete Trivy command
 succeeded. Missing npm lockfiles, unknown targets and conversion failures stop the run and
-must not be treated as a clean result. A successful clean report is uploaded so GitHub can close
-findings that disappeared for the same logical target. Failed scans do not produce an empty
-SARIF upload.
+must not be treated as a clean result. A report with at least one analyzed target is uploaded
+even when that target has zero vulnerabilities, so GitHub can close findings that disappeared
+for the same logical target. Empty or missing Results inventories and failed scans do not
+produce an empty or misleading SARIF upload.
 
 Maintainers should triage open findings at the repository's Code Scanning alerts page. The
 matching workflow run and ``trivy-<category>`` artifact provide the target, installed/fixed
 versions and full JSON/SARIF/table evidence. Triage data is not a reason to add blanket CVE
 ignores or duplicate per-CVE issues; remediate the package/image and rerun the workflow.
 
-The native Dependency Graph and Dependabot alerts must remain enabled in repository settings.
-Renovate remains the update bot. The pinned Trivy FS result currently detects npm lockfiles;
-``backend/requirements.txt`` is present but is not independently resolved by this Trivy mode,
-so it is explicitly unsupported until a lock/export scanner is demonstrated. This does not
-mean binary scanning or a release gate has been implemented.
+Dependency Graph, Dependabot alerts and automated security fixes are repository settings which
+a maintainer owns. Renovate remains the update bot; monitoring does not change that strategy.
+The pinned Trivy FS result currently detects both npm lockfiles. Python coverage is separate:
+``backend/requirements.txt`` is an unpinned dependency manifest in this Trivy mode, not a
+demonstrated lockfile coverage target. Record it explicitly as unsupported until an exported
+lock or compatible scanner is verified. This does not mean binary scanning or a release gate
+has been implemented.
+
+Alert lifecycle verification
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Run <https://github.com/mrmap-community/mrmap/actions/runs/48522677645> demonstrates successful
+scan upload infrastructure and retained artifacts, but it does not by itself prove that a
+real known-vulnerable alert closed after a fix. A maintainer must record the Code Scanning alert
+identifier, category/ref, fingerprint, state and reason before and after the controlled change,
+and repeat it for the same logical target. Synthetic findings must not be published under stable
+monitoring categories. Failed, empty or target-missing scans must be retained as evidence and
+must not be used to mark any alert resolved.
 
 Repository settings
 -------------------

@@ -169,6 +169,47 @@ look like one.
 - Removed pycharm run configurations, cause there are outdated and the common development environment is vscode.
 - migrate to docker compose cli plugin v2.x.x
 
+## [0.3.0](https://github.com/mrmap-community/mrmap/compare/v0.2.0...v0.3.0) (2026-12-10)
+
+
+### Added
+
+* **observability:** provision native HTTP latency dashboard in Grafana ([84984d3](https://github.com/mrmap-community/mrmap/commit/84984d3b2109299dd48fcdf02f3dacbf5c74f7cf))
+
+
+### Fixed
+
+* address [#1781](https://github.com/mrmap-community/mrmap/issues/1781) (ci) ([22ca27f](https://github.com/mrmap-community/mrmap/commit/22ca27f33a248dfac1a80a9d556c453f8d134f56))
+* address [#1781](https://github.com/mrmap-community/mrmap/issues/1781) (ci) ([1a616c8](https://github.com/mrmap-community/mrmap/commit/1a616c81a3162169ffb4eb7f444fe4774eb5f416))
+* address [#1781](https://github.com/mrmap-community/mrmap/issues/1781) (review) ([ff6106b](https://github.com/mrmap-community/mrmap/commit/ff6106ba4625a2536c98b7e1fbfb69f27ba3c3b4))
+* address [#1781](https://github.com/mrmap-community/mrmap/issues/1781) (review) ([3243320](https://github.com/mrmap-community/mrmap/commit/3243320844502fc2043b6a7d5a1bd66705ce99a3))
+* address [#1930](https://github.com/mrmap-community/mrmap/issues/1930) (ci) ([2880836](https://github.com/mrmap-community/mrmap/commit/288083617564db8172a316e74a21f817d5d9363d))
+* address [#1930](https://github.com/mrmap-community/mrmap/issues/1930) (new) ([4a333a5](https://github.com/mrmap-community/mrmap/commit/4a333a5f9506a50f660acc9de419e7f3896c273f))
+* address [#1930](https://github.com/mrmap-community/mrmap/issues/1930) (review) ([0311e77](https://github.com/mrmap-community/mrmap/commit/0311e770bd4604a4970635b47ba54c2ad8e0e59f))
+* address [#1935](https://github.com/mrmap-community/mrmap/issues/1935) (new) ([b280f67](https://github.com/mrmap-community/mrmap/commit/b280f6796c764c016eed2ce79a51475327a7332a))
+* address [#1940](https://github.com/mrmap-community/mrmap/issues/1940) (ci) ([632ea81](https://github.com/mrmap-community/mrmap/commit/632ea81d46cbfc5ee38e7a0bc6ffc7e45fc7fc15))
+* address [#1940](https://github.com/mrmap-community/mrmap/issues/1940) (new) ([9f7733e](https://github.com/mrmap-community/mrmap/commit/9f7733ef01d31721694d187d33d8f8f1772ce459))
+* address [#1940](https://github.com/mrmap-community/mrmap/issues/1940) (review) ([c4680d9](https://github.com/mrmap-community/mrmap/commit/c4680d90a6421b14401e0f7afcf10b14aae7e77f))
+* address [#1940](https://github.com/mrmap-community/mrmap/issues/1940) (review) ([ee7164e](https://github.com/mrmap-community/mrmap/commit/ee7164eef71f5d0c60a8e1813f9e2e40d31e4869))
+* address [#1950](https://github.com/mrmap-community/mrmap/issues/1950) (new) ([c02f926](https://github.com/mrmap-community/mrmap/commit/c02f926dc0fdf8af98509d9a334389df326ea30f))
+* address [#1950](https://github.com/mrmap-community/mrmap/issues/1950) (review) ([4571117](https://github.com/mrmap-community/mrmap/commit/45711177add04906af216da4a1edef5088006cc8))
+* address [#1953](https://github.com/mrmap-community/mrmap/issues/1953) (ci) ([af090dd](https://github.com/mrmap-community/mrmap/commit/af090dd896252c3c6996d13115e5f91c96d423c9))
+* address [#1953](https://github.com/mrmap-community/mrmap/issues/1953) (ci) ([a0b81be](https://github.com/mrmap-community/mrmap/commit/a0b81be93dfbe9da5c2c1e91d1bc990f3ccfb429))
+* address [#1953](https://github.com/mrmap-community/mrmap/issues/1953) (new) ([91ec834](https://github.com/mrmap-community/mrmap/commit/91ec834fecc6976fc50b109e38bbb79cb2a62b63))
+* address [#1953](https://github.com/mrmap-community/mrmap/issues/1953) (review) ([5d7e84d](https://github.com/mrmap-community/mrmap/commit/5d7e84dd9c8181591bc1df2564ec48be7788bc6e))
+* address [#1958](https://github.com/mrmap-community/mrmap/issues/1958) (new) ([08d2bae](https://github.com/mrmap-community/mrmap/commit/08d2bae7ee8b152a837f9ed0248a07ec6ce5fee7))
+* **ci:** coalesce only eligible wakeup events ([5a186f7](https://github.com/mrmap-community/mrmap/commit/5a186f7199a780b3c8af0eb0c75129ff03df48cd))
+* **ci:** include development dependencies in vulnerability scans ([fae6278](https://github.com/mrmap-community/mrmap/commit/fae6278bb8e23f58506d328b5c0dd0006599f464))
+* **ci:** refresh base images and package layers for releases ([ad9a6c7](https://github.com/mrmap-community/mrmap/commit/ad9a6c74937e729055902956891144222d32e3a1))
+* **frontend:** accept valid HTTP(S) service URLs with IP addresses, internal hostnames and ports ([5d8a9dd](https://github.com/mrmap-community/mrmap/commit/5d8a9dd40dbf52e50e58cb8363d9a8ec0f75d902))
+* **release:** activate the publication and synchronization guard ([2ffb308](https://github.com/mrmap-community/mrmap/commit/2ffb30862c9b790439779c80b3b9bcafeb0a246b))
+* **release:** activate the publication and synchronization guard ([c8c2037](https://github.com/mrmap-community/mrmap/commit/c8c2037f126d203a5ffec2e570108811ae947a38))
+* **release:** allow a planned version ahead of the published baseline ([aa59bba](https://github.com/mrmap-community/mrmap/commit/aa59bbacfbbe68cf4a28c7913a337c2ae9577852))
+* **release:** defer planning until the current version is published and synchronized ([bb08f77](https://github.com/mrmap-community/mrmap/commit/bb08f7735b5fcf3589fd9d2453c30da2e691423b))
+* **renovate:** monitor observability requirements ([626f5a7](https://github.com/mrmap-community/mrmap/commit/626f5a785e8bf73c46b533505a34802f1e9dbf50))
+* **renovate:** monitor observability requirements ([efedb79](https://github.com/mrmap-community/mrmap/commit/efedb7999d8c93eef03089f0ae84376846438773))
+* **tests:** make capacity telemetry payload privacy test deterministic ([7129638](https://github.com/mrmap-community/mrmap/commit/71296389d143813add0622b77968960344484ee7))
+
 ## [0.2.0](https://github.com/mrmap-community/mrmap/compare/v0.1.0...v0.2.0) (2026-12-08)
 
 ### Breaking changes

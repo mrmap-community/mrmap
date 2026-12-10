@@ -259,6 +259,33 @@ SonarCloud issue history, where it is lost as soon as the file is analyzed again
 comment when the annotated code changes. Suppressions that hide a genuine finding are a quality
 gate failure, not a fix: resolve those in the report or change the code.
 
+Vulnerability monitoring
+------------------------
+
+The ``Vulnerability monitoring`` workflow runs on ``develop`` and for manual dispatch.
+It scans the latest stable published backend and frontend digests, the external images in
+the stable release Compose configuration (including optional profiles), and both npm lockfiles
+under ``frontend/``. Stable image scans use ``linux/amd64`` archives and do not execute the
+image or mount the Docker socket. Dependency findings use the separate
+``trivy-develop-dependencies`` category.
+
+The workflow uploads SARIF to GitHub Code Scanning only after the complete Trivy command
+succeeded. Missing npm lockfiles, unknown targets and conversion failures stop the run and
+must not be treated as a clean result. A successful clean report is uploaded so GitHub can close
+findings that disappeared for the same logical target. Failed scans do not produce an empty
+SARIF upload.
+
+Maintainers should triage open findings at the repository's Code Scanning alerts page. The
+matching workflow run and ``trivy-<category>`` artifact provide the target, installed/fixed
+versions and full JSON/SARIF/table evidence. Triage data is not a reason to add blanket CVE
+ignores or duplicate per-CVE issues; remediate the package/image and rerun the workflow.
+
+The native Dependency Graph and Dependabot alerts must remain enabled in repository settings.
+Renovate remains the update bot. The pinned Trivy FS result currently detects npm lockfiles;
+``backend/requirements.txt`` is present but is not independently resolved by this Trivy mode,
+so it is explicitly unsupported until a lock/export scanner is demonstrated. This does not
+mean binary scanning or a release gate has been implemented.
+
 Repository settings
 -------------------
 

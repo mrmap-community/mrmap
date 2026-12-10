@@ -108,9 +108,10 @@ release, then letting the deployment run the migrations:
 1. **Read the release notes first.** The Version Release PR's changelog names
    the breaking-class changes; the upgrade policy
    (:ref:`versioning baseline <release-versioning-baseline>`) states what each
-   change class means for you. Only major releases may require manual
-   intervention; minor and patch releases are backward compatible, and
-   migration reversibility is human-reviewed per migration.
+   change class means for you. Only major MrMap releases may require manual
+   intervention; a separately pinned PostgreSQL/PostGIS image can have its own
+   upgrade procedure, described below. Migration reversibility is
+   human-reviewed per migration.
 2. **Back up the database** with the operator's own routine (see *Backup
    obligations* below) before pointing at the new version.
 3. **Pin the new version.** Follow :ref:`versioned images
@@ -126,6 +127,60 @@ release, then letting the deployment run the migrations:
 5. **Smoke-test.** Log in, open a map and a resource, start an export. The
    promotion run's own report records what the gate checked against the
    candidate.
+
+PostgreSQL/PostGIS image changes
+================================
+
+The ``postgis`` image is pinned independently from the MrMap release. Changing
+from ``postgis/postgis:18-3.6-alpine`` to ``postgis/postgis:18-3.7-alpine``
+keeps PostgreSQL major 18 and the ``/var/lib/postgresql`` volume path, but it
+does not update the SQL extension versions stored in an existing database.
+A healthy PostgreSQL container alone is not evidence that the extensions were
+upgraded.
+
+Before changing the image:
+
+1. Stop application and worker services that can write to the database.
+2. Take and retain a consistent database backup outside the host (see *Backup
+   obligations*). Keep the previous image reference for recovery.
+3. In every database, record the installed extension versions and check for
+   ``postgis_tiger_geocoder`` or ``address_standardizer``:
+
+   .. code-block:: sql
+
+      SELECT extname, extversion
+      FROM pg_extension
+      ORDER BY extname;
+
+   The upstream PostGIS 3.7 image no longer provides
+   ``postgis_tiger_geocoder`` or ``address_standardizer``. Its
+   ``update-postgis.sh`` warns and leaves an installed geocoder extension at
+   its old version; it does not remove or upgrade that extension. Do not
+   assume the geocoder remains usable just because PostgreSQL starts. If an
+   instance relies on either extension, keep the previous image until a
+   migration or replacement plan for that extension has been reviewed. Do not
+   drop the extension as an automatic part of the image change.
+
+For databases whose extensions are supported by the new image, switch the
+image while the application remains stopped, then run the upstream extension
+upgrade script against the running ``postgis`` service:
+
+.. code-block:: console
+
+   docker compose exec -T postgis update-postgis.sh
+
+Check the script output for warnings and errors. In each application database,
+verify ``server_version``, ``pg_extension.extversion`` and
+``postgis_full_version()``, then run an application-appropriate spatial query
+and data-preservation check before restarting application and worker services.
+The image entrypoint does not perform this extension upgrade for an existing
+volume.
+
+If the upgrade or validation fails, do not simply start the previous PostGIS
+image on a volume whose extension metadata may already have been upgraded.
+Keep the failed volume for diagnosis and restore the pre-upgrade backup into a
+fresh PostgreSQL 18 volume using the previous PostGIS image. Verify the
+restored database before returning it to service.
 
 Backup obligations
 ==================

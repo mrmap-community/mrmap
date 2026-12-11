@@ -13,7 +13,7 @@
     "bdd:steps": "bddgen export"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@types/node": "^26.2.0",
     "playwright-bdd": "9.2.1",
     "typescript": "^6.0.3"

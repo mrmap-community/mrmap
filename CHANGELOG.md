@@ -169,6 +169,18 @@ look like one.
 - Removed pycharm run configurations, cause there are outdated and the common development environment is vscode.
 - migrate to docker compose cli plugin v2.x.x
 
+## [0.3.1](https://github.com/mrmap-community/mrmap/compare/v0.3.0...v0.3.1) (2026-12-12)
+
+
+### Fixed
+
+* **compose:** update PostGIS image ([5bf8321](https://github.com/mrmap-community/mrmap/commit/5bf832156e18de88c5f88a096d0e46ec94c6f641))
+* **compose:** update PostGIS image ([179af01](https://github.com/mrmap-community/mrmap/commit/179af016c8fd79e2544173b200ed904715df3e2d))
+* **security:** correct vulnerability monitoring lifecycle ([51c9b79](https://github.com/mrmap-community/mrmap/commit/51c9b79c9da082049561a135db06c6f45f616aa1))
+* **security:** restore vulnerability scan guards ([1e05af6](https://github.com/mrmap-community/mrmap/commit/1e05af603aac16e4a62eb943259b47fabd292b9e))
+* **security:** use slim Grafana image ([6a9c66c](https://github.com/mrmap-community/mrmap/commit/6a9c66c0c5f23a01ee30855e176bfb2e4b8fdebb))
+* **security:** use slim Grafana image ([fa309f9](https://github.com/mrmap-community/mrmap/commit/fa309f9864dcce647570a733f73ce3abb21daa29))
+
 ## [0.3.0](https://github.com/mrmap-community/mrmap/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 

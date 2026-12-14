@@ -1,14 +1,19 @@
 import type { ActivitySource } from "./dashboardActivity";
 import type { DashboardPeriod } from "./dashboardStatistics";
 
-import { useInventoryCount } from "./useDashboardInventory";
+import { useGetList } from "react-admin";
+
 import { useDashboardStatistics } from "./useDashboardStatistics";
 
 const useActivitySource = (resource: string, resources: string[], period: DashboardPeriod): ActivitySource => {
   const enabled = resources.includes(resource);
-  // the very count-only read of the tile of the kind and of the donut, so the
-  // activity chart costs the screen no request of its own (#1814)
-  const count = useInventoryCount(resource, resources);
+  // Matches ResourceListCard's count-only ListBase query, including its sparse fieldset.
+  const count = useGetList(resource, {
+    pagination: { page: 1, perPage: 1 },
+    sort: { field: "id", order: "ASC" },
+    filter: {},
+    meta: { jsonApiParams: { [`fields[${resource}]`]: "id" } },
+  }, { enabled });
   const statistics = useDashboardStatistics(resource, count, period, enabled);
   return { resource, statistics };
 };

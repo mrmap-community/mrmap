@@ -1,5 +1,3 @@
-import type { DashboardPeriod } from '../dashboardStatistics';
-
 import { Fragment, PropsWithChildren, useMemo } from 'react';
 import {
   CreateButton,
@@ -12,7 +10,6 @@ import {
 
 import { Divider } from '@mui/material';
 
-import { countOnlyRead, declaredListFilter } from '../useDashboardInventory';
 import CardWithIcon from './CardWithIcon';
 import ChangeLogList from './ChangeLogList';
 
@@ -21,8 +18,6 @@ export interface ResourceListCardProps extends PropsWithChildren {
     sort?: SortPayload
     withList?: boolean
     compact?: boolean
-    /** the window of the dashboard header, which the trend of the card answers */
-    period?: DashboardPeriod
 }
 
 /**
@@ -49,19 +44,19 @@ const ResourceListCard = (
         sort,
         withList = true,
         compact = false,
-        period,
         children
     }: ResourceListCardProps
 ) => {
-  const { name, icon, hasCreate, options } = useResourceDefinition({ resource: resource })
+  const { name, icon, hasCreate } = useResourceDefinition({ resource: resource })
   const { canAccess, isPending } = useCanAccess({ action: 'list', resource })
-  // the number of the card is the number of the list of its resource: the params
-  // of the shared count-only read of the screen (#1814), so tile, donut and the
-  // charts name one number per kind and ask it once
-  const count = useMemo(
-      () => countOnlyRead(resource, declaredListFilter(options)),
-      [resource, options]
-  )
+  const meta = useMemo(()=>{
+        if (withList) return {}
+        const meta: { jsonApiParams?: Record<string, string> } = {}
+        const sparefields: Record<string, string> = {}
+        sparefields[`fields[${resource}]`] = 'id'
+        meta["jsonApiParams"] = sparefields
+        return meta
+      },[withList, resource])
 
   // the count of a resource the caller may not list is never read and never
   // mounted - an absent card is the answer, not a navigation (#1804)
@@ -72,12 +67,12 @@ const ResourceListCard = (
   return (
       <ListBase
           resource={resource}
-          filter={count.filter}
-          sort={sort ?? count.sort}
-          perPage={withList ? 100 : count.pagination.perPage}
-          queryOptions={withList
-            ? { meta: {} }
-            : { ...count.queryOptions, meta: count.meta }}
+          filter={['WebMapService', 'WebFeatureService', 'Layer', 'FeatureType'].includes(resource)
+            ? { is_update_candidate: false }
+            : undefined}
+          sort={sort}
+          perPage={withList ? 100 : 1}
+          queryOptions={{meta: meta}}
           disableAuthentication={!withList}
           disableSyncWithLocation
       >
@@ -86,7 +81,6 @@ const ResourceListCard = (
               icon={icon}
               title={name}
               compact={compact}
-              period={period}
               subtitle={
                   <WithListContext render={({ total }) => <Fragment>{total}</Fragment>} />
               }

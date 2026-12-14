@@ -1,5 +1,3 @@
-import type { DashboardPeriod } from '../dashboardStatistics';
-
 import { createElement, FC, ReactNode } from 'react';
 import { useListContext, useLocaleState, useResourceContext, useTranslate } from 'react-admin';
 import { Link, To } from 'react-router-dom';
@@ -17,9 +15,6 @@ interface Props {
     subtitle?: ReactNode;
     children?: ReactNode;
     compact?: boolean;
-    /** the window of the dashboard header, which decides over which days the
-     *  trend of the card answers — the card answers 30 days without it */
-    period?: DashboardPeriod;
 }
 
 const InventoryChange = ({ delta, percent, numberFormat }: {
@@ -88,10 +83,10 @@ const InventoryTrend = ({ stats, title, numberFormat }: {
     );
 };
 
-const CompactCardWithIcon = ({ icon, title, to, period }: Pick<Props, "icon" | "title" | "to" | "period">) => {
+const CompactCardWithIcon = ({ icon, title, to }: Pick<Props, "icon" | "title" | "to">) => {
     const resource = useResourceContext();
     const count = useListContext();
-    const stats = useDashboardStatistics(resource ?? '', count, period);
+    const stats = useDashboardStatistics(resource ?? '', count);
     const translate = useTranslate();
     const [locale] = useLocaleState();
     const numberFormat = new Intl.NumberFormat(locale === 'de' ? 'de-DE' : 'en-GB');
@@ -147,12 +142,11 @@ const StandardCardWithIcon = ({
     title,
     subtitle,
     to,
-    period,
     children,
 }: Omit<Props, "compact">) => {
     const resource = useResourceContext();
     const count = useListContext();
-    const stats = useDashboardStatistics(resource ?? '', count, period);
+    const stats = useDashboardStatistics(resource ?? '', count);
     const translate = useTranslate();
 
     const messages = {

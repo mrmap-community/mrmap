@@ -85,7 +85,7 @@ const Dashboard = (): ReactNode => {
           ))
           : kpiResources.map(resource => (
             <Grid key={resource} size="grow" sx={{ minWidth: 160 }}>
-              <ResourceListCard resource={resource} withList={false} compact period={period} />
+              <ResourceListCard resource={resource} withList={false} compact />
             </Grid>
           ))}
       </Grid>

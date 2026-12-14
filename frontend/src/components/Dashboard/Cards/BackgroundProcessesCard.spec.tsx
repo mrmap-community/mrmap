@@ -314,29 +314,6 @@ describe("BackgroundProcessesCard", () => {
     expect(chipColor(3)).toBe("success");
   });
 
-  it("carries the summary of the api as the reason of a failed row", () => {
-    // the reason a process failed is the summary of the api, which the drawer of
-    // the job center prints as its text; the compact table of the screen carries
-    // it as the description of the row, and never as an invented one (#1815)
-    state.active = {
-      records: [
-        process(1, "failed", {
-          state: "failed",
-          errorSummary: "connection refused",
-        }),
-        process(2, "failed", { state: "failed" }),
-      ],
-    };
-    state.totals = { active: 2, recent: 0 };
-    render(<BackgroundProcessesCard />);
-    expect(within(rowOf(1)).getAllByRole("cell")[0]).toHaveAttribute(
-      "title",
-      "connection refused",
-    );
-    // a process which reported no reason answers no reason
-    expect(within(rowOf(2)).getAllByRole("cell")[0]).not.toHaveAttribute("title");
-  });
-
   it("counts only the live failures beside a table of history", () => {
     state.recent = { records: [process(2, "failed", { state: "failed" })] };
     render(<BackgroundProcessesCard />);

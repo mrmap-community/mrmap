@@ -106,13 +106,11 @@ vi.mock("./Cards/ResourceListCard", () => ({
     resource,
     withList = true,
     compact = false,
-    period,
   }: {
     resource: string;
     withList?: boolean;
     compact?: boolean;
-    period?: number;
-  }) => <div>{`inventory ${resource} ${withList} ${compact}${period === undefined ? "" : `@${period}`}`}</div>,
+  }) => <div>{`inventory ${resource} ${withList} ${compact}`}</div>,
 }));
 
 /** the seven inventory kinds of the mockup, in the order it answers them */
@@ -151,7 +149,7 @@ describe("Dashboard", () => {
     // what is broken is read before the counts of the registry
     expect(asked[0]).toBe("critical");
     expect(asked.indexOf("critical")).toBeLessThan(
-      asked.indexOf("inventory WebMapService false true@30"),
+      asked.indexOf("inventory WebMapService false true"),
     );
     // the header of the screen precedes the critical answers, because it is the
     // one which decides over which window they all answer (#1820)
@@ -170,7 +168,7 @@ describe("Dashboard", () => {
   it("answers the whole permitted inventory in its known order", () => {
     answerEverything();
     render(<Dashboard />);
-    expect(askedResources()).toEqual(kinds.map(resource => `inventory ${resource} false true@30`));
+    expect(askedResources()).toEqual(kinds.map(resource => `inventory ${resource} false true`));
   });
 
   it("never mounts an unauthorized list", () => {
@@ -179,7 +177,7 @@ describe("Dashboard", () => {
     access.canAccess.Organization = false;
     access.canAccess.User = false;
     render(<Dashboard />);
-    expect(askedResources()).not.toContain("inventory CatalogueService false true@30");
+    expect(askedResources()).not.toContain("inventory CatalogueService false true");
     expect(screen.queryByText(/Organization/)).not.toBeInTheDocument();
     expect(screen.queryByText(/User/)).not.toBeInTheDocument();
   });
@@ -231,10 +229,6 @@ describe("Dashboard", () => {
     expect(reads.inventoryCalls.at(-1)).toEqual({ resources: kinds, period: 7 });
     expect(screen.getByTestId("activity-chart")).toHaveTextContent("@7");
     expect(screen.getByTestId("daily-changes")).toHaveTextContent("@7");
-    // the KPI tiles answer the chosen window too: their trend and their change
-    // beside the number are read over the same days the charts draw, or one card
-    // of the screen names another window than the one the header answered
-    expect(askedResources()).toEqual(kinds.map(resource => `inventory ${resource} false true@7`));
   });
 
   it("refreshes the whole screen at once", () => {

@@ -6,7 +6,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useDashboardCounts, useDashboardInventory } from "./useDashboardInventory";
 
 const { getList, getOperation } = vi.hoisted(() => ({ getList: vi.fn(), getOperation: vi.fn() }));
-vi.mock("react-admin", () => ({ useGetList: getList }));
+vi.mock("react-admin", () => ({
+  useGetList: getList,
+  // the count read derives the permanent filter of a kind from its definition
+  // (#1091); these specs measure which queries reach the api, so the definitions
+  // of the kinds without a list filter answer as the api of them does
+  useResourceDefinition: ({ resource }: { resource: string }) => ({
+    name: resource,
+    options: {},
+  }),
+}));
 vi.mock("../../context/HttpClientContext", () => ({
   useHttpClientContext: () => ({ api: { getOperation } }),
 }));

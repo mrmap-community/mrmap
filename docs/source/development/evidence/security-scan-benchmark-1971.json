@@ -1,0 +1,768 @@
+{
+  "schema": "mrmap.security-scan-benchmark/case-matrix/1",
+  "issue": 1971,
+  "recorded_at": "2026-12-15",
+  "recorded_by": "offline evidence collection on the #1971 build runner",
+  "measurement_status": {
+    "offline_evidence_collected": true,
+    "scanner_runs_executed": false,
+    "scanner_runs_reason": "The recording runner had no container runtime, no scanner executable and no permission to install one, so no case row below is a measurement. Each row carries the exact command that produces it.",
+    "go_no_go": "outstanding - maintainer decision after the scan-run rows are filled in by a run that has a container runtime",
+    "what_was_measured": [
+      "the specimen wheel's identity, digest and complete bundled-library inventory",
+      "the specimen's embedded CycloneDX SBOM contents",
+      "the patched control's build mechanism and the Alpine fixed-version metadata",
+      "each candidate's latest release, release date, artifact size and documented coverage"
+    ],
+    "what_was_not_measured": [
+      "detection results (true positives, false positives, false negatives, unknowns)",
+      "scan durations",
+      "database download times and cache behaviour",
+      "behaviour on the published mrmap-backend digest itself"
+    ]
+  },
+  "identity_pins": {
+    "trivy_image": "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
+    "trivy_image_source": ".github/workflows/vulnerability-monitoring.yml TRIVY_IMAGE",
+    "published_release": {
+      "tag": "v0.2.0",
+      "published_at": "2026-12-08T15:06:27Z",
+      "mrmap_backend": "sha256:9b4d7c5f6df2349de1bd0c0ed9e85b499b49142cd029bbf31a6903107d46bfa7",
+      "mrmap_frontend": "sha256:d23358833ea84617fdb9cac5dbd37e117109b8825ff20d212a414a9d725a456b"
+    }
+  },
+  "vulnerability_under_test": {
+    "cve": "CVE-2026-111497",
+    "ghsa": "GHSA-9v8h-qqgm-4m35",
+    "summary": "Out-of-bounds write in the Brotli decoder (\"Node2Shell\"), also affects the PyPI Brotli package",
+    "affected_range": "Brotli 1.0.3 through 1.2.0",
+    "fixed_versions": [
+      "1.0.10",
+      "1.1.1",
+      "1.2.1"
+    ],
+    "confirmation": [
+      "Alpine secdb v3.24 main records secfixes 1.2.1-r0 -> CVE-2026-111497 for the brotli package",
+      "Alpine v3.24 main APKINDEX ships brotli, brotli-libs, brotli-dev, brotli-doc and brotli-static at 1.2.1-r0",
+      "GitHub Advisory Database lists the CVE under GHSA-9v8h-qqgm-4m35 (the JSON API returned 404 for the unauthenticated request; the advisory page resolves)"
+    ]
+  },
+  "specimen": {
+    "id": "pillow-13.0.0-manylinux-wheel",
+    "role": "vulnerable specimen",
+    "why": "It is the wheel the previous backend image installed from PyPI and it carries the vulnerable Brotli decoder inside the artifact, which is exactly the class of component the monitoring workflow cannot see.",
+    "distribution": "python-pillow/Pillow on PyPI",
+    "filename": "pillow-13.0.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+    "sha256": "5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582",
+    "bytes": 7142544,
+    "entry_count": 144,
+    "requires_python": ">=3.11",
+    "verified_against": "the sha256 digest in the PyPI JSON API for that filename, compared on 2026-12-15",
+    "notable": "Pillow 13.0.0 is the newest release on PyPI, and the 12.2.0 manylinux wheel bundles the same Brotli 1.2.0 (libbrotlicommon-785b7a00.so.1.2.0, libbrotlidec-08d35d18.so.1.2.0), so no upstream wheel is a fix",
+    "bundled_shared_libraries": [
+      {
+        "file": "libXau-154567c4.so.6.0.0",
+        "soname_version": "6.0.0",
+        "bytes": 2100545,
+        "sha256": "8b5a93469805d3550471766696d4755f05bc6ca0587f22c03037ca7d12545c8b"
+      },
+      {
+        "file": "libavif-c6062d5f.so.16.4.2",
+        "soname_version": "16.4.2",
+        "bytes": 4918457,
+        "sha256": "d12ec0b696860b292114b130ecac6082fc75c198c1b4fa57b26089e9b0a7eb6a"
+      },
+      {
+        "file": "libbrotlicommon-53534446.so.1.2.0",
+        "soname_version": "1.2.0",
+        "bytes": 146089,
+        "sha256": "72c1ab487e4bd44c906336747bf1926cbf5f164f9d05e0b4fd18b7d8d113b7fe",
+        "vulnerable_component": "brotli 1.2.0"
+      },
+      {
+        "file": "libbrotlidec-7e5462ba.so.1.2.0",
+        "soname_version": "1.2.0",
+        "bytes": 68105,
+        "sha256": "1b497acc3d8d8e1fc286088f0c288be7c0c54bf5a8fa94b12b23e54de205d48c",
+        "vulnerable_component": "brotli 1.2.0"
+      },
+      {
+        "file": "libfreetype-57f805ba.so.6.20.6",
+        "soname_version": "6.20.6",
+        "bytes": 1179825,
+        "sha256": "5be086dea47fd1c3fadd431ee79fe0b5e5a0c6c38e78f1db55cf2dad17dea430",
+        "pulls_in": "libbrotlidec.so.1"
+      },
+      {
+        "file": "libharfbuzz-fb49c9fc.so.0.61450.0",
+        "soname_version": "0.61450.0",
+        "bytes": 1529553,
+        "sha256": "4a30b9e3a12a72691b70b14945f3e8adaa8c2bc191bd8b706aae6ed0f0fa9fc0"
+      },
+      {
+        "file": "libjpeg-6dc8d115.so.62.4.0",
+        "soname_version": "62.4.0",
+        "bytes": 859489,
+        "sha256": "cc04bc42fd6296e81d24d13955fb95bd829624f6c74105eaf4a7fcf2ce42e048"
+      },
+      {
+        "file": "liblcms2-88eaba2f.so.2.0.19",
+        "soname_version": "2.0.19",
+        "bytes": 422689,
+        "sha256": "4cf9f69016c7804bcb4fa56f5bbc55640cb1b7196ac7b93ba29ed9df9bd9ff4d"
+      },
+      {
+        "file": "liblzma-de26b416.so.5.8.4",
+        "soname_version": "5.8.4",
+        "bytes": 202625,
+        "sha256": "ab4d2f260d6777088cc4bd96ce4997a5199d20b94e146a764b02c37d42477ce9"
+      },
+      {
+        "file": "libopenjp2-e530e1bf.so.2.5.4",
+        "soname_version": "2.5.4",
+        "bytes": 476905,
+        "sha256": "eea7a2058e0f2084d41ba88c561bddc866bd38e74f76b5ca4fccb965e2fb1c24"
+      },
+      {
+        "file": "libpng16-1d1ba958.so.16.58.0",
+        "soname_version": "16.58.0",
+        "bytes": 226481,
+        "sha256": "38d5a01026f61afba1bb94698846722840067fc87b2ee9003fe8dcccf1bc155f"
+      },
+      {
+        "file": "libsharpyuv-0066295b.so.0.1.2",
+        "soname_version": "0.1.2",
+        "bytes": 47841,
+        "sha256": "8abd5c39ee3b26330288b2e833d4d9b5d4b5ed4c881649057354df17326b6996"
+      },
+      {
+        "file": "libtiff-20b7e810.so.6.3.0",
+        "soname_version": "6.3.0",
+        "bytes": 617449,
+        "sha256": "729883f61144533eb3215d405e4daad528a68f89e9a1fccf51e9862819f30020"
+      },
+      {
+        "file": "libwebp-51b0b3f7.so.7.2.0",
+        "soname_version": "7.2.0",
+        "bytes": 745233,
+        "sha256": "6a97159a7c36acacb112618eb74720c97bbab4ecc499a8bfeb495dd726285259"
+      },
+      {
+        "file": "libwebpdemux-9fe2abcc.so.2.0.17",
+        "soname_version": "2.0.17",
+        "bytes": 35985,
+        "sha256": "5d728787db553c48c74dccd93d2763ec88234850a5f2f821df11483c8d28d2a7"
+      },
+      {
+        "file": "libwebpmux-8fb1c9f6.so.3.1.2",
+        "soname_version": "3.1.2",
+        "bytes": 65921,
+        "sha256": "6bdb41f738f088e7420374d67a4a6523cc4786f340d355d2bf4f124dcf3d5820"
+      },
+      {
+        "file": "libxcb-9065bb12.so.1.1.0",
+        "soname_version": "1.1.0",
+        "bytes": 228569,
+        "sha256": "f3707868b0b2e78dbdac0994d2977b0ec4303c9c6250f03576b1bd93c42cad63"
+      },
+      {
+        "file": "libzstd-40ad5e7e.so.1.5.7",
+        "soname_version": "1.5.7",
+        "bytes": 815025,
+        "sha256": "95a5af7845018639470635243c36b428f90af32b728804af6d951e7fcb08bbea"
+      }
+    ],
+    "bundled_bytes": 14686786,
+    "extension_modules": 8,
+    "how_brotli_is_reached": "PIL/_imagingft and the other PIL extension modules do not name libbrotlidec themselves; pillow.libs/libfreetype-57f805ba.so.6.20.6 names libbrotlidec.so.1, so the decoder is a second-level dependency of the wheel",
+    "embedded_sbom": {
+      "path": "pillow-13.0.0.dist-info/sboms/auditwheel.cdx.json",
+      "format": "CycloneDX",
+      "spec_version": "1.4",
+      "generator": "auditwheel 6.8.2",
+      "components": [
+        "pkg:pypi/pillow@13.0.0?file_name=pillow-13.0.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "pkg:rpm/almalinux/libXau@1.0.9-3.el8"
+      ],
+      "component_count": 2,
+      "bundled_files_present": 18,
+      "bundled_files_named": 1,
+      "omits": [
+        "brotli 1.2.0 (both decoders)",
+        "libfreetype 6.20.6",
+        "libharfbuzz 0.61450.0",
+        "libjpeg 62.4.0",
+        "liblcms2 2.0.19",
+        "liblzma 5.8.4",
+        "libopenjp2 2.5.4",
+        "libpng 16.58.0",
+        "libsharpyuv 0.1.2",
+        "libtiff 6.3.0",
+        "libwebp 7.2.0",
+        "libwebpdemux 2.0.17",
+        "libwebpmux 3.1.2",
+        "libxcb 1.1.0",
+        "libzstd 1.5.7",
+        "libavif 16.4.2"
+      ],
+      "consequence": "an SBOM-only scan of this wheel can never report the vulnerable Brotli, because the component is absent from the bill of materials the wheel itself ships"
+    }
+  },
+  "control": {
+    "id": "mrmap-backend-alpine-system-brotli",
+    "role": "patched control",
+    "dockerfile": "docker/backend/alpine.Dockerfile",
+    "base_image": "python:3.15.3-alpine3.24",
+    "mechanism": [
+      "pip install --no-cache-dir --no-binary=Pillow -r ./.requirements/base.txt",
+      "apk add ... 'brotli-libs>=1.2.1' freetype lcms2 libavif libjpeg-turbo libwebp libwebpdemux libwebpmux"
+    ],
+    "pinned_dependency": "Pillow==13.0.0 in backend/.requirements/base.txt, built from source",
+    "alpine_brotli": {
+      "package": "brotli",
+      "repository": "v3.24 main",
+      "version": "1.2.1-r0",
+      "secfixes": {
+        "1.0.9-r0": [
+          "CVE-2020-8927"
+        ],
+        "1.2.1-r0": [
+          "CVE-2026-111497"
+        ]
+      },
+      "evidence": "https://secdb.alpinelinux.org/v3.24/main.json and the v3.24 main APKINDEX"
+    },
+    "image_digest": null,
+    "image_digest_note": "no image was built on this runner, so the control is identified by its Dockerfile and base image rather than by a digest",
+    "expected_state": "the only Brotli in the image is the Alpine brotli-libs 1.2.1-r0, which is outside the affected range"
+  },
+  "false_positive_case": {
+    "id": "pip-vendored-setuptools",
+    "role": "false positive probe",
+    "artifact": "pip-26.3.1-py3-none-any.whl",
+    "bytes": 1951159,
+    "mechanism": "pip/_vendor/vendor.txt pins setuptools==70.3.0 and pip/_vendor/pkg_resources/__init__.py carries that code, but the wheel has no setuptools dist-info, so no setuptools distribution is installed",
+    "expected_outcome": "no finding; a tool that reports vulnerable setuptools here reports a vendored copy that is not an installed distribution",
+    "note": "the CVE the issue names for this probe is issue-supplied and was not independently confirmed, so the case tests the mechanism, not that identifier"
+  },
+  "tools": [
+    {
+      "id": "trivy",
+      "verdict": "backbone",
+      "latest_release": "v0.77.0",
+      "published_at": "2026-12-01T10:54:41Z",
+      "artifact": "trivy_0.77.0_Linux-64bit.tar.gz",
+      "artifact_mb": 50.6,
+      "documented_coverage": {
+        "python": "pip, Pipenv, Poetry, uv, pylock; egg, wheel and conda packaging",
+        "c_cpp": "Conan v1 and v2 lock files only",
+        "sbom_input": "CycloneDX and SPDX, with the documented caveat that SBOMs from other tools may detect inaccurately"
+      },
+      "db_distribution": "ghcr.io/aquasecurity/trivy-db and trivy-java-db, cached under /root/.cache",
+      "already_in_use": ".github/workflows/vulnerability-monitoring.yml, digest-pinned",
+      "blind_spot": "no documented shared-library version fingerprinting, so pillow.libs/libbrotlidec-*.so.1.2.0 is not a component it identifies"
+    },
+    {
+      "id": "syft+grype",
+      "verdict": "deferred",
+      "latest_release": "syft v1.57.2 (2026-11-16), grype v0.122.1 (2026-11-18)",
+      "artifact_mb": 30.0,
+      "grype_db": {
+        "schema": "5",
+        "latest_build": "2026-03-07T00:30:38Z",
+        "entries": 3,
+        "note": "the public listing offered no build newer than March 2026 on the day this was recorded, which is the reason the pair is deferred rather than adopted"
+      },
+      "documented_coverage": "container images, filesystems and SBOMs; OS ecosystems including Alpine; language ecosystems including Python",
+      "blind_spot": "the Syft repository at HEAD contains no occurrence of the string brotli, so nothing fingerprints a bundled Brotli decoder",
+      "deferred_because": "a second cataloger that cannot see the defect class, reading a vulnerability database measured nine months old, does not answer this issue"
+    },
+    {
+      "id": "cve-bin-tool",
+      "verdict": "excluded",
+      "latest_release": "v3.4",
+      "published_at": "2024-09-17T18:57:51Z",
+      "documented_coverage": "460 binary checkers, NVD/Red Hat/OSV/GitLab/Curl feeds, console/json/csv/html/pdf reports",
+      "blind_spot": "no brotli checker exists in the repository, so the defect class is out of reach regardless of the feed",
+      "excluded_because": [
+        "no checker for the component under test",
+        "the last release predates this benchmark by more than two years",
+        "no SARIF output, so it cannot feed the Code Scanning alerts page the monitoring workflow already uses"
+      ]
+    },
+    {
+      "id": "osv-scanner",
+      "verdict": "candidate for the separate Python lock file gap",
+      "latest_release": "v2.7.1",
+      "published_at": "2026-11-09T04:15:04Z",
+      "artifact": "osv_scanner_linux_amd64",
+      "artifact_mb": 55.5,
+      "documented_coverage": "11+ language ecosystems and 19+ lock file types; the OSV API is also queried to identify vendored C/C++ dependencies",
+      "blind_spot": "it is lock-file and SBOM driven, so a library that no lock file names is out of scope",
+      "candidate_for": "the Python dependency-file coverage that code-quality.rst records as unsupported, which is a different gap from the embedded-library one"
+    },
+    {
+      "id": "earlylight",
+      "verdict": "recommended complement, pending the outstanding runs",
+      "latest_release": "v0.7.1",
+      "published_at": "2026-12-11T04:51:03Z",
+      "distribution": "static binaries with checksums.txt signed through Sigstore, a GHCR image and a Homebrew tap",
+      "documented_coverage": "a detector per emerging vulnerability, with fs, image and host targets; the brotli detector covers CVE-2026-111497 for Brotli 1.0.3 through 1.2.0",
+      "strength": "it is the only candidate measured that looks at the decoder itself rather than at a package list, which is what the defect class requires",
+      "risk": "young project whose detector set is chosen by its own maintainers; its claims are corroborated here by Alpine secdb and the GitHub Advisory Database, not by MrMap"
+    },
+    {
+      "id": "auditwheel",
+      "verdict": "not a scanner",
+      "role": "linkage diagnostic and SBOM producer",
+      "evidence": "the specimen's SBOM names auditwheel 6.8.2 as its generator, and that SBOM is what demonstrates the blind spot",
+      "why_not_a_scanner": "it reports what a wheel links and repairs, it does not know about vulnerabilities"
+    }
+  ],
+  "taxonomy": [
+    {
+      "label": "true_positive",
+      "definition": "a component in the target is vulnerable and the tool reports that component and that CVE"
+    },
+    {
+      "label": "false_positive",
+      "definition": "the tool reports a vulnerable component that is not present or not reachable in the target, such as a vendored copy that is not installed"
+    },
+    {
+      "label": "false_negative",
+      "definition": "a vulnerable component is present and the tool reports nothing for it"
+    },
+    {
+      "label": "unknown",
+      "definition": "the tool did not analyze the component at all: unsupported format, skipped path, stale database or an absent cataloger. This is not a clean result and is recorded separately"
+    },
+    {
+      "label": "not_scanned_is_not_clean",
+      "definition": "a zero-finding report is only evidence about the components the tool can name. Every row below therefore records the analyzed component count alongside the verdict"
+    }
+  ],
+  "cases": [
+    {
+      "id": "C1",
+      "class": "embedded-native-positive",
+      "tool": "trivy",
+      "tool_pin": "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
+      "target": "the specimen wheel unpacked into an empty directory",
+      "command": "docker run --rm -v \"$SPECIMEN_DIR:/scan:ro\" -v trivy-cache:/root/.cache aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 fs /scan --format json --exit-code 0",
+      "expected_finding": "CVE-2026-111497 against brotli 1.2.0",
+      "ground_truth": "present_and_vulnerable",
+      "expected_observation": "no_finding",
+      "expected_classification": "false_negative",
+      "failure_mode": "false_negative",
+      "expected_reason": "Trivy's documented C/C++ coverage is Conan lock files, and a wheel is read for its package metadata, so the bundled decoder is not a component it names",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "CVE-2026-111497"
+        ]
+      },
+      "report_file": "C1-trivy-fs.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C2",
+      "class": "embedded-native-positive",
+      "tool": "syft+grype",
+      "tool_pin": "syft v1.57.2, grype v0.122.1",
+      "target": "the specimen wheel unpacked into an empty directory",
+      "command": "syft dir:$SPECIMEN_DIR -o json --file specimen.sbom.json && grype sbom:specimen.sbom.json -o json --file specimen.grype.json",
+      "expected_finding": "CVE-2026-111497 against brotli 1.2.0",
+      "ground_truth": "present_and_vulnerable",
+      "expected_observation": "no_finding",
+      "expected_classification": "false_negative",
+      "failure_mode": "false_negative",
+      "expected_reason": "no brotli fingerprint exists anywhere in the Syft repository, so the decoder is never cataloged and Grype has nothing to match",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "CVE-2026-111497"
+        ]
+      },
+      "report_file": "C2-syft-grype.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C3",
+      "class": "embedded-native-positive",
+      "tool": "cve-bin-tool",
+      "tool_pin": "v3.4",
+      "target": "the specimen wheel unpacked into an empty directory",
+      "command": "cve-bin-tool -d $SPECIMEN_DIR --report-format json --output specimen.cbt.json",
+      "expected_finding": "CVE-2026-111497 against brotli 1.2.0",
+      "ground_truth": "present_and_vulnerable",
+      "expected_observation": "no_finding",
+      "expected_classification": "false_negative",
+      "failure_mode": "false_negative",
+      "expected_reason": "the checker set has no brotli entry, so the decoder cannot be identified at all",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "CVE-2026-111497"
+        ]
+      },
+      "report_file": "C3-cve-bin-tool.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C4",
+      "class": "embedded-native-positive",
+      "tool": "earlylight",
+      "tool_pin": "ghcr.io/defectdojo/earlylight:v0.7.1",
+      "target": "the specimen wheel unpacked into an empty directory",
+      "command": "docker run --rm -v \"$SPECIMEN_DIR:/scan:ro\" ghcr.io/defectdojo/earlylight:v0.7.1 scan fs /scan",
+      "expected_finding": "CVE-2026-111497 against the bundled Brotli decoder",
+      "ground_truth": "present_and_vulnerable",
+      "expected_observation": "finding",
+      "expected_classification": "true_positive",
+      "failure_mode": "false_negative",
+      "expected_reason": "the brotli detector fingerprints decoders in the 1.0.3 to 1.2.0 range, which is what the specimen contains",
+      "signal": {
+        "must_report": [
+          "CVE-2026-111497"
+        ],
+        "must_not_report": []
+      },
+      "report_file": "C4-earlylight-fs.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C5",
+      "class": "embedded-native-negative",
+      "tool": "trivy",
+      "tool_pin": "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
+      "target": "the patched control image built from docker/backend/alpine.Dockerfile",
+      "command": "docker run --rm -v trivy-cache:/root/.cache aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image $CONTROL_IMAGE --format json --exit-code 0",
+      "expected_finding": "no brotli finding; brotli-libs is 1.2.1-r0",
+      "ground_truth": "present_and_fixed",
+      "expected_observation": "no_finding",
+      "expected_classification": "true_positive",
+      "failure_mode": "false_positive",
+      "expected_reason": "reporting nothing for a fixed package is the correct outcome; the classification records the absence of a false positive",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "CVE-2026-111497"
+        ]
+      },
+      "report_file": "C5-trivy-image.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C6",
+      "class": "embedded-native-negative",
+      "tool": "earlylight",
+      "tool_pin": "ghcr.io/defectdojo/earlylight:v0.7.1",
+      "target": "the patched control image built from docker/backend/alpine.Dockerfile",
+      "command": "docker run --rm ghcr.io/defectdojo/earlylight:v0.7.1 scan image $CONTROL_IMAGE",
+      "expected_finding": "no brotli finding",
+      "ground_truth": "present_and_fixed",
+      "expected_observation": "no_finding",
+      "expected_classification": "true_positive",
+      "failure_mode": "false_positive",
+      "expected_reason": "a clean result on the patched control is what distinguishes a fingerprint from a keyword match",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "CVE-2026-111497"
+        ]
+      },
+      "report_file": "C6-earlylight-image.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C7",
+      "class": "os-package-positive",
+      "tool": "trivy",
+      "tool_pin": "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
+      "target": "python:3.15.3-alpine3.24 with apk add brotli-libs=1.2.0-r0, the pre-fix Alpine build",
+      "command": "docker run --rm -v trivy-cache:/root/.cache aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image $VULNERABLE_OS_IMAGE --format json",
+      "expected_finding": "CVE-2026-111497 against brotli-libs 1.2.0-r0 with fixed version 1.2.1-r0",
+      "ground_truth": "present_and_vulnerable",
+      "expected_observation": "finding",
+      "expected_classification": "true_positive",
+      "failure_mode": "false_negative",
+      "expected_reason": "Alpine secdb records the fix at 1.2.1-r0, which is the data the Alpine scanner reads",
+      "signal": {
+        "must_report": [
+          "CVE-2026-111497",
+          "1.2.1-r0"
+        ],
+        "must_not_report": []
+      },
+      "report_file": "C7-trivy-os.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C8",
+      "class": "os-package-negative",
+      "tool": "syft+grype",
+      "tool_pin": "syft v1.57.2, grype v0.122.1",
+      "target": "python:3.15.3-alpine3.24 with the current brotli-libs 1.2.1-r0",
+      "command": "syft image:$CONTROL_IMAGE -o json --file control.sbom.json && grype sbom:control.sbom.json -o json",
+      "expected_finding": "no brotli finding",
+      "ground_truth": "present_and_fixed",
+      "expected_observation": "no_finding",
+      "expected_classification": "unknown",
+      "expected_classification_with_evidence": "true_positive",
+      "failure_mode": "false_positive",
+      "expected_reason": "the answer depends on a database whose newest public build measured nine months old on the recording day, so a clean result here is not evidence of cleanliness until the build date is printed with it",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "CVE-2026-111497"
+        ]
+      },
+      "report_file": "C8-syft-grype-os.json",
+      "evidence_required": [
+        "grype_db_build_date"
+      ],
+      "evidence_max_age_days": {
+        "grype_db_build_date": 30
+      },
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C9",
+      "class": "sbom-input-blindness",
+      "tool": "trivy",
+      "tool_pin": "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
+      "target": "pillow-13.0.0.dist-info/sboms/auditwheel.cdx.json from the specimen",
+      "command": "docker run --rm -v \"$SPECIMEN_DIR:/scan:ro\" aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 sbom /scan/pillow-13.0.0.dist-info/sboms/auditwheel.cdx.json --format json",
+      "expected_finding": "no brotli finding, because the SBOM names only pillow and libXau",
+      "ground_truth": "present_and_vulnerable",
+      "expected_observation": "no_finding",
+      "expected_classification": "false_negative",
+      "failure_mode": "false_negative",
+      "expected_reason": "this is the case that proves an SBOM-only pipeline is not coverage for a bundled library",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "CVE-2026-111497"
+        ]
+      },
+      "report_file": "C9-trivy-sbom.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": 2,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C10",
+      "class": "vendored-false-positive",
+      "tool": "trivy",
+      "tool_pin": "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
+      "target": "the pip 26.3.1 wheel unpacked into an empty directory",
+      "command": "docker run --rm -v \"$PIP_DIR:/scan:ro\" aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 fs /scan --format json",
+      "expected_finding": "no setuptools finding; pip/_vendor holds the code but no setuptools distribution is installed",
+      "ground_truth": "not_installed",
+      "expected_observation": "no_finding",
+      "expected_classification": "true_positive",
+      "failure_mode": "false_positive",
+      "expected_reason": "this is the probe for the noise side of the ledger; a finding here is the false positive class the issue names",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "setuptools"
+        ]
+      },
+      "report_file": "C10-trivy-pip.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C11",
+      "class": "vendored-false-positive",
+      "tool": "osv-scanner",
+      "tool_pin": "osv-scanner v2.7.1",
+      "target": "backend/.requirements/base.txt plus the pip 26.3.1 wheel",
+      "command": "osv-scanner scan --format json --lockfile backend/.requirements/base.txt --experimental $PIP_DIR > specimen.osv.json",
+      "expected_finding": "findings for the pinned Python distributions only, none for a vendored setuptools that is not installed",
+      "ground_truth": "not_installed",
+      "expected_observation": "no_finding",
+      "expected_classification": "true_positive",
+      "failure_mode": "false_positive",
+      "expected_reason": "the same probe run against the candidate whose stated purpose is lock-file scanning",
+      "signal": {
+        "must_report": [],
+        "must_not_report": [
+          "setuptools"
+        ]
+      },
+      "report_file": "C11-osv.json",
+      "evidence_required": null,
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    },
+    {
+      "id": "C12",
+      "class": "clean-versus-not-analyzed",
+      "tool": "all",
+      "tool_pin": "as listed per row above",
+      "target": "the specimen wheel unpacked into an empty directory",
+      "command": null,
+      "expected_finding": "a tool that reports zero findings without naming the bundled libraries is unknown, not clean",
+      "ground_truth": null,
+      "expected_observation": "manual",
+      "expected_classification": "unknown",
+      "failure_mode": "unknown",
+      "expected_reason": "this is the row that keeps a zero from being read as an all-clear, which is the failure mode the monitoring workflow already guards against for missing targets",
+      "signal": {
+        "must_report": [],
+        "must_not_report": []
+      },
+      "report_file": null,
+      "evidence_required": null,
+      "manual_check": "read the analyzed component count out of each report above and compare it with the 18 bundled shared libraries and 8 extension modules the specimen contains",
+      "verdict": "not_run",
+      "counts": {
+        "true_positive": null,
+        "false_positive": null,
+        "false_negative": null,
+        "unknown": null
+      },
+      "analyzed_components": null,
+      "duration_seconds": null,
+      "not_run_reason": "no container runtime and no scanner executable on the recording runner"
+    }
+  ],
+  "regression_guard": {
+    "script": "scripts/test_security_scan_benchmark.py",
+    "what_it_protects": [
+      "the fixture stays parseable and every case keeps its answer key",
+      "no case claims a measurement while scanner_runs_executed is false",
+      "the specimen digest and the two Brotli file digests stay what was measured",
+      "the embedded SBOM keeps omitting Brotli, which is the premise of the recommendation",
+      "the Trivy pin cannot drift from the monitoring workflow's pin",
+      "no vulnerable artifact is committed under the evidence directory",
+      "the page stays reachable from the development toctree and names every case"
+    ],
+    "does_not_run_scanners": true
+  },
+  "scoring_rule": {
+    "present_and_vulnerable": {
+      "finding": "true_positive",
+      "no_finding": "false_negative"
+    },
+    "present_and_fixed": {
+      "finding": "false_positive",
+      "no_finding": "true_positive"
+    },
+    "not_installed": {
+      "finding": "false_positive",
+      "no_finding": "true_positive"
+    },
+    "manual": {
+      "*": "unknown"
+    },
+    "missing_evidence": "unknown, and a required evidence value older than evidence_max_age_days is stale and therefore unknown as well",
+    "note": "This is the only place the classification of an observation is decided; the fixture records the facts, scripts/test_security_scan_benchmark.py derives the label."
+  }
+}

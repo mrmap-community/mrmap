@@ -339,7 +339,7 @@ failure mode. Synthetic findings must not be published under stable monitoring
 categories; failed, empty or target-missing scans must not mark alerts resolved.
 
 Third-party Compose image triage
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Third-party images are triaged per service and per finding, not per CVE record:
 an image is either fixed by a compatible upstream release, not affected by what

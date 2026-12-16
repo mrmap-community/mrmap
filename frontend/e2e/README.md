@@ -119,8 +119,9 @@ npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
-npm run contract           # the selector contract of #1690 — no stack, no login
+npm run contract           # the selector contract of #1690 and the step contract of #1691 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
+npm run bdd:discovery      # the vocabulary check of #1691 — no browsers, no stack
 ```
 
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
@@ -142,7 +143,57 @@ scenario stays where Playwright puts it: `.output/<test-dir>/trace.zip`.
 Where to put a scenario, and what a step may say, is specified by #1688 (step
 grammar) and #1687 (waiting and assertion invariants): a step is one of
 `Given/When/Then` of the grammar, all UI knowledge lives in
-`support/adapters/`, and no step waits on a timeout or a CSS selector.
+`support/adapters/`, and no step waits on a timeout or a CSS selector. The
+authoritative text for both is
+`docs/source/development/systemtest-bdd-architecture.rst`; the subsection below
+is what #1691 added to prove the vocabulary half of it mechanically.
+
+### A bounded vocabulary, checked by the generator (issue #1691)
+
+The vocabulary is what `steps/` registers — `npm run bdd:steps` prints it, and a
+step no feature file reaches is deleted rather than kept "for later". That page
+states the rules in one place, including when a new step is justified and what no
+step may take over from the adapter; this section is only how they are enforced.
+
+`bddgen` already refuses an undefined step, so the interesting question is the
+rest of what the generator knows:
+
+| Case | What the generator reports |
+| --- | --- |
+| a step text no definition answers | `Missing step definitions`, plus the snippet |
+| two definitions match one text (expression + overlapping regex) | `Multiple definitions matched scenario step.` |
+| one pattern registered in two step files | the same message, naming both files |
+| a definition which cannot receive the table a scenario supplies | `Found step definitions with incorrect arguments` |
+
+```bash
+npm run bdd:discovery      # discovery/check.mjs — one bddgen run per case
+```
+
+It spawns the native generator per case (`bddgen -c playwright.discovery.config.ts
+--tags <case>`) and asserts the message the generator itself prints; it parses no
+Gherkin and knows no grammar. The cases live in `discovery/features/` behind
+their own config because the generator aborts the whole project at the first
+problem — a scenario which demonstrates a broken step would otherwise stop every
+real run before it reached a scenario. Nothing in `discovery/` is ever executed,
+and no tier runs its `@discovery:` tags. Its positive case is the shipped
+vocabulary itself, generated from `playwright.config.ts`.
+
+One limit is part of the contract, and the check pins it: a Data Table is a step
+*argument*, so its columns are invisible to discovery — `@discovery:data-table`
+requires that a malformed table generates **cleanly**. The shape is therefore
+validated by the step that consumes it: `Then the screen shows the field values:`
+reads its rows through `fieldTableRows` (`support/dataTable.ts`), which demands
+the header `field` and `value`, at least one row, and no blank cell, and names the
+offending row when it does not get them. `specs/step-contract.spec.ts` proves both
+directions — the accepted pairing and each refused shape — without a stack or a
+browser session, in the same `contract` project as the selector contract.
+
+Reuse is demonstrated in a scenario, not in a table: the flow
+`Two resource families answer the same step definitions` in
+`features/resource-screens.feature` runs `wms` (the service datagrid) and
+`dataset` (the metadata explorer) through identical step texts. What differs is
+one entry per resource in `support/paths.ts`, which is the whole cost of a new
+family.
 
 ## 5. The generic screen layer (issue #1690)
 

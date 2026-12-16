@@ -10,7 +10,8 @@
     "bdd:test": "bddgen && playwright test --project=bdd",
     "bdd:smoke": "bddgen && playwright test --project=bdd --grep-invert @intentional-failure",
     "bdd:demonstrate": "bddgen && E2E_INTENTIONAL_FAILURE=1 playwright test --project=bdd --grep '@intentional-failure'",
-    "bdd:steps": "bddgen export"
+    "bdd:steps": "bddgen export",
+    "bdd:discovery": "node discovery/check.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",

@@ -62,6 +62,12 @@ NOTES = [
      "The live preview card on a service overview: what it fetches, what it"
      " cancels, and which state belongs to the preview rather than to the"
      " viewer."),
+    ("csw-client", "csw-client.md",
+     "The contract for discovering what a registered catalogue holds: the"
+     " CSW 2.0.2 operations and parameters a request may carry, which binding"
+     " sends it, who is allowed to send it and which bounds that send is held"
+     " to, plus the fixtures a builder, an execution layer and a viewer are"
+     " built against independently."),
 ]
 
 PAGE_HEADER = """<!-- Rendered by the portal from ``docs/{note}`` (#1597); this page

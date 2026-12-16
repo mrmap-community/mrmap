@@ -1,0 +1,243 @@
+{
+  "note": "Evidence fixture for the third-party Compose image triage ledger of docs/source/development/code-quality.rst (#1981). scripts/test_third_party_image_triage.py compares the ledger against this file so a row cannot quote a digest, a job or an artifact that no scan produced. Nothing here is a decision: the dispositions and the reasons for them live in the ledger.",
+  "evidence": {
+    "monitoring_run_id": "48522677645",
+    "run_date": "2026-12-10",
+    "assessed_commit": "4c462f998dd4aa5d07cd3e46ec69a6013acf4249",
+    "workflow": ".github/workflows/vulnerability-monitoring.yml",
+    "source_of_record": "the image digest of the first Docker pull of the job that scanned the image, which is the value the job's digests.json reports; a tag is mutable, so this is the only identifier the findings belong to",
+    "verification": "every digest below was read back from the registry as a manifest of its repository, which is what a second reader can re-check; no later re-read of a tag is recorded as the assessed artifact, because a tag head moves, and two entries show what that distinction is worth",
+    "digest_provenance": "digest_source says where a digest came from. Seven are the digests.json of the named job. Two are the index digest the registry reports for the assessed tag, because the artifact of their job could not be downloaded without credentials; for those the tag's push history, which digest_source records, is what ties the digest to the pull the job made",
+    "reported_findings_scope": "the counts are what the job reported for the assessed digest and are not a CVE count; the ledger keeps them as reported"
+  },
+  "develop": {
+    "pin_source": "docker-compose.yml of branch develop at 406223d",
+    "baseline_source": "the assessed_tag of every image is also its pin in docker-compose.yml of the tag v0.3.0, which is the file the monitoring run reads; the two baselines therefore differ only where develop_tag is set",
+    "coverage": "the pins the release branch does not carry; a pin equal to assessed_tag is not listed and is not pending anything",
+    "scan_status": "unscanned",
+    "status": "unknown",
+    "rule": "unscanned means unverified; no new release and no pending pin makes an image verified"
+  },
+  "go_toolchain": {
+    "why": "the Go findings of the postgis and redis images belong to gosu, the one non-distribution binary of the parent image, so which Go build fixed them is the fact a reader needs to judge the unfixed rows",
+    "affected_cve": "CVE-2025-68121, fixed in Go 1.24.13 per https://osv.dev/GO-2026-4337",
+    "gosu_1_19": {
+      "source_sha256": "recalculated from the published binary at https://github.com/tianon/gosu/releases/download/1.19/gosu-amd64, which has no published .sha256 file",
+      "sha256": "52c8749d0142edd234e9d6bd5237dff2d81e71f43537e2f4f66f75dd4b243dd0",
+      "go_version": "go1.24.6",
+      "method": "the version string of the go.buildVersion and go.tags buildinfo keys of the binary; extracting the embedded buildinfo of a Go binary is the only way to read the toolchain it was built with, because gosu does not record it in its metadata",
+      "verified_on": "2026-12-16"
+    },
+    "gosu_1_20": {
+      "source_sha256": "recalculated from the published binary at https://github.com/tianon/gosu/releases/download/1.20/gosu-amd64, which has no published .sha256 file",
+      "sha256": "b1892636c281590f34bc63c1118f058cd9de66c4ea463772e3909672d8b302ac",
+      "go_version": "go1.24.6",
+      "method": "the version string of the go.buildVersion and go.tags buildinfo keys of the binary; extracting the embedded buildinfo of a Go binary is the only way to read the toolchain it was built with, because gosu does not record it in its metadata",
+      "verified_on": "2026-12-16"
+    }
+  },
+  "images": [
+    {
+      "service": "postgis",
+      "repository": "postgis/postgis",
+      "assessed_tag": "18-3.6-alpine",
+      "assessed_digest": "sha256:c53a483fc274072dfa02cd491efa79f3c8ae0a10774a0ece6c9c53b6a632cdef",
+      "digest_source": "digests.json of job 149069376753 of run 48522677645, retained in artifact 16392569470",
+      "job_id": "149069376753",
+      "artifact_id": "16392569470",
+      "reported_findings": "1 CRITICAL and 65 HIGH findings",
+      "develop_tag": "19-3.7-alpine",
+      "develop_pin_kind": "major",
+      "develop_tag_note": "19-3.7-alpine is a PostgreSQL major release with a new PostGIS minor, not an update of the assessed deployment, and PostgreSQL supports no in-place major upgrade; the same-major alpine line of the assessed reference is 18-3.6-alpine and the newer 18-3.7-alpine",
+      "tracking": "the parent image docker-library/postgres installs gosu at a pinned GOSU_VERSION (1.20 in its current Dockerfile template) and gosu releases are built with the Go toolchain its Makefile pins; https://github.com/tianon/gosu/issues/176 is open and tracks the Go finding; https://github.com/mrmap-community/mrmap/issues/1975 is the accepted release-blocking exception",
+      "tag_list_observation": {
+        "observed_on": "2026-12-16",
+        "source": "the Docker Hub tag list of the repository",
+        "published_same_major": [
+          "18-3.6-alpine",
+          "18-3.7-alpine"
+        ],
+        "checked_not_published": [
+          "18-3.5-alpine"
+        ]
+      },
+      "dependency_observations": {
+        "observed_on": "2026-12-16",
+        "note": "the published gosu-amd64 binaries of 1.19 and of 1.20 both carry the go1.24.6 build version, and 1.24.13 is the Go release that fixes the reported standard library finding; 1.20, the newest gosu release, is what the current parent Dockerfile pins"
+      },
+      "evidence_links": [
+        "https://github.com/mrmap-community/mrmap/issues/1975",
+        "https://github.com/tianon/gosu/issues/176",
+        "https://osv.dev/GO-2026-4337"
+      ]
+    },
+    {
+      "service": "redis",
+      "repository": "library/redis",
+      "assessed_tag": "8.12.2-alpine",
+      "assessed_digest": "sha256:1393c3a0ca1888254b6129002eec13320610ba7ca96932c8681d2ecf0cfd4740",
+      "digest_source": "digests.json of job 149069376825 of run 48522677645, retained in artifact 16393406584",
+      "job_id": "149069376825",
+      "artifact_id": "16393406584",
+      "reported_findings": "3 HIGH findings",
+      "develop_tag": "8.12.2-alpine",
+      "develop_pin_kind": "same",
+      "develop_tag_note": "develop pins the assessed tag unchanged, so nothing is pending for it; the newest alpine variant upstream publishes for that version is 8.12.2-alpine3.23 (pushed 2026-12-11), the same Redis version on a newer alpine base, and no newer 8.12.x or 8.13.x alpine tag exists (observed on Docker Hub on 2026-12-16)",
+      "tracking": "the parent image docker-library/redis installs gosu the same way; https://github.com/tianon/gosu/issues/176 is open and tracks the Go finding; the only alpine variant upstream published alongside 8.12.2-alpine is 8.12.2-alpine3.23, seen on Docker Hub on 2026-12-16, so there is no newer compatible alpine release of it",
+      "tag_list_observation": {
+        "observed_on": "2026-12-16",
+        "source": "the Docker Hub tag list of the repository",
+        "published_same_release": [
+          "8.12.2-alpine",
+          "8.12.2-alpine3.23"
+        ],
+        "checked_not_published": [
+          "8.12.3-alpine",
+          "8.13.0-alpine"
+        ]
+      },
+      "evidence_links": [
+        "https://github.com/tianon/gosu/issues/176"
+      ]
+    },
+    {
+      "service": "docker-api",
+      "repository": "library/haproxy",
+      "assessed_tag": "3.5-alpine",
+      "assessed_digest": "sha256:41a4f3b35868f48abfb9627e7a4d488da2b81874a3c9d2e53b0d3493a09e31a1",
+      "digest_source": "digests.json of job 149069376763 of run 48522677645, retained in artifact 16392089602",
+      "job_id": "149069376763",
+      "artifact_id": "16392089602",
+      "reported_findings": "no HIGH or CRITICAL finding",
+      "develop_tag": "3.5-alpine",
+      "develop_pin_kind": "same",
+      "evidence_links": []
+    },
+    {
+      "service": "victoria-logs",
+      "repository": "victoriametrics/victoria-logs",
+      "assessed_tag": "v1.55.0",
+      "assessed_digest": "sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1",
+      "digest_source": "digests.json of job 149069376830 of run 48522677645, retained in artifact 16391744869",
+      "job_id": "149069376830",
+      "artifact_id": "16391744869",
+      "reported_findings": "no HIGH or CRITICAL finding",
+      "develop_tag": "v1.56.0",
+      "develop_pin_kind": "minor",
+      "tag_list_observation": {
+        "observed_on": "2026-12-16",
+        "source": "the Docker Hub tag list of the repository",
+        "published_newer_of_the_line": [
+          "v1.56.0"
+        ]
+      },
+      "evidence_links": []
+    },
+    {
+      "service": "victoria-metrics",
+      "repository": "victoriametrics/victoria-metrics",
+      "assessed_tag": "v1.158.0",
+      "assessed_digest": "sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af",
+      "digest_source": "the index digest the Docker Hub registry reports for v1.158.0, which its API records as pushed on 2026-12-07 and not re-pushed since, so the tag carried this content when the run pulled it on 2026-12-10; read on 2026-12-16, because the artifact of job 149069376807 needs credentials to download",
+      "job_id": "149069376807",
+      "artifact_id": "16391852630",
+      "reported_findings": "no HIGH or CRITICAL finding",
+      "develop_tag": "v1.158.0",
+      "develop_pin_kind": "same",
+      "evidence_links": []
+    },
+    {
+      "service": "victoria-traces",
+      "repository": "victoriametrics/victoria-traces",
+      "assessed_tag": "v0.13.0",
+      "assessed_digest": "sha256:3018df8f99429d7d3029167ab9f70848bf0a778c31c49dff16c86c7e34759fbd",
+      "digest_source": "the index digest the Docker Hub registry reports for v0.13.0, which its API records as pushed on 2026-11-05 and not re-pushed since, so the tag carried this content when the run pulled it on 2026-12-10; read on 2026-12-16, because the artifact of job 149069376742 needs credentials to download",
+      "job_id": "149069376742",
+      "artifact_id": "16393276907",
+      "reported_findings": "no HIGH or CRITICAL finding",
+      "develop_tag": "v0.13.0",
+      "develop_pin_kind": "same",
+      "evidence_links": []
+    },
+    {
+      "service": "grafana",
+      "repository": "grafana/grafana",
+      "assessed_tag": "13.4.0",
+      "assessed_digest": "sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2",
+      "digest_source": "digests.json of job 149069376661 of run 48522677645, retained in artifact 16393701461",
+      "job_id": "149069376661",
+      "artifact_id": "16393701461",
+      "reported_findings": "9 HIGH findings",
+      "develop_tag": "13.4.0-slim",
+      "develop_pin_kind": "variant",
+      "develop_tag_note": "13.4.0-slim is the slim image variant of the assessed upstream version, published as its own artifact; a variant is an image choice, not a fix",
+      "tracking": "https://github.com/grafana/grafana/releases lists what the vendor set out to ship, which is a different claim than a scan result; the findings were reported for the non-slim tag, so the slim pin resolves nothing until a scan reports on it",
+      "tag_list_observation": {
+        "observed_on": "2026-12-16",
+        "source": "the Docker Hub tag list of the repository",
+        "published_same_minor": [
+          "13.4.0",
+          "13.4.0-slim"
+        ],
+        "checked_not_published": [
+          "13.4.1",
+          "13.4.1-slim",
+          "13.5.0",
+          "13.5.0-slim"
+        ]
+      },
+      "evidence_links": []
+    },
+    {
+      "service": "pgadmin",
+      "repository": "dpage/pgadmin4",
+      "assessed_tag": "9.19",
+      "assessed_digest": "sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83",
+      "digest_source": "digests.json of job 149069376784 of run 48522677645, retained in artifact 16392851827",
+      "job_id": "149069376784",
+      "artifact_id": "16392851827",
+      "reported_findings": "37 HIGH findings",
+      "develop_tag": "9.20",
+      "develop_pin_kind": "minor",
+      "tracking": "https://github.com/pgadmin-org/pgadmin4/releases lists what the vendor set out to ship, which is a different claim than a scan result; a fresh scan of 9.20 is what would decide the row",
+      "tag_list_observation": {
+        "observed_on": "2026-12-16",
+        "source": "the Docker Hub tag list of the repository",
+        "published_same_major": [
+          "9.19",
+          "9.20"
+        ]
+      },
+      "evidence_links": [
+        "https://github.com/pgadmin-org/pgadmin4/releases"
+      ]
+    },
+    {
+      "service": "flower",
+      "repository": "mher/flower",
+      "assessed_tag": "2.2",
+      "assessed_digest": "sha256:780b5a985a995519a891da55f1553b026f2e088d29cb0aaf90e44445843f2025",
+      "digest_source": "digests.json of job 149069376775 of run 48522677645, retained in artifact 16392702054",
+      "job_id": "149069376775",
+      "artifact_id": "16392702054",
+      "reported_findings": "3 HIGH findings",
+      "develop_tag": "2.2",
+      "develop_pin_kind": "same",
+      "develop_tag_note": "develop pins the assessed tag unchanged, so no release is pending; the tag itself was rebuilt upstream on 2026-12-14, which is what makes the assessed digest the identifier the findings belong to",
+      "tracking": "the mutable tag 2.2 was re-published upstream on 2026-12-14, after the run, so a scan of the assessed digest does not describe the tag head; no issue of https://github.com/mher/flower about these findings was found on 2026-12-16",
+      "mutable_tag_republished_on": "2026-12-14",
+      "tag_list_observation": {
+        "observed_on": "2026-12-16",
+        "source": "the Docker Hub tag list of the repository",
+        "published_same_major": [
+          "2.0",
+          "2.1",
+          "2.2"
+        ]
+      },
+      "evidence_links": [
+        "https://github.com/mher/flower/issues"
+      ]
+    }
+  ]
+}

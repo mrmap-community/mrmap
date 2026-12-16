@@ -25,6 +25,14 @@ with ``-W`` and exits 0 without it, having written its HTML either way. Those
 checks skip out loud when Sphinx is not installed and fail when
 ``MRMAP_DOCS_PYTHON`` names an interpreter that cannot import it.
 
+Two checks came from the #1537 docs job failing while this suite stayed green:
+a relative Markdown link inside an included note, which MyST resolves against
+the *wrapper document's* directory rather than the note's own, and a code fence
+naming a language Pygments has no lexer for, which ``-W`` turns into a build
+failure. Both ask the portal what the build will make of it, so the first is
+about where a link lands and the second runs the pinned toolchain's own
+Pygments over the fences when ``MRMAP_DOCS_PYTHON`` names its interpreter.
+
 Run from the repository root: ``python3 scripts/test_docs_build.py``.
 Exit 0 when every check passes, 1 with the failed ones listed.
 """
@@ -33,11 +41,12 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import posixpath
 import re
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -122,6 +131,66 @@ def resolve(from_page: Path, entry: str) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+FENCE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<fence>`{3,}|~{3,})[ \t]*"
+                      r"(?P<info>[^\n:]*)$", re.MULTILINE)
+
+
+def fenced(text: str) -> list[tuple[int, int]]:
+    """``(start, end)`` offsets of every fenced code block, fences included.
+
+    A fence opens with the shortest run of backticks or tildes that closes it
+    again at the same indent, so a four-backtick ```` {include} ```` wrapper and
+    the three-backtick blocks nested in it both end where the parser ends them.
+    """
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while True:
+        open_ = FENCE_RE.search(text, pos)
+        if not open_:
+            return spans
+        indent, marks, info = open_.groups()
+        close = re.compile(
+            "^" + "[ ]{%d}" % len(indent) + marks[0] + "{" + str(len(marks)) + "}[ \t]*$",
+            re.MULTILINE)
+        close_ = close.search(text, open_.end())
+        end = close_.end() if close_ else len(text)
+        if info.strip():  # a closing fence carries no language
+            spans.append((open_.start(), end))
+        pos = end if close_ else len(text)
+
+
+def prose(text: str) -> str:
+    """The text with every fenced block's content blanked to newlines."""
+    spans = fenced(text)
+    if not spans:
+        return text
+    out, pos = [], 0
+    for start, end in spans:
+        out.append(text[pos:start])
+        out.append("\n" * text.count("\n", start, end))
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def myst_directive_headings(text: str) -> list[tuple[int, str, str]]:
+    """``(line_number, name, options)`` of every top-level MyST directive.
+
+    Only a heading at column zero counts: the directive parser gives no indent
+    to the state that checks ``name`` after ``{``, so an indented one is literal
+    text - which is what makes a nested ```` ```{eval-rst} ```` inside an
+    include's four-backtick body invisible here, as it is to MyST itself.
+    """
+    headings = []
+    for match in re.finditer(r"^```\s*\{\s*([a-zA-Z][a-zA-Z0-9_-]*)\s*\}"
+                             r"([^\n]*)$", text, re.MULTILINE):
+        if FENCE_RE.match(text, match.start()) is None:
+            continue  # a longer fence - it opens a block this directive lives in
+        headings.append((text.count("\n", 0, match.start()) + 1,
+                         match.group(1), match.group(2)))
+    return headings
 
 
 # ---------------------------------------------------------------- generator ---
@@ -316,11 +385,13 @@ def test_doc_references_resolve() -> None:
 
 
 def test_ref_targets_have_a_label() -> None:
-    """Every ``:ref:`` names a label some document defines.
+    """Every ``:ref:`` and ``{ref}`` names a label some document defines.
 
     Labels are written explicitly rather than generated from section titles, so a
     renamed heading cannot break a cross-reference - and a reference to a label
-    that was never written is caught here rather than by a reader.
+    that was never written is caught here rather than by a reader. The MyST
+    spelling of the role arrived with the notes, whose fenced examples quote it
+    as syntax, so fenced blocks are blanked before the scan.
     """
     labels: set[str] = set()
     for page in documents():
@@ -328,9 +399,9 @@ def test_ref_targets_have_a_label() -> None:
         labels |= set(re.findall(r"^\.\.\s+_([^:\s]+):", text, re.MULTILINE))
         labels |= set(re.findall(r"^\(([^)\s]+)\)=$", text, re.MULTILINE))
     broken = []
+    roles = re.compile(r"(?::ref|\{ref\})`([^`<]*)(?:<([^>]*)>)?`")
     for page in documents():
-        for explicit, shorthand in re.findall(
-                r":ref:`([^`<]*)(?:<([^>]*)>)?`", read(page)):
+        for explicit, shorthand in roles.findall(prose(read(page))):
             target = (shorthand or explicit).strip()
             if target and target not in labels:
                 broken.append(f"{page.relative_to(ROOT)} -> {target}")
@@ -378,6 +449,68 @@ def test_local_links_of_the_authored_corpus_resolve() -> None:
             if not (note.parent / target.split("#")[0]).resolve().is_file():
                 broken.append(f"{note.relative_to(ROOT)} -> {target}")
     check("every relative link of the authored corpus is a file", not broken,
+          "; ".join(broken))
+
+
+LINK_TARGET_RE = re.compile(r"(?<!!)\[[^][\n]*\]\((?!https?://|mailto:|#)([^)\s]+)")
+
+
+def included_relative_links() -> list[tuple[Path, int, str, Path]]:
+    """``(wrapper, line, target, candidate)`` for every relative link in a note.
+
+    A relative Markdown link inside an included note resolves, in the portal,
+    against the *wrapper document's* directory: MyST hands the link through with
+    the body and Sphinx's std domain resolves it relative to the document being
+    read - which is why ``docs/architecture.md`` may link ``metadata-identity.md``
+    flatly through ``design/architecture.md`` while the same relative form aimed
+    at the agent reference warned in the #1537 build. ``:relative-docs:`` steers
+    only ``{doc}``-style targets, not these links.
+    """
+    found = []
+    for wrapper in documents(SOURCE):
+        for line, name, options in myst_directive_headings(read(wrapper)):
+            if name != "include" or "parser=md" in options:
+                continue  # included RST resolves relative to itself
+            target = options.strip().split("#", 1)[0]
+            if not target:
+                continue
+            note = (wrapper.parent / target).resolve()
+            if not note.is_file() or SOURCE in note.parents:
+                continue  # generated portal content already resolves in place
+            masked = prose(read(note))  # keeps line numbers: spans blank to newlines
+            for number, link_line in enumerate(masked.splitlines(), start=1):
+                for link in LINK_TARGET_RE.findall(link_line):
+                    relative, _, _ = link.partition("#")
+                    relative = relative.strip()
+                    if relative:
+                        found.append((wrapper, number, link,
+                                      Path(posixpath.normpath(
+                                          str(PurePosixPath(
+                                              wrapper.relative_to(SOURCE).parent,
+                                              relative))))))
+    return found
+
+
+def test_relative_links_of_included_notes_resolve_in_the_portal() -> None:
+    """A relative link in an included note lands on a portal document, not a 404.
+
+    The authored-corpus check asks whether a link points at a file; this asks
+    the build's own question, because the two disagree exactly where #1537 broke:
+    the target exists next to the note on GitHub, so the corpus check passes,
+    while the wrapper-relative resolution the build performs lands outside the
+    source tree. A candidate is sound when it stays inside ``docs/source`` and
+    names a document; anything else is a link Sphinx publishes unresolved.
+    """
+    broken = []
+    for wrapper, number, link, candidate in included_relative_links():
+        if candidate.parts and candidate.parts[0] == "..":
+            broken.append(f"{wrapper.relative_to(ROOT)}:{number} -> {link}"
+                          f" (leaves the source tree)")
+        elif candidate.suffix not in {".md", ".rst"} \
+                or not (SOURCE / candidate).is_file():
+            broken.append(f"{wrapper.relative_to(ROOT)}:{number} -> {link}"
+                          f" (resolves to {candidate})")
+    check("relative links of included notes resolve in the portal", not broken,
           "; ".join(broken))
 
 
@@ -677,6 +810,78 @@ def test_the_strict_build_is_the_gate() -> None:
           f"exit {lenient_code}, {len(lenient_pages)} page(s) written")
 
 
+def code_fence_languages() -> dict[str, Path]:
+    """Every fence language in the portal, each paired with its largest sample.
+
+    Directive fences are not languages and are skipped; the option after a
+    ``{code-block}`` is. The largest sample per language is the one most likely
+    to hold whatever input makes that lexer raise.
+    """
+    samples: dict[str, tuple[int, Path]] = {}
+    for page in documents():
+        for match in FENCE_RE.finditer(read(page)):
+            info = match.group("info").strip()
+            if not info or info.startswith("{"):
+                continue
+            language = info.split(maxsplit=1)[0]
+            if page.stat().st_size >= samples.get(language, (-1, page))[0]:
+                samples[language] = (page.stat().st_size, page)
+    return {language: page for language, (_size, page) in samples.items()}
+
+
+_LEXER_PROBE = """
+import sys
+from pygments.lexers import get_lexer_by_name
+from pygments.util import ClassNotFound
+
+for pair in sys.argv[1:]:
+    name, path = pair.split("=", 1)
+    try:
+        lexer = get_lexer_by_name(name)
+        list(lexer.get_tokens(open(path, encoding="utf-8").read()))
+    except ClassNotFound:
+        print(f"no lexer is registered for '{name}'")
+    except Exception as error:
+        print(f"lexer '{name}' fails on {path}: "
+              f"{type(error).__name__}: {error}")
+"""
+
+
+def test_code_fence_languages_have_a_lexer() -> None:
+    """Every language a fence names tokenises under the pinned toolchain.
+
+    A fence whose language Pygments does not know, or whose content makes the
+    lexer raise, emits a highlighting-failure warning that the docs job's ``-W``
+    turns red. That is how the #1537 fences failed: ``http`` request lines with
+    no protocol version, which Pygments' HTTP lexer refuses mid-token. Asking the
+    interpreter that builds the portal - not this process's - is what makes the
+    answer the build's own.
+    """
+    samples = code_fence_languages()
+    interpreter, why_unavailable, is_defect = _sphinx_interpreter()
+    if interpreter is None:
+        check("the lexer probe can run where it was asked to run", not is_defect,
+              why_unavailable)
+        if not is_defect:
+            print(f"SKIP  every fence language tokenises ({why_unavailable})")
+        return
+
+    arguments = [f"{language}={page}" for language, page in sorted(samples.items())]
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = Path(tmp) / "probe.py"
+        probe.write_text(_LEXER_PROBE, encoding="utf-8")
+        answer = subprocess.run([interpreter, str(probe), *arguments],
+                                capture_output=True, text=True, cwd=str(ROOT))
+    if answer.returncode != 0:
+        tail = answer.stderr.strip().splitlines()
+        check("every fence language tokenises", False,
+              f"the probe exited {answer.returncode}: "
+              f"{tail[-1] if tail else 'no output'}")
+        return
+    problems = [line for line in answer.stdout.splitlines() if line.strip()]
+    check("every fence language tokenises", not problems, "; ".join(problems))
+
+
 def test_ordinary_checks_stay_targeted_and_publish_nothing() -> None:
     """An ordinary pull request checks the documentation; it does not ship it.
 
@@ -826,10 +1031,12 @@ def main() -> int:
     test_ref_targets_have_a_label()
     test_rst_explicit_links_resolve()
     test_local_links_of_the_authored_corpus_resolve()
+    test_relative_links_of_included_notes_resolve_in_the_portal()
     test_configuration_holds_the_contracts_the_pages_depend_on()
     test_hosting_is_managed_and_the_force_push_publisher_stays_gone()
     test_requirements_are_pinned_and_isolated()
     test_the_strict_build_is_the_gate()
+    test_code_fence_languages_have_a_lexer()
     test_ordinary_checks_stay_targeted_and_publish_nothing()
     test_the_release_build_names_the_revision_it_builds()
     print(f"\n{len(failures)} failed of the checks above" if failures

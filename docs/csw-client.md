@@ -399,7 +399,7 @@ on its own with `resultType=hits`, never by paging. `maxRecords` is not part of
 that request: `get_records_request` adds it only when it has a value, so
 `maxRecords=0` is not a spelling this client has.
 
-```http
+```text
 GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecords&VERSION=2.0.2
     &typeNames=gmd:MD_Metadata&resultType=hits
     &outputSchema=http://www.isotc211.org/2005/gmd
@@ -470,7 +470,7 @@ that was delivered, which is why the viewer pages by `next` and never by
 **Read one record.** The identifier is the one `md_metadata.xml` carries as its
 `fileIdentifier`, and it is the only thing a `GetRecordById` may be built from:
 
-```http
+```text
 GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecordById&VERSION=2.0.2
     &Id=2c4d65c8-b56c-445d-8374-d3492a7d959e
     &outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full
@@ -610,6 +610,7 @@ A contribution against this contract is complete when:
   including a caller-supplied URL, a second host in a redirect, an unknown
   `outputSchema` and a non-`MD_Metadata` root;
 - the contract itself holds: `python manage.py test
-  tests.django.registry.ows_lib.tests_csw_contract_fixtures --noinput` (see
-  [the backend test reference](agent-reference/backend.md) for the container it
-  runs in) and the documentation suite `python3 scripts/test_docs_build.py` pass.
+  tests.django.registry.ows_lib.tests_csw_contract_fixtures --noinput`, run in the
+  ``django-tests`` service of the development stack ({ref}`compose-profiles` in
+  the portal), and the documentation suite
+  `python3 scripts/test_docs_build.py` pass.

@@ -1,0 +1,139 @@
+import {
+  AdminContext,
+  RecordContextProvider,
+  ResourceContextProvider,
+  testDataProvider,
+  type RaRecord,
+} from "react-admin";
+
+import { render, screen } from "@testing-library/react";
+import polyglotI18nProvider from "ra-i18n-polyglot";
+import { describe, expect, it, vi } from "vitest";
+
+import en from "../../../../i18n/en";
+import { SelectedRecordContextProvider } from "../../../../jsonapi/components/SelectedRecordContext";
+import { LayerMapViewerButton } from "./ListLayer";
+
+import "@testing-library/jest-dom/vitest";
+
+/**
+ * The button which opens one layer in the map viewer — in the row of the list
+ * as well as in the footer of the details panel.
+ *
+ * The layer must be opened by its own secured capabilities document, which the
+ * api answers per layer (`registry/helper/resource_capabilities.py`), while the
+ * tree of the viewer keeps adding the owning service. A layer which the api
+ * did not answer a document for cannot be opened alone — the button says
+ * nothing instead of opening the whole service behind its users.
+ */
+
+interface ViewerProps {
+  capabilititesUrl?: string;
+  wmsRecord?: RaRecord;
+  element?: RaRecord;
+  protocol?: string;
+}
+
+// the real button drives the whole ows context — the spec asks which document
+// and which service the button is handed, not what the viewer makes of them
+vi.mock("../../WebMapService/Button/MapViewerButton", () => ({
+  default: ({ capabilititesUrl, wmsRecord, element }: ViewerProps) => (
+    <div
+      data-testid="viewer"
+      data-url={capabilititesUrl}
+      data-service={wmsRecord?.id}
+      data-layer={element?.id}
+    />
+  ),
+}));
+vi.mock("../../Generic/ServiceShow/SelectedElementViewerCard", () => ({
+  default: () => <div>viewer of the service</div>,
+}));
+// the screens themselves are composed of the schema driven list machinery —
+// this spec is about the button alone
+vi.mock("./ElementList", () => ({ default: () => null }));
+vi.mock("./ElementListAside", () => ({ default: () => null }));
+
+const layer = {
+  id: "layer-1",
+  title: "Topographic maps",
+  capabilitiesUrl:
+    "https://registry.example/api/layers/layer-1/getcapabilities/",
+  service: { id: "wms-7" },
+};
+
+const renderButton = ({
+  rowRecord,
+  selectedRecord,
+  namedRecord,
+}: {
+  rowRecord?: RaRecord;
+  selectedRecord?: RaRecord;
+  namedRecord?: RaRecord;
+} = {}) =>
+  render(
+    <AdminContext
+      dataProvider={testDataProvider({})}
+      i18nProvider={polyglotI18nProvider(() => en, "en")}
+    >
+      <ResourceContextProvider value="Layer">
+        <SelectedRecordContextProvider record={selectedRecord}>
+          <RecordContextProvider value={rowRecord}>
+            <LayerMapViewerButton record={namedRecord} size="small" />
+          </RecordContextProvider>
+        </SelectedRecordContextProvider>
+      </ResourceContextProvider>
+    </AdminContext>,
+  );
+
+describe("LayerMapViewerButton", () => {
+  it("opens the layer of the row by its own capabilities document", () => {
+    renderButton({ rowRecord: layer });
+    const viewer = screen.getByTestId("viewer");
+    expect(viewer.getAttribute("data-url")).toBe(layer.capabilitiesUrl);
+    // the tree of the viewer still adds the owning service — the button asks
+    // it for its operations while the document names the single layer
+    expect(viewer.getAttribute("data-service")).toBe("wms-7");
+    expect(viewer.getAttribute("data-layer")).toBe("layer-1");
+  });
+
+  it("opens the layer the panel selected when it stands outside a row", () => {
+    // the same button in the footer of the details panel: there is no row
+    // record, the selection of the screen names the layer
+    renderButton({ selectedRecord: layer });
+    const viewer = screen.getByTestId("viewer");
+    expect(viewer.getAttribute("data-url")).toBe(layer.capabilitiesUrl);
+    expect(viewer.getAttribute("data-service")).toBe("wms-7");
+  });
+
+  it("prefers the record it is handed over row and selection", () => {
+    renderButton({
+      rowRecord: { id: "other", capabilitiesUrl: "https://x/other", service: { id: "s" } },
+      namedRecord: layer,
+    });
+    expect(screen.getByTestId("viewer").getAttribute("data-url")).toBe(
+      layer.capabilitiesUrl,
+    );
+  });
+
+  it("says nothing when the api answered no capabilities document", () => {
+    // without the per-layer document the viewer could only open the whole
+    // service — which the row button must never silently do
+    renderButton({
+      rowRecord: { id: "layer-1", title: "x", service: { id: "wms-7" } },
+    });
+    expect(screen.queryByTestId("viewer")).not.toBeInTheDocument();
+  });
+
+  it("says nothing when the row answers no owning service", () => {
+    renderButton({
+      rowRecord: { id: "layer-1", capabilitiesUrl: "https://x/layer" },
+    });
+    expect(screen.queryByTestId("viewer")).not.toBeInTheDocument();
+  });
+
+  it("says nothing without any record at all", () => {
+    renderButton();
+    expect(screen.queryByTestId("viewer")).not.toBeInTheDocument();
+  });
+});

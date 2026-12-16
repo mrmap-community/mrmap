@@ -1125,6 +1125,7 @@ const en = lodashMerge(
       selectedService: "Latest 10 changes to %{service}",
       selectedElement: "Latest 10 changes to %{element}",
       allServices: "Latest 10 changes across all services",
+      allElements: "Latest 10 changes across all elements",
       created: "Created",
       updated: "Updated",
       deleted: "Deleted",
@@ -1207,6 +1208,38 @@ const en = lodashMerge(
       copiedId: "Identifier copied.",
       recentEvents: "Recent updates",
       noRecentEvents: "No update has run for this service yet.",
+    },
+    elementList: {
+      columns: {
+        id: "ID",
+        title: "Title",
+        abstract: "Abstract",
+        service: "Service",
+        status: "Status",
+        hits: "Hits",
+        dateStamp: "Last modified",
+      },
+      tiles: {
+        total: "Elements in this view",
+        broken: "Broken",
+        inactive: "Not active",
+        hints: {
+          total: "The elements this view answers - the same number as the rows of the list.",
+          broken: "Elements of this view which the registry stores as broken, because their service answered them in a form which could not be imported.",
+          inactive: "Elements of this view which the registry does not serve, because their service is deactivated or the element was withdrawn.",
+        },
+      },
+      status: {
+        active: "Active",
+        broken: "Broken",
+        inactive: "Not active",
+      },
+      details: {
+        title: "Details of the selected element",
+        select: "Select an element to see its details.",
+        id: "Identifier: %{id}",
+        service: "Service",
+      },
     },
     serviceAlerts: {
       title: "Attention required",
@@ -1717,6 +1750,16 @@ const en = lodashMerge(
         singular: "Web Feature Service",
         plural: "Web Feature Services",
         listSubheader: "Manage registered Web Feature Services (WFS)",
+      },
+      Layer: {
+        singular: "Layer",
+        plural: "Layers",
+        listSubheader: "Manage the registered layers of the web map services",
+      },
+      FeatureType: {
+        singular: "Feature Type",
+        plural: "Feature Types",
+        listSubheader: "Manage the registered feature types of the web feature services",
       },
       CatalogueService: {
         singular: "Catalogue Service",

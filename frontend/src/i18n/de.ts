@@ -1112,6 +1112,7 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     selectedService: "Die letzten 10 Änderungen an %{service}",
     selectedElement: "Die letzten 10 Änderungen an %{element}",
     allServices: "Die letzten 10 Änderungen aller Dienste",
+    allElements: "Die letzten 10 Änderungen aller Elemente",
     created: "Erstellt",
     updated: "Aktualisiert",
     deleted: "Gelöscht",
@@ -1253,6 +1254,16 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       plural: "Web Feature Services",
       listSubheader: "Registrierte Web Feature Services (WFS) verwalten",
     },
+    Layer: {
+      singular: "Ebene",
+      plural: "Ebenen",
+      listSubheader: "Die registrierten Ebenen der Web Map Services verwalten",
+    },
+    FeatureType: {
+      singular: "Feature-Type",
+      plural: "Feature-Types",
+      listSubheader: "Die registrierten Feature-Types der Web Feature Services verwalten",
+    },
     CatalogueService: {
       singular: "Katalogdienst",
       plural: "Katalogdienste",
@@ -1346,6 +1357,38 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
         collectingState: "Sammlungsstatus",
         downloadDuration: "Download-Dauer",
       },
+    },
+  },
+  elementList: {
+    columns: {
+      id: "ID",
+      title: "Titel",
+      abstract: "Kurzbeschreibung",
+      service: "Dienst",
+      status: "Status",
+      hits: "Aufrufe",
+      dateStamp: "Zuletzt geändert",
+    },
+    tiles: {
+      total: "Elemente in dieser Ansicht",
+      broken: "Defekt",
+      inactive: "Nicht aktiv",
+      hints: {
+        total: "Die Elemente, die diese Ansicht beantwortet – dieselbe Anzahl wie die Zeilen der Liste.",
+        broken: "Elemente dieser Ansicht, die das Register als defekt führt, weil ihr Dienst sie in einer Form beantwortet hat, die nicht importiert werden konnte.",
+        inactive: "Elemente dieser Ansicht, die das Register nicht bereitstellt, weil ihr Dienst deaktiviert oder das Element zurückgezogen ist.",
+      },
+    },
+    status: {
+      active: "Aktiv",
+      broken: "Defekt",
+      inactive: "Nicht aktiv",
+    },
+    details: {
+      title: "Details des ausgewählten Elements",
+      select: "Wählen Sie ein Element aus, um seine Details zu sehen.",
+      id: "Kennung: %{id}",
+      service: "Dienst",
     },
   },
   serviceAlerts: {

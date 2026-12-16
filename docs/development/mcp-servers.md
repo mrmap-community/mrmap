@@ -7,13 +7,14 @@ and how they were validated.
 Audit/initial setup: 2026-11-16, OpenCode v2.2.5. Updated 2026-11-17 (`github` server added).
 Updated 2026-11-19 (the local override is merged, not rewritten — #1637).
 
+Current policy: controller-managed coding workers use Grounded Docs for versioned documentation, ORM Lens for static analysis and Playwright for browser interaction. Context7 and MUI MCP are retired from the shared configuration. The authenticated GitHub, database and SonarQube integrations below remain for authorized local development only; the controller excludes them from delegated jobs. Existing local overrides that explicitly configure retired documentation servers must be cleaned up by their owner.
+
 ## Summary
 
 | Server | Version | Transport | Config scope | Purpose |
 |--------|---------|-----------|--------------|---------|
 | `playwright` | `@playwright/mcp@0.0.85` | stdio (npx) | global + repo base | Browser automation: UI smoke tests, console/network inspection |
-| `context7` | hosted Context7 | remote HTTPS | repo base | Version-aware library documentation; authentication may be required |
-| `mui-mcp` | `@mui/mcp@0.1.11` | stdio (npx) | repo base | Official MUI and MUI X documentation |
+| `grounded_docs` | Deployment-managed exact-version index | internal MCP | runner system policy / explicit local opt-in | Read-only framework and standards documentation; no arbitrary URL fetching |
 | `orm-lens` | `orm-lens[mcp]==1.18.0` | stdio (venv) | repo base + local venv | Static Django ORM analysis: models, relations, N+1, indexes — no DB, no Django boot |
 | `github` | official `github-mcp-server` `v2.2.0` (GHCR image) | stdio (Docker) | repo base (committed) | GitHub issues, PRs, commits, code search, releases; auth via the local `gh` CLI token |
 | `postgres` | `@yawlabs/postgres-mcp@0.13.13` | stdio (npx) | local override (DSN) | Dev-database schema inspection, read-only SQL, EXPLAIN, index/health checks |
@@ -27,13 +28,13 @@ Pinned versions match the installed stack: `backend/.requirements/base.txt`
 ## Configuration locations (two-tier model)
 
 - **Committed base — `opencode.json` (repo root)**: every secret-free server:
-  Context7 and the official MUI MCP, the hosted `sonarqube` integration (its entry
+  the hosted `sonarqube` integration (its entry
   only *references* `~/.config/opencode/sonar-token` through `{file:…}`, the
   token itself is not in the file), the `github` server, `orm-lens`,
   `playwright`, and a *disabled*
   `postgres` stub that reads `{env:MRMAP_MCP_DATABASE_URL}`. Because it is a
   tracked file, **every clone, worktree and host gets these servers
-  automatically** — including OpenCode agents working in worktrees.
+  automatically**. Controller-managed agents use a filtered configuration; authenticated integrations are not available to them. Grounded Docs is injected by the deployment, not hardcoded here.
 - **Local per-host override — `.opencode/opencode.json`**: mode 600, matched by
   the committed `.gitignore` (`/.opencode/`), and *the host's own file*: model
   and provider selection, the context and output limits of a locally served
@@ -130,14 +131,13 @@ an existing override is left exactly as it is), `MRMAP_MCP_PORT=NNN`
 (forwarder port). Requirements: `python3`, Docker + running slot stack for
 the postgres part; Node >= 18 for `playwright`/`postgres` (npx); Docker + an
 authenticated `gh` CLI for `github` (nothing to install — the pinned GHCR
-image pulls on first use, the token comes from the gh keyring). The doc
-servers and `orm-lens` work without any of that except python3/venv.
+image pulls on first use, the token comes from the gh keyring). ORM Lens requires only Python/venv. Grounded Docs requires an operator-provided MCP endpoint.
 
 <details>
 <summary>What the script does, step by step (manual reproduction)</summary>
 
 ```bash
-# 1. Docs servers: Context7 is hosted; MUI MCP starts via npx (see opencode.json). The github server likewise needs no
+# 1. Grounded Docs: provision the approved endpoint in local config if available. GitHub needs no
 #    install: Docker image ghcr.io/github/github-mcp-server:v2.2.0 is pulled
 #    on first use and needs only `gh auth login` on the host.
 
@@ -259,7 +259,7 @@ credential is read from a keyring, and neither the host's `.opencode/` nor
 credentials are never in what a test could print.
 
 For git **worktrees** (mrp slots): `opencode.json` is a tracked file, so every
-worktree automatically gets the doc servers, `orm-lens` (resolves its own
+worktree automatically gets `orm-lens` (resolves its own
 tree from the session cwd), `playwright` and `sonarqube` (its token file is per
 host, not per checkout) — nothing to copy. Only the
 `postgres` override is per-checkout, because each slot has its own database:
@@ -291,8 +291,7 @@ and authenticated and prints a note if it is not.
   `mrmap-mcp-dbproxy` (node, ~64 MB limit, restartable by docker). Remove it
   with `docker rm -f mrmap-mcp-dbproxy` when the postgres MCP is not needed;
   the MCP server then simply fails its connection until the proxy is back.
-- Context7 and hosted SonarQube Cloud MCP are remote endpoints: nothing to start locally;
-  each OpenCode directory keeps one HTTPS connection.
+- Grounded Docs and the hosted SonarQube Cloud MCP are deployment-managed/remote endpoints; they are not started by this script.
 
 ## Available tools (verified counts)
 
@@ -300,8 +299,7 @@ and authenticated and prints a note if it is not.
   screenshots, clicks/typing, `--caps=network` adds network request
   inspection + routing; console messages returned per navigation/action
   (`--console-level=warning`).
-- `context7`: `resolve-library-id`, `query-docs` (request the installed version).
-- `mui-mcp`: `useMuiDocs`, `fetchDocs` (verify the returned version).
+- `grounded_docs`: version discovery, search and page retrieval. Require an exact full-version match and avoid arbitrary URL fetching. Missing coverage is handled with installed source/tests or approved official documentation.
 - `orm-lens` (14, all read-only): `list_apps`, `list_models`,
   `describe_model`, `find_relations`, `cascade_preview`, `er_diagram`,
   `describe_migration_dependency`, `suggest_indexes`, `signal_graph`,
@@ -430,12 +428,12 @@ Cline/AO via its own MCP settings file if you choose to mirror the entries
 
 | Agent / task | Servers | Permission pattern |
 |--------------|---------|--------------------|
-| Backend development | context7, orm-lens | `context7`, `orm_lens_*` allow |
-| Frontend development | context7, mui-mcp, react-admin skill | documentation tools only |
+| Backend development | grounded_docs, orm-lens | Exact-version documentation and static analysis |
+| Frontend development | grounded_docs, react-admin skill | Exact-version documentation |
 | ORM performance | orm-lens, postgres | `orm_lens_*`, `postgres_*` (never set `ALLOW_WRITES`) |
 | UI testing | playwright | `playwright_*` |
-| Integration testing | context7, react-admin skill, playwright | combined allow |
-| Code quality audit | sonarqube, context7, react-admin skill | `sonarqube_*` (server keeps it read-only via `SONARQUBE_READ_ONLY`) |
+| Integration testing | grounded_docs, react-admin skill, playwright | Documentation and browser checks |
+| Local maintainer code quality audit | sonarqube, grounded_docs, react-admin skill | `sonarqube_*` (server keeps it read-only via `SONARQUBE_READ_ONLY`); not delegated |
 
 Example (add under an entry in `agents` in the respective config):
 
@@ -538,6 +536,10 @@ The SonarQube Cloud-hosted MCP is configured in the committed `opencode.json`:
 5. Consider `--caps=testing` for playwright (assertion tools) once UI smoke
    tests move into CI; keep the MCP out of CI, use plain Playwright there.
 
-## Documentation MCP rollout
+## Documentation MCP rollout (historical before Grounded Docs)
 
-Context7 replaces the four GitMCP documentation endpoints. MUI MCP is pinned to 0.1.11; use documentation tools only, not external code generation. Context7 may require a per-host API key via an untracked override using `Authorization: Bearer <key>` (see https://context7.com/docs/resources/troubleshooting). Never commit keys. The official React Admin skill is vendored at `.agents/skills/react-admin/SKILL.md` (upstream blob `bb76b33d9c5026f4d29b193e62ca3bf8196ac280`, https://github.com/marmelab/react-admin/blob/master/.agents/skills/react-admin/SKILL.md). Project-specific instructions and installed dependency versions take precedence. The pilot and issue #745 A/B run (mrmap-agent Actions run 47630541442) exercised actual documentation calls and skill discovery on runner01/runner02. MUI startup sometimes required a retry; returned MUI 9.6.0 documentation did not match installed 9.5.0. Treat installed source as authoritative. Node.js 24 was used in the pilot; provision it for every regular work and repair job before rollout. The other three runners still need a smoke test. Do not give delegated runners authenticated GitHub CLI credentials or database credentials; publication belongs to the trusted workflow. Do not run the database provisioning script on shared runners.
+In the original rollout, Context7 replaced the four GitMCP documentation endpoints. MUI MCP was pinned to 0.1.11 with only documentation tools permitted. Both are now retired. Never commit keys. The official React Admin skill is vendored at `.agents/skills/react-admin/SKILL.md` (upstream blob `bb76b33d9c5026f4d29b193e62ca3bf8196ac280`, https://github.com/marmelab/react-admin/blob/master/.agents/skills/react-admin/SKILL.md). Project-specific instructions and installed dependency versions take precedence. The pilot and issue #745 A/B run (mrmap-agent Actions run 47630541442) exercised actual documentation calls and skill discovery on runner01/runner02. MUI startup sometimes required a retry; returned MUI 9.6.0 documentation did not match installed 9.5.0. Treat installed source as authoritative. Node.js 24 was used in the pilot; provision it for every regular work and repair job before rollout. The other three runners still need a smoke test. Do not give delegated runners authenticated GitHub CLI credentials or database credentials; publication belongs to the trusted workflow. Do not run the database provisioning script on shared runners.
+
+### Current Grounded Docs rollout
+
+The read-only index is provided by the operator; see the [production runbook](https://github.com/mrmap-community/mrmap-agent/blob/main/docker/grounded-docs/RUNBOOK.md). Determine versions from the checked-out lockfiles, use exact matching, and never query a different version to fill a coverage gap. The latest evaluation includes MUI Core, MUI X Charts and Tree View; this is not a guarantee of all MUI X modules (e.g. Data Grid) or every version. Use installed package source/tests and authorized upstream documentation for missing coverage. Avoid external MCP fallbacks. Keep ORM Lens and Playwright for non-documentation tasks.

@@ -21,8 +21,8 @@ Django / DRF JSON:API backend; schema-driven React-Admin / MUI frontend; PostGIS
 5. For a nontrivial new dependency or architectural component, document existing alternatives, upstream evidence, compatibility, security, maintenance and why custom code is necessary.
 
 ## Framework documentation
-- For unfamiliar framework APIs, consult Context7 with the installed dependency version; use official upstream documentation or installed source if the MCP is unavailable. Never send secrets or private project data to documentation services.
-- For MUI and MUI X, prefer the official MUI documentation MCP when available. Verify examples against the installed package version.
+- For unfamiliar framework APIs (including MUI and MUI X), determine the exact installed dependency version from the lockfile. Prefer installed source and tests; if documentation is needed and the deployment provides `grounded_docs`, call `find_version` first and only retrieve an exact full-version match with `search_docs` (limit 3) and versioned page retrieval. Never use `fetch_url` or another version as a substitute.
+- If Grounded Docs lacks the exact version or library, use installed source/tests or authorized official upstream documentation; explicitly report gaps. Do not send secrets or private project data to documentation services.
 - Prefer React Admin components and hooks over raw MUI implementations, and MUI components over custom UI primitives. Prefer native Django and DRF features over custom equivalents.
 
 ## Implementation and review

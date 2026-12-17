@@ -7,12 +7,14 @@ to read that evidence out of a stored record and hand it over as typed values,
 before #983 persists it.
 
 This module is the extraction, and it is the only place which interprets the
-access evidence *as values*: where a link lives and what it offers. It builds
-on the declarative access configs of #981 and reads them through
-:meth:`MDMetadataXmlMapper.extract_mapped_values`, so the XPath interpretation
-of ``onLine``, operations and couplings stays the one of
+access evidence *as values*: what a link offers. Where an item was found is
+the mapper's own answer: it builds on the declarative access configs of #981
+and reads them through
+:meth:`MDMetadataXmlMapper.extract_mapped_values`, whose single traversal
+names the document path of every item under ``XML_PATH_KEY``, so the XPath
+interpretation of ``onLine``, operations and couplings stays the one of
 ``registry/mappers/configs/iso_access.py`` - there is no second parser here,
-and no traversal of the tree beyond what that facade already does.
+no traversal of the config tree and no XPath of its own.
 
 What it answers is persistence-free: frozen dataclasses with the original
 external values - the URL exactly as advertised, the protocol exactly as the
@@ -43,34 +45,11 @@ from registry.enums.metadata import (
     AdvertisedLinkKindEnum,
 )
 from registry.exceptions.metadata import UnknownMetadataKind
-from registry.mappers.configs import XPATH_MAP
-from registry.mappers.configs.iso_access import (
-    COUPLED_RESOURCES,
-    DISTRIBUTOR_ONLINE_LINKS,
-    ONLINE_LINKS,
-    OPERATES_ON,
-    SERVICE_OPERATIONS,
-)
 from registry.mappers.factory import MDMetadataXmlMapper
+from registry.mappers.xml_mapper import XML_PATH_KEY
 
-#: the path a found item hangs under, as the root ``from_xml`` selects it by
-#: local name; a provenance path is this root plus the ``_base_xpath`` chain
-#: of the spec which found the item
-MD_METADATA_PATH = "/*[local-name()='MD_Metadata']"
-
-#: the mapped value keys with the authoritative spec objects of #981; the
-#: provenance paths and nothing else about the XML are read from those specs,
-#: so this module holds no XPath of its own
-ACCESS_SPECS = {
-    "online_links": ONLINE_LINKS,
-    "distributor_online_links": DISTRIBUTOR_ONLINE_LINKS,
-    "operations": SERVICE_OPERATIONS,
-    "operates_on": OPERATES_ON,
-    "coupled_resources": COUPLED_RESOURCES,
-}
-
-#: the specs whose items are advertised access links; the plain ``onLine`` of a
-#: contact is no access point and is not one of them (docs D4)
+#: the mapped value keys whose items are advertised access links; the plain
+#: ``onLine`` of a contact is no access point and is not one of them (docs D4)
 LINK_SPECS = ("online_links", "distributor_online_links")
 
 
@@ -387,96 +366,27 @@ def _classify(values: dict) -> AdvertisedLinkKindEnum:
     return AdvertisedLinkKindEnum.LINK
 
 
-#: the ``_base_xpath`` chain of one spec of one model, as "model, spec_key":
-#: the configs are module constants, so the walk of the tree runs once per
-#: pair the extraction ever meets
-_PROVENANCE_CACHE: dict[tuple[str, str], str] = {}
-
-
-def _node_xpath(node: dict) -> str:
-    """The step a config node adds to a provenance path.
-
-    The record node itself is named by ``MD_METADATA_PATH`` already, and a
-    plain container as the "fields" node adds no step; both answer the empty
-    string."""
-    base = (node.get("_base_xpath") or "").strip()
-    if base in ("", ".", "./", "/gmd:MD_Metadata", "./gmd:MD_Metadata"):
-        return ""
-    if not base.startswith("/"):
-        base = "/" + base.removeprefix("./")
-    return base.rstrip("/")
-
-
-def _find_spec(node: dict, key: str, spec: dict):
-    """The chain of config nodes from ``node`` down to the access spec found
-    under ``key``, identified by object identity with ``iso_access``."""
-    for name, value in node.items():
-        if not isinstance(value, dict):
-            continue
-        if name == key and value is spec:
-            return (value,)
-        nested = _find_spec(value, key, spec)
-        if nested is not None:
-            return (value,) + nested
-    return None
-
-
-def _declares_model(node: dict, model: str) -> bool:
-    """Whether any node of this config names ``model`` as its own model."""
-    if node.get("_model") == model:
-        return True
-    return any(
-        isinstance(value, dict) and _declares_model(value, model)
-        for value in node.values())
-
-
-def _spec_base(model: str, spec_key: str) -> str:
-    """The document-relative path the spec of ``spec_key`` names, for records
-    mapped as ``model``: the concatenated ``_base_xpath`` chain from the
-    config, read from the authoritative configs rather than repeated here."""
-    cached = _PROVENANCE_CACHE.get((model, spec_key))
-    if cached is not None:
-        return cached
-    spec = ACCESS_SPECS[spec_key]
-    base = ""
-    for mapping in XPATH_MAP.values():
-        if not _declares_model(mapping, model):
-            continue
-        chain = _find_spec(mapping, spec_key, spec)
-        if chain is not None:
-            base = "".join(_node_xpath(node) for node in chain)
-            break
-    _PROVENANCE_CACHE[(model, spec_key)] = base
-    return base
-
-
-def _item_path(model: str, spec_key: str, index: int) -> str:
-    """The path the ``index``-th item of ``spec_key`` was found at, with the
-    1-based occurrence position lxml numbers the sibling nodes by. It names
-    where the item is, not which of its child nodes carries which value."""
-    return f"{MD_METADATA_PATH}{_spec_base(model, spec_key)}[{index + 1}]"
-
-
-def _items(values: dict, model: str, spec_key: str):
+def _items(values: dict, spec_key: str):
     """The mapped items of ``spec_key`` as (path, item) pairs.
 
-    A spec which the record's config does not answer at all - a dataset has no
-    operations - yields nothing; the mapper answers None for it (#981).
+    The path is the one the mapper's own traversal named for the element the
+    item was read from (``XML_PATH_KEY``) - this module derives no path of its
+    own. A spec which the record's config does not answer at all - a dataset
+    has no operations - yields nothing; the mapper answers None for it (#981).
     """
     items = values.get(spec_key)
     if not items:
         return ()
-    return ((_item_path(model, spec_key, index), item)
-            for index, item in enumerate(items))
+    return ((item.get(XML_PATH_KEY, ""), item) for item in items)
 
 
-def _build_links(values: dict, model: str, source_url):
+def _build_links(values: dict, source_url):
     """The access links of one record plus the paths of the links without a
     URL, which are ignored visibly instead of failing the record (#670)."""
     links = []
     ignored = []
     for spec_key in LINK_SPECS:
-        for path, item in _items(values, model, spec_key):
+        for path, item in _items(values, spec_key):
             url = _text(item.get("linkage"))
             if url is None:
                 ignored.append(path)
@@ -498,7 +408,7 @@ def _build_links(values: dict, model: str, source_url):
 def _build_record(record: dict, source_url) -> RecordAccess:
     values = record["values"]
     model = record["model"]
-    access_links, ignored = _build_links(values, model, source_url)
+    access_links, ignored = _build_links(values, source_url)
 
     code = _text(values.get("code"))
     resource_identifier = (
@@ -517,14 +427,14 @@ def _build_record(record: dict, source_url) -> RecordAccess:
                 url=_text(item.get("connect_point_linkage")),
                 xml_path=path,
                 source_url=source_url,
-            ) for path, item in _items(values, model, "operations")),
+            ) for path, item in _items(values, "operations")),
         operates_on=tuple(
             OperatesOnReference(
                 uuidref=_text(item.get("uuidref")),
                 href=_text(item.get("href")),
                 xml_path=path,
                 source_url=source_url,
-            ) for path, item in _items(values, model, "operates_on")),
+            ) for path, item in _items(values, "operates_on")),
         coupled_resources=tuple(
             CoupledResourceReference(
                 identifier=_text(item.get("identifier")),
@@ -532,7 +442,7 @@ def _build_record(record: dict, source_url) -> RecordAccess:
                 scoped_name=_text(item.get("scoped_name")),
                 xml_path=path,
                 source_url=source_url,
-            ) for path, item in _items(values, model, "coupled_resources")),
+            ) for path, item in _items(values, "coupled_resources")),
         ignored_link_paths=ignored,
     )
 

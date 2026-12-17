@@ -32,6 +32,7 @@ from mptt2.models import Tree
 from registry.enums.metadata import MetadataOriginEnum
 from registry.mappers.factory import MDMetadataXmlMapper
 from registry.mappers.publish import publish_document
+from registry.mappers.xml_mapper import XML_PATH_KEY
 from registry.models.metadata import (DatasetMetadataRecord, MetadataContact,
                                       MetadataRelation,
                                       ServiceMetadataRecord)
@@ -394,7 +395,15 @@ class RelationPublishRoundTripTests(CouplingFixtures, TestCase):
             record.xml_backup_file.read())
         for mapper_record in records:
             if mapper_record["model"].endswith("ServiceMetadataRecord"):
-                return mapper_record["values"].get("operates_on") or []
+                # the provenance key every item carries is the read contract
+                # of #670, tested under mappers/; the rows compared here
+                # answer the uuidref/href pair the write has to serialize
+                return [
+                    {key: value for key, value in row.items()
+                     if key != XML_PATH_KEY}
+                    for row in (
+                        mapper_record["values"].get("operates_on") or [])
+                ]
         self.fail("the service record is not in its own document")
 
     def test_a_declared_pair_serializes_as_operates_on(self):

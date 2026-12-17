@@ -34,7 +34,7 @@ from registry.mappers.cache import GlobalXmlCache, LocalXmlCache
 from registry.mappers.configs import XPATH_MAP
 from registry.mappers.factory import MDMetadataXmlMapper
 from registry.mappers.persistence.handler import PersistenceHandler
-from registry.mappers.xml_mapper import XmlMapper
+from registry.mappers.xml_mapper import XML_PATH_KEY, XmlMapper
 from registry.models.metadata import DatasetMetadataRecord, Keyword
 
 ISO_DATA = Path(__file__).parent / '../../test_data/iso_metadata'
@@ -155,7 +155,8 @@ class AccessLinkExtractionTest(TestCase):
         for link in links:
             self.assertEqual(
                 set(link), {"linkage", "protocol", "application_profile",
-                            "name", "description", "function"})
+                            "name", "description", "function",
+                            XML_PATH_KEY})
             self.assertTrue(link["linkage"].startswith(
                 "https://www.lfu.bayern.de/gdi/wms/geologie/"
                 "rohstoff_gewinnungsstellen"))
@@ -199,6 +200,9 @@ class ServiceOperationAndCouplingTest(TestCase):
             "uuidref": "19A39B3A-2D9E-4805-A5E6-56A5CA3EC8CB",
             "href": ("https://registry.gdi-de.org/id/"
                      "de.hh/72796D51-86BC-4343-AE77-85ECAFFACF15"),
+            # the provenance the traversal named for the element (#670)
+            XML_PATH_KEY: "/gmd:MD_Metadata/gmd:identificationInfo/"
+                          "srv:SV_ServiceIdentification/srv:operatesOn",
         }])
 
     def test_coupled_resources_keep_identifier_and_operation_name(self):
@@ -213,7 +217,8 @@ class ServiceOperationAndCouplingTest(TestCase):
         for entry in coupled:
             self.assertEqual(
                 set(entry),
-                {"identifier", "operation_name", "scoped_name"})
+                {"identifier", "operation_name", "scoped_name",
+                 XML_PATH_KEY})
             # the fixture carries no scopedName; the key is still answered
             self.assertIsNone(entry["scoped_name"])
 

@@ -125,7 +125,7 @@ class FixtureEvidenceTest(SimpleTestCase):
             self.assertEqual(link.source_url,
                              'https://dwd.example.org/record.xml')
             self.assertTrue(link.xml_path.startswith(
-                "/*[local-name()='MD_Metadata']/gmd:distributionInfo"))
+                '/gmd:MD_Metadata/gmd:distributionInfo'))
 
     def test_the_dataset_names_its_resource_identifier_pair(self):
         """The dataset identity is the MD_Identifier pair, not the
@@ -156,7 +156,8 @@ class FixtureEvidenceTest(SimpleTestCase):
             ])
         for position, operation in enumerate(record.advertised_operations):
             self.assertTrue(operation.xml_path.endswith(
-                f'srv:SV_OperationMetadata[{position + 1}]'))
+                f'/srv:containsOperations[{position + 1}]'
+                '/srv:SV_OperationMetadata'))
         self.assertEqual(
             [link.kind for link in record.access_links],
             [AdvertisedLinkKindEnum.WMS,
@@ -237,11 +238,13 @@ class LinkClassificationTest(SimpleTestCase):
             [AdvertisedLinkKindEnum.WMS_GET_CAPABILITIES,
              AdvertisedLinkKindEnum.WFS_GET_FEATURE,
              AdvertisedLinkKindEnum.LINK])
-        # the occurrence position names each item's node
+        # the mapper's own traversal names each item's node
         self.assertEqual(
-            [link.xml_path.rpartition('[')[2]
-             for link in record.access_links],
-            ['1]', '2]', '3]'])
+            [link.xml_path for link in record.access_links],
+            [f'/gmd:MD_Metadata/gmd:distributionInfo/gmd:MD_Distribution/'
+             f'gmd:transferOptions/gmd:MD_DigitalTransferOptions/'
+             f'gmd:onLine[{number}]/gmd:CI_OnlineResource'
+             for number in (1, 2, 3)])
 
     def test_the_protocol_string_names_the_service_family(self):
         link = self.link(
@@ -410,10 +413,10 @@ class IgnoredEvidenceTest(SimpleTestCase):
         self.assertEqual(
             record.ignored_link_paths,
             tuple(
-                "/*[local-name()='MD_Metadata']/gmd:distributionInfo/"
+                '/gmd:MD_Metadata/gmd:distributionInfo/'
                 'gmd:MD_Distribution/gmd:transferOptions/'
-                'gmd:MD_DigitalTransferOptions/gmd:onLine/'
-                f'gmd:CI_OnlineResource[{number}]'
+                'gmd:MD_DigitalTransferOptions/'
+                f'gmd:onLine[{number}]/gmd:CI_OnlineResource'
                 for number in ('1', '2')))
 
     def test_absent_optional_evidence_is_empty_not_missing(self):

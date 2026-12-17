@@ -17,7 +17,7 @@ gate: no DCAT-2 follow-up should start before they are accepted or
 replaced.
 
 Legacy consumer inventory
-------------------------
+-------------------------
 
 The issue names the consumers a DCAT output must not break: a legacy
 JSON/RDF exporter, an organisation list export, static merged exports and

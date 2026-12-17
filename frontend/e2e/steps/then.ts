@@ -42,18 +42,23 @@ Then("I should not see {string}", async ({ world }, value) => {
  * not a vacuously green assertion (the #1688 non-vacuity rule). Nothing is
  * observed before the whole table is read and every named value of it resolved:
  * a typo in one row has to fail as a malformed table, not as a screen which
- * apparently showed the fields before it. Each accepted pair is then observed on
- * the screen the scenario is on through the adapter — the label the app renders
- * for the field and the value the scenario expects — and never by a selector of
- * the step.
+ * apparently showed the fields before it.
+ *
+ * Each accepted pair is then observed on the screen the scenario is on as the
+ * pairing it states: one row of the show layout has to carry the label the app
+ * renders for the field *and* the value the scenario names, which the two
+ * independent text lookups `seesText(field)` and `seesText(value)` never
+ * asserted — a screen showing Title="Beta" beside Abstract="Alpha" answered a
+ * row naming Title="Alpha" (#1691 review). The row which holds the pair together
+ * is a rendering fact, so the adapter locates it and states the count a pair
+ * needs; the step names neither a selector nor a timeout.
  */
 export const assertFieldValues = async (world: E2EWorld, table: DataTable) => {
   const pairs = fieldTableRows(table).map(
     ([field, value]) => [field, resolveNamedValue(value)] as const,
   );
   for (const [field, value] of pairs) {
-    await world.ui.seesText(field);
-    await world.ui.seesText(value);
+    await world.ui.seesFieldValue(field, value);
   }
 };
 

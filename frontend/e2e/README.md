@@ -183,10 +183,15 @@ One limit is part of the contract, and the check pins it: a Data Table is a step
 requires that a malformed table generates **cleanly**. The shape is therefore
 validated by the step that consumes it: `Then the screen shows the field values:`
 reads its rows through `fieldTableRows` (`support/dataTable.ts`), which demands
-the header `field` and `value`, at least one row, and no blank cell, and names the
-offending row when it does not get them. `specs/step-contract.spec.ts` proves both
-directions — the accepted pairing and each refused shape — without a stack or a
-browser session, in the same `contract` project as the selector contract.
+the header `field` and `value` as the *whole* header — a column named twice or a
+third column beside the two is a table whose extra cells no pair reads — at
+least one row, and no blank cell, and names the offending row when it does not
+get them. Each accepted pair is then asserted as the pairing it states, in one
+row of the show layout (`seesFieldValue` of the UI adapter), never as two
+independent text lookups which a record showing the two values under the other
+labels would satisfy. `specs/step-contract.spec.ts` proves both directions — the
+accepted pairing and each refused shape — without a stack or a browser session,
+in the same `contract` project as the selector contract.
 
 Reuse is demonstrated in a scenario, not in a table: the flow
 `Two resource families answer the same step definitions` in
@@ -213,7 +218,7 @@ translation catalog can drift here. There is no resource registry module, no lab
 table, no per-resource adapter class and no schema diagnostic — each was a second
 source of truth for a fact `SCREENS` or the live DOM already answers.
 
-Four rules hold the layer honest:
+Five rules hold the layer honest:
 
 - **No counting of our own.** Every assertion is a native Playwright assertion on
   a strict locator, so a control that renders late is waited for and a control
@@ -260,6 +265,19 @@ Four rules hold the layer honest:
   is Playwright's strict-mode error. Names are matched escaped and anchored
   ("export" beside "Exportieren", never one for the other), and the row and
   dialog action vocabularies are validated at runtime.
+- **A field/value pair is one row of the show layout.** `seesFieldValue(field,
+  value)` — the assertion of `Then the screen shows the field values:` — is
+  answered by the single element which holds the label the app renders for the
+  field *and* the value the scenario names: the row `SimpleShowLayout` builds
+  around each of its fields (`RaSimpleShowLayout-row`, a documented selector
+  exception) with the label of `Labeled` (`RaLabeled-label`) inside it and the
+  value in a descendant which neither is that label nor contains it. Two
+  `seesText` calls cannot state the association: they are satisfied by a record
+  titled "Beta" whose abstract is "Alpha" answering Title="Alpha" (#1691
+  review). Both halves are matched exactly and anchored, the lookup is scoped to
+  `screenRegion()` — the rows of the chrome around the record are not its rows —
+  and a field the screen renders twice is reported by the count, not resolved
+  with `first()`.
 
 The steps of this layer are `When I open the record … of <resource>`,
 `When I switch the language to <language>` and the `Then … offers the … action` /
@@ -291,14 +309,17 @@ close that gap, and both are red by construction:
   cells of `DatagridRow`, the datagrid's links with their `aria-label`, the
   explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
   state class, the `ListWithDialogs` dialog whose `aria-labelledby` names the
-  title of `DialogHeader`), covering the failure modes a healthy application
-  cannot produce — absent, wrong role, a row of the aside rather than of the
-  list region, a prefix title ("WMS1" beside "WMS10"), an abstract *exactly*
-  equal to another title, an explorer row titled "WMS1 Ost" quoting "WMS1" in
-  its abstract, two equal-name rows of which only one renders the action,
-  duplicates, late rendering, the sole wrong dialog, a dialog of a longer-named
-  record whose body reads the intended title exactly, two dialogs of one title,
-  and step words outside the vocabulary. One of them runs every probe of the
+  title of `DialogHeader`, the `RaSimpleShowLayout-row` of `SimpleShowLayout`
+  with the `RaLabeled-label` of `Labeled`), covering the failure modes a healthy
+  application cannot produce — absent, wrong role, a row of the aside rather
+  than of the list region, a prefix title ("WMS1" beside "WMS10"), an abstract
+  *exactly* equal to another title, an explorer row titled "WMS1 Ost" quoting
+  "WMS1" in its abstract, two equal-name rows of which only one renders the
+  action, duplicates, late rendering, the sole wrong dialog, a dialog of a
+  longer-named record whose body reads the intended title exactly, two dialogs of
+  one title, a value which sits under the label of another field, a field row
+  whose label the field's own `Labeled` nests below the row, and step words
+  outside the vocabulary. One of them runs every probe of the
   negative feature against the DOM of a healthy screen and asserts that the very
   locator whose absence the probe claims resolves to exactly one control there:
   a locator which matched nothing could otherwise turn a deliberate failure

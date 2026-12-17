@@ -466,7 +466,7 @@ on its own with `resultType=hits`, never by paging. `maxRecords` is not part of
 that request: `get_records_request` adds it only when it has a value, so
 `maxRecords=0` is not a spelling this client has.
 
-```http
+```text
 GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecords&VERSION=2.0.2
     &typeNames=gmd:MD_Metadata&resultType=hits
     &outputSchema=http://www.isotc211.org/2005/gmd
@@ -537,7 +537,7 @@ that was delivered, which is why the viewer pages by `next` and never by
 **Read one record.** The identifier is the one `md_metadata.xml` carries as its
 `fileIdentifier`, and it is the only thing a `GetRecordById` may be built from:
 
-```http
+```text
 GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecordById&VERSION=2.0.2
     &Id=2c4d65c8-b56c-445d-8374-d3492a7d959e
     &outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full

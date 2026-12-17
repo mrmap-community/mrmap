@@ -1388,7 +1388,11 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       title: "Details des ausgewählten Elements",
       select: "Wählen Sie ein Element aus, um seine Details zu sehen.",
       id: "Kennung: %{id}",
+      identifier: "Name im Dienst: %{identifier}",
       service: "Dienst",
+      keywords: "Schlagworte",
+      referenceSystems: "Bezugssysteme",
+      bbox: "Rahmen",
     },
   },
   serviceAlerts: {

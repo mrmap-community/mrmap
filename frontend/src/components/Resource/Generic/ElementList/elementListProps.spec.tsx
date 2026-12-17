@@ -145,13 +145,13 @@ describe("element list columns", () => {
     expect(
       screen.getAllByRole("columnheader").map((cell) => cell.textContent),
     ).toEqual([
-      "ID",
       "Title",
       "Abstract",
       "Service",
       "Status",
       "Hits",
       "Last modified",
+      "ID",
     ]);
   });
 
@@ -199,13 +199,65 @@ describe("element list columns", () => {
       .map((cell) => cell.textContent);
     expect(labels).not.toContain("Status");
     expect(labels).toEqual([
-      "ID",
       "Title",
       "Abstract",
       "Service",
       "Hits",
       "Last modified",
+      "ID",
     ]);
+  });
+});
+
+describe("element list width", () => {
+  /** the styling decisions of the datagrid of one list */
+  const gridSx = (config: ElementListConfig) =>
+    (elementListProps(config).dataGridProps?.sx ?? {}) as unknown as Record<
+      string,
+      Record<string, unknown> | undefined
+    >
+
+  const columnOf = (config: ElementListConfig, key: string) =>
+    (
+      elementListProps(config).columns as unknown as Array<{
+        key?: string
+        props: { sx?: Record<string, unknown> }
+      }>
+    )?.find((column) => column.key === key)
+
+  it("lets the table take the width of the list instead of forcing its own", () => {
+    for (const config of [LAYER_CONFIG, FEATURE_TYPE_CONFIG]) {
+      const sx = gridSx(config)
+      // a fixed table width cannot shrink with the screen: on a narrow screen
+      // it turns the whole list into a horizontal scroll
+      expect(sx["& .RaDatagrid-table"]).toBeUndefined()
+      // what cannot shrink further is scrolled inside the list, never by the
+      // page, which would take the aside of the details with it
+      expect(sx["& .RaDatagrid-tableWrapper"]).toMatchObject({
+        overflowX: "auto",
+      })
+    }
+  });
+
+  it("keeps the uuid of a row readable instead of forcing the table wider", () => {
+    // the technical identifier is the last thing a reader reaches
+    expect(
+      (
+        elementListProps(LAYER_CONFIG).columns as unknown as Array<{
+          key?: string
+        }>
+      ).map((column) => column.key).at(-1),
+    ).toBe("id")
+    // a uuid is a single word which no browser may break: it wraps by force,
+    // where an unbreakable word would set the minimum width of the table
+    expect(columnOf(LAYER_CONFIG, "id")?.props.sx).toMatchObject({
+      overflowWrap: "anywhere",
+      whiteSpace: "normal",
+    })
+    // the title carries the row, which is why it is the first column to read
+    expect(
+      columnOf(LAYER_CONFIG, "title")?.props.sx?.["& span.MuiTypography-root"],
+    ).toEqual({ fontWeight: 600 })
   });
 });
 

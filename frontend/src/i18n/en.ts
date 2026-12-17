@@ -1238,7 +1238,11 @@ const en = lodashMerge(
         title: "Details of the selected element",
         select: "Select an element to see its details.",
         id: "Identifier: %{id}",
+        identifier: "Name in the service: %{identifier}",
         service: "Service",
+        keywords: "Keywords",
+        referenceSystems: "Reference systems",
+        bbox: "Bounding box",
       },
     },
     serviceAlerts: {

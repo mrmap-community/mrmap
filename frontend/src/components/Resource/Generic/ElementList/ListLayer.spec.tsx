@@ -12,7 +12,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import en from "../../../../i18n/en";
 import { SelectedRecordContextProvider } from "../../../../jsonapi/components/SelectedRecordContext";
-import { LayerMapViewerButton } from "./ListLayer";
+import { FEATURE_TYPE_LIST_FIELDS } from "./ListFeatureType";
+import { LAYER_LIST_FIELDS, LayerMapViewerButton } from "./ListLayer";
 
 import "@testing-library/jest-dom/vitest";
 
@@ -164,5 +165,40 @@ describe("LayerMapViewerButton", () => {
   it("says nothing without any record at all", () => {
     renderButton();
     expect(screen.queryByTestId("viewer")).not.toBeInTheDocument();
+  });
+});
+
+describe("sparse fieldset of the element screens", () => {
+  /**
+   * The rows are answered by a sparse fieldset, so every attribute the columns
+   * and the details panel read has to be named in it — an attribute which is
+   * left out simply never appears, without an error anywhere.
+   */
+  const shownToAReader = [
+    "id",
+    "title",
+    "abstract",
+    "string_representation",
+    "identifier",
+    "hits",
+    "date_stamp",
+    "service",
+  ];
+
+  it("answers the layers the rows and the panel show", () => {
+    // the states give the status column its chip, capabilities_url the row
+    // button its own document
+    expect(LAYER_LIST_FIELDS).toEqual(
+      expect.arrayContaining([...shownToAReader, "is_active", "is_broken", "capabilities_url"]),
+    );
+  });
+
+  it("answers the feature types the rows and the panel show", () => {
+    // FeatureTypeFilterSet declares no filter for the states of an element, so
+    // the screen shows no status chip and asks for none
+    expect(FEATURE_TYPE_LIST_FIELDS).toEqual(
+      expect.arrayContaining(shownToAReader),
+    );
+    expect(FEATURE_TYPE_LIST_FIELDS).not.toContain("is_broken");
   });
 });

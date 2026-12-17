@@ -11,13 +11,16 @@ import ElementListAside from './ElementListAside'
  * (`registry/helper/resource_capabilities.py`), but the viewer of a single
  * feature type is gated on the viewer issues for the web feature services;
  * until those answer, the aside opens the owning service instead, the way the
- * screen of feature types always did.
+ * screen of feature types always did. `identifier` is the name a client sends
+ * in its GetFeature for the type, which the details panel shows beside the
+ * technical id.
  */
 export const FEATURE_TYPE_LIST_FIELDS = [
   'id',
   'title',
   'abstract',
   'string_representation',
+  'identifier',
   'hits',
   'date_stamp',
   'service',

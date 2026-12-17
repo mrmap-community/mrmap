@@ -75,10 +75,11 @@ const ElementStatusChip = () => {
 
 /**
  * The columns of the lists of layers and feature types, mirroring the columns
- * of the service lists: the identifier, then the human-readable title with the
- * emphasis of its own — an element is found by its name, not by its number —
- * then the description, the owning service as a link to its screen, the state
- * and the last change.
+ * of the service lists: the human-readable title with the emphasis of its own
+ * first — an element is found by its name, not by its number — then the
+ * description, the owning service as a link to its screen, the state and the
+ * last change. The technical uuid comes last, in the quiet type of a value
+ * which is looked up rather than read; it is copied from the details panel.
  *
  * Only columns the api allows to order by are sortable. The owning service is
  * a belongs-to relationship answered by the api, so the reference display
@@ -96,13 +97,6 @@ export const elementListColumns = (
   )
   return [
     <TextField
-      key="id"
-      source="id"
-      label={`${keys}.id`}
-      sortable={SORTABLE_FIELDS.has('id')}
-      sx={{ overflowWrap: 'anywhere' }}
-    />,
-    <TextField
       key="title"
       source="title"
       label={`${keys}.title`}
@@ -118,11 +112,13 @@ export const elementListColumns = (
       label={`${keys}.abstract`}
       sortable={SORTABLE_FIELDS.has('abstract')}
       sx={{
-        maxWidth: 260,
+        // two lines of the description, then the details panel answers the
+        // whole of it — a wrapped cell keeps the table inside its container
+        // where a nowrap cell would push it beyond a narrow screen
+        display: '-webkit-box',
         overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-        display: 'inline-block',
+        WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: 2,
       }}
     />,
     <JsonApiReferenceField
@@ -156,6 +152,22 @@ export const elementListColumns = (
       label={`${keys}.dateStamp`}
       sortable={SORTABLE_FIELDS.has('date_stamp')}
     />,
+    <TextField
+      key="id"
+      source="id"
+      label={`${keys}.id`}
+      sortable={SORTABLE_FIELDS.has('id')}
+      // the technical identifier stays readable instead of forcing the table
+      // wider than its container; the details panel copies it in full
+      sx={{
+        color: 'text.secondary',
+        fontVariantNumeric: 'tabular-nums',
+        fontSize: 'smaller',
+        letterSpacing: '0.02em',
+        overflowWrap: 'anywhere',
+        whiteSpace: 'normal',
+      }}
+    />,
   ]
 }
 
@@ -178,12 +190,19 @@ export const elementListProps = (
   perPage: ELEMENT_LIST_PER_PAGE,
   dataGridProps: {
     sx: {
+      // the table has no fixed width: `tableLayout: auto` of the datagrid
+      // gives every column the width its content needs and the table the width
+      // the list has, so a narrow screen narrows the table instead of pushing
+      // the list sideways. Only the columns whose content cannot wrap answer a
+      // minimum; the wrapper scrolls those few pixels, never the page.
       '& .RaDatagrid-tableWrapper': { maxWidth: '100%', overflowX: 'auto' },
-      '& .RaDatagrid-table': { minWidth: 1000 },
       '& .RaDatagrid-headerCell': { whiteSpace: 'nowrap' },
-      '& .column-title': { minWidth: 180 },
-      '& .column-abstract': { minWidth: 180, maxWidth: 260 },
-      '& .column-id': { minWidth: 140, maxWidth: 180 },
+      '& .column-title': { minWidth: 160 },
+      '& .column-abstract': { maxWidth: 360 },
+      '& .column-service': { minWidth: 120 },
+      '& .column-hits': { minWidth: 64 },
+      '& .column-dateStamp': { minWidth: 116, whiteSpace: 'nowrap' },
+      '& .column-id': { minWidth: 120 },
       '& .RaDatagrid-rowCell:last-child': { whiteSpace: 'nowrap' },
     },
   },

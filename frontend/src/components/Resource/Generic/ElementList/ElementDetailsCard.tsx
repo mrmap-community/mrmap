@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   RecordContextProvider,
+  useGetOne,
   useResourceContext,
   useTranslate,
 } from 'react-admin'
@@ -15,7 +16,57 @@ import {
   elementStatusColor,
   elementStatusLabel,
 } from '../List/historyStatus'
+import CopyValueButton from '../RecordShow/CopyValueButton'
 import { type ElementListResource, SERVICE_OF_ELEMENT_RESOURCE } from './config'
+import {
+  RELATIONS_OF_ELEMENT,
+  coverageBoundsOf,
+  coverageLabel,
+  referenceSystemsOf,
+  relatedName,
+  relatedRecords,
+} from './elementDetails'
+
+/** A value of the element which is stated by the api, with its reason to read. */
+const Detail = ({ label, children }: { label: string; children: ReactNode }) => (
+  <Stack spacing={0.25} sx={{ minWidth: 0 }}>
+    <Typography variant="overline" color="text.secondary">
+      {label}
+    </Typography>
+    {children}
+  </Stack>
+)
+
+/** The names of the related records of one relationship, as chips which wrap. */
+const Chips = ({ items }: { items: string[] }) => (
+  <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+    {items.map((item) => (
+      <Chip key={item} size="small" variant="outlined" label={item} />
+    ))}
+  </Stack>
+)
+
+/** A value which is copied as a whole — the technical ones users hand around. */
+const CopyableValue = ({
+  text,
+  value,
+  tooltipKey,
+}: {
+  text: string
+  value: string
+  tooltipKey: string
+}) => (
+  <Stack
+    direction="row"
+    spacing={0.5}
+    sx={{ alignItems: 'center', minWidth: 0 }}
+  >
+    <Typography variant="body2" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+      {text}
+    </Typography>
+    <CopyValueButton value={value} tooltipKey={tooltipKey} />
+  </Stack>
+)
 
 /**
  * The details panel of the element a screen of elements has selected.
@@ -27,17 +78,44 @@ import { type ElementListResource, SERVICE_OF_ELEMENT_RESOURCE } from './config'
  * rows and the recent changes. Without a click there is nothing to show, and
  * the card names the click which would answer it.
  *
+ * A row is answered by the sparse fieldset of the list, which keeps the
+ * relations out; the keywords, the reference systems and the coverage are
+ * asked for with the selection, for the one element which is shown. Each of
+ * them appears only when the api answers it — an element without a coverage
+ * does not ask a reader about an extent it does not have. The two technical
+ * values are copied from the panel, which is where a user reaches for them.
+ *
  * The caller may hand the buttons which open the element in the viewer to the
  * `footer`, the way the aside of a service hands its buttons to its card.
  */
 const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
   const { selectedRecord: record } = useSelectedRecordContext()
-  const resource = useResourceContext()
+  const resource = useResourceContext() as ElementListResource
   const translate = useTranslate()
   const serviceResource =
     SERVICE_OF_ELEMENT_RESOURCE[resource as ElementListResource]
   const keys = 'elementList.details'
   const status = elementStatus(record)
+
+  // the relations which describe the element are not part of the sparse
+  // fieldset of the rows, so the panel asks for them for this element only
+  const { data: relations } = useGetOne(
+    resource,
+    {
+      id: record?.id as string,
+      meta: {
+        jsonApiParams: { include: RELATIONS_OF_ELEMENT[resource] },
+      },
+    },
+    { enabled: record !== undefined },
+  )
+
+  const keywords = relatedRecords(relations?.keywords).map(relatedName)
+  const referenceSystems =
+    relations === undefined
+      ? []
+      : referenceSystemsOf(relations, resource === 'Layer').map(relatedName)
+  const bounds = relations === undefined ? undefined : coverageBoundsOf(relations)
 
   const content =
     record === undefined ? (
@@ -66,9 +144,20 @@ const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
             />
           ) : null}
         </Stack>
-        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-          {translate(`${keys}.id`, { id: String(record.id) })}
-        </Typography>
+        <CopyableValue
+          text={translate(`${keys}.id`, { id: String(record.id) })}
+          value={String(record.id)}
+          tooltipKey="recordShow.copyId"
+        />
+        {record.identifier ? (
+          <CopyableValue
+            text={translate(`${keys}.identifier`, {
+              identifier: String(record.identifier),
+            })}
+            value={String(record.identifier)}
+            tooltipKey="recordShow.copyIdentifier"
+          />
+        ) : null}
         {record.abstract ? (
           <Typography
             variant="body2"
@@ -86,6 +175,23 @@ const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
               label={`${keys}.service`}
             />
           </RecordContextProvider>
+        ) : null}
+        {keywords.length > 0 ? (
+          <Detail label={translate(`${keys}.keywords`)}>
+            <Chips items={keywords} />
+          </Detail>
+        ) : null}
+        {referenceSystems.length > 0 ? (
+          <Detail label={translate(`${keys}.referenceSystems`)}>
+            <Chips items={referenceSystems} />
+          </Detail>
+        ) : null}
+        {bounds !== undefined ? (
+          <Detail label={translate(`${keys}.bbox`)}>
+            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+              {coverageLabel(bounds)}
+            </Typography>
+          </Detail>
         ) : null}
       </Stack>
     )

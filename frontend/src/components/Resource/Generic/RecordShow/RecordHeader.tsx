@@ -1,7 +1,6 @@
 import {
   DeleteButton,
   useGetRecordRepresentation,
-  useNotify,
   useRecordContext,
   useResourceContext,
   useResourceDefinition,
@@ -18,6 +17,7 @@ import {
 } from "@mui/material";
 
 import { useFieldsForOperation } from "../../../../jsonapi/hooks/useFieldsForOperation";
+import { useCopyToClipboard } from "./CopyValueButton";
 import RecordFields, { choiceLabel } from "./RecordFields";
 
 const RecordHeader = () => {
@@ -25,7 +25,7 @@ const RecordHeader = () => {
   const record = useRecordContext();
   const representation = useGetRecordRepresentation(resource);
   const translate = useTranslate();
-  const notify = useNotify();
+  const copy = useCopyToClipboard();
   const { hasEdit, options } = useResourceDefinition();
   const fields = useFieldsForOperation({
     operationId: `retrieve_${resource}`,
@@ -36,14 +36,6 @@ const RecordHeader = () => {
     record.origin,
     fields.find((field) => field.props.source === "origin")?.props.choices,
   );
-  const copy = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      notify("recordShow.copied", { type: "info" });
-    } catch {
-      notify("recordShow.copyFailed", { type: "warning" });
-    }
-  };
   return (
     <Stack spacing={1} sx={{ p: 2, overflowWrap: "anywhere" }}>
       <Typography variant="h5">{representation(record)}</Typography>

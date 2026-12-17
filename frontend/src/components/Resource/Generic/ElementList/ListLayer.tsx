@@ -21,13 +21,15 @@ import ElementListAside from './ElementListAside'
  * the per-layer document the viewer button of a row opens — the secured
  * capabilities of the layer itself, answered by
  * `registry/helper/resource_capabilities.py`, instead of the whole document of
- * the owning service.
+ * the owning service. `identifier` is the name the client sends in its requests
+ * for the layer, which the details panel shows next to the technical id.
  */
 export const LAYER_LIST_FIELDS = [
   'id',
   'title',
   'abstract',
   'string_representation',
+  'identifier',
   'hits',
   'date_stamp',
   'is_active',

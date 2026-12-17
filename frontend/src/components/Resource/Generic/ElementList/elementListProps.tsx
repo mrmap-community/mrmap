@@ -31,7 +31,7 @@ export const ELEMENT_LIST_SORT: NonNullable<ListGuesserProps['sort']> = {
 }
 
 /** The columns the api allows to order the element lists by (`ordering_fields` of registry/views/service.py). */
-const SORTABLE_FIELDS = ['id', 'title', 'abstract', 'hits', 'date_stamp']
+const SORTABLE_FIELDS = new Set(['id', 'title', 'abstract', 'hits', 'date_stamp'])
 
 /**
  * The facets offered above the lists of layers and feature types, mirroring the
@@ -99,14 +99,14 @@ export const elementListColumns = (
       key="id"
       source="id"
       label={`${keys}.id`}
-      sortable={SORTABLE_FIELDS.includes('id')}
+      sortable={SORTABLE_FIELDS.has('id')}
       sx={{ overflowWrap: 'anywhere' }}
     />,
     <TextField
       key="title"
       source="title"
       label={`${keys}.title`}
-      sortable={SORTABLE_FIELDS.includes('title')}
+      sortable={SORTABLE_FIELDS.has('title')}
       sx={{
         fontWeight: 600,
         '& span.MuiTypography-root': { fontWeight: 600 },
@@ -116,7 +116,7 @@ export const elementListColumns = (
       key="abstract"
       source="abstract"
       label={`${keys}.abstract`}
-      sortable={SORTABLE_FIELDS.includes('abstract')}
+      sortable={SORTABLE_FIELDS.has('abstract')}
       sx={{
         maxWidth: 260,
         overflow: 'hidden',
@@ -148,13 +148,13 @@ export const elementListColumns = (
       key="hits"
       source="hits"
       label={`${keys}.hits`}
-      sortable={SORTABLE_FIELDS.includes('hits')}
+      sortable={SORTABLE_FIELDS.has('hits')}
     />,
     <TextField
       key="date_stamp"
       source="dateStamp"
       label={`${keys}.dateStamp`}
-      sortable={SORTABLE_FIELDS.includes('date_stamp')}
+      sortable={SORTABLE_FIELDS.has('date_stamp')}
     />,
   ]
 }

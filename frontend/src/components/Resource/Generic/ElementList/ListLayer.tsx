@@ -62,10 +62,10 @@ const LAYER_LIST_CONFIG: ElementListConfig = {
 export function LayerMapViewerButton({
   record: namedRecord,
   size,
-}: {
+}: Readonly<{
   record?: RaRecord
   size?: ButtonProps['size']
-}): ReactNode {
+}>): ReactNode {
   const contextRecord = useRecordContext()
   const { selectedRecord } = useSelectedRecordContext()
   const record = namedRecord ?? contextRecord ?? selectedRecord

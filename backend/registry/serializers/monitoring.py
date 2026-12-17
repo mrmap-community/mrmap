@@ -1,6 +1,6 @@
 from django.core.exceptions import (
     FieldDoesNotExist,
-    ValidationError,
+    ValidationError as DjangoValidationError,
 )
 from django.db import transaction
 from django.urls import reverse
@@ -31,6 +31,7 @@ from registry.models.service import (CatalogueService, FeatureType, Layer,
                                      WebFeatureService, WebMapService)
 from registry.serializers.schedule_warnings import (SCHEDULE_WARNING_ATTRIBUTES,
                                                     ScheduleWarningsSerializerMixin)
+from rest_framework.exceptions import ValidationError
 from rest_framework.fields import (CharField, DateTimeField, DurationField,
                                    IntegerField, SerializerMethodField)
 from rest_framework.serializers import ErrorDetail
@@ -55,6 +56,14 @@ PROBE_TARGET_FIELD_LABELS = {
     "feature_types": _("feature types"),
 }
 
+#: the manager of the monitored service which holds the instances of a
+#: target kind; it is named by the related_name of the target's service
+#: foreign key and does not always spell like the field of the probe
+PROBE_TARGET_SERVICE_ACCESSORS = {
+    "layers": "layers",
+    "feature_types": "featuretypes",
+}
+
 DUPLICATE_PROBE_CODE = "duplicate_probe"
 
 
@@ -76,9 +85,11 @@ class ProbeIntegritySerializerMixin:
     The mixin validates in the same place that the posted targets belong
     to the service of the setting: the frontend filters the proposals by
     the service, but the API must never accept a probe which asks a layer
-    of a foreign service. Neither answer needs an object permission of the
-    target: reusing a known layer is not editing it, and a foreign target
-    is refused whatever the user may edit.
+    of a foreign service. On a move of a probe to another setting the
+    stored targets are validated against the new service as well, since
+    they are kept as they are. Neither answer needs an object permission
+    of the target: reusing a known layer is not editing it, and a foreign
+    target is refused whatever the user may edit.
     """
 
     def validate(self, attrs):
@@ -91,41 +102,28 @@ class ProbeIntegritySerializerMixin:
         probe_model = self.Meta.model
         target_names = PROBE_TARGET_M2M.get(
             probe_model._meta.model_name, ())
+        moved = (self.instance is not None
+                 and attrs.get("setting") is not None
+                 and attrs["setting"] != self.instance.setting)
 
         for name in target_names:
             targets = attrs.get(name)
             if targets is None:
-                continue
-            service_targets = getattr(setting.service, name)
+                if not moved:
+                    continue
+                # the move keeps the stored targets; they must belong to
+                # the service of the setting the probe moves to
+                targets = list(getattr(self.instance, name).all())
+            service_targets = getattr(
+                setting.service, PROBE_TARGET_SERVICE_ACCESSORS[name])
             if any(not service_targets.filter(pk=target.pk).exists()
                    for target in targets):
-                raise ValidationError({
+                raise DjangoValidationError({
                     name: _(
                         "Some selected %(targets)s do not belong to the "
                         "service of this monitoring setting."
                     ) % {"targets": PROBE_TARGET_FIELD_LABELS[name]},
                 })
-
-        if self.instance is None:
-            identity = self._probe_identity(setting, attrs, target_names)
-            candidates = probe_model.objects.filter(
-                setting=setting).prefetch_related(*target_names)
-            for candidate in candidates:
-                if self._probe_identity(
-                        setting,
-                        {name: list(getattr(candidate, name).all())
-                         for name in target_names},
-                        target_names,
-                        probe=candidate) == identity:
-                    raise ValidationError({
-                        "detail": ErrorDetail(
-                            _(
-                                "An identical probe already exists for "
-                                "this monitoring setting."
-                            ),
-                            code=DUPLICATE_PROBE_CODE,
-                        ),
-                    })
         return attrs
 
     def _probe_identity(self, setting, values, target_names, probe=None):
@@ -162,14 +160,52 @@ class ProbeIntegritySerializerMixin:
             identity[name] = value.pk if hasattr(value, "pk") else value
         return identity
 
+    def _ensure_no_duplicate(self, setting, validated_data):
+        """Refuse to store a probe which the setting already holds.
+
+        The comparison is the one of `_probe_identity`; it must run while
+        the row of the setting is locked, since two concurrent
+        submissions of one proposal which both saw an empty setting would
+        both pass a check against the stored probes alone.
+        """
+        probe_model = self.Meta.model
+        target_names = PROBE_TARGET_M2M.get(
+            probe_model._meta.model_name, ())
+        identity = self._probe_identity(setting, validated_data, target_names)
+        candidates = probe_model.objects.filter(
+            setting=setting).prefetch_related(*target_names)
+        for candidate in candidates:
+            if self._probe_identity(
+                    setting,
+                    {name: list(getattr(candidate, name).all())
+                     for name in target_names},
+                    target_names,
+                    probe=candidate) == identity:
+                raise ValidationError({
+                    "detail": ErrorDetail(
+                        _(
+                            "An identical probe already exists for "
+                            "this monitoring setting."
+                        ),
+                        code=DUPLICATE_PROBE_CODE,
+                    ),
+                })
+
     @transaction.atomic
     def create(self, validated_data):
         """Create the probe and its targets as one atomic unit.
 
         The probe row and the rows of its many-to-many targets must never
         be half-saved: a failed target write would leave a partial probe
-        behind which a later duplicate answer then hides.
+        behind which a later duplicate answer then hides. The duplicate
+        check belongs into this unit: locking the row of the setting
+        serializes concurrent submissions, so the second one reads back
+        the probe of the first instead of racing past the check.
         """
+        setting = validated_data["setting"]
+        type(setting)._default_manager.select_for_update().filter(
+            pk=setting.pk).exists()
+        self._ensure_no_duplicate(setting, validated_data)
         return super().create(validated_data)
 
 

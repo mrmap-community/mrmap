@@ -11,14 +11,16 @@ possible. The integrity answers which the serializer of
 these scenarios.
 """
 import json
+import threading
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
+from django.db import connections
 from django.db.models import Manager
 from django.db.utils import DatabaseError
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from django_celery_beat.models import IntervalSchedule
 from registry.models.monitoring import (
@@ -27,6 +29,8 @@ from registry.models.monitoring import (
     WebMapServiceMonitoringRun, WebMapServiceMonitoringSetting)
 from registry.models.service import (FeatureType, Layer, WebFeatureService,
                                      WebMapService)
+from registry.serializers.monitoring import DUPLICATE_PROBE_CODE
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 JSONAPI = 'application/vnd.api+json'
@@ -104,9 +108,45 @@ def getcapabilities_payload(setting_pk, attributes=None):
         attributes=attributes)
 
 
+def move_payload(probe_pk, setting_pk):
+    """One JSON:API PATCH document which moves a probe to another setting."""
+    return {
+        "data": {
+            "type": "GetMapProbe",
+            "id": str(probe_pk),
+            "relationships": {
+                "setting": {
+                    "data": {
+                        "type": "WebMapServiceMonitoringSetting",
+                        "id": str(setting_pk),
+                    },
+                },
+            },
+        },
+    }
+
+
 def error_codes(response):
     return [error.get("code")
             for error in json.loads(response.content)["errors"]]
+
+
+def raised_error_codes(error):
+    """The codes of one raised DRF validation error, whatever its shape."""
+    codes = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                walk(value)
+        else:
+            codes.append(getattr(node, "code", None))
+
+    walk(error.detail)
+    return codes
 
 
 class ProbeIntegrityApiTest(TestCase):
@@ -275,6 +315,48 @@ class ProbeIntegrityApiTest(TestCase):
         self.assertEqual(
             WebFeatureServiceGetFeatureProbe.objects.count(), 0)
 
+    # a probe may move only into a setting which monitors the same service
+
+    def test_a_probe_may_move_between_settings_of_the_same_service(self):
+        self.assertEqual(self.post_getmap([LAYER_ONE]).status_code, 201)
+        probe = GetMapProbe.objects.get()
+        other = WebMapServiceMonitoringSetting.objects.create(
+            service=self.wms_one, interval=self.interval, enabled=False)
+
+        response = self.client.patch(
+            reverse(
+                "registry:webmapservicemonitoring-getmap-probe-detail",
+                kwargs={"pk": str(probe.pk)}),
+            move_payload(probe.pk, other.pk),
+            format="vnd.api+json")
+
+        self.assertEqual(response.status_code, 200)
+        probe.refresh_from_db()
+        self.assertEqual(probe.setting, other)
+        self.assertEqual(
+            [layer.pk for layer in probe.layers.all()], [LAYER_ONE])
+
+    def test_a_probe_cannot_move_into_a_setting_of_another_service(self):
+        self.assertEqual(self.post_getmap([LAYER_ONE]).status_code, 201)
+        probe = GetMapProbe.objects.get()
+        foreign = WebMapServiceMonitoringSetting.objects.create(
+            service=WebMapService.objects.get(pk=WMS_TWO),
+            interval=self.interval, enabled=False)
+
+        response = self.client.patch(
+            reverse(
+                "registry:webmapservicemonitoring-getmap-probe-detail",
+                kwargs={"pk": str(probe.pk)}),
+            move_payload(probe.pk, foreign.pk),
+            format="vnd.api+json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(
+            "layers",
+            json.loads(response.content)["errors"][0]["source"]["pointer"])
+        probe.refresh_from_db()
+        self.assertEqual(probe.setting, self.setting)
+
     # the probe endpoints never touch the schedule nor the runs
 
     def test_saving_probes_never_enables_the_setting_or_creates_a_run(self):
@@ -373,3 +455,70 @@ class ProbeWriteAtomicityTest(TestCase):
         probe = serializer.save()
         self.assertEqual(
             [layer.pk for layer in probe.layers.all()], [LAYER_ONE])
+
+
+class ConcurrentProbeSubmissionTest(TransactionTestCase):
+    """Two simultaneous submissions of one proposal store the probe once.
+
+    The duplicate answer compares the proposal with the stored probes;
+    two submissions which both look before either writes both see an
+    empty setting and both pass. Only the serialization of check and
+    write on the row of the setting makes the second one read back the
+    probe of the first (#743). The writes of the threads must be real
+    commits, so this runs outside a test transaction.
+    """
+
+    fixtures = ['test_users.json', 'test_keywords.json', 'test_crs.json',
+                'test_wms.json', 'test_wfs.json', 'test_csw.json']
+
+    def setUp(self):
+        self.interval = IntervalSchedule.objects.create(
+            every=1, period='days')
+        self.wms_one = WebMapService.objects.get(pk=WMS_ONE)
+        self.setting = WebMapServiceMonitoringSetting.objects.create(
+            service=self.wms_one, interval=self.interval, enabled=False)
+
+    def test_two_concurrent_saves_of_one_proposal_store_the_probe_once(self):
+        from registry.serializers.monitoring import GetMapProbeSerializer
+
+        barrier = threading.Barrier(2, timeout=30)
+        outcomes = {}
+
+        def submit(index):
+            try:
+                serializer = GetMapProbeSerializer(data={
+                    "setting": self.setting.pk,
+                    "layers": [LAYER_ONE],
+                })
+                if not serializer.is_valid():
+                    outcomes[index] = serializer.errors
+                    return
+                # both threads validate before either writes: the check
+                # must not trust the moment of its own reading
+                barrier.wait()
+                try:
+                    serializer.save()
+                    outcomes[index] = "saved"
+                except ValidationError as error:
+                    outcomes[index] = error
+            finally:
+                connections.close_all()
+
+        threads = [
+            threading.Thread(target=submit, args=(index,))
+            for index in (0, 1)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+
+        self.assertEqual(len(outcomes), 2, outcomes)
+        self.assertEqual(GetMapProbe.objects.count(), 1)
+        saved = [index for index, outcome in outcomes.items()
+                 if outcome == "saved"]
+        refused = [
+            index for index, outcome in outcomes.items()
+            if isinstance(outcome, ValidationError)
+            and DUPLICATE_PROBE_CODE in raised_error_codes(outcome)]
+        self.assertEqual(len(saved), 1, outcomes)
+        self.assertEqual(len(refused), 1, outcomes)

@@ -1,3 +1,8 @@
+from django.core.exceptions import (
+    FieldDoesNotExist,
+    ValidationError,
+)
+from django.db import transaction
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from extras.fields import CrontabStringField
@@ -28,13 +33,148 @@ from registry.serializers.schedule_warnings import (SCHEDULE_WARNING_ATTRIBUTES,
                                                     ScheduleWarningsSerializerMixin)
 from rest_framework.fields import (CharField, DateTimeField, DurationField,
                                    IntegerField, SerializerMethodField)
+from rest_framework.serializers import ErrorDetail
 from rest_framework_json_api.relations import ResourceRelatedField
 from rest_framework_json_api.serializers import (BooleanField,
                                                  HyperlinkedIdentityField,
                                                  ModelSerializer)
 
 
+# The many-to-many fields which take part in the identity of a probe
+# besides its kind, its setting and its attributes: a GetMap probe is the
+# request of layers, a GetFeature probe the request of feature types. A
+# kind which is not listed here is identified by its attributes alone, so
+# probes of such a kind which differ in any parameter stay possible.
+PROBE_TARGET_M2M = {
+    "getmapprobe": ("layers",),
+    "webfeatureservicegetfeatureprobe": ("feature_types",),
+}
+
+PROBE_TARGET_FIELD_LABELS = {
+    "layers": _("layers"),
+    "feature_types": _("feature types"),
+}
+
+DUPLICATE_PROBE_CODE = "duplicate_probe"
+
+
+class ProbeIntegritySerializerMixin:
+    """Mixin which keeps one probe configuration stored only once (#743).
+
+    The assisted setup of the monitoring proposes existing probe
+    configurations which the curator can save into a setting repeatedly
+    over time; reopening the dialog or saving the same proposal twice must
+    not fill the setting with identical probes. The decision lives in the
+    serializer because the same probe can be posted through the nested
+    routes of its setting as well as through the top level routes, where
+    the setting is only a relation id of the payload; both routes get the
+    one answer here. The check runs on create only: an update edits the
+    probe it addresses and its m2m targets arrive as a whole payload
+    anyway. A probe which differs in any serialized attribute or in its
+    targets is a different probe and stays possible.
+
+    The mixin validates in the same place that the posted targets belong
+    to the service of the setting: the frontend filters the proposals by
+    the service, but the API must never accept a probe which asks a layer
+    of a foreign service. Neither answer needs an object permission of the
+    target: reusing a known layer is not editing it, and a foreign target
+    is refused whatever the user may edit.
+    """
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        setting = attrs.get("setting") or getattr(
+            self.instance, "setting", None)
+        if setting is None:
+            return attrs
+
+        probe_model = self.Meta.model
+        target_names = PROBE_TARGET_M2M.get(
+            probe_model._meta.model_name, ())
+
+        for name in target_names:
+            targets = attrs.get(name)
+            if targets is None:
+                continue
+            service_targets = getattr(setting.service, name)
+            if any(not service_targets.filter(pk=target.pk).exists()
+                   for target in targets):
+                raise ValidationError({
+                    name: _(
+                        "Some selected %(targets)s do not belong to the "
+                        "service of this monitoring setting."
+                    ) % {"targets": PROBE_TARGET_FIELD_LABELS[name]},
+                })
+
+        if self.instance is None:
+            identity = self._probe_identity(setting, attrs, target_names)
+            candidates = probe_model.objects.filter(
+                setting=setting).prefetch_related(*target_names)
+            for candidate in candidates:
+                if self._probe_identity(
+                        setting,
+                        {name: list(getattr(candidate, name).all())
+                         for name in target_names},
+                        target_names,
+                        probe=candidate) == identity:
+                    raise ValidationError({
+                        "detail": ErrorDetail(
+                            _(
+                                "An identical probe already exists for "
+                                "this monitoring setting."
+                            ),
+                            code=DUPLICATE_PROBE_CODE,
+                        ),
+                    })
+        return attrs
+
+    def _probe_identity(self, setting, values, target_names, probe=None):
+        """Build the comparison key of one probe configuration.
+
+        The key covers every serialized model field: the values of the
+        payload for a proposal, falling back to the model default for
+        fields the client omitted, and the stored values for a `probe`
+        read back from the database. Targets are compared as the sorted
+        set of their primary keys because the storage order of a
+        many-to-many relation is an implementation detail, not a
+        configuration decision.
+        """
+        model = self.Meta.model
+        identity = {
+            "model": model._meta.model_name,
+            "setting": setting.pk,
+        }
+        for name in self.get_fields():
+            try:
+                field = model._meta.get_field(name)
+            except FieldDoesNotExist:
+                continue
+            if field.many_to_many:
+                instances = values.get(name) or ()
+                identity[name] = sorted(instance.pk for instance in instances)
+                continue
+            if probe is not None:
+                value = getattr(probe, name)
+            elif name in values:
+                value = values[name]
+            else:
+                value = field.get_default()
+            identity[name] = value.pk if hasattr(value, "pk") else value
+        return identity
+
+    @transaction.atomic
+    def create(self, validated_data):
+        """Create the probe and its targets as one atomic unit.
+
+        The probe row and the rows of its many-to-many targets must never
+        be half-saved: a failed target write would leave a partial probe
+        behind which a later duplicate answer then hides.
+        """
+        return super().create(validated_data)
+
+
 class GetCapabilitiesProbeSerializer(
+    ProbeIntegritySerializerMixin,
     StringRepresentationSerializer,
     SystemInfoSerializerMixin,
     ModelSerializer
@@ -64,6 +204,7 @@ RUN_SETTING_HELP_TEXT = _("the setting which to used for this run.")
 
 
 class GetMapProbeSerializer(
+    ProbeIntegritySerializerMixin,
     StringRepresentationSerializer,
     SystemInfoSerializerMixin,
     ModelSerializer
@@ -81,10 +222,12 @@ class GetMapProbeSerializer(
         queryset=Layer.objects,
     )
     reference_system = ResourceRelatedField(
-        label=MONITORING_SETTING_LABEL,
-        help_text=RUN_SETTING_HELP_TEXT,
-        many=True,
+        label=_("reference system"),
+        help_text=_("the reference system of the requested map."),
+        many=False,
         queryset=ReferenceSystem.objects,
+        required=False,
+        allow_null=True,
     )
 
     class Meta:
@@ -428,6 +571,7 @@ class WebFeatureServiceMonitoringRunSerializer(
 
 
 class WebFeatureServiceGetCapabilitiesProbeSerializer(
+    ProbeIntegritySerializerMixin,
     StringRepresentationSerializer,
     SystemInfoSerializerMixin,
     ModelSerializer
@@ -452,6 +596,7 @@ class WebFeatureServiceGetCapabilitiesProbeSerializer(
 
 
 class WebFeatureServiceGetFeatureProbeSerializer(
+    ProbeIntegritySerializerMixin,
     StringRepresentationSerializer,
     SystemInfoSerializerMixin,
     ModelSerializer
@@ -647,6 +792,7 @@ class CatalogueServiceMonitoringRunSerializer(
 
 
 class CatalogueServiceGetCapabilitiesProbeSerializer(
+    ProbeIntegritySerializerMixin,
     StringRepresentationSerializer,
     SystemInfoSerializerMixin,
     ModelSerializer
@@ -671,6 +817,7 @@ class CatalogueServiceGetCapabilitiesProbeSerializer(
 
 
 class CatalogueServiceGetRecordsProbeSerializer(
+    ProbeIntegritySerializerMixin,
     StringRepresentationSerializer,
     SystemInfoSerializerMixin,
     ModelSerializer

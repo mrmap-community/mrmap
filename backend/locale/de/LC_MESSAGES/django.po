@@ -4245,6 +4245,26 @@ msgstr "Referenzsystem"
 msgid "the reference system of the requested features."
 msgstr "das Referenzsystem der angefragten Features."
 
+#: registry/serializers/monitoring.py:93
+msgid "the reference system of the requested map."
+msgstr "das Referenzsystem der angefragten Karte."
+
+#: registry/serializers/monitoring.py:291
+#, python-format
+msgid ""
+"Some selected %(targets)s do not belong to the service of this monitoring "
+"setting."
+msgstr ""
+"Einige ausgewählte %(targets)s gehören nicht zum Dienst dieser Monitoring-"
+"Einstellung."
+
+#: registry/serializers/monitoring.py:310
+msgid ""
+"An identical probe already exists for this monitoring setting."
+msgstr ""
+"Eine identische Überprüfung existiert bereits für diese Monitoring-"
+"Einstellung."
+
 #: registry/serializers/monitoring.py:495
 msgid "the run which executed the probe."
 msgstr "der Lauf, der die Überprüfung ausgeführt hat."

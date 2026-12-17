@@ -170,21 +170,106 @@ suspected regression, the scheduled campaign - the before/after comparison
 is one command and a reviewable artifact instead of a new argument about
 which numbers mean what.
 
-What is not claimed
-===================
+Acceptance status
+=================
 
 This page ships the *mechanism*. The measurements it exists to schedule
-have their own owners and honest limits, stated where they belong:
+are this issue's own open obligations, and #1623 is not complete until
+they exist as measured artifacts - the offline suite proves the judgement
+reproduces, it is not evidence about any live stack, and nothing here is
+closed on synthetic tests.
 
-* the **32 GiB Ubuntu host** baseline (#1613's transferred task) has never
-  been sampled - no number in this repository describes that host; run the
-  sequence above there and append the phases to
+.. list-table::
+   :header-rows: 1
+   :widths: auto
+
+   * - acceptance criterion
+     - state
+   * - repeatable representative workloads, core and full
+     - **plan delivered, runs open** - the phases and modes are defined and
+       the record demands ``--repeat``/``--repeats``, but no repeated core
+       or full run has been sampled with this tool yet; the only measured
+       campaign remains #1613's single full-mode run in the 16 GiB agent
+       cgroup
+   * - CI artifacts compare baseline/candidate memory, latency, throughput
+       and environment
+     - **tool delivered, pair open** - ``compare``/``gate`` write the
+       judgement artifact (``--out``) with those columns, yet no measured
+       baseline/candidate record pair is shipped and no per-PR job runs
+       them
+   * - external host/agent changes excluded or flagged incomparable
+     - **delivered** - the ``MRMAP_MEASURE_*`` declarations refuse an arm
+       that ran beside an agent client, MCP or model service as
+       incomparable, and an undeclared arm is ``agent_free_unverified``,
+       never a silent "no"
+   * - intentional memory increases remain reviewable
+     - **delivered** - the approvals file with expiry and the ``reviewed``
+       requirement; the shipped example is inert
+   * - no mandatory new full-stack job on every issue PR
+     - **holds** - ``gate`` defaults to ``warn`` and only a human opts it
+       into blocking; the heavy arms stay opt-in on admitted machines
+
+The measurements still owed, transferred from #1613 and the #1387 closure
+audit, and independent of any AI-agent client, MCP or model service (the
+existing 16 GiB agent numbers are historical comparison data, never
+mandatory tooling, and never a projection standing in for a measurement):
+
+* the **32 GiB Ubuntu development host** baseline with MrMap alone has
+  never been sampled - no number in this repository describes that host;
+  run the sequence above there and append the phases to
   :ref:`runtime-memory-baselines`, do not extrapolate the 16 GiB agent
-  numbers onto it (:ref:`low-memory-operator-runbook` says the same).
-* **PSS** is only present where the sampler could read ``smaps_rollup``;
-  inside unprivileged containers it cannot, and the records say so.
+  numbers onto it (:ref:`low-memory-operator-runbook` says the same). A
+  run alongside OpenHands or another coding client is supplemental
+  evidence, reported with host, optional agent and Docker/cgroup charges
+  separately; unavailable supplemental access is a limitation to report,
+  not a failure of this issue.
+* **the full phase set on real data**: cold start, warmed idle, a seeded
+  ``api-load`` (an unseeded one measures a floor, not a workload), the
+  concurrent monitoring/harvesting/update phase, and the targeted and full
+  ``tests`` arms - each in core *and* full mode, and the production
+  gunicorn/uvicorn server profile measured separately from dev watchers
+  (:ref:`http-process-profiles`).
+* **per-container p50 and peak**, anon/private against reclaimable cache
+  and shared mappings, PostgreSQL shared versus private memory,
+  ``memory.events``/OOM, CPU, latency and throughput - which is what
+  ``record`` aggregates; **PSS** is only present where the sampler could
+  read ``smaps_rollup``, an unprivileged run documents that gap, and a
+  separately authorized read-only context may fill it. Never invent PSS
+  or sum shared RSS as physical memory.
+* **baseline/candidate pairs** on equivalent fixtures and environments:
+  none comparable exists yet, so the epic's ``< 3 GiB`` idle / ``< 6 GiB``
+  normal budgets stay *targets* the policy validates against measured
+  arms, not assumed facts, and the #1613 baseline is retained as its own
+  environment.
+* the **400k-record harvesting run** on #1396's opt-in harness has not
+  been achieved; the command stands above, its output is recorded under
+  ``backend/task-perf-heavy``, and a projected figure is not a measured
+  400k run - no new mandatory CI load and no new runner.
 * the **k6 fixed workload** (#1881) was not available when this landed;
-  records carry a ``k6-unavailable`` flag rather than pretending.
-* the offline suite ran and passes; no stack was started for it, which is
-  the point - and no claim about a live stack's numbers on this page is
-  measured by it.
+  records carry a ``k6-unavailable`` flag rather than pretending, the
+  bench's own fixed endpoint plan stays the shared plan meanwhile, and
+  when the migration happens both arms are rebaselined - runs are never
+  compared across the switch.
+
+Measured artifacts and what limited them
+========================================
+
+Measurements arrive only as files, and this issue records no live-stack
+artifact of its own: implementing it ran the offline suites (via
+``scripts/check_repo_tooling.sh``), and **no stack was started** -
+starting one on a job runner is exactly what external admission owns.
+The artifacts of a real campaign therefore live where the operator's
+``--out`` points - sampler JSONL, bench JSONL, one record file per arm
+and mode, the verdict written by ``gate --out``, heavy task runs under
+``backend/task-perf-heavy`` - and each carries its own environment
+fingerprint and flags (``k6-unavailable``, ``agent_free_unverified``,
+capacity notes via ``--flag``), so an artifact that cannot be compared
+says why instead of being quietly averaged in.
+
+The environment constrains which artifacts can exist: heavy runs - the
+full ``tests`` arm, ``--heavy`` task families, large-corpus or 20-user
+loads - need a dedicated, admitted machine with demonstrated capacity,
+stay opt-in, and their timing and RAM verdicts remain advisory until
+repeatability is shown. Nothing in this section makes a per-PR heavy job
+mandatory; it records what has to be measured, by whom it may be
+admitted, and what was honestly not measured here.

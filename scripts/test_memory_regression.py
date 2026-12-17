@@ -650,6 +650,45 @@ def test_record_refuses_inputs_it_cannot_judge():
                           expect=2)
         check("a missing --env-json is an error, not silence",
               "nope.json" in err, err)
+        # a hand-written override carries host facts, never an admission that
+        # a service ran: it must not certify a record agent-free by the back
+        # door, where compare could no longer exclude it
+        admits = Path(workdir) / "admits.json"
+        admits.write_text(json.dumps({"model_service": True}))
+        _, _, err, _ = run(record_argv(out, [("warmed-idle", good)],
+                                       arm="base",
+                                       extra=["--env-json", admits]),
+                          expect=2)
+        check("--env-json cannot admit a model service",
+              "model service" in err and "agent-free" in err, err)
+        admits.write_text(json.dumps({"agent_client": "yes"}))
+        _, _, err, _ = run(record_argv(out, [("warmed-idle", good)],
+                                       arm="base",
+                                       extra=["--env-json", admits]),
+                          expect=2)
+        check("a truthy string in --env-json is still an admission",
+              "agent client" in err, err)
+        admits.write_text(json.dumps({"model_service": False,
+                                      "host_memory_total_mib": 32000}))
+        code, _, err, admitted = run(
+            record_argv(out, [("warmed-idle", good)], arm="base",
+                        extra=["--env-json", admits]), expect=0)
+        check("host facts in --env-json stay allowed, a declared absence too",
+              code == 0 and admitted["environment"]["model_service"] is False
+              and admitted["environment"]["host_memory_total_mib"] == 32000,
+              err)
+        # the other direction of the same back door: the sampler saw a model
+        # service beside the stack, and a hand-written file must not wash the
+        # label out so that compare stops excluding the record
+        beside_sample = sample_file(workdir, "beside-sample",
+                                    dict(BASE_ENV, model_service=True))
+        admits.write_text(json.dumps({"model_service": False}))
+        _, _, err, _ = run(record_argv(out, [("warmed-idle", beside_sample)],
+                                       arm="base",
+                                       extra=["--env-json", admits]),
+                          expect=2)
+        check("--env-json cannot relabel a measured model service away",
+              "relabel model_service" in err, err)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -755,6 +794,101 @@ def test_compare_excludes_external_host_changes():
             check(f"the exclusion says it is the external change (#1623)",
                   any("#1623" in reason
                       for reason in verdict["incomparable_reasons"]))
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def test_every_repeat_is_validated_before_it_is_aggregated():
+    """The order-dependence the review found: the workload digest deliberately
+    omits the environment, so judging only the arm's first record let a later
+    repeat run beside a model service - or on another host - and still come out
+    comparable. Which repeat is line 1 of the artifact is an accident, so the
+    verdict must not depend on it, for either arm."""
+    workdir = tempfile.mkdtemp(prefix="mrmap-mem-order-")
+    try:
+        def arms(name, bad_arm, overrides, bad_repeat=2):
+            baseline = [make_record("base", repeat=n, repeats=2)
+                        for n in (1, 2)]
+            candidate = [make_record("cand", repeat=n, repeats=2)
+                         for n in (1, 2)]
+            rows = baseline if bad_arm == "baseline" else candidate
+            rows[bad_repeat - 1].update(
+                environment=dict(rows[bad_repeat - 1]["environment"],
+                                 **overrides))
+            return write_arms(Path(workdir) / f"{name}.jsonl",
+                              baseline, candidate)
+
+        def reversed_arms(name, source, arm_label):
+            """The same records, the same measurements, only the two repeats
+            of the affected arm swapped: the verdict may not notice."""
+            records = [json.loads(line) for line in
+                       Path(source).read_text().splitlines() if line.strip()]
+            rows = [r for r in records if r["arm"] == arm_label]
+            rest = [r for r in records if r["arm"] != arm_label]
+            reversed_path = Path(workdir) / f"{name}-reversed.jsonl"
+            reversed_path.write_text(
+                "".join(json.dumps(r) + "\n"
+                        for r in rest + list(reversed(rows))))
+            return reversed_path
+
+        argv = ["compare", None, "--baseline", "base", "--candidate", "cand"]
+        for bad_arm in ("baseline", "candidate"):
+            arm_label = "base" if bad_arm == "baseline" else "cand"
+            for name, overrides in (
+                    ("model-service", {"model_service": True}),
+                    ("agent-client", {"agent_client": True}),
+                    ("host-memory", {"host_memory_total_mib": 16000})):
+                path = arms(f"{bad_arm}-{name}", bad_arm, overrides)
+                _, _, _, verdict = run(
+                    [path if a is None else a for a in argv], expect=1)
+                check(f"a later {bad_arm} repeat beside a "
+                      f"{name.replace('-', ' ')} is excluded",
+                      verdict["status"] == "incomparable"
+                      and any(bad_arm in reason and "repeat 2" in reason
+                              for reason in verdict["incomparable_reasons"]),
+                      str(verdict["incomparable_reasons"]))
+                reversed_path = reversed_arms(f"{bad_arm}-{name}", path,
+                                              arm_label)
+                _, _, _, flipped = run(
+                    [reversed_path if a is None else a for a in argv],
+                    expect=1)
+                check(f"the verdict is the same with the repeats reversed "
+                      f"({bad_arm}, {name})",
+                      flipped["status"] == "incomparable"
+                      and flipped["incomparable_reasons"]
+                      == verdict["incomparable_reasons"],
+                      str(flipped["incomparable_reasons"]))
+
+            # a fingerprint key only some repeats carry is a gap within the
+            # arm, not a detail the first record can vouch for
+            path = arms(f"{bad_arm}-gap", bad_arm, {})
+            records = [json.loads(line) for line in
+                       Path(path).read_text().splitlines() if line.strip()]
+            for record in records:
+                if record["arm"] == arm_label and record["repeat"] == 2:
+                    del record["environment"]["docker"]
+            gap_path = Path(workdir) / f"{bad_arm}-gap.jsonl"
+            gap_path.write_text("".join(json.dumps(r) + "\n"
+                                        for r in records))
+            _, _, _, verdict = run(
+                [gap_path if a is None else a for a in argv], expect=1)
+            check(f"a fingerprint key only one {bad_arm} repeat carries stops "
+                  "the comparison",
+                  verdict["status"] == "incomparable"
+                  and any("fingerprint incomplete" in reason
+                          and bad_arm in reason
+                          for reason in verdict["incomparable_reasons"]),
+                  str(verdict["incomparable_reasons"]))
+
+        # the clean control: the same arms without the disturbed repeat are
+        # comparable, so the checks above refuse the disturbance, not judging
+        path = arms("clean", "candidate", {"model_service": False})
+        _, _, _, verdict = run(
+            [path if a is None else a for a in argv], expect=0)
+        check("repeats that agree are still comparable",
+              verdict["comparable"] is True
+              and verdict["incomparable_reasons"] == [],
+              str(verdict["incomparable_reasons"]))
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -1370,6 +1504,7 @@ TESTS = [
     test_compare_refuses_what_was_never_the_same_experiment,
     test_compare_names_the_environment_it_cannot_verify,
     test_compare_excludes_external_host_changes,
+    test_every_repeat_is_validated_before_it_is_aggregated,
     test_a_human_may_judge_across_a_mismatched_environment,
     test_arms_are_selected_explicitly,
     test_a_matched_run_is_comparable_and_reported,

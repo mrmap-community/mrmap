@@ -327,6 +327,33 @@ def environment_diff(baseline, candidate, must_match):
     return mismatches, gaps
 
 
+def arm_env_violations(records, must_match):
+    """Whether every repeat of one arm describes the same environment.
+
+    Aggregation only means anything when the records aggregated are the same
+    kind of measurement, so the fingerprint is validated against every repeat,
+    not the first row of the file: which repeat happens to be line 1 is an
+    accident of how the artifact was assembled. Only the keys the policy
+    requires to match are judged - what may differ is the policy's decision,
+    not this function's. Returns (mismatches, gaps) using the arm's first
+    repeat as the reference; empty when the arm is internally consistent."""
+    reference = records[0].get("environment") or {}
+    mismatches, gaps = [], []
+    for record in records[1:]:
+        env = record.get("environment") or {}
+        for key in must_match:
+            if (key in reference) != (key in env):
+                if key not in gaps:
+                    gaps.append(key)
+            elif key in reference and reference[key] != env.get(key):
+                entry = {"key": key, "reference": reference[key],
+                         "repeat": env.get(key),
+                         "repeat_no": record.get("repeat")}
+                if entry not in mismatches:
+                    mismatches.append(entry)
+    return mismatches, gaps
+
+
 # ------------------------------------------------------------------ sampling
 
 def read_json_lines(path):
@@ -484,6 +511,26 @@ def cmd_record(args):
             die(f"--env-json {args.env_json}: {exc}")
         if not isinstance(given, dict):
             die(f"--env-json {args.env_json} must hold an object")
+        for label in ("agent_client", "mcp_service", "model_service"):
+            # an override carries host facts a machine cannot read about
+            # itself, never an admission of what ran beside the stack: a
+            # hand-written file must not certify a record agent-free through
+            # the back door, where compare could no longer exclude it
+            if label not in given:
+                continue
+            declared = tri_state(given[label])
+            if declared is True:
+                die(f"--env-json cannot set {label}: declaring that a "
+                    f"{label.replace('_', ' ')} ran beside the stack makes "
+                    "the measurement not agent-free, which is a measurement "
+                    "of a different machine, not host facts; measure without "
+                    "the service or run it as a labelled supplemental arm, "
+                    "never as a comparable baseline")
+            probed = tri_state(environment.get(label))
+            if probed is not None and declared is not probed:
+                die(f"--env-json cannot relabel {label}: the measurement "
+                    f"already says {probed!r}; relabelling it would hide "
+                    "what ran beside the stack from compare")
         environment.update(given)
     for label in ("agent_client", "mcp_service", "model_service"):
         if environment.get(label) is not None:
@@ -845,7 +892,12 @@ def select_arm(records, arm, workload, mode):
     if len(digests) > 1:
         die(f"the {arm!r} arm mixes workloads ({sorted(digests)}); compare one "
             "fixture, mode and load plan at a time")
-    return selected
+    # the arm's repeats have one canonical order: which record happens to be
+    # line 1 of the artifact must not decide what the arm's reference values
+    # are (#1623 review)
+    return sorted(selected,
+                  key=lambda r: (r.get("repeat") is None,
+                                 r.get("repeat") or 0))
 
 
 def _arm_label(record):
@@ -902,38 +954,70 @@ def _gate_core(args, *, label):
     baseline = select_arm(records, args.baseline, args.workload, args.mode)
     candidate = select_arm(records, args.candidate, args.workload, args.mode)
 
+    # every repeat is validated before anything is aggregated over it: which
+    # repeat lands on line 1 of an artifact is an accident, so no check below
+    # may read only the first record of an arm (#1623 review)
+    workloads = {record.get("workload")
+                 for record in baseline + candidate}
+    if len(workloads) > 1:
+        die("the arms name different workloads: " + ", ".join(
+            sorted(str(name) for name in workloads)))
     workload = baseline[0].get("workload")
-    if candidate[0].get("workload") != workload:
-        die("the arms name different workloads")
     mode = baseline[0].get("mode")
-    digests = {workload_digest(baseline[0]), workload_digest(candidate[0])}
+    all_digests = {workload_digest(record)
+                   for record in baseline + candidate}
     reasons = []
-    if len(digests) != 1:
+    if len(all_digests) != 1:
         reasons.append(
-            "different workloads (digest %s vs %s): the fixture, the load plan, "
-            "the mode or the phase set differs, so the two runs are not the "
-            "same experiment" % tuple(sorted(digests)))
-    mismatches, gaps = environment_diff(baseline[0]["environment"],
-                                        candidate[0]["environment"],
-                                        policy["environment_must_match"])
+            "different workloads (digest %s): the fixture, the load plan, "
+            "the mode or the phase set differs on at least one record, so the "
+            "runs are not the same experiment"
+            % ", ".join(sorted(all_digests)))
+
+    # the environment is validated within each arm and across the arms, on
+    # every repeat: a fingerprint only the first row carries proves nothing
+    must_match = policy["environment_must_match"]
+    for arm_name, records_of_arm in (("baseline", baseline),
+                                     ("candidate", candidate)):
+        arm_mismatches, arm_gaps = arm_env_violations(records_of_arm,
+                                                      must_match)
+        if not args.allow_environment_mismatch:
+            for entry in arm_mismatches:
+                reasons.append(
+                    f"{arm_name} repeats disagree on their environment "
+                    f"fingerprint: {entry['key']}={entry['reference']!r} in "
+                    f"the arm's first repeat vs {entry['repeat']!r} in "
+                    f"repeat {entry['repeat_no']}")
+            for key in arm_gaps:
+                reasons.append(
+                    f"{arm_name} environment fingerprint incomplete: {key} "
+                    "is recorded by some repeats of the arm but not all")
+    mismatches, gaps = environment_diff(
+        baseline[0]["environment"], candidate[0]["environment"], must_match)
     if mismatches and not args.allow_environment_mismatch:
         reasons.append("different environment: "
-                       + ", ".join(f"{m['key']}={m['baseline']!r} vs {m['candidate']!r}"
-                                   for m in mismatches))
+                       + ", ".join(f"{m['key']}={m['baseline']!r} vs "
+                                   f"{m['candidate']!r}" for m in mismatches))
     if gaps and not args.allow_environment_mismatch:
         reasons.append("environment fingerprint incomplete on one arm: "
                        + ", ".join(gaps))
-    for arm, records_of_arm in (("baseline", baseline), ("candidate", candidate)):
-        for label_key in ("agent_client", "mcp_service", "model_service"):
-            if records_of_arm[0]["environment"].get(label_key) is True:
-                reasons.append(
-                    f"{arm} ran beside a {label_key.replace('_', ' ')}: an external "
-                    "host change is excluded from a memory comparison (#1623)")
+    # the exclusion of external services applies to every record, not to
+    # whichever repeat happens to be read first
+    for arm_name, records_of_arm in (("baseline", baseline),
+                                     ("candidate", candidate)):
+        for record in records_of_arm:
+            for label_key in ("agent_client", "mcp_service", "model_service"):
+                if (record.get("environment") or {}).get(label_key) is True:
+                    reasons.append(
+                        f"{arm_name} repeat {record.get('repeat')} ran beside "
+                        f"a {label_key.replace('_', ' ')}: an external host "
+                        "change is excluded from a memory comparison (#1623)")
+    reasons = sorted(set(reasons))
 
     arm_records = {
         "baseline": baseline, "candidate": candidate,
         "workload": workload, "mode": mode,
-        "digest": sorted(digests)[0],
+        "digest": sorted(all_digests)[0],
     }
     verdict = judge(arm_records, policy, approvals, parse_now(args.now))
     verdict["comparable"] = not reasons

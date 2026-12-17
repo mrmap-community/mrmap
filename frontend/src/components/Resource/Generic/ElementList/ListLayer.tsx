@@ -27,6 +27,7 @@ export const LAYER_LIST_FIELDS = [
   'id',
   'title',
   'abstract',
+  'string_representation',
   'hits',
   'date_stamp',
   'is_active',

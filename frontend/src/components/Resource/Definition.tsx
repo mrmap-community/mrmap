@@ -38,6 +38,7 @@ import ListFeatureType, { FEATURE_TYPE_LIST_FIELDS } from './Generic/ElementList
 import ListLayer, { LAYER_LIST_FIELDS } from './Generic/ElementList/ListLayer';
 import { CreateMetadataRecord } from './Generic/MetadataEditor/CreateMetadataRecord';
 import MetadataEditorRoute from './Generic/MetadataEditor/MetadataEditorRoute';
+import SelectedElementViewerCard from './Generic/ServiceShow/SelectedElementViewerCard';
 import HarvestingJobRowActions from './HarvestingJob/HarvestingJobRowActions';
 import ListHarvestingJob from './HarvestingJob/ListHarvestingJob';
 import ShowHarvestingJob from './HarvestingJob/ShowHarvestingJob';
@@ -91,12 +92,12 @@ const RESOURCES: Array<ResourceProps> = [
   {name: "WebMapServiceProxySetting", icon: MultipleStopIcon, },
   {name: "WebMapServiceOperationUrl", icon: HttpIcon},
   {name: "HistoricalWebMapService"},
-  {name: "Layer", list: ListLayer, icon: LayersIcon, options: { menu: { group: "WMS", order: 20 }, list: { filter: { is_update_candidate: false }, sparseFieldsets: [{ type: "Layer", fields: LAYER_LIST_FIELDS }]} }},
+  {name: "Layer", list: ListLayer, icon: LayersIcon, options: { menu: { group: "WMS", order: 20 }, list: { filter: { is_update_candidate: false }, aside: SelectedElementViewerCard, sparseFieldsets: [{ type: "Layer", fields: LAYER_LIST_FIELDS }]} }},
   
   
   {name: "WebFeatureService", show: WfsShow, list: ListWebFeatureService, icon: TravelExploreIcon, options: { menu: { group: "WFS", order: 10 }, list: { filter: { is_update_candidate: false }, additionalActions: WfsViewerButtons } }},
   {name: "WebFeatureServiceProxySetting", icon: MultipleStopIcon},
-  {name: "FeatureType", list: ListFeatureType, icon: NotListedLocationIcon, options: { menu: { group: "WFS", order: 30 }, list: { filter: { is_update_candidate: false }, sparseFieldsets: [{ type: "FeatureType", fields: FEATURE_TYPE_LIST_FIELDS }]} }},
+  {name: "FeatureType", list: ListFeatureType, icon: NotListedLocationIcon, options: { menu: { group: "WFS", order: 30 }, list: { filter: { is_update_candidate: false }, aside: SelectedElementViewerCard, sparseFieldsets: [{ type: "FeatureType", fields: FEATURE_TYPE_LIST_FIELDS }]} }},
   
   
   {

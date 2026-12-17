@@ -17,6 +17,7 @@ export const FEATURE_TYPE_LIST_FIELDS = [
   'id',
   'title',
   'abstract',
+  'string_representation',
   'hits',
   'date_stamp',
   'service',

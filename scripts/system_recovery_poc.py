@@ -20,7 +20,12 @@ version matrix and privilege boundary - to the committed reality it names:
     inline secret appears in the profile;
   * the evidence report never states a measurement while the live run is
     pending, and carries no secret-shaped content (names, digests, numbers
-    only).
+    only);
+  * the PoC runner is host-safe (review 6397440916 of #1746): it fails closed
+    on a pre-existing project before installing any cleanup trap, never uses
+    --remove-orphans, creates only per-run uniquely named, job-labelled
+    volumes, registers them, and removes volumes only through a helper that
+    verifies the ownership label first.
 
 Exit 0 when every check holds, 1 when any contradicts the committed reality,
 2 when the harness could not read its inputs.
@@ -269,6 +274,7 @@ def check_evidence(inv):
         for expected, actual in (
             ("seed_file_digest_expected", "seed_file_digest_restored"),
             ("incremental_file_digest_expected", "incremental_file_digest_restored"),
+            ("second_incremental_file_digest_expected", "second_incremental_file_digest_restored"),
         ):
             if expected in verification and verification.get(expected) != verification.get(actual):
                 problems.append(f"{actual}: restored digest differs from the expected one")
@@ -300,6 +306,84 @@ def check_record_wired(inv):
     return problems
 
 
+def check_runner_safety(inv):
+    """The host-safety gate of review 6397440916: the runner may only ever
+    touch resources it owns, may only tear them down after proving ownership,
+    and may not install its cleanup trap before the fail-closed preflight.
+    Comments are excluded: only executable lines are held against the rules."""
+    runner = (ROOT / inv["artifacts"]["runner"]).read_text()
+    lines = runner.splitlines()
+    code = [(i, line) for i, line in enumerate(lines) if not line.lstrip().startswith("#")]
+    problems = []
+    if "--remove-orphans" in runner:
+        problems.append("the runner cleans up with --remove-orphans (root AGENTS.md forbids it in job cleanup)")
+
+    def line_of(needle, pool=None):
+        return next((i for i, line in (pool or code) if needle in line), None)
+
+    trap = line_of("trap cleanup EXIT")
+    if trap is None:
+        problems.append("no cleanup trap: created resources would outlive the run")
+        return problems
+    head = [(i, line) for i, line in code if i < trap]
+    if not any("label=com.docker.compose.project=$PROJECT" in line for _, line in head):
+        problems.append("the project-ownership gate does not run before the trap: a preflight failure could tear down a foreign stack")
+    if not any("fail_closed" in line for _, line in head):
+        problems.append("the preflight does not fail closed")
+    for marker, what in (("up -d", "brings the stack up"),
+                         ("volume create", "creates volumes"),
+                         ("docker run ", "runs containers")):
+        # column-0 code lines only: a helper *defined* before the trap has not run
+        if any(marker in line for _, line in head if not line.startswith((" ", "\t"))):
+            problems.append(f"the runner {what} before the cleanup trap is installed")
+    for i, line in code:
+        if "docker volume create" in line and "--label" not in line:
+            problems.append(f"line {i + 1}: docker volume create without the job-ownership label")
+    if 'RESTORE_PREFIX="$PROJECT-sr1746-$SR_RUN_ID"' not in runner:
+        problems.append("restore volumes are not named uniquely per project and run: concurrent runs could collide")
+    if "mktemp" not in runner:
+        problems.append("seed files are not written to a per-run temporary directory")
+    if "SR_CREATED_VOLUMES+=(" not in runner:
+        problems.append("created volumes are not registered for cleanup")
+    rms = [i for i, line in code if "docker volume rm" in line]
+    inspects = [i for i, line in code if "docker volume inspect" in line]
+    if len(rms) != 1:
+        problems.append("docker volume rm must appear exactly once, behind the ownership check of the remove helper")
+    elif not inspects or inspects[0] > rms[0] or "refusing to remove" not in runner:
+        problems.append("the volume removal does not verify the ownership label before deleting")
+    down = line_of("down -v")
+    cleanup_start = line_of("cleanup() {")
+    if down is not None and (cleanup_start is None or cleanup_start > down
+                             or not any("SR_STACK_UP" in lines[i] for i in range(cleanup_start, down))):
+        problems.append("compose down -v is not guarded by this run having started the stack")
+    for i, line in code:
+        # a "$PROJECT-..." style name addresses the live data of the stack: the
+        # harness may only create and remove the volumes it restored itself.
+        # Inline comments are dropped so a helper's own usage example cannot
+        # satisfy (or fake) the rule
+        call = re.search(r'(?:^|[\s;])(register_volume|remove_owned_volume) +(\S+)',
+                         line.split(" #", 1)[0])
+        if call:
+            arg = call.group(2).strip('"')
+            if not (arg.startswith("$RESTORE_PREFIX") or arg == "$v"):
+                problems.append(
+                    f"line {i + 1}: {call.group(1)} {call.group(2)} names a volume this run "
+                    "did not restore: the live data of the stack is never mutated")
+
+    stager = (ROOT / inv["artifacts"]["runner"]).with_name("stage_volumes.sh")
+    if not stager.is_file():
+        problems.append(f"the staging hook next to the runner is missing: {stager}")
+    else:
+        staged = stager.read_text()
+        if "com.docker.compose.volume" not in staged:
+            problems.append("the stager does not resolve the live volumes through Compose's "
+                            "ownership labels: a wrong name is silently backed up empty")
+        if re.search(r'\$\{?MRMAP_SR_PROJECT\}?-\$\{?vol', staged):
+            problems.append("the stager guesses docker volume names from the project name "
+                            "instead of resolving them from the labels")
+    return problems
+
+
 CHECKS = [
     ("inventory-classifies-every-volume", check_inventory_covers_volumes, "compose"),
     ("mounted-volumes-match-decisions", check_mounted_matches_decisions, "compose"),
@@ -309,6 +393,7 @@ CHECKS = [
     ("file-backed-credentials-covered", check_file_backed_credentials, "inventory"),
     ("privilege-boundary", check_privilege_boundary, "inventory"),
     ("deployment-matrix-and-pins", check_deployment_matrix, "inventory"),
+    ("runner-cleanup-is-job-owned", check_runner_safety, "inventory"),
     ("evidence-honest", check_evidence, "inventory"),
     ("record-wired", check_record_wired, "inventory"),
 ]

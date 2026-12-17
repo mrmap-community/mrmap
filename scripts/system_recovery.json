@@ -106,7 +106,7 @@
     "exclusion_rationale_required": true,
     "rpo": "one cold snapshot per schedule interval (the profile schedules nightly); anything between two snapshots is lost on restore - stated, not papered over",
     "rto": "restore duration recorded by run_poc.sh per run (fresh volumes + restore + up + row-count verification); the record quotes the measured figure once a live run exists",
-    "retention": "resticprofile keep policy on the profile (hourly/daily/weekly caps are the operator's; the PoC keeps the last two snapshots so the two-incremental proof is reproducible)"
+    "retention": "resticprofile keep policy on the profile (hourly/daily/weekly caps are the operator's; the PoC keeps the last three snapshots so the full-plus-two-incremental proof is reproducible)"
   },
   "inventory": [
     {
@@ -245,7 +245,8 @@
   },
   "measurements": [
     {"id": "initial-cold-backup", "label": "first cold backup of a seeded stack", "status": "pending_live_run", "fields": ["wall_seconds", "stats_json"]},
-    {"id": "incremental-cold-backup", "label": "second cold backup after new writes", "status": "pending_live_run", "fields": ["wall_seconds", "stats_json"]},
+    {"id": "incremental-cold-backup", "label": "second cold backup after new writes (first incremental)", "status": "pending_live_run", "fields": ["wall_seconds", "stats_json"]},
+    {"id": "second-incremental-cold-backup", "label": "third cold backup after further writes (second incremental)", "status": "pending_live_run", "fields": ["wall_seconds", "stats_json"]},
     {"id": "fresh-volume-restore", "label": "restore of the last snapshot into fresh volumes plus verified restart", "status": "pending_live_run", "fields": ["restore_seconds", "stack_back_up_seconds"]}
   ],
   "upstream_limitations": [

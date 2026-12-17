@@ -197,6 +197,7 @@ def make_measured(e):
     e["measurements"] = {
         "initial-cold-backup": {"status": "measured", "wall_seconds": 42},
         "incremental-cold-backup": {"status": "measured", "wall_seconds": 7},
+        "second-incremental-cold-backup": {"status": "measured", "wall_seconds": 6},
         "fresh-volume-restore": {"status": "measured", "restore_seconds": 30,
                                  "stack_back_up_seconds": 12},
     }
@@ -205,6 +206,8 @@ def make_measured(e):
         "seed_file_digest_restored": "a" * 64,
         "incremental_file_digest_expected": "b" * 64,
         "incremental_file_digest_restored": "b" * 64,
+        "second_incremental_file_digest_expected": "c" * 64,
+        "second_incremental_file_digest_restored": "c" * 64,
         "media_owner_before": "1000:1000",
         "media_owner_after_restore": "1000:1000",
     }
@@ -228,6 +231,119 @@ def break_owner(e):
 
 check("a lost ownership after restore goes red",
       any("ownership" in p for p in evidence_with(break_owner, promote_inventory)))
+
+
+def break_second_incremental(e):
+    make_measured(e)
+    e["verification"]["second_incremental_file_digest_restored"] = "d" * 64
+
+
+check("a differing second-incremental digest goes red",
+      any("second_incremental_file_digest_restored" in p
+          for p in evidence_with(break_second_incremental, promote_inventory)))
+check("the second incremental is a required measurement",
+      any("second-incremental-cold-backup" in p for p in evidence_with(
+          lambda e: e["measurements"].pop("second-incremental-cold-backup")))
+      if "second-incremental-cold-backup" in json.loads(EVIDENCE.read_text())["measurements"]
+      else False,
+      "the committed evidence does not carry the second incremental")
+
+# --- the runner is host-safe (review 6397440916) ------------------------------
+
+RUNNER = (POC_DIR / "run_poc.sh").read_text()
+
+
+STAGER = (POC_DIR / "stage_volumes.sh").read_text()
+
+
+def tampered_runner(name, transform, expect, stager=None):
+    """One safety property of the runner (and of the staging hook it calls),
+    proven by planting its violation. The real staging hook travels with the
+    tampered runner, so a case reports exactly the violation it plants."""
+    tampered = transform(RUNNER) if transform else RUNNER
+    assert transform is None or tampered != RUNNER, f"the tampering for {name} changed nothing"
+    run_dir = Path(tempfile.mkdtemp(prefix="sr1746-runner-"))
+    tmp = run_dir / "run_poc.sh"
+    tmp.write_text(tampered)
+    tampered_stager = stager(STAGER) if stager else STAGER
+    assert stager is None or tampered_stager != STAGER, f"the stager tampering for {name} changed nothing"
+    if tampered_stager is not None:
+        (run_dir / "stage_volumes.sh").write_text(tampered_stager)
+    inv = copy.deepcopy(INVENTORY_DATA)
+    inv["artifacts"] = {**inv["artifacts"], "runner": str(tmp)}
+    problems = poc.check_runner_safety(inv)
+    check(name, any(expect in p for p in problems), f"planted violation produced: {problems}")
+
+
+tampered_runner("an orphan sweep in cleanup goes red",
+                lambda text: text.replace('down -v >/dev/null',
+                                          'down -v --remove-orphans >/dev/null'),
+                "remove-orphans")
+tampered_runner("a missing project-ownership gate goes red",
+                lambda text: text.replace('label=com.docker.compose.project=$PROJECT',
+                                          'label=not-the-ownership-gate'),
+                "does not run before the trap")
+tampered_runner("creating volumes without the job label goes red",
+                lambda text: text.replace(
+                    'docker volume create --label "$SR_LABEL_KEY=$SR_RUN_ID" "$name"',
+                    'docker volume create "$name"'),
+                "without the job-ownership label")
+tampered_runner("removing a volume without verifying ownership goes red",
+                lambda text: text.replace('docker volume inspect', 'docker volume show'),
+                "does not verify the ownership label")
+tampered_runner("fixed restore volume names go red (concurrent runs could collide)",
+                lambda text: text.replace(
+                    'RESTORE_PREFIX="$PROJECT-sr1746-$SR_RUN_ID"',
+                    'RESTORE_PREFIX="sr1746-restore"'),
+                "not named uniquely")
+tampered_runner("an unguarded compose down -v goes red",
+                lambda text: text.replace('if [ -n "$SR_STACK_UP" ]; then', 'if true; then'),
+                "not guarded")
+tampered_runner("forgetting to register a created volume goes red",
+                lambda text: text.replace('    SR_CREATED_VOLUMES+=("$name")\n', ''),
+                "not registered")
+tampered_runner("seed files outside a per-run temporary directory go red",
+                lambda text: text.replace('SR_TMP="$(mktemp -d)"', 'SR_TMP="/tmp/sr1746-seed"'),
+                "per-run temporary directory")
+tampered_runner("a runner without any cleanup trap goes red",
+                lambda text: text.replace('trap cleanup EXIT\n', ''),
+                "no cleanup trap")
+tampered_runner("installing the cleanup trap before the fail-closed preflight goes red",
+                lambda text: text.replace('trap cleanup EXIT\n', '').replace(
+                    'set -euo pipefail\n', 'set -euo pipefail\ntrap cleanup EXIT\n', 1),
+                "does not run before the trap")
+tampered_runner("restoring onto a volume of the live stack goes red",
+                lambda text: text.replace(
+                    '    register_volume "$v"\n',
+                    '    register_volume "$PROJECT-$v"\n'),
+                "the live data of the stack is never mutated")
+tampered_runner("deleting a volume of the live stack goes red",
+                lambda text: text.replace(
+                    '        remove_owned_volume "$v" || true',
+                    '        remove_owned_volume "$PROJECT-db-data-18" || true'),
+                "the live data of the stack is never mutated")
+tampered_runner("staging a guessed volume name goes red (an empty backup would prove nothing)",
+                None,
+                "instead of resolving them from the labels",
+                stager=lambda text: text.replace(
+                    '-v "${name}:/src:ro"', '-v "${MRMAP_SR_PROJECT}-${vol}:/src:ro"'))
+tampered_runner("staging without the Compose ownership labels goes red",
+                None,
+                "does not resolve the live volumes",
+                stager=lambda text: text.replace("com.docker.compose.volume",
+                                                 "not-the-compose-volume-label"))
+_no_stager_dir = Path(tempfile.mkdtemp(prefix="sr1746-nostager-"))
+(_no_stager_dir / "run_poc.sh").write_text(RUNNER)
+check("a runner whose staging hook is missing goes red",
+      any("staging hook" in p for p in poc.check_runner_safety(
+          {**copy.deepcopy(INVENTORY_DATA),
+           "artifacts": {**INVENTORY_DATA["artifacts"],
+                         "runner": str(_no_stager_dir / "run_poc.sh")}})),
+      "the validator accepts a runner without its staging hook")
+
+check("the runner performs three cold backup runs (full plus two increments)",
+      RUNNER.count('run_backup backup-') == 3,
+      f"found {RUNNER.count('run_backup backup-')} run_backup calls")
 
 # --- the live assets are syntactically sound and secret-free -----------------
 

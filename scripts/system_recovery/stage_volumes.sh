@@ -27,10 +27,21 @@ PY
 )
 
 for vol in "${volumes[@]}"; do
-    echo "staging $vol"
+    # the docker volume of one Compose volume is resolved from the labels
+    # Compose itself sets - never guessed from the naming convention, because
+    # `docker run -v` would silently create an EMPTY volume for a wrong name
+    # and the backup would prove nothing
+    name="$(docker volume ls -q \
+        --filter "label=com.docker.compose.project=$MRMAP_SR_PROJECT" \
+        --filter "label=com.docker.compose.volume=$vol")"
+    if [ "$(printf '%s\n' "$name" | grep -c . || true)" -ne 1 ]; then
+        echo "stager: project $MRMAP_SR_PROJECT: expected exactly one docker volume for $vol, found '${name:-none}'" >&2
+        exit 1
+    fi
+    echo "staging $vol ($name)"
     mkdir -p "$MRMAP_SR_STAGING/volumes/$vol"
     docker run --rm \
-        -v "${MRMAP_SR_PROJECT}-${vol}:/src:ro" \
+        -v "${name}:/src:ro" \
         -v "${MRMAP_SR_STAGING}:/dst" \
         --entrypoint sh "$MRMAP_SR_RESTIC_IMAGE" -c \
         "tar cf - -C /src . | tar xf - -C '/dst/volumes/${vol}'"

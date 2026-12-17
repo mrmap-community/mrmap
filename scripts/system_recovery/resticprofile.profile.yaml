@@ -56,10 +56,11 @@ profiles:
       - ".pytest_cache"
       - ".mypy_cache"
     exclude-caches: true
-    # Retention for the reproducible two-incremental proof: keep the last two
-    # snapshots. An operator promotion owns a real keep policy.
+    # Retention for the reproducible incremental proof (one full snapshot plus
+    # two incremental runs): keep the last three snapshots. An operator
+    # promotion owns a real keep policy.
     retention:
-      keep-last: 2
+      keep-last: 3
     schedule:
       time: "03:30"          # nightly; the PoC fires on demand, run_poc.sh records `check`
       permission: network    # backup actor is a scheduled user with docker-group access only

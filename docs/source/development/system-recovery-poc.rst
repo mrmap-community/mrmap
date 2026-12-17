@@ -115,6 +115,21 @@ holds against the committed reality:
     resticprofile declares tested upstream; the actual pair and every source
     image digest are recorded by the live run, never assumed.
 
+``runner-cleanup-is-job-owned``
+    The host may not be damaged by a PoC run (the review's blocking demand):
+    the runner's *executable* lines are read, so no rule can be satisfied by a
+    comment. It must fail closed on a pre-existing project or volume name
+    before it mutates anything or installs its cleanup trap; every
+    ``docker volume create`` must carry the run's ownership label and register
+    the volume; the single ``docker volume rm`` must sit behind an ownership
+    re-read and a fail-closed refusal; ``compose down -v`` must be guarded by
+    this run having started the stack; restore volume names must carry the
+    project *and* the run id; no cleanup may sweep resources it did not create;
+    ``create``/``remove`` helpers may only address the restored set, never the
+    live volumes of the stack; and the staging hook must resolve those live
+    volumes through Compose's own labels rather than guess a name. The suite
+    plants each violation and asserts the gate goes red.
+
 ``evidence-honest`` / ``record-wired``
     The evidence file keeps the pending status consistent with the inventory,
     carries no secret-shaped content (only names, digests, numbers), and this
@@ -127,25 +142,41 @@ No MrMap code change. Four host-side pieces, each doing one thing:
 
 ``scripts/system_recovery/resticprofile.profile.yaml``
     the ``mrmap-cold`` profile: repository + ``password-file``, exclude list,
-    ``keep-last: 2`` retention (the reproducible two-incremental proof; a real
-    keep policy is the operator's promotion decision), nightly schedule shape,
-    and the hook chain that *is* the cold policy.
+    ``keep-last: 3`` retention (the reproducible proof of one full snapshot
+    plus two incrementals; a real keep policy is the operator's promotion
+    decision), nightly schedule shape, and the hook chain that *is* the cold
+    policy.
 
 ``scripts/system_recovery/stage_volumes.sh``
     reads the include set from ``scripts/system_recovery.json`` — the single
     authoritative classification — and stages each volume into
     ``$MRMAP_SR_STAGING/volumes/<vol>`` through read-only ``docker run``
-    mounts; it also copies the deployment's ``.env`` into ``config/`` with
-    mode 0600 (credential custody). restic then reads only the staging tree.
+    mounts. The docker volume behind a Compose volume is resolved from the
+    labels Compose itself sets (``com.docker.compose.project`` and
+    ``com.docker.compose.volume``), never guessed from a naming convention:
+    a guessed name would be auto-created empty by ``docker run -v`` and the
+    backup would prove nothing. It also copies the deployment's ``.env`` into
+    ``config/`` with mode 0600 (credential custody). restic then reads only
+    the staging tree.
 
 ``scripts/system_recovery/run_poc.sh``
     the disposable-stack proof: seeds durable state (a random file in media and
-    import, 1000 probe rows), runs two cold backups via
-    ``resticprofile run mrmap-cold``, restores the last snapshot into fresh
-    volumes, boots postgis on the restored database volume, and verifies
-    digests, ownership and row counts; it writes the evidence report and exits
-    red on any mismatch. It refuses to run without docker, and preflight-fails
-    on an uncommitted ``docker/`` state (a dirty deployment is not restorable).
+    import, 1000 probe rows), runs three cold backups via
+    ``resticprofile run mrmap-cold`` — the full snapshot, an incremental after
+    a second set of writes, and a second incremental after a third set —
+    restores the last snapshot into fresh per-run volumes, boots postgis on the
+    restored copy through a Compose ``external`` volume override (the live
+    database volume of the stack is never mutated, so the proof cannot be a
+    freshly initialised cluster), and verifies digests, ownership and row
+    counts; it writes the evidence report and exits red on any mismatch. Host
+    safety comes first: it fails closed on a pre-existing project or a
+    pre-existing volume name *before* it creates anything or installs its
+    cleanup trap, labels every volume it creates with its run id, registers
+    them, and removes only those after re-reading the ownership label. It
+    never sweeps resources it did not create, and ``compose down -v`` runs only
+    for a project this run started. It refuses to run without docker, and
+    preflight-fails on an uncommitted ``docker/`` state (a dirty deployment is
+    not restorable).
 
 ``scripts/system_recovery_poc.py`` (+ its suite)
     the offline binding above; the suite additionally plants a fake measured
@@ -158,9 +189,12 @@ RPO and RTO, stated not papered over
 * **RPO**: one cold snapshot per schedule interval. Everything written between
   two snapshots is lost on restore — that is the cost of the no-live-PGDATA
   rule, and the schedule interval is the operator's lever.
-* **RTO**: the live run measures ``restore_seconds`` (restic restore into
-  fresh volumes) and ``stack_back_up_seconds`` (until ``pg_isready`` is green
-  on the restored volume). No figure is claimed before that run.
+* **RTO**: the live run measures ``restore_seconds`` (restic restore of the last
+  snapshot into the per-run fresh volumes) and ``stack_back_up_seconds`` (until
+  ``pg_isready`` is green on the restored volume), and each of the three cold
+  runs records its wall seconds plus ``restic stats`` — the size the full
+  snapshot took and what each incremental added on top. No figure is claimed
+  before that run.
 
 Reproducing the live proof
 ==========================
@@ -176,10 +210,16 @@ On a host with docker, as the backup actor (docker group only):
 
     $ resticprofile --config scripts/system_recovery/resticprofile.profile.yaml check mrmap-cold
 
-The runner owns its whole lifecycle: it only ever addresses its own project
-(``-p "$COMPOSE_PROJECT_NAME"``), removes only the ``sr1746-*`` volumes it
-created, and prints PASS only when the restored digests, ownership and row
-counts match.
+The runner owns its whole lifecycle: it addresses only its own project
+(``-p "$COMPOSE_PROJECT_NAME"``), aborts before creating anything — and before
+installing its cleanup trap — if that project already has containers or if a
+volume name it would create already exists, names every volume it creates
+after the project *and* the run id (so concurrent runs cannot collide), labels
+them with that run id, and removes only those after reading the ownership label
+back. It never sweeps resources it did not create, and the live volumes of the
+stack are never mutated: the restore boots postgis on the restored copy through
+a Compose ``external`` volume override. It prints PASS only when the restored
+digests, ownership and row counts match.
 
 Upstream limitations (as observed, restic 0.19.0 / resticprofile 0.34.0)
 =========================================================================

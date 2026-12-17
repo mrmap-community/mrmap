@@ -4,6 +4,7 @@ import {
   useGetOne,
   useResourceContext,
   useTranslate,
+  type RaRecord,
 } from 'react-admin'
 
 import { Chip, Stack, Typography } from '@mui/material'
@@ -68,6 +69,107 @@ const CopyableValue = ({
   </Stack>
 )
 
+/** The title the list answered for the element, with the state it is in. */
+const Identity = ({ record }: { record: RaRecord }) => {
+  const translate = useTranslate()
+  const status = elementStatus(record)
+
+  return (
+    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
+      <Typography variant="h6" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+        {record.title ?? record.stringRepresentation ?? record.id}
+      </Typography>
+      {status !== undefined ? (
+        <Chip
+          size="small"
+          label={elementStatusLabel(status, translate)}
+          color={elementStatusColor(status)}
+          variant="outlined"
+        />
+      ) : null}
+    </Stack>
+  )
+}
+
+/** The technical values a reader hands a client, each of them copied whole. */
+const TechnicalValues = ({ record }: { record: RaRecord }) => {
+  const translate = useTranslate()
+  const keys = 'elementList.details'
+
+  return (
+    <>
+      <CopyableValue
+        text={translate(`${keys}.id`, { id: String(record.id) })}
+        value={String(record.id)}
+        tooltipKey="recordShow.copyId"
+      />
+      {record.identifier ? (
+        <CopyableValue
+          text={translate(`${keys}.identifier`, {
+            identifier: String(record.identifier),
+          })}
+          value={String(record.identifier)}
+          tooltipKey="recordShow.copyIdentifier"
+        />
+      ) : null}
+      {record.abstract ? (
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}
+        >
+          {record.abstract}
+        </Typography>
+      ) : null}
+    </>
+  )
+}
+
+/**
+ * The described values of the relations the api answered. A value appears only
+ * when the element has it — an element without a coverage does not ask a
+ * reader about an extent it does not have.
+ */
+const DescribedValues = ({
+  relations,
+  isLayer,
+}: {
+  relations?: RaRecord
+  isLayer: boolean
+}) => {
+  const translate = useTranslate()
+  const keys = 'elementList.details'
+  if (relations === undefined) return null
+
+  const keywords = relatedRecords(relations.keywords).map(relatedName)
+  const referenceSystems = referenceSystemsOf(relations, isLayer).map(
+    relatedName,
+  )
+  const bounds = coverageBoundsOf(relations)
+
+  return (
+    <>
+      {keywords.length > 0 ? (
+        <Detail label={translate(`${keys}.keywords`)}>
+          <Chips items={keywords} />
+        </Detail>
+      ) : null}
+      {referenceSystems.length > 0 ? (
+        <Detail label={translate(`${keys}.referenceSystems`)}>
+          <Chips items={referenceSystems} />
+        </Detail>
+      ) : null}
+      {bounds !== undefined ? (
+        <Detail label={translate(`${keys}.bbox`)}>
+          <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+            {coverageLabel(bounds)}
+          </Typography>
+        </Detail>
+      ) : null}
+    </>
+  )
+}
+
 /**
  * The details panel of the element a screen of elements has selected.
  *
@@ -80,10 +182,10 @@ const CopyableValue = ({
  *
  * A row is answered by the sparse fieldset of the list, which keeps the
  * relations out; the keywords, the reference systems and the coverage are
- * asked for with the selection, for the one element which is shown. Each of
- * them appears only when the api answers it — an element without a coverage
- * does not ask a reader about an extent it does not have. The two technical
- * values are copied from the panel, which is where a user reaches for them.
+ * asked for with the selection, for the one element which is shown. The parts
+ * of the answer describe themselves and leave out what the element does not
+ * have. The two technical values are copied from the panel, which is where a
+ * user reaches for them.
  *
  * The caller may hand the buttons which open the element in the viewer to the
  * `footer`, the way the aside of a service hands its buttons to its card.
@@ -95,7 +197,6 @@ const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
   const serviceResource =
     SERVICE_OF_ELEMENT_RESOURCE[resource as ElementListResource]
   const keys = 'elementList.details'
-  const status = elementStatus(record)
 
   // the relations which describe the element are not part of the sparse
   // fieldset of the rows, so the panel asks for them for this element only
@@ -110,13 +211,6 @@ const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
     { enabled: record !== undefined },
   )
 
-  const keywords = relatedRecords(relations?.keywords).map(relatedName)
-  const referenceSystems =
-    relations === undefined
-      ? []
-      : referenceSystemsOf(relations, resource === 'Layer').map(relatedName)
-  const bounds = relations === undefined ? undefined : coverageBoundsOf(relations)
-
   const content =
     record === undefined ? (
       <Typography variant="body2" color="text.secondary">
@@ -124,49 +218,8 @@ const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
       </Typography>
     ) : (
       <Stack spacing={1} sx={{ minWidth: 0 }}>
-        <Stack
-          direction="row"
-          spacing={1}
-          sx={{ alignItems: 'center', minWidth: 0 }}
-        >
-          <Typography
-            variant="h6"
-            sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}
-          >
-            {record.title ?? record.stringRepresentation ?? record.id}
-          </Typography>
-          {status !== undefined ? (
-            <Chip
-              size="small"
-              label={elementStatusLabel(status, translate)}
-              color={elementStatusColor(status)}
-              variant="outlined"
-            />
-          ) : null}
-        </Stack>
-        <CopyableValue
-          text={translate(`${keys}.id`, { id: String(record.id) })}
-          value={String(record.id)}
-          tooltipKey="recordShow.copyId"
-        />
-        {record.identifier ? (
-          <CopyableValue
-            text={translate(`${keys}.identifier`, {
-              identifier: String(record.identifier),
-            })}
-            value={String(record.identifier)}
-            tooltipKey="recordShow.copyIdentifier"
-          />
-        ) : null}
-        {record.abstract ? (
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}
-          >
-            {record.abstract}
-          </Typography>
-        ) : null}
+        <Identity record={record} />
+        <TechnicalValues record={record} />
         {serviceResource !== undefined ? (
           <RecordContextProvider value={record}>
             <JsonApiReferenceField
@@ -176,23 +229,7 @@ const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
             />
           </RecordContextProvider>
         ) : null}
-        {keywords.length > 0 ? (
-          <Detail label={translate(`${keys}.keywords`)}>
-            <Chips items={keywords} />
-          </Detail>
-        ) : null}
-        {referenceSystems.length > 0 ? (
-          <Detail label={translate(`${keys}.referenceSystems`)}>
-            <Chips items={referenceSystems} />
-          </Detail>
-        ) : null}
-        {bounds !== undefined ? (
-          <Detail label={translate(`${keys}.bbox`)}>
-            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-              {coverageLabel(bounds)}
-            </Typography>
-          </Detail>
-        ) : null}
+        <DescribedValues relations={relations} isLayer={resource === 'Layer'} />
       </Stack>
     )
 

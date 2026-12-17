@@ -27,9 +27,9 @@ export function useCopyToClipboard() {
 
 interface CopyValueButtonProps {
   /** the value to put on the clipboard — nothing is offered for a value the api did not answer */
-  value?: string | null;
+  readonly value?: string | null;
   /** translation key of the tooltip and the accessible name, e.g. `recordShow.copyId` */
-  tooltipKey: string;
+  readonly tooltipKey: string;
 }
 
 /** The compact copy action of one value, for the panels which answer a record. */

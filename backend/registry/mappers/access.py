@@ -309,6 +309,21 @@ def _service_in(text, tokenwise=False):
     return None
 
 
+def _service_from_evidence(linkage, protocol, name, description):
+    """The service family the document's own words name for a link.
+
+    The texts are read in the order of their evidence strength, with the path
+    of the URL read tokenwise before the free text of the link; None answers
+    when none of them names a service."""
+    for text, tokenwise in ((protocol, False),
+                            (_path_tokens(linkage) if linkage else '', True),
+                            (name, False), (description, False)):
+        service = _service_in(text, tokenwise=tokenwise)
+        if service is not None:
+            return service
+    return None
+
+
 def _classify(values: dict) -> AdvertisedLinkKindEnum:
     """Read what an advertised link offers from its own values.
 
@@ -356,15 +371,8 @@ def _classify(values: dict) -> AdvertisedLinkKindEnum:
 
     service = _service_in(_normalized(params.get("service")))
     if service is None:
-        # the document's own words in the order of evidence strength, with
-        # the path of the URL read tokenwise before its free text
-        for text, tokenwise in ((protocol, False),
-                                (_path_tokens(linkage) if linkage else '',
-                                 True),
-                                (name, False), (description, False)):
-            service = _service_in(text, tokenwise=tokenwise)
-            if service is not None:
-                break
+        # the document's own words, if the URL names no SERVICE parameter
+        service = _service_from_evidence(linkage, protocol, name, description)
 
     if operation is AdvertisedLinkKindEnum.GET_CAPABILITIES:
         return QUALIFIED_CAPABILITIES.get(

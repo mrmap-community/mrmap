@@ -74,13 +74,13 @@ docker run --rm --network host --ipc=host \
   -v "$PWD/frontend/e2e:/e2e" -w /e2e \
   -v mrmap-e2e-node-modules:/e2e/node_modules \
   -e E2E_BASE_URL=http://localhost:18085 \
-  mcr.microsoft.com/playwright:v1.65.1-jammy \
+  mcr.microsoft.com/playwright:v1.66.0-jammy \
   bash -lc 'npm ci --no-audit --no-fund && npx playwright test'
 ```
 
 `--network host` reaches the published `frontend` port from the agent host's
 network namespace; the browsers live in the image (`PLAYWRIGHT_BROWSERS_PATH`
-is baked in), the test package is pinned to `@playwright/test` 1.65.1 matching
+is baked in), the test package is pinned to `@playwright/test` 1.66.0 matching
 the image. `npm ci` installs the harness — including `typescript`, so
 `npm run type-check` is a gate the package itself carries, not an import from
 the application. Artifacts land in `.output/` (gitignored): `results.json`,

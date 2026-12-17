@@ -71,3 +71,4 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    systemtest-bdd-architecture
    definition_of_done
    vscode-configuration
+   system-recovery-poc

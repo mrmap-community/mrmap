@@ -17,7 +17,10 @@ The legacy endpoint is
 `https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php` (Mapbender 3 PHP, no
 source available). Evidence was gathered with 49 bounded read-only requests — `curl` with
 `--range` caps, `HEAD` where a body was not needed, one size-capped TIFF sample, no crawling, no
-write requests, no credentials, no session reuse beyond the cookies the application set itself. The
+write requests, no credentials, no session reuse beyond the cookies the application set itself —
+plus one bounded CSW enumeration of the publisher's catalogue (117 `GetRecords` requests, plus 36
+capped feed reads — 12 for the per-variant verification, 24 for the path-spelling probes, see
+[Catalogue-wide enumeration](#catalogue-wide-enumeration-published-vs-verified)). The
 request scripts and the raw captures were kept outside the repository; only the derived fixtures
 and their provenance record are checked in.
 
@@ -149,6 +152,141 @@ Recursion exception - metadata has self reference in mapbender database!
 
 Consequence for the epic: **these two fixtures prove URL and element shape, they prove nothing
 about productive content**, and they must not be used as an oracle.
+
+## Catalogue-wide enumeration (published vs verified)
+
+Everything above rests on URLs this inventory constructed itself. A constructed URL that answers
+`206` proves the endpoint works; it does not prove the catalogue publishes such feeds or how many.
+This section therefore enumerates the publisher's own catalogue through its public CSW and counts
+the feed URLs its records actually carry.
+
+**Interface** — `CSW 2.0.2 GetRecords`, HTTP `POST`, exactly one request shape for the whole walk
+(it is stated once, in `REQUEST_SHAPE` of `scripts/atom_catalogue_inventory.py`, and written into
+every evidence file the script produces, so the two cannot drift apart):
+
+| Request part | Value |
+| --- | --- |
+| endpoint | `https://vocabulary.geoportal.rlp.de/geonetwork/srv/eng/csw` (GeoNetwork, `GetCapabilities` → `csw:GetCapabilities`) |
+| `csw:Query typeNames` / `elementTypeNames` | `gmd:MD_Metadata` |
+| `elementSetName` | `summary` — the summary set already carries `gmd:distributionInfo/gmd:transferOptions`, which is where the feed URLs live |
+| `outputSchema` | `http://www.isotc211.org/2005/gmd` |
+| `csw:Constraint version` | `1.1.0`, holding `ogc:PropertyIsLike` on `title` with `wildCard="*" singleChar="?" escapeChar="!"` and the literal `*INSPIRE Download Service*` |
+| `resultType` / paging | `results`, `maxRecords` = page size, `startPosition` advanced by the returned `nextRecord` |
+
+The filter bounds the walk to the publisher's own download-service record family instead of the
+whole catalogue, which is what makes a complete walk affordable: at ~10.6 kB per record a full
+enumeration of this population costs ~124 MB and 117 requests.
+
+**Stop conditions and bounds** — the walk ends on the first of: the server reporting that this page
+hands back the last matching record (`start + returned − 1 ≥ numberOfRecordsMatched`, which prints as
+`all matching records handed back`), an empty page or a missing `nextRecord` when no total is
+reported, a CSW `ServiceExceptionReport`, a failed request, `--max-pages` (default 200), or the byte
+budget (default 200,000,000). The first two end the walk normally; any other one sets `truncated:
+true` and records `stopCondition` plus the error, so partial coverage can never read as a census.
+The progress counters are taken from the server's own numbers (`numberOfRecordsReturned`,
+`nextRecord`, `numberOfRecordsMatched`), never from how many records the parser happened to pick up,
+and a shortfall is reported as `recordsMatchedButNotReturned`. Asking one page too far is not
+harmless here: this GeoNetwork answers an out-of-range `startPosition` with a `ServiceExceptionReport`
+(`InvalidParameterValue`), which is exactly how a complete walk used to be misread as truncated.
+Request pacing is 0.2 s between pages and the whole walk uses one user agent
+(`mrmap-atom1-inventory/1.0 (issue #1886; read-only enumeration)`), no credentials, no cookies.
+
+**Coverage, as measured on 2026-12-17** (`docs/fixtures/atom/catalogue-inventory.json`, produced by
+`scripts/atom_catalogue_inventory.py fetch`; two independent runs produced the same link set,
+`sha256PublishedLinks 7b5d0932…dae52e`):
+
+| Measure | Value | Meaning |
+| --- | --- | --- |
+| `numberOfRecordsMatched` | 11,656 | what the catalogue reports for this filter |
+| `recordsReturned` | 11,656 | records handed back over 117 pages (`stopCondition: all matching records handed back`, `truncated: false`, `errors: []`) |
+| `recordsMatchedButNotReturned` | 0 | nothing the server counted was left out, so this run is a census of the filtered population |
+| `recordsScanned` | 11,390 | returned records that carry at least one legacy feed URL |
+| `recordsWithoutFeedLinks` | 266 | returned records whose summary carries no feed URL |
+| `publishedLinks` | 11,389 | distinct feeds after deduplication, digest `7b5d0932747084e66e3b044dfa9dbeb90d0fa59fdae471c1142dd6b906dae52e` |
+| transfer volume | 124,080,616 B in 117 requests | inside both bounds, which is what makes the completeness claim above possible |
+
+**Deduplication key** — two publications are the same feed when their URLs are equal after
+normalising to `scheme://host/path?sorted(query)` with parameter names and values lower-cased,
+duplicate path slashes folded, `PHPSESSID` dropped and the fragment removed. Differences in
+`layerid` / `wfsid` stay distinct, because those really are different feeds. The stored link list is
+that canonical form, so every URL in it is requestable as written; the spellings as published survive
+separately in the walk's `publishedPaths` and in `publishedPathVariants`. The path folding is a
+measured decision, not a guess: the catalogue publishes the same generator under two spellings —
+
+| published path | distinct feeds published under it |
+| --- | --- |
+| `/mapbender/php/mod_inspireDownloadFeed.php` | 10,957 |
+| `/mapbender//php/mod_inspireDownloadFeed.php` (double slash) | 432 |
+
+— and the host answers the two spellings identically. That is not asserted here, it is in the
+evidence file: `fetch` samples feeds from each published spelling (up to `--verify` per variant) and
+requests every spelling of that path family capped, storing the result in `pathFoldingProbes` —
+12 sampled feeds, 24 capped requests, all `206`, all `application/xhtml+xml; charset=UTF-8`, all
+`identicalBodies: true`. So the double slash is a typo in the metadata editor, not a second endpoint.
+This is the only case where the key erases a difference; without it the same 432 feeds would be
+counted twice whenever a record happens to publish both spellings.
+
+**Published vs verified, per `generateFrom`** — published is counted from the catalogue; verified is
+what this enumeration actually re-fetched, bounded:
+
+| `generateFrom` | published feeds | published at `SERVICE` | published at `DATASET` | verified (`206` + feed root, 3 per variant) | spelling probe pairs (`identicalBodies`) |
+| --- | --- | --- | --- | --- | --- |
+| `wmslayer` | 10,905 | 10,905 | 0 | 3 of 3 | 3 |
+| `wfs` | 375 | 375 | 0 | 3 of 3 | 3 |
+| `metadata` | 57 | 57 | 0 | 3 of 3 | 3 |
+| `dataurl` | 52 | 52 | 0 | 3 of 3 | 3 |
+
+Verification is deliberately narrow: up to three distinct published links per variant, only
+`type=SERVICE`, `Range: bytes=0-16383` requested and the response read capped at 64 KiB. All twelve
+came back `206`, `application/xhtml+xml; charset=UTF-8`, with an `<feed>` root, 3,272–6,164 bytes
+each, and are recorded with their URL, status, content type and bytes read in the evidence file.
+`type=DATASET` is never (re)fetched here — neither in verification nor in the spelling probes —
+because the host ignores `Range` on those and streams the whole 147 MB tile grid.
+Note the fourth column is not a gap in the method but a fact about the catalogue: **among these
+11,389 published feeds none is a `DATASET` feed** — the catalogue links the service-level documents
+only, while the 147 MB dataset feeds are reachable solely by constructing the URL
+([Variants, as observed](#variants-as-observed)). Whether that is by design is
+[open question 9](#open-questions-for-maintainers).
+
+**What this enumeration does not prove**, and must not be quoted as proving:
+
+- It counts what is **published**, not what is **used**: no request log, no download statistics, no
+  referring application was available.
+- It is a census of the **download-service population**, not of the catalogue: the publisher holds
+  55,134–55,135 records in total (unfiltered `GetRecords`, measured twice on the same day — the
+  catalogue is live and its counts move), and the walk is bounded to the 11,656 whose title matches
+  `*INSPIRE Download Service*`, which is the population ATOM-1 asks about. A feed published under a
+  record with another title would not appear here.
+- It sees only URLs present in the `summary` element set. Records whose feed links live in a deeper
+  element set are counted as `recordsWithoutFeedLinks` (266), not as feed-less records.
+- The catalogue's own search API narrows this question further. `csw:FullText` inside an
+  `ogc:Filter` is rejected outright (`ows:ExceptionReport`, `NoApplicableCode`: the schema does not
+  accept that element), `GetDomain` for `title` or `keyword` answers an **empty**
+  `csw:GetDomainResponse` — so no value list can be pulled to define the population exactly — and
+  the `CQL_TEXT` constraint language that `GetCapabilities` advertises is accepted but **ignored**:
+  `title CONTAINS 'INSPIRE Download Service'` and `title LIKE 'INSPIRE Download Service%'` both
+  answer the unfiltered total, which is worse than an error because it looks like a filtered result.
+  The GeoNetwork-style `/srv/api/records` path answers `303` and then `400` on the redirected `GET`.
+  `ogc:PropertyIsLike` is therefore the only filter this catalogue honours, and the walk above is
+  the widest population it can be asked for in one request shape.
+- Records behind a login are outside a CSW `GetRecords` response, so a variant that exists only in
+  authenticated records stays unobserved rather than absent.
+
+**Counting it yourself, offline** — no network needed, the shipped code recomputes every published
+number from the checked-in evidence:
+
+```
+python3 scripts/atom_catalogue_inventory.py count \
+  docs/fixtures/atom/catalogue-inventory.json                                # the whole walk
+python3 scripts/atom_catalogue_inventory.py count \
+  docs/fixtures/atom/csw-getrecords-download-service-sample.xml               # one saved response
+python3 scripts/test_atom_catalogue_inventory.py                             # 68 checks, offline
+```
+
+`count` refuses to stay silent if the saved table does not follow from the saved link list — it
+recomputes the per-variant counts and aborts with the disagreeing column instead of reprinting a
+number the evidence does not support. It never rewrites the measurements of a run (pages, bytes,
+coverage, stop condition, verification); those are observations, and only `fetch` produces them.
 
 ## Response semantics that a loader depends on
 
@@ -291,7 +429,7 @@ SHA-256, and a note. The two 143 MB/147 MB bodies and the sample TIFF are named 
 
 ## Fixture inventory
 
-`docs/fixtures/atom/` holds 28 response fixtures plus `provenance.json`, grouped by role:
+`docs/fixtures/atom/` holds 31 response fixtures plus `provenance.json`, grouped by role:
 
 | Group | Files | Role |
 | --- | --- | --- |
@@ -304,6 +442,7 @@ SHA-256, and a note. The two 143 MB/147 MB bodies and the sample TIFF are named 
 | ISO 19139 | `iso19139-atom-service-source-wmslayer-61681.xml`, `iso19139-atom-service-source-wfs-example.xml`, `iso19139-geonetwork-stored-atom-service.xml` | the identity mapping |
 | Consumer | `download-feed-client-page.html` | the legacy client page and its 14 example feeds |
 | Metadata endpoint errors | `metadata-source-iso-recursion-error.txt`, `metadata-source-iso-invalid-outputformat-error.txt` | the access limitations below |
+| Catalogue enumeration | `catalogue-inventory.json`, `csw-getrecords-download-service-sample.xml`, `csw-getcapabilities.xml` | the published-vs-verified counts and the CSW request shape they rest on, recomputed offline by `scripts/atom_catalogue_inventory.py count` |
 
 ## Production access limitations
 
@@ -356,6 +495,12 @@ These are flagged, **not** decided. Nothing in this issue implements or drops a 
    before any extent is persisted — see the mismatch documented above.
 8. **GDI-DE/TG validation results** for these feeds are not obtainable from here; somebody with
    access has to supply them or ATOM-2 has to run ETSATOM itself.
+9. **The catalogue publishes no `DATASET` feed at all.** Across 11,389 distinct published feeds from
+   the CSW enumeration not one carries `type=DATASET` — the records link the service-level documents
+   only, and the 147 MB dataset feeds exist solely as URLs a client constructs by switching `type`.
+   Is constructing that URL the intended integration point (then ATOM has to derive it, and the
+   inventory's `SERVICE` rows are the only catalogue-facing contract), or are dataset-level links
+   supposed to be published in the metadata and are missing upstream?
 
 ## Reproducing the evidence
 
@@ -372,6 +517,27 @@ curl -sS -o /dev/null -w '%{http_code} %{content_type} %{size_download}\n' \
 
 Do **not** re-request `type=DATASET&generateFrom=wmslayer` without a hard cap: the server ignores
 `Range` there and transfers the whole feed.
+
+The catalogue enumeration is reproducible the same way, and is the only part of this inventory that
+needs the catalogue at all:
+
+```
+python3 scripts/atom_catalogue_inventory.py fetch \
+  --out /tmp/catalogue-inventory.json --verify 3      # ~117 CSW requests, ~124 MB, inside the caps
+```
+
+It writes the same evidence file that is checked in, so a re-run is comparable field by field; the
+published counts come out of that file, never out of a hand-edited table. `--page-size`,
+`--max-pages`, `--byte-budget` and `--delay` are the bounds, and `--verify K` is the only thing that
+touches the legacy host: it reads capped `type=SERVICE` feeds for the verification and samples K
+feeds per published path spelling for `pathFoldingProbes`, never a `DATASET` feed (see
+[Catalogue-wide enumeration](#catalogue-wide-enumeration-published-vs-verified)). Counting does not
+need the network:
+
+```
+python3 scripts/atom_catalogue_inventory.py count docs/fixtures/atom/catalogue-inventory.json
+python3 scripts/test_atom_catalogue_inventory.py
+```
 
 ## Related documents
 

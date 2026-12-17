@@ -18,7 +18,11 @@ What it answers is persistence-free: frozen dataclasses with the original
 external values - the URL exactly as advertised, the protocol exactly as the
 document spells it - kept beside the derived ``AdvertisedLinkKindEnum``, plus
 the XML path each item was found at, so a curator can trace a finding back to
-the node. The identity of the described dataset is the resource identifier
+the node. The kind is read from those values by :func:`_classify`, structured
+evidence before free text and never from an unrelated substring: the OGC
+``SERVICE`` and ``REQUEST`` parameters of the advertised URL decide, and a
+capabilities request which names no service is reported as such instead of
+guessing one. The identity of the described dataset is the resource identifier
 pair of the document; ``gmd:fileIdentifier`` identifies the document and is
 reported as its own field (docs/metadata-identity.md D1). OperatesOn and
 SV_CoupledResource references keep their distinct kinds (D4).
@@ -26,9 +30,11 @@ SV_CoupledResource references keep their distinct kinds (D4).
 Nothing here goes online: extraction only reads the stored content, it never
 requests a URL, and it never resolves an external entity or schema.
 """
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
+from urllib.parse import parse_qsl, urlsplit
 
 from lxml import etree
 
@@ -91,9 +97,9 @@ def _document_text(value) -> str | None:
 def _normalized(*values) -> str:
     """Lowercased concatenation with all non-alphanumerics removed.
 
-    The haystack operation names are matched in: it makes the comparison
-    independent of the spelling separators a document uses - ``GetFeatureInfo``
-    and ``Get Feature Info`` normalize identically.
+    The text operation and service names are matched in: it makes the
+    comparison independent of the spelling separators a document uses -
+    ``GetFeatureInfo`` and ``Get Feature Info`` normalize identically.
     """
     return "".join(
         char for char in "".join(
@@ -215,45 +221,160 @@ class AccessExtraction:
             link for record in self.records for link in record.access_links)
 
 
+#: the OGC request names the extractor reads an operation out of, by their
+#: normalized spelling. The order decides: the longer name of one source is
+#: matched before its shorter prefix, so a ``GetFeatureInfo`` can not be read
+#: as a ``WFS GetFeature``. ``service`` is the family the request belongs to;
+#: ``None`` names the one request every OGC service speaks, which is only
+#: ever read as a service's capabilities when the link names that service too
+OGC_OPERATIONS = (
+    ("getfeatureinfo", AdvertisedLinkKindEnum.WMS_GET_FEATURE_INFO, "wms"),
+    ("getmap", AdvertisedLinkKindEnum.WMS_GET_MAP, "wms"),
+    ("getfeature", AdvertisedLinkKindEnum.WFS_GET_FEATURE, "wfs"),
+    ("getrecords", AdvertisedLinkKindEnum.CSW_GET_RECORDS, "csw"),
+    ("getcapabilities", AdvertisedLinkKindEnum.GET_CAPABILITIES, None),
+)
+
+#: the service families the extractor distinguishes, by normalized name
+OGC_SERVICES = {
+    "wms": AdvertisedLinkKindEnum.WMS,
+    "wfs": AdvertisedLinkKindEnum.WFS,
+    "csw": AdvertisedLinkKindEnum.CSW,
+}
+
+#: the qualified reading of an unqualified capabilities request, by the
+#: service which names itself beside it
+QUALIFIED_CAPABILITIES = {
+    AdvertisedLinkKindEnum.WMS: AdvertisedLinkKindEnum.WMS_GET_CAPABILITIES,
+    AdvertisedLinkKindEnum.WFS: AdvertisedLinkKindEnum.WFS_GET_CAPABILITIES,
+    AdvertisedLinkKindEnum.CSW: AdvertisedLinkKindEnum.CSW_GET_CAPABILITIES,
+}
+
+
+def _query_params(url) -> dict:
+    """The query parameters of an advertised URL, keyed lowercase.
+
+    Pure string work on the URL the document carries - it is never requested,
+    and the URL itself is kept verbatim in the answer. Malformed URLs simply
+    answer no parameters."""
+    try:
+        query = urlsplit(str(url)).query
+    except ValueError:
+        return {}
+    params = {}
+    for key, value in parse_qsl(query, keep_blank_values=True):
+        params.setdefault(_normalized(key), value)
+    return params
+
+
+def _path_tokens(url) -> str:
+    """The path of an advertised URL as its space separated tokens.
+
+    Only the path: the host name of a URL names the server, never the service
+    a link answers, so ``wfs.example.org`` is no evidence of WFS (#670
+    review)."""
+    try:
+        path = urlsplit(str(url)).path
+    except ValueError:
+        return ''
+    return ' '.join(re.split(r'[^0-9A-Za-z]+', path or '')).lower()
+
+
+def _operation_in(*texts):
+    """The ``(kind, service)`` of the first OGC request the texts name.
+
+    The texts are read in the given order - strongest evidence first - and
+    within one text the longer request name before its shorter prefix."""
+    for text in texts:
+        if not text:
+            continue
+        for name, kind, service in OGC_OPERATIONS:
+            if name in text:
+                return kind, service
+    return None, None
+
+
+def _service_in(text, tokenwise=False):
+    """The service family a normalized text names, None for none.
+
+    ``tokenwise`` compares whole tokens, which is how the path of a URL is
+    read: only a segment which *is* the service name counts."""
+    if not text:
+        return None
+    tokens = text.split() if tokenwise else (text,)
+    for name, kind in OGC_SERVICES.items():
+        if any(token == name or (not tokenwise and name in token)
+               for token in tokens):
+            return kind
+    return None
+
+
 def _classify(values: dict) -> AdvertisedLinkKindEnum:
     """Read what an advertised link offers from its own values.
 
-    The document's words decide, in the order of evidence strength: the
-    protocol string, then the operation or service names in URL, name and
-    description, then the CI_OnLineFunctionCode. An OGC ``Get*`` request wins
-    over a ``download`` function - an operation named by the document is the
-    stronger statement of what the link answers. A link which names nothing
-    recognizable is a plain LINK: neutral, not a failure.
+    The evidence is read source by source, structured before free text, so an
+    unrelated substring can not invent an operation or a service (#670
+    review):
+
+    * the ``REQUEST`` query parameter of the advertised URL is the strongest
+      statement of what the link answers and no protocol, name or description
+      names a different request in its place;
+    * the protocol string the document offers the link under, then its own
+      name and description, name a request only for a link whose URL names
+      none;
+    * a capabilities request is the one request every OGC service speaks: it
+      stays the unqualified ``GET_CAPABILITIES`` unless the URL's ``SERVICE``
+      parameter, the protocol, a path segment which is the service name, or
+      the name and description of the link name a service - it is never read
+      as WMS by default, and a CSW capabilities answer stays a CSW
+      capabilities answer;
+    * a ``download`` function is read last: an operation the document names
+      is the stronger statement of what the link offers.
+
+    A link which names nothing recognizable is a plain LINK: neutral, not a
+    failure. Every value the classification was read from travels with the
+    link unchanged, so a consumer can always check the derived kind.
     """
-    haystack = _normalized(
-        values.get("protocol"), values.get("linkage"), values.get("name"),
-        values.get("description"), values.get("function"))
+    linkage = values.get("linkage")
+    params = _query_params(linkage) if linkage else {}
+    request = _normalized(params.get("request"))
+    protocol = _normalized(values.get("protocol"))
+    name = _normalized(values.get("name"))
+    description = _normalized(values.get("description"))
 
-    # the Get* names first, GetFeatureInfo before GetFeature so the longer
-    # operation name of a WMS link can not be read as a WFS GetFeature
-    if "getfeatureinfo" in haystack:
-        return AdvertisedLinkKindEnum.WMS_GET_FEATURE_INFO
-    if "getmap" in haystack:
-        return AdvertisedLinkKindEnum.WMS_GET_MAP
-    if "getrecords" in haystack:
-        return AdvertisedLinkKindEnum.CSW_GET_RECORDS
-    if "getcapabilities" in haystack:
-        if "wfs" in haystack:
-            return AdvertisedLinkKindEnum.WFS_GET_CAPABILITIES
-        if "csw" in haystack:
-            return AdvertisedLinkKindEnum.CSW_GET_RECORDS
-        return AdvertisedLinkKindEnum.WMS_GET_CAPABILITIES
-    if "getfeature" in haystack:
-        return AdvertisedLinkKindEnum.WFS_GET_FEATURE
+    if request:
+        # the URL names the OGC request itself: no protocol, name or
+        # description may name a different one in its place, not even a
+        # request MrMap knows which the URL does not name
+        operation, operation_service = _operation_in(request)
+    else:
+        operation, operation_service = _operation_in(
+            protocol, name, description)
 
-    if "wms" in haystack:
-        return AdvertisedLinkKindEnum.WMS
-    if "wfs" in haystack:
-        return AdvertisedLinkKindEnum.WFS
-    if "csw" in haystack or "ogc:csw" in haystack:
-        return AdvertisedLinkKindEnum.CSW
+    if operation is not None and operation_service is not None:
+        return operation
 
-    if "download" in haystack:
+    service = _service_in(_normalized(params.get("service")))
+    if service is None:
+        # the document's own words in the order of evidence strength, with
+        # the path of the URL read tokenwise before its free text
+        for text, tokenwise in ((protocol, False),
+                                (_path_tokens(linkage) if linkage else '',
+                                 True),
+                                (name, False), (description, False)):
+            service = _service_in(text, tokenwise=tokenwise)
+            if service is not None:
+                break
+
+    if operation is AdvertisedLinkKindEnum.GET_CAPABILITIES:
+        return QUALIFIED_CAPABILITIES.get(
+            service, AdvertisedLinkKindEnum.GET_CAPABILITIES)
+    if service is not None:
+        return service
+
+    if "download" in _normalized(
+            values.get("function"), values.get("name"),
+            values.get("description")):
         return AdvertisedLinkKindEnum.DOWNLOAD
     return AdvertisedLinkKindEnum.LINK
 

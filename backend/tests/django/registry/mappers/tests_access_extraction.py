@@ -12,6 +12,11 @@ the acceptance criteria of the issue:
 * links are classified from the values the document itself carries, while the
   original URLs, protocols and operation names are kept unchanged and every
   item names the XML path it was found at,
+* classification reads structured evidence before free text: the OGC
+  ``SERVICE`` and ``REQUEST`` parameters of the advertised URL decide, an
+  unrelated substring in a host name, description or protocol names neither
+  an operation nor a service, and a capabilities request which names no
+  service is reported unqualified instead of guessing one,
 * the plain ``onLine`` of a contact is no access point,
 * a link without a URL is ignored visibly instead of rejecting the otherwise
   readable record, and optional evidence which is absent answers empty,
@@ -247,16 +252,108 @@ class LinkClassificationTest(SimpleTestCase):
         self.assertEqual(link.protocol,
                          'OGC:CSW-2.0.2-http-get-record_ids')
 
-    def test_a_wms_get_feature_info_is_not_read_as_a_wfs_get_feature(self):
-        # the name names the WMS operation; the longer name wins over the
-        # service=WFS&request=GetFeature pair in the URL
+    def test_the_request_in_the_url_names_the_operation(self):
+        """The ``REQUEST`` parameter of the URL is the strongest statement of
+        what the link answers; no name, description or protocol names a
+        different operation in its place (#670 review). Only a link whose URL
+        names no request reads one from its free text, where the longer
+        operation name wins."""
+        # the name names the WMS operation, but the URL advertises a WFS
+        # GetFeature - the URL decides
         link = self.link(
             linkage('https://svc.example.org/ows?service=WFS&amp;request='
                     'GetFeature')
             + '<gmd:name><gco:CharacterString>WMS GetFeatureInfo'
               '</gco:CharacterString></gmd:name>')
+        self.assertEqual(link.kind, AdvertisedLinkKindEnum.WFS_GET_FEATURE)
+
+        # without URL evidence the name decides, and GetFeatureInfo is the
+        # longer name of the WMS operation, not a WFS GetFeature
+        link = self.link(
+            linkage('https://svc.example.org/ows')
+            + '<gmd:name><gco:CharacterString>WMS GetFeatureInfo'
+              '</gco:CharacterString></gmd:name>')
         self.assertEqual(link.kind,
                          AdvertisedLinkKindEnum.WMS_GET_FEATURE_INFO)
+
+        # the same precedence within one source
+        link = self.link(
+            linkage('https://svc.example.org/ows?request=GetFeatureInfo'))
+        self.assertEqual(link.kind,
+                         AdvertisedLinkKindEnum.WMS_GET_FEATURE_INFO)
+
+    def test_a_csw_get_capabilities_link_is_not_read_as_get_records(self):
+        """A CSW capabilities answer is a CSW capabilities answer; only a
+        link which advertises GetRecords is an ingest route (#670 review).
+        The original URL travels with the link unchanged."""
+        url = 'https://cat.example.org/records?SERVICE=CSW&amp;REQUEST=' \
+              'GetCapabilities'
+        link = self.link(linkage(url))
+        self.assertEqual(link.kind,
+                         AdvertisedLinkKindEnum.CSW_GET_CAPABILITIES)
+        self.assertEqual(link.url,
+                         'https://cat.example.org/records?SERVICE=CSW'
+                         '&REQUEST=GetCapabilities')
+
+        link = self.link(
+            linkage('https://cat.example.org/records?SERVICE=CSW&amp;REQUEST='
+                    'GetRecords'))
+        self.assertEqual(link.kind, AdvertisedLinkKindEnum.CSW_GET_RECORDS)
+
+    def test_a_capabilities_link_is_qualified_only_by_service_evidence(self):
+        """GetCapabilities is the one request every OGC service speaks: it
+        stays unqualified unless the link names a service itself, and the
+        ``SERVICE`` parameter wins over any other substring (#670 review)."""
+        link = self.link(
+            linkage('https://svc.example.org/ows?REQUEST=GetCapabilities'))
+        self.assertEqual(link.kind, AdvertisedLinkKindEnum.GET_CAPABILITIES)
+
+        for service, kind in (
+                ('WMS', AdvertisedLinkKindEnum.WMS_GET_CAPABILITIES),
+                ('WFS', AdvertisedLinkKindEnum.WFS_GET_CAPABILITIES),
+                ('CSW', AdvertisedLinkKindEnum.CSW_GET_CAPABILITIES)):
+            with self.subTest(service=service):
+                link = self.link(linkage(
+                    f'https://wfs.example.org/ows?SERVICE={service}'
+                    '&amp;REQUEST=GetCapabilities'))
+                self.assertEqual(link.kind, kind)
+
+        # a host name spelling wfs is no service evidence
+        link = self.link(
+            linkage('https://wfs-inspect.example.org/ogc?REQUEST='
+                    'GetCapabilities'))
+        self.assertEqual(link.kind, AdvertisedLinkKindEnum.GET_CAPABILITIES)
+
+        # the name and description of the link do qualify the request
+        link = self.link(
+            linkage('https://svc.example.org/ows?REQUEST=GetCapabilities')
+            + '<gmd:description><gco:CharacterString>WMS der Stadt'
+              '</gco:CharacterString></gmd:description>')
+        self.assertEqual(link.kind,
+                         AdvertisedLinkKindEnum.WMS_GET_CAPABILITIES)
+
+    def test_an_unrelated_substring_invents_no_operation_or_service(self):
+        """Operations and services come from the values which name them, not
+        from an incidental substring of another value (#670 review)."""
+        # a description mentioning other operations can not replace the
+        # request the URL advertises
+        link = self.link(
+            linkage('https://svc.example.org/ows?SERVICE=WMS&amp;REQUEST='
+                    'GetCapabilities')
+            + '<gmd:description><gco:CharacterString>Liefert auch '
+              'GetFeatureInfo und GetMap Angaben</gco:CharacterString>'
+              '</gmd:description>')
+        self.assertEqual(link.kind,
+                         AdvertisedLinkKindEnum.WMS_GET_CAPABILITIES)
+
+        # a host name spelling wms is no service evidence at all
+        link = self.link(linkage('https://wms.example.org/info'))
+        self.assertEqual(link.kind, AdvertisedLinkKindEnum.LINK)
+
+        # the path of the URL is service evidence segment by segment
+        link = self.link(
+            linkage('https://svc.example.org/ogc/wfs/service'))
+        self.assertEqual(link.kind, AdvertisedLinkKindEnum.WFS)
 
     def test_the_download_function_offers_a_download(self):
         link = self.link(

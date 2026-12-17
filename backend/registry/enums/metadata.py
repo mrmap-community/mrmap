@@ -162,7 +162,10 @@ class AdvertisedLinkKindEnum(SmartIntegerChoices):
 
         The value ranges group by service, like `SecureableWMSOperationEnum` and
         `SecureableWFSOperationEnum` do for the securable operations: the family
-        of a kind is readable from its value.
+        of a kind is readable from its value. A kind of its own range is the one
+        which names an OGC request without naming a service - a kind which
+        guesses a service for a request the document left unqualified would
+        hand the resolver of #983 an operation the record never advertised.
 
         Note: This is no choice of a model field and is only used to report what
         a document advertises, thats why the labels are not translated.
@@ -180,6 +183,10 @@ class AdvertisedLinkKindEnum(SmartIntegerChoices):
     WFS_GET_FEATURE = 22, "WFS GetFeature"
     CSW = 30, "CSW"
     CSW_GET_RECORDS = 31, "CSW GetRecords"
+    CSW_GET_CAPABILITIES = 32, "CSW GetCapabilities"
+    # a capabilities request whose link names no service - the request is
+    # OGC's, the service answering it stays unknown and is not guessed
+    GET_CAPABILITIES = 40, "GetCapabilities"
 
 
 class AccessExtractionFailureEnum(SmartIntegerChoices):

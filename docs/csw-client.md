@@ -10,9 +10,15 @@ maintainer has not answered.
 the ISO application profile),
 [ISO 19139](https://www.isotc211.org/standards/19139/) as the application
 profile carried by `outputSchema="http://www.isotc211.org/2005/gmd"`, and
-OGC 04-064r3 (OGC Filter Encoding 2.0) for the filter language a `Constraint`
-carries. Clause and table numbers are deliberately not quoted: what is required
-below is spelled out, so an implementation never has to look a number up.
+OGC 04-095 / 04-095c1 (Filter Encoding Implementation Specification 1.1.0)
+for the filter language a `Constraint` carries - the language its
+`version="1.1.0"` selects, spelled as `ogc:Filter` in the namespace
+`http://www.opengis.net/ogc`, which is the only version the pinned client
+sends and parses. Filter Encoding 2.0 (OGC 09-026r2, `fes:Filter` in
+`http://www.opengis.net/fes/2.0`) is not sent or parsed here and must never
+be advertised. Clause and table numbers are deliberately not quoted: what is
+required below is spelled out, so an implementation never has to look a
+number up.
 
 **Related:** [live service previews](live-service-previews.md) owns the preview
 API and its bounds, [metadata collection](metadata-collection-design.md) owns the
@@ -67,8 +73,9 @@ The scope of the contract is the International ISO Application Profile of CSW 2.
 as OGC profiles it: **OGC 07-045** (`CSW-ISO-AP`). It bounds *what a request may ask
 for* - the profile registers the `gmd:` element set, the queryables and the
 `gmd:MD_Metadata` type name this note's examples carry - while the request and
-response XML itself is the base CSW 2.0.2 standard (OGC 07-006) plus FES 2.0 that
-the tables above spell out. That scope is the yardstick for the comparison the
+response XML itself is the base CSW 2.0.2 standard (OGC 07-006) plus the
+FES 1.1.0 filter encoding - `ogc:Filter` at `Constraint@version="1.1.0"` -
+that the tables above spell out. That scope is the yardstick for the comparison the
 issue's standard-first rule asks for: which operation a client needs, and which of
 them an existing implementation already covers.
 
@@ -87,7 +94,8 @@ The existing implementation is `registry.ows_lib.csw`:
 - `builder.py` holds `CSWBuilder` - `build_get_records` and
   `build_get_record_by_id` build the POST XML request document,
   `_build_fes_filter` and `_build_cql_filter` spell one request's `Constraint`
-  as FES XML or as CQL text, and `_build_sort` and `add_bbox_constraint` add the
+  as FES 1.1 XML (`ogc:Filter` in `http://www.opengis.net/ogc`) or as CQL text,
+  and `_build_sort` and `add_bbox_constraint` add the
   `SortBy` and `BBOX` clauses. The same module also builds this deployment's own
   `/csw` answers (`CSWCapabilities`, `build_get_records_response`), which is
   where the "one authoritative implementation" rule asks a builder to live.
@@ -101,8 +109,10 @@ POST binding to the discovery client is therefore a caller of `build_get_records
 - decision 2 below - not a second builder.
 
 The comparable library implementation is OWSLib (`owslib.csw.CatalogueServiceWeb`
-for the operations, `owslib.fes` and `owslib.fes2` for filter encoding). Per
-operation, against the OGC 07-045 scope of this contract:
+for the operations, `owslib.fes` and `owslib.fes2` for filter encoding - the
+CSW 2.0.2 path of OWSLib builds its constraints with `owslib.fes`, the FES 1.1
+module, and never with `owslib.fes2`). Per operation, against the OGC 07-045
+scope of this contract:
 
 | Operation | Registry client (`registry.ows_lib.csw`) | OWSLib (`CatalogueServiceWeb`, `owslib.fes`) | Verdict |
 | --- | --- | --- | --- |
@@ -112,7 +122,7 @@ operation, against the OGC 07-045 scope of this contract:
 | `GetDomain` | nothing builds or sends it | `getdomain('GetRecords.resultType')` fills `results` with `values` | **Gap requiring a change**, and the only one on the request side: build and send it with #1539, where OWSLib could be adopted with that work rather than before it |
 | `DescribeRecord` | not used | `describerecord()` | **Out of scope** for #1537; not used by any documented rule |
 | `Transaction`, `Harvest` | never sent - publication writes the database, never a CSW POST | `transaction(...)`, `harvest(...)` | **Excluded deliberately**; an upstream write would make MrMap a second repository |
-| Filter encoding | `_build_fes_filter` (FES XML) and `_build_cql_filter` (CQL text), one language per request, plus `_build_sort` and `add_bbox_constraint`; `get_records_request` carries the same choice as KVP | `owslib.fes`/`owslib.fes2` `PropertyIsEqualTo`, `PropertyIsLike`, `BBox`, `And`/`Or` build filter trees which OWSLib serializes | **Reuse the registry builders**: a `Constraint` from the parameter matrix is one structure spelled as FES XML or CQL text, and `CSWBuilder` is the single authoritative implementation of that spelling |
+| Filter encoding | `_build_fes_filter` (FES 1.1 XML: `ogc:Filter` in `http://www.opengis.net/ogc` inside a `Constraint` whose `version` attribute is `1.1.0`) and `_build_cql_filter` (CQL text), one language per request, plus `_build_sort` and `add_bbox_constraint`; `get_records_request` carries the same choice as KVP | `owslib.fes` `PropertyIsEqualTo`, `PropertyIsLike`, `BBox`, `And`/`Or` build filter trees which OWSLib serializes into a `Constraint` it also pins at `1.1.0`; `owslib.fes2` spells FES 2.0, which the CSW 2.0.2 path never sends | **Reuse the registry builders**: a `Constraint` from the parameter matrix is one structure spelled as FES 1.1 XML or CQL text, and `CSWBuilder` is the single authoritative implementation of that spelling |
 
 The comparison therefore keeps `registry.ows_lib.csw` as the client the contract is
 built on. OWSLib covers every operation the matrix advertises and parses the
@@ -177,7 +187,7 @@ service identity `service`, not the KVP `SERVICE` (#912).
 | `maxRecords` | `PAGE_SIZE = 25` for a preview page; the probed step size for a harvest run | a hint, never a guarantee (#694): `CatalogueServiceClient.advertised_max_records()` reads the advertised `GetRecords` constraint case-insensitively with an optional prefix, `HarvestingJob.probe_max_step_size` starts from `min(max_step_size, that hint)` and halves down to `MIN_STEP_SIZE` inside one loop until the catalogue answers, and never exceeds the size a run started from |
 | `startPosition` | 1-based, capped at 1,000,000 by the preview action | 0 or negative is `malformed`/400, an excess is `limit`/400 |
 | `constraint` | an `ogc:Filter` or a CQL text | only together with `constraintLanguage`; a `Constraint` without one is refused with `MissingConstraintLanguageParameterException`, an unparsable one with `InvalidParameterValueException` locating `Constraint` |
-| `constraintLanguage` | `FILTER` or `CQL_TEXT` | the client sends it together with `CONSTRAINT_LANGUAGE_VERSION` = `1.1.0`, the only filter version it names (`registry/ows_lib/csw/csw.py`). `FILTER` goes to `pygeofilter.parsers.fes.parser.parse` and `CQL_TEXT` to its ECQL parser, both pinned `pygeofilter==0.4.0` and called from `registry/ows_lib/request/ogc_request.py`; an unknown language is refused locating `CONSTRAINTLANGUAGE`. The vendored `registry/ows_lib/xml/contrib/fes/` parser is a FES 1.1 `PropertyName` workaround which nothing on that path imports - a builder names the parser it uses, it does not assume this one |
+| `constraintLanguage` | `FILTER` or `CQL_TEXT` | the client sends it together with `CONSTRAINT_LANGUAGE_VERSION` = `1.1.0`, the only filter version it names (`registry/ows_lib/csw/csw.py`). `FILTER` goes to `pygeofilter.parsers.fes.parser.parse` and `CQL_TEXT` to its ECQL parser, both pinned `pygeofilter==0.4.0` and called from `registry/ows_lib/request/ogc_request.py`; an unknown language is refused locating `CONSTRAINTLANGUAGE`. The vendored `registry/ows_lib/xml/contrib/fes/` parser is a FES 1.1 `PropertyName` workaround subclassing the pinned parser's FES 1.1 parser, and nothing in this repository imports it - a builder names the parser it uses, it does not assume this one |
 | `NAMESPACE` | `xmlns(gmd=http://www.isotc211.org/2005/gmd),xmlns(csw=http://www.opengis.net/cat/csw/2.0.2)` | binds every prefix `typeNames` uses; `get_records_request` emits this binding, and a QName whose prefix is bound nowhere is not a type name |
 | `SortBy` | optional | comma-separated `property[:A\|D]`, which `parse_sortby_param` reads as `(property, ASC\|DESC)` pairs; the counterpart server refuses a property it does not sort on with `InvalidParameterValue` locating `SortBy` or `csw:SortBy` and names the sortable ones |
 | `Id` | one or more `fileIdentifier`s per record read | comma-separated, the canonical spelling for that operation, which the request analysis collects case-insensitively; a caller-supplied URL is never an identifier (see below) |
@@ -203,7 +213,7 @@ guess: the operation must advertise a `DCP/HTTP/Get` or `DCP/HTTP/Post` `xlink:h
 (`OgcClient.get_operation_url_by_name_and_method` refuses an operation that
 advertises no URL for the method). POST is used only when the document says POST
 is offered for that operation and the GET form cannot carry the request - the
-filter case.
+`ogc:Filter` case.
 
 ## Version and profile negotiation
 
@@ -617,7 +627,7 @@ the repository already has.
 | `backend/tests/django/test_data/csw/get_records.xml` | a `results` answer: 10 `gmd:MD_Metadata` children, `numberOfRecordsMatched="447773"`, `numberOfRecordsReturned="10"`, `nextRecord="11"`, `elementSet="full"` | record list, extraction, paging |
 | `backend/tests/django/test_data/csw/hits.xml` | the same answer as a count: `SearchResults` with `numberOfRecordsMatched` and no children | count state, "never render hits as empty" |
 | `backend/tests/django/test_data/csw/md_metadata.xml` | one full ISO 19139 record with `fileIdentifier`, `title`, `abstract`, `hierarchyLevel` and a bounding box | `GetRecordById`, the four field XPaths and the hierarchy detection of `_catalogue_preview_record` |
-| `backend/tests/django/test_data/csw/get_records_post.xml` | the POST XML request document the builder must emit, prefix bindings and the `1.1.0` constraint version included | builder |
+| `backend/tests/django/test_data/csw/get_records_post.xml` | the POST XML request document the builder must emit, prefix bindings and the FES `1.1.0` constraint version included | builder |
 | `backend/tests/django/test_data/csw/get_domain.xml` | a `GetDomainResponse` with `DomainValues` for the `type` property | the optional value lists, supported branch |
 | `backend/tests/django/test_data/csw/exception_operation_not_supported.xml` | `OperationNotSupported` with `locator="GetDomain"`, the OWS Common `1.2.0` report | the same branch refused, unsupported-operation state |
 | `backend/tests/django/test_data/capabilities/csw/2.0.2.xml` | a pycsw capabilities document: `GetRecords`, `GetRecordById` and `GetDomain` each advertising GET and Post, `GetRepositoryItem` Get only, `GetRecords` naming `CONSTRAINTLANGUAGE` (`CQL_TEXT`, `FILTER`), `ElementSetName` (`brief`, `summary`, `full`) and three queryable constraints, a fourth (`XPathQueryables`) plus `PostEncoding` and `MaxRecordDefault` on `OperationsMetadata`, and `GetDomain` advertising its answerable names as `ParameterName` values | binding decision, the tolerant queryable read, "the URL must come from the stored document", "what `GetDomain` answers is advertised, not assumed" |
@@ -645,9 +655,9 @@ decides them.
    calls only per catalogue where CORS is known to
    work. A browser-direct path must not gain a server fallback that takes a URL.
 2. **Is a POST XML builder needed now, or is GET KVP enough?** Recommendation:
-   build it, because a filter is the discovery feature that GET cannot carry
-   safely, and `CSWBuilder` already produces the envelope - this adds a client
-   caller, not a second builder.
+   build it, because an `ogc:Filter` is the discovery feature that GET cannot
+   carry safely, and `CSWBuilder` already produces the envelope - this adds a
+   client caller, not a second builder.
 3. **Is `GetDomain` worth a UI at all?** Recommendation: advertise only, never
    require: a value list improves the filter but its absence must not cost the
    user the search.

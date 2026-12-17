@@ -8,8 +8,8 @@ decision record the issue asks for: the legacy-consumer inventory, the
 standards matrix with exact versions, the CKAN decision, the semantic
 mapping spike report and the third-party component evaluation. Every
 statement is labelled **verified** (checked against this repository or a
-cited upstream source on 2026-12-16), **measured** (produced by the spike
-script in ``evidence/``), **operator-gated** (needs production access this
+cited upstream source on 2026-12-16/17), **measured** (produced by the spike
+scripts in ``evidence/``), **operator-gated** (needs production access this
 agent does not have) or **proposed** (a decision waiting for a maintainer).
 
 Nothing here is implemented. The proposals in *Decisions* are the review
@@ -21,21 +21,25 @@ Legacy consumer inventory
 
 The issue names the consumers a DCAT output must not break: a legacy
 JSON/RDF exporter, an organisation list export, static merged exports and
-a CKAN push. **Verified: none of them exist in this repository.** A
-content search over the backend for the exporter/CKAN capability
-(``grep -ri "ckan" backend/``, and search for a JSON/RDF metadata
-exporter next to ``registry/views/`` and ``registry/mappers/``) returns no
-implementation; the only ``dcat`` hits are substrings of ``Catalogue`` in
-``registry/views/service.py`` and ``registry/urls.py``. The repository
-history is a shallow checkout, so this is a statement about the current
-tree, not about deleted code.
+a CKAN push. **Verified: none of them is implemented in the current tree
+of this repository.** A content search over the backend for the
+exporter/CKAN capability (``grep -ri "ckan" backend/``, and search for a
+JSON/RDF metadata exporter next to ``registry/views/`` and
+``registry/mappers/``) returns no implementation; the only ``dcat`` hits
+are substrings of ``Catalogue`` in ``registry/views/service.py`` and
+``registry/urls.py``. The repository history is a shallow checkout, so
+even this is a statement about the current tree, not about deleted code.
 
-Consequence: the legacy JSON/RDF exporter, the static merged exports and
-the CKAN push of the open.rlp.de / GovData era belonged to the *legacy
-deployment*, not to this codebase. There is no running consumer inside
-this repository whose contract a new DCAT endpoint must reproduce - the
-consumer inventory is therefore entirely about *external* consumers, and
-it is operator-gated.
+This is *repository* evidence only. It does **not** show that no
+production consumer exists: consumers can and do live outside this
+codebase (harvester jobs configured against a deployment, portal-side
+fetch jobs, operator tooling), and the evidence sources that could
+decide the question are not reachable from this environment (see the
+missing-evidence register below). The honest statement is: *no consumer
+is implementable or runnable from this repository, and the external
+consumer inventory is operator-gated and incomplete.* Any "there are no
+consumers" claim in a later DCAT-2 scope decision must cite the closed
+evidence items, not this section.
 
 What this repository offers metadata consumers today (verified against
 ``registry/urls.py`` and ``registry/views/``): the CSW 2.0.2 endpoint,
@@ -84,6 +88,50 @@ manifest entry per captured record, the verbatim payload, and one
 defect-register row per observed defect, so the DCAT-2 issues can turn
 each defect into a regression test.
 
+Missing-evidence register (operator/maintainer)
+-----------------------------------------------
+
+The consumer inventory and Q1/Q3 cannot be closed from this environment.
+The precise missing items, so a maintainer can assign them rather than
+re-derive the question:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 34 34
+
+   * - Missing evidence
+     - Why it is needed
+     - Who can supply it
+   * - Harvest/harvested-from configuration and logs of any production
+       job that pulls *from* MrMap deployments (CSW clients, portal
+       harvesters, CKAN ``dcat_rdf_harvester`` jobs)
+     - The only way to enumerate actual external consumers of metadata
+       output today
+     - Deployment operator
+   * - HTTP access logs of a live deployment filtered on the CSW endpoint
+       and on RDF/XML / ``Accept`` content negotiation
+     - Identifies live consumer traffic and formats in use (input to D3
+       and Q3)
+     - Deployment operator
+   * - Capture manifests + verbatim payloads for org 31/33/970/1202
+       (plan above)
+     - Regression corpus for the DCAT-2 acceptance gate (D6); currently
+       *zero* of these captures exist
+     - Deployment operator
+   * - The legacy open.rlp.de / GovData-era export contracts, if any
+       successor portal still calls them
+     - Turns Q3 from speculation into a named contract or a closed
+       question
+     - Maintainer / portal owner
+   * - Which SHACL rule set CI should gate on, given the measured
+       executability results below (Q1)
+     - The only executable public DE-3.0 rule set validates *every*
+       spike graph vacuously, so the CI gate choice is not cosmetic
+     - Maintainer decision
+
+Until items 1-3 exist, "no production consumers" is **not verified**;
+it is an open question with repository-side evidence only.
+
 CKAN: pull, not push
 --------------------
 
@@ -128,8 +176,8 @@ published against DCAT-AP.de 2.0. The choice is whether the CI gate
 validates against the published DCAT-AP.de 2.0 SHACL, the DCAT-AP 3.0.1
 shapes, or both with documented waivers.
 
-Mapping spike report
---------------------
+Mapping spike 1: input-side inventory
+-------------------------------------
 
 **Method (measured):** ``evidence/dcat-spike-1896.py`` probes every stored
 dataset ISO 19139 fixture in
@@ -200,6 +248,132 @@ What the numbers say:
    fixture material, which supports turning the operator defect register
    into per-class regression tests.
 
+Mapping spike 2: paired semantic comparison
+-------------------------------------------
+
+The review of this record rejected "presence-only" as the mapping
+evidence: a real comparison must execute the actual DCAT-AP semantics.
+``evidence/dcat_spike_1896_mapping.py`` does that as a paired spike -
+for each source record it emits **two graphs** and diffs them
+predicate-by-predicate with rdflib, plus SHACL validation:
+
+* **Oracle:** the real SEMIC ``iso-19139-to-dcat-ap.xsl`` run through
+  Saxon, with the profile parameters the upstream test runner uses
+  (``profile=extended``, ``CoupledResourceLookup=disabled``,
+  ``include-deprecated=no``).
+* **Model view:** the graph MrMap's own engine *would* emit - fields
+  reachable through the authoritative mapper XPaths of
+  ``registry/mappers/configs/dataset.py`` / ``iso_access.py`` (the
+  Django-model view of the record, not the raw XML), encoded to DCAT-AP
+  independently from SEMIC's ``Mappings.md``, with the ISO-topic →
+  theme crosswalk composed from SEMIC's own ``alignments/*.rdf`` SKOS
+  files (``iso-topic-categories-to-inspire-themes.rdf`` ∘
+  ``inspire-themes-to-mdr-data-themes.rdf``).
+
+Harness fidelity (**measured**): the spike reproduces upstream's own
+test chain - SEMIC ``tests/run_tests.py`` validates with saxonche +
+rdflib, and the spike's run of the upstream ``basic_dataset`` case is
+**isomorphic (121/121 triples)** to the pinned ``expected_output.ttl``.
+So the oracle side is the same toolchain upstream certifies with.
+Upstream artifacts are fetched by URL pinned to a commit and
+**sha256-verified** into a local cache (``--cache``); the pinned
+revisions and hashes are recorded in the script's ``UPSTREAM`` table
+(SEMICeu/iso-19139-to-dcat-ap @ ``affe07b6``, SEMICeu/DCAT-AP @
+``4470b8ea``, SEMICeu/dcat-ap_shacl @ ``07a19dde``,
+GovDataOfficial/DCAT-AP.de-SHACL-Validation @ ``c93d3ea8``). Nothing is
+vendored into the repository; the committed evidence is the script, the
+results JSON and the generated TTL dumps under ``evidence/dcat-mapping/``.
+
+Reproduce with::
+
+    python -m venv venv && venv/bin/pip install saxonche rdflib pyshacl lxml
+    venv/bin/python docs/source/development/evidence/dcat_spike_1896_mapping.py \
+        --cache /tmp/dcat-spike-cache
+
+Findings (all **measured**, full numbers in
+``evidence/dcat_spike_1896_mapping_results.json``):
+
+1. *The XSLT-2.0 dependency is real and blocks the cheap route.* The
+   stylesheet declares ``version="2.0"`` and uses ``xsl:sequence`` (×3),
+   ``matches()`` (×1), ``string-join()`` (×4) and ``as=`` typing (×4).
+   libxslt (lxml) fails to even compile it
+   (``xsltCompilePattern: failed to compile '(gmd:distributionFormat``),
+   while Saxon via the pure-Python ``saxonche`` wheel (bundled JRE)
+   runs it. Saxon remains a deployment requirement for anyone executing
+   the oracle; it is *not* needed for the model-driven serialiser of D2.
+2. *Scope-code semantics diverge between MrMap ingest and SEMIC.* Every
+   in-repo "dataset" fixture except ``dataset.xml`` declares
+   ``hierarchyLevel/MD_ScopeCode/@codeListValue="application"``; for
+   those the SEMIC extended profile emits **no ``dcat:Dataset`` at all**
+   (only catalog-record/agent structures - measured: the comparison
+   aborts with "dcat:Dataset subject missing in oracle graph"). MrMap's
+   mapper ingests the same records as datasets. The spike therefore also
+   runs a *sanitized variant* per fixture (scope normalised
+   ``application`` → ``dataset``, written under
+   ``evidence/dcat-mapping/normalized/``, clearly labelled as not a
+   repository fixture) to get paired dataset-level comparisons. Whether
+   application-scope records belong in a DCAT dataset feed at all is
+   question Q7.
+3. *Foreign profiles produce nothing from the oracle.* ``geocat-01``
+   (Swiss ``CHE_MD_Metadata`` namespace) yields 0 oracle triples even
+   with normalized scope - SEMIC's templates match the ISO 19139
+   namespace only - while the model view still emits its 9 triples. For
+   such sources only the model-driven engine produces output.
+4. *Oracle-only predicates = the model's blind spots, confirmed
+   independently of spike 1.* Across the paired dataset-scope graphs the
+   oracle carries, and the model view lacks: ``dcat:keyword``,
+   ``dcterms:issued``/``modified``, ``dcat:landingPage``,
+   ``dcterms:purpose``, ``dcat:qualifiedAttribution``,
+   ``dcat:resourceType``, ``dcat:topicCategory``,
+   ``dcterms:conformsTo``, ``dcterms:referenceSystem``,
+   ``prov:wasUsedBy``/``provenance``/``originator``,
+   ``dcat:isPrimaryTopicOf`` (plus quality-measurement structures).
+   This matches spike 1's raw-only classes from a completely different
+   direction - the gap list of D5 is the same list the semantic diff
+   produces.
+5. *Model-only emissions are bugs-to-avoid, not features.* The model
+   view emits ``dcterms:accessRights`` and ``dcat:distribution`` on
+   records where the oracle emits neither (unconditional emission vs.
+   SEMIC's conditional rules), and a different ``dcterms:identifier``
+   shape. A production serialiser must replicate the *conditions*, not
+   just the predicates - presence-only tests would not catch this.
+6. *Value-level semantic gaps.* ``title``/``description`` agree only
+   after stripping language tags: the oracle tags 8 of 23 literals
+   (``@lang``), the model view emits none (the persisted model keeps no
+   language for those fields). ``dcat:theme`` lands on different
+   vocabularies (oracle: INSPIRE theme URIs plus ``topicCategory``;
+   model: EU ``data-theme`` via the composed SKOS crosswalk) -
+   vocabulary choice is question Q6. ``dcterms:spatial`` differs in
+   representation: the oracle passes the raw ``gml:Envelope`` markup
+   through as a literal, the model view emits structured location
+   values; both "carry the bbox", only one is machine-parseable.
+7. *SHACL executability (measured, feeds Q1):* the DCAT-AP.de 3.0
+   release rule set (676 shape triples incl. imports) is the **only one
+   pySHACL runs as published - and it reports conforms=True for every
+   oracle and model graph, including the empty-output geocat and
+   application-scope ones: as a CI gate it is vacuous.** The SEMICeu
+   ``dcat-ap_shacl`` 2.x file (last commit 2021-03-16, stale) loads
+   only after a recorded tool adaptation (78 ``sh:minCount`` literals
+   lack their ``xsd:integer`` datatype and pySHACL's strict loader
+   rejects them); once coerced it *does* discriminate (46 vs 41
+   violations on ``dataset.xml``, differing per graph). The DCAT-AP
+   3.0.1 release shapes are not runnable by pySHACL at all
+   ("...is not a well-formed SHACL PropertyShape"). Any Q1 answer must
+   state which rule set is executable at all and who owns the fixes.
+8. *Upstream quality (measured):* the oracle reproduces SEMIC's known
+   defect verbatim - a malformed TopicCategory URI
+   (``.../TopicCategory/no category defined till now!``) from the
+   hessen fixtures, which rdflib refuses to serialize (the dumps use a
+   sanitized copy, recorded in the results). This is a concrete
+   instance of the "unstable upstream" assessment of the SEMIC XSLT.
+
+Scope limit of this spike: the model view is an independent encoding of
+the mapper-visible fields plus the DCAT-AP rules from ``Mappings.md`` -
+it is the closest offline proxy for the D2 serialiser, not that
+serialiser (which does not exist yet). The spike's purpose is to measure
+what the model-driven route must close relative to the reference
+transformation, and it does so with the reference toolchain itself.
+
 Third-party component evaluation
 --------------------------------
 
@@ -237,12 +411,19 @@ API.
   HVD-tagging good practice at Dataset level only.
 
 - **ckanext-dcat** - `ckan/ckanext-dcat
-  <https://github.com/ckan/ckanext-dcat>`_, AGPL-3.0 per PyPI. Latest
-  release v2.4.6 (2026-12-10), 196 stars; maintained by the CKAN tech
-  team together with Seitenbau govdata; recent security advisories fixed
-  in point releases (v2.4.5). **Verdict: external consumer only** - AGPL
-  forbids importing or vendoring; it is the pull side of decision D4,
-  not a MrMap dependency.
+  <https://github.com/ckan/ckanext-dcat>`_, listed as AGPL-3.0 on PyPI
+  (licence file not re-verified locally). Latest release v2.4.6
+  (2026-12-10), 196 stars; maintained by the CKAN tech team together
+  with Seitenbau govdata; recent security advisories fixed in point
+  releases (v2.4.5). **Verdict: external consumer only.** Two
+  independent reasons, stated precisely: it is a *CKAN plugin* -
+  ``dcat_rdf_harvester`` only runs inside a CKAN installation, so
+  importing it into MrMap is architecturally impossible, licence aside;
+  and its copyleft licence (AGPL-3.0 per PyPI, same lineage as CKAN
+  core) means any MrMap code linked with it would inherit copyleft
+  obligations - a licence-policy question this record does not decide.
+  The recommendation is therefore "consumer-side pull only" (D4); the
+  general posture on copyleft components is a maintainer review item.
 
 - **Taxicabra** (Swedish ISO19139→GeoDCAT transformation tool) - could
   not be verified from this environment: no repository or release was
@@ -304,9 +485,12 @@ D6  **Fixtures & acceptance:** the operator capture (plan above) delivers
 Open questions for maintainers
 ------------------------------
 
-Q1  Which SHACL set is the CI hard gate: published DCAT-AP.de 2.0 rules,
-    DCAT-AP 3.0.1 shapes, or both with waivers (DCAT-AP.de 3.0 SHACL is
-    not published by GovDataOfficial - verified)?
+Q1  Which SHACL set is the CI hard gate? The measured executability
+    results (spike 2, finding 7) narrow this: the DE-3.0 release set is
+    executable but vacuous, the 3.0.1 shapes are not runnable as
+    published, and only the stale 2.x SEMICeu file discriminates - and
+    only after datatype coercion of its own defects. Which set gates,
+    and who owns keeping it executable?
 Q2  Is rdflib acceptable as a new backend runtime dependency (license and
     activity argue yes, but it widens the dependency surface the epic
     rules keep minimal)?
@@ -319,6 +503,17 @@ Q4  HVD scope: is HVD tagging (D1) in the first increment or a separate
 Q5  Should the stored-XML fallback for raw-only gaps (D5) block the first
     release, or may early DCAT output ship without issued/useLimitation
     until the model extension issues land?
+Q6  Theme vocabulary: the oracle emits INSPIRE theme URIs (+ raw
+    ``dcat:topicCategory``), the model-driven route emits EU
+    ``data-theme`` via SEMIC's own SKOS alignments (spike 2, finding 6).
+    Which vocabulary is authoritative for the DCAT-AP.de ``dcat:theme``
+    gate - and is ``topicCategory`` kept as a secondary property?
+Q7  Application-scope records: SEMIC's extended profile refuses to emit a
+    ``dcat:Dataset`` for ``hierarchyLevel=application`` records, which are
+    the majority of the dataset fixtures (spike 2, finding 2), while
+    MrMap ingests them as datasets. Do they belong in the DCAT dataset
+    feed, be typed differently, or be excluded until the source metadata
+    is corrected?
 
 Follow-up acceptance plan
 -------------------------

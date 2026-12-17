@@ -61,6 +61,71 @@ There is no OWSLib, `django-ows-lib` or `defusedxml` in `backend/.requirements/b
 `lxml`, `requests` and `pygeofilter` are what the contract may build on, so no
 proposal below assumes a third-party CSW client.
 
+## The existing implementation and OWSLib
+
+The scope of the contract is the International ISO Application Profile of CSW 2.0.2
+as OGC profiles it: **OGC 07-045** (`CSW-ISO-AP`). It bounds *what a request may ask
+for* - the profile registers the `gmd:` element set, the queryables and the
+`gmd:MD_Metadata` type name this note's examples carry - while the request and
+response XML itself is the base CSW 2.0.2 standard (OGC 07-006) plus FES 2.0 that
+the tables above spell out. That scope is the yardstick for the comparison the
+issue's standard-first rule asks for: which operation a client needs, and which of
+them an existing implementation already covers.
+
+The existing implementation is `registry.ows_lib.csw`:
+
+- `csw.py` holds `CatalogueServiceClient` - `send_request` sends through
+  `OgcClient` and retries once without compression on a truncated gzip body
+  (GET only, `Accept-Encoding: identity`, never accepting the incomplete body);
+  `get_records_request` and `get_record_by_id_request` build the KVP GET
+  requests, adding `maxRecords` and `startPosition` only when they have a value,
+  binding the `gmd` and `csw` prefixes in `NAMESPACE`, and carrying the chosen
+  `constraintLanguage` (`FILTER` or `CQL_TEXT`) at `CONSTRAINT_LANGUAGE_VERSION`
+  `1.1.0`; `get_records_constraints`, `queryable_type_name()` and
+  `advertised_max_records()` read the advertised bounds out of the stored
+  capabilities document the parameter matrix takes its values from.
+- `builder.py` holds `CSWBuilder` - `build_get_records` and
+  `build_get_record_by_id` build the POST XML request document,
+  `_build_fes_filter` and `_build_cql_filter` spell one request's `Constraint`
+  as FES XML or as CQL text, and `_build_sort` and `add_bbox_constraint` add the
+  `SortBy` and `BBOX` clauses. The same module also builds this deployment's own
+  `/csw` answers (`CSWCapabilities`, `build_get_records_response`), which is
+  where the "one authoritative implementation" rule asks a builder to live.
+
+The two bindings share those rules instead of repeating them:
+`registry.helper.preview` sends `GetRecords` as KVP with `get_records_request`
+and `send_request`, `registry/ows_lib/request/ogc_request.py` translates KVP
+parameters into the `CSWBuilder` document when the security proxy secures a
+request, and `tests_csw.py` and `tests_builder.py` pin both spellings. Adding the
+POST binding to the discovery client is therefore a caller of `build_get_records`
+- decision 2 below - not a second builder.
+
+The comparable library implementation is OWSLib (`owslib.csw.CatalogueServiceWeb`
+for the operations, `owslib.fes` and `owslib.fes2` for filter encoding). Per
+operation, against the OGC 07-045 scope of this contract:
+
+| Operation | Registry client (`registry.ows_lib.csw`) | OWSLib (`CatalogueServiceWeb`, `owslib.fes`) | Verdict |
+| --- | --- | --- | --- |
+| `GetCapabilities` | stored at registration; the client reads the advertised bounds from it with `get_records_constraints`, `queryable_type_name()` and `advertised_max_records()` | constructor parses it; `identification`, `operations`, `contents` expose service metadata and the advertised queryables | **Reuse the registry path.** The authoritative capabilities for a registered catalogue are the stored ones; OWSLib parses them but stores them nowhere MrMap reads |
+| `GetRecords` | the preview path sends it today: `get_records_request` builds the KVP (only non-empty parameters) and `send_request` sends it; `CSWBuilder.build_get_records` builds the POST XML document | `getrecords2(constraints, typenames, esn, maxrecords, startposition, sortby)` sends it and fills `results` with `matches`, `nextrecord`, `returned`; `getrecords(cql=...)` sends the CQL form | **Reuse.** The client and builder already spell every parameter the matrix names, one `constraintLanguage` per request; OWSLib adds no capability the matrix cites |
+| `GetRecordById` | `get_record_by_id_request` builds the KVP and the single-record harvest path sends it today; `CSWBuilder.build_get_record_by_id` builds the POST XML document | `getrecordbyid(id, outputschema, esn)` sends it and parses `records` | **Reuse.** Both bindings are built here and `send_request` sends them; what the contract still needs is the viewer's record shape, which is preview-side, not a request builder |
+| `GetDomain` | nothing builds or sends it | `getdomain('GetRecords.resultType')` fills `results` with `values` | **Gap requiring a change**, and the only one on the request side: build and send it with #1539, where OWSLib could be adopted with that work rather than before it |
+| `DescribeRecord` | not used | `describerecord()` | **Out of scope** for #1537; not used by any documented rule |
+| `Transaction`, `Harvest` | never sent - publication writes the database, never a CSW POST | `transaction(...)`, `harvest(...)` | **Excluded deliberately**; an upstream write would make MrMap a second repository |
+| Filter encoding | `_build_fes_filter` (FES XML) and `_build_cql_filter` (CQL text), one language per request, plus `_build_sort` and `add_bbox_constraint`; `get_records_request` carries the same choice as KVP | `owslib.fes`/`owslib.fes2` `PropertyIsEqualTo`, `PropertyIsLike`, `BBox`, `And`/`Or` build filter trees which OWSLib serializes | **Reuse the registry builders**: a `Constraint` from the parameter matrix is one structure spelled as FES XML or CQL text, and `CSWBuilder` is the single authoritative implementation of that spelling |
+
+The comparison therefore keeps `registry.ows_lib.csw` as the client the contract is
+built on. OWSLib covers every operation the matrix advertises and parses the
+responses, which makes it a reasonable *future* base for the viewer (#1538) and
+for `GetDomain` (#1539); what it does not cover is what this contract specifies
+on top of an operation - the gzip-truncation retry of `send_request`, the
+page-parameters-only-when-set rule of `get_records_request`, and the reading of
+the advertised bounds from the stored capabilities document. That is the
+generic-gap test the issue sets: no documented rule needs a capability OWSLib has
+and the registry client cannot reach, so the contract extends the existing client
+(the `GetDomain` gap above, the POST caller of decision 2) instead of adopting a
+dependency it would immediately have to work around.
+
 ## Discovery operation matrix
 
 | Operation | Method | In scope | URL the request is sent to | Unsupported when |
@@ -219,21 +284,12 @@ must not be routed to CSW.
 ## Transport: browser or backend, never a relay
 
 The catalogue URL is a value an administrator registered and reviewed. Two
-execution paths exist and the contract adds no third.
+execution paths exist and the contract adds no third. **Backend execution is the
+default**; the note and decision 1 below state one position, and browser direct is
+the opt-in exception, never the assumption.
 
-**Browser direct** is the preferred path whenever the catalogue can be reached
-from the user's browser: it needs no server resource, no credential of the
-deployment, and it is honest about who asked. It requires the catalogue to send
-`Access-Control-Allow-Origin` for the MrMap origin on the request actually made -
-including the preflight an `application/xml` POST forces. CORS behaviour of third
-party catalogues cannot be verified from this repository, so each new catalogue
-must be recorded as browser-reachable or not before its UI is enabled; a failed
-preflight looks like `unavailable` to the user, which is why the reason is named
-in the log and never in the response body.
-
-**Backend execution** is used only where the browser cannot do the work - CORS is
-absent, credentials are stored on the service, or the network admits the server
-only. It is the contract `registry.helper.preview` already implements, and a new
+**Backend execution** is the default path and the only one a catalogue's UI may
+rely on. It is the contract `registry.helper.preview` already implements, and a new
 execution path must go through it rather than beside it:
 
 - the caller names a registered service and a page, never a URL; the request URL
@@ -256,6 +312,17 @@ execution path must go through it rather than beside it:
   address, refused as `requests.exceptions.ConnectionError`. It is documented in
   `docs/source/administration/fetch-host-policy.md` and audited in
   `docs/source/development/outbound-ogc-request-audit.rst`.
+
+**Browser direct** may be enabled per catalogue where the browser can do the work
+the backend otherwise does, and only there: it needs the catalogue to send
+`Access-Control-Allow-Origin` for the MrMap origin on the request actually made -
+including the preflight an `application/xml` POST forces. CORS behaviour of third
+party catalogues cannot be verified from this repository, so each new catalogue
+must be recorded as browser-reachable or not before its UI is enabled; a failed
+preflight looks like `unavailable` to the user, which is why the reason is named
+in the log and never in the response body. Enabling it must not create a second
+set of bounds: the parameter matrix, the states table and `usePreview`'s
+cancellation apply to both paths alike.
 
 **No generic URL relay.** A request is never assembled from a caller-supplied URL
 or host, and `/csw-client` is an SPA route served by the frontend - nginx keeps
@@ -399,7 +466,7 @@ on its own with `resultType=hits`, never by paging. `maxRecords` is not part of
 that request: `get_records_request` adds it only when it has a value, so
 `maxRecords=0` is not a spelling this client has.
 
-```text
+```http
 GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecords&VERSION=2.0.2
     &typeNames=gmd:MD_Metadata&resultType=hits
     &outputSchema=http://www.isotc211.org/2005/gmd
@@ -470,7 +537,7 @@ that was delivered, which is why the viewer pages by `next` and never by
 **Read one record.** The identifier is the one `md_metadata.xml` carries as its
 `fileIdentifier`, and it is the only thing a `GetRecordById` may be built from:
 
-```text
+```http
 GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecordById&VERSION=2.0.2
     &Id=2c4d65c8-b56c-445d-8374-d3492a7d959e
     &outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full
@@ -570,10 +637,12 @@ schema location - the namespace URIs are compared as the strings they are.
 once the issue is picked up; they are recorded here so no implementation quietly
 decides them.
 
-1. **Where does the request go - browser or backend?** Recommendation: keep the
-   backend path of `registry.helper.preview` as the only execution layer for
-   registered services, since it already owns credentials, bounds and the SSRF
-   policy, and add browser-direct calls only per catalogue where CORS is known to
+1. **Where does the request go - browser or backend?** The transport section
+   states the default this note recommends; the open part is whether it is
+   adopted. Recommendation: keep the backend path of `registry.helper.preview` as
+   the default and only required execution layer for registered services, since it
+   already owns credentials, bounds and the SSRF policy, and add browser-direct
+   calls only per catalogue where CORS is known to
    work. A browser-direct path must not gain a server fallback that takes a URL.
 2. **Is a POST XML builder needed now, or is GET KVP enough?** Recommendation:
    build it, because a filter is the discovery feature that GET cannot carry

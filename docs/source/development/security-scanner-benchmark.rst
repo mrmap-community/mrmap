@@ -368,7 +368,12 @@ Reproducing the runs on a host with a container runtime
 =======================================================
 
 Nothing here runs at build time of this page; these are the commands that
-produce the ledger rows. Set ``WORK`` to a scratch directory.
+produce the ledger rows. Set ``WORK`` to a scratch directory and create the
+layout the plan uses - specimen, probe download, image archives, reports:
+
+.. code:: sh
+
+   mkdir -p "$WORK/specimen" "$WORK/pip" "$WORK/image" "$WORK/reports"
 
 Fetch the specimen and the probe, and check them against the digests recorded
 above - a mismatch means the ledger's answer key no longer describes the
@@ -376,7 +381,6 @@ artifact:
 
 .. code:: sh
 
-   mkdir -p "$WORK/specimen" "$WORK/pip"
    filename=pillow-13.0.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
    url=$(curl -fsSL https://pypi.org/pypi/Pillow/13.0.0/json | python3 -c '
    import json, sys
@@ -386,7 +390,7 @@ artifact:
    sha256sum "$WORK/$filename"   # 5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582
    python3 -m zipfile -e "$WORK/$filename" "$WORK/specimen"
    pip download --no-deps -d "$WORK/pip" pip==26.3.1   # the wheel the probe reads
-   python3 -m zipfile -e "$WORK"/pip-26.3.1-py3-none-any.whl "$WORK/pip"
+   python3 -m zipfile -e "$WORK/pip/pip-26.3.1-py3-none-any.whl" "$WORK/pip"
 
 Read the pre-registered answers out of the committed fixture instead of typing
 them again, and let it refuse to emit a plan if the fixture drifted:
@@ -395,42 +399,75 @@ them again, and let it refuse to emit a plan if the fixture drifted:
 
    python3 scripts/test_security_scan_benchmark.py --plan --work "$WORK"
 
-Then run the tools; the pins are the same ones the monitoring workflow uses, so
-a verdict here transfers to the workflow:
+The emitted commands either redirect each scan's JSON into ``"$WORK/reports"``
+or, for a tool that writes its own output file, ask for that file under exactly
+the filename ``--score`` later reads; the comment above each one names the
+report file and the expected verdict. The commands below are those emitted
+commands, annotated; the pins are the same ones the monitoring workflow uses,
+so a verdict here transfers to the workflow:
 
 .. code:: sh
 
    TRIVY_IMAGE=aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+   export CONTROL_IMAGE=mrmap-control:1971
+   export VULNERABLE_OS_IMAGE=mrmap-prefix:1971
 
    # C1: the bundled decoder, filesystem scan
    time docker run --rm -v "$WORK/specimen:/scan:ro" -v trivy-cache:/root/.cache \
-     "$TRIVY_IMAGE" fs /scan --format json --exit-code 0
+     "$TRIVY_IMAGE" fs /scan --format json --exit-code 0 \
+     > "$WORK/reports/C1-trivy-fs.json"
 
    # C9: the wheel's own SBOM, which names neither Brotli nor FreeType
    docker run --rm -v "$WORK/specimen:/scan:ro" -v trivy-cache:/root/.cache \
-     "$TRIVY_IMAGE" sbom /scan/pillow-13.0.0.dist-info/sboms/auditwheel.cdx.json --format json
+     "$TRIVY_IMAGE" sbom /scan/pillow-13.0.0.dist-info/sboms/auditwheel.cdx.json \
+     --format json > "$WORK/reports/C9-trivy-sbom.json"
 
    # C10: vendored but not installed setuptools
    docker run --rm -v "$WORK/pip:/scan:ro" -v trivy-cache:/root/.cache \
-     "$TRIVY_IMAGE" fs /scan --format json
+     "$TRIVY_IMAGE" fs /scan --format json > "$WORK/reports/C10-trivy-pip.json"
 
-   # C5 and C7: the patched control and the pre-fix Alpine build
-   docker build -f docker/backend/alpine.Dockerfile -t mrmap-control:1971 docker/backend
-   docker run --rm -v trivy-cache:/root/.cache "$TRIVY_IMAGE" image mrmap-control:1971 --format json
+   # C5: the patched control. A scanner container cannot see the host's image
+   # store, so the control is handed to it as a read-only docker save archive.
+   docker build -f docker/backend/alpine.Dockerfile -t "$CONTROL_IMAGE" docker/backend
+   docker save "$CONTROL_IMAGE" -o "$WORK/image/control.tar"
+   docker run --rm -v trivy-cache:/root/.cache -v "$WORK/image:/input:ro" \
+     "$TRIVY_IMAGE" image --input /input/control.tar --format json --exit-code 0 \
+     > "$WORK/reports/C5-trivy-image.json"
+
+   # C7: the pre-fix Alpine build: python:3.15.3-alpine3.24 plus the
+   # brotli-libs release the fix replaced
+   docker build -t "$VULNERABLE_OS_IMAGE" - <<'EOF'
+   FROM python:3.15.3-alpine3.24
+   RUN apk add --no-cache brotli-libs=1.2.0-r0
+   EOF
+   docker save "$VULNERABLE_OS_IMAGE" -o "$WORK/image/prefix.tar"
+   docker run --rm -v trivy-cache:/root/.cache -v "$WORK/image:/input:ro" \
+     "$TRIVY_IMAGE" image --input /input/prefix.tar --format json \
+     > "$WORK/reports/C7-trivy-os.json"
 
    # C4 and C6: the complementary detector
    docker run --rm -v "$WORK/specimen:/scan:ro" \
      ghcr.io/defectdojo/earlylight@sha256:PIN_FROM_RELEASE checksums.txt  # verify before first use
    docker run --rm -v "$WORK/specimen:/scan:ro" \
-     ghcr.io/defectdojo/earlylight:v0.7.1 scan fs /scan
-   docker run --rm ghcr.io/defectdojo/earlylight:v0.7.1 scan image mrmap-control:1971
+     ghcr.io/defectdojo/earlylight:v0.7.1 scan fs /scan \
+     > "$WORK/reports/C4-earlylight-fs.json"
+   docker run --rm ghcr.io/defectdojo/earlylight:v0.7.1 scan image "$CONTROL_IMAGE" \
+     > "$WORK/reports/C6-earlylight-image.json"
+
+The image rows give the scanner a ``docker save`` archive because that is how a
+scanner container reaches a locally built image without the Docker socket; a
+tool that supports it should get the same ``"$WORK/image"`` read-only mount.
+C6's earlylight image scan runs where earlylight's own documentation says it
+can reach the daemon - keep the control image available there - or against the
+same archive if the tool accepts one. The host-tool rows (C2, C3, C8, C11)
+write their output file into the current directory; save them into
+``"$WORK/reports"`` under the names the plan prints.
 
 Pin the earlylight image by digest after checking ``checksums.txt``; the tag is
 written above only to name the version, and no result from a mutable tag counts.
-For C7, build a throw-away image from ``python:3.15.3-alpine3.24`` that installs
-``brotli-libs=1.2.0-r0`` - the release the fix replaced - and for C8 keep the
-current ``1.2.1-r0``. Record Grype's printed database build date with the C8
-verdict; a clean result from a database that old is ``unknown``, not clean.
+Record Grype's printed database build date inside the C8 report as
+``{"evidence": {"grype_db_build_date": "YYYY-MM-DD"}}``; a clean result from a
+database older than the case allows is ``unknown``, not clean.
 
 Grade the reports offline - this reads the JSON the commands wrote and never
 calls a scanner:
@@ -438,6 +475,13 @@ calls a scanner:
 .. code:: sh
 
    python3 scripts/test_security_scan_benchmark.py --score "$WORK/reports"
+
+A row grades only when its report is non-empty JSON of the format the tool
+emits and names what it analyzed - the scanned artifact for Trivy, the source
+for grype, the scanned paths for osv-scanner. A malformed, empty, unsupported
+or coverage-silent report is listed as a problem to reconcile and graded
+``unknown``, never as a passing control: an absence of findings counts only
+for a scan that provably looked.
 
 Fill the ledger rows and the ``cases[]`` fields of the fixture from the graded
 output. The guard script fails while a row claims a result the fixture says was
@@ -464,7 +508,15 @@ second orchestrator. It holds:
 - no wheel, ``.so`` or other vulnerable artifact is committed under the evidence
   directory;
 - this page stays in the development toctree and names every case ID of the
-  fixture, so the ledger and the guard cannot drift apart.
+  fixture, so the ledger and the guard cannot drift apart;
+- the scorer refuses reports that cannot have scanned - malformed JSON, an
+  empty or unsupported document, or a report silent about what it analyzed is
+  graded ``unknown``, never as a passing control - and matches a case's signals
+  inside one finding record, so a document that merely mentions the CVE and the
+  fixed version in unrelated places cannot score a detection;
+- synthetic reports driven through the real ``--score`` handoff grade exactly as
+  the answer key says, and corrupting or deleting one is reported as a problem
+  to reconcile.
 
 The ``--plan`` and ``--score`` modes above read and validate the same fixture, so
 the commands and the checks cannot disagree about what is expected.

@@ -25,7 +25,14 @@ out. What it holds to account is the case matrix under
 
 The classification of an observation is decided in exactly one place,
 ``classify`` below; the fixture records facts and the answer key, and the key is
-checked against that function rather than trusted.
+checked against that function rather than trusted. A report only becomes an
+observation at all when it is a valid JSON object of a supported format AND
+names, inside one analyzed record, every coverage probe the case registered:
+a malformed, empty, unsupported or unscanned result is ungradeable, never a
+passing control, because a scan that provably did not look is exactly the
+failure this benchmark exists to catch. The ``--score`` handoff is itself
+guarded offline against synthetic reports, so the commands and the scorer
+cannot disagree about filenames, formats or coverage without a red check.
 
 Run from the repository root:
     python3 scripts/test_security_scan_benchmark.py                  # the checks
@@ -38,6 +45,8 @@ Exit 0 when every check passes, 1 with the failed ones listed.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import sys
@@ -104,12 +113,15 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 def classify(case: dict, observation: str, evidence: dict | None = None) -> str:
     """The label for what a tool reported about a target of known ground truth.
 
-    An observation is ``finding`` or ``no_finding``; ``manual`` and a target with
-    no ground truth are ``unknown`` because nothing was compared. Required
-    evidence that is absent, unparseable or older than the case allows is also
-    ``unknown``: a clean result nobody can date is not a clean result.
+    An observation is ``finding`` or ``no_finding``; ``manual``, a target with
+    no ground truth and every ungradeable report are ``unknown`` because
+    nothing was compared. Required evidence that is absent, unparseable or
+    older than the case allows is also ``unknown``: a clean result nobody can
+    date is not a clean result.
     """
     evidence = evidence or {}
+    if observation in UNGRADEABLE:
+        return "unknown"
     if observation == "manual" or case["ground_truth"] is None:
         return "unknown"
     for name in case["evidence_required"] or []:
@@ -446,7 +458,8 @@ def test_the_suite_cannot_become_an_orchestrator() -> None:
 # --------------------------------------------------------------- plan/score ---
 #: how the scratch directory is laid out, so the emitted commands and the
 #: fetching commands on the page describe the same directories
-LAYOUT = {"SPECIMEN_DIR": "specimen", "PIP_DIR": "pip"}
+LAYOUT = {"SPECIMEN_DIR": "specimen", "PIP_DIR": "pip",
+          "IMAGE_DIR": "image", "REPORTS_DIR": "reports"}
 
 
 def plan(work: Path | None) -> int:
@@ -470,6 +483,9 @@ def plan(work: Path | None) -> int:
             print(f"# export {name}={work / LAYOUT[name]}")
         else:
             print(f"# export {name}=...")
+    if work is not None:
+        print("\n# mkdir -p " + " ".join(f'"{work / sub}"'
+                                         for sub in LAYOUT.values()))
     for case in matrix["cases"]:
         print(f"\n# {case['id']}  {case['tool']}  ({case['class']})")
         print(f"#   tool:  {case['tool_pin']}")
@@ -486,28 +502,134 @@ def plan(work: Path | None) -> int:
             if work is not None:
                 for name, sub in LAYOUT.items():
                     command = command.replace(f"${name}", str(work / sub))
+                target = work / LAYOUT["REPORTS_DIR"] / case["report_file"]
+                if re.search(r"--(?:file|output)\s+\S+\s*$", command):
+                    print(f"#   keep the JSON it writes as: {target}")
+                else:
+                    command = (re.sub(r"\s*>\s*\S+\s*$", "", command)
+                               + f' > "{target}"')
             print(command)
         else:
             print(f"#   manual: {case['manual_check']}")
     return 0
 
 
-def observed(case: dict, text: str) -> str:
-    """What a report shows, judged only by the case's own signals.
+#: what a report must contain before its silence can be read as "the tool
+#: looked and found nothing". ``covers`` is positive evidence that the target
+#: was analyzed - the scanned artifact is named, the analyzed set is stated -
+#: and ``records`` returns the individual finding records the signals are
+#: matched inside. A report that fails ``covers`` says nothing either way and
+#: is ungradeable, because a scan that provably did not look is exactly the
+#: failure this benchmark exists to catch.
+REPORT_SHAPES = {
+    "trivy": {
+        "covers": lambda report: (
+            isinstance(report.get("ArtifactName"), str)
+            and bool(report["ArtifactName"])
+            and isinstance(report.get("Results", []), list)),
+        "records": lambda report: [
+            vuln for result in report.get("Results") or [] if isinstance(result, dict)
+            for vuln in result.get("Vulnerabilities") or [] if isinstance(vuln, dict)],
+    },
+    "syft+grype": {
+        "covers": lambda report: (
+            isinstance(report.get("matches"), list)
+            and isinstance(report.get("source"), dict)
+            and bool(report["source"].get("target"))),
+        "records": lambda report: [
+            match for match in report.get("matches") or [] if isinstance(match, dict)],
+    },
+    "cve-bin-tool": {
+        "covers": lambda report: any(isinstance(section, dict) and section
+                                     for section in report.values()),
+        "records": lambda report: [
+            entry for section in report.values() if isinstance(section, dict)
+            for entry in section.values() if isinstance(entry, dict)],
+    },
+    "earlylight": {
+        "covers": lambda report: any(isinstance(detections, list)
+                                     for detections in report.values()),
+        "records": lambda report: [
+            item for detections in report.values() if isinstance(detections, list)
+            for item in detections if isinstance(item, dict)],
+    },
+    "osv-scanner": {
+        "covers": lambda report: (
+            isinstance(report.get("results"), list) and bool(report["results"])
+            and all(isinstance(result, dict) and result.get("source")
+                    for result in report["results"])),
+        "records": lambda report: [
+            vuln for result in report.get("results") or [] if isinstance(result, dict)
+            for vuln in result.get("vulnerabilities") or [] if isinstance(vuln, dict)],
+    },
+}
 
-    A finding is a signal that must not appear appearing, or every signal that
-    must appear appearing; a case without report file is graded by hand.
+#: a tool the matrix may gain later: it still has to state a detection set,
+#: which is the least an honest scan report can do
+GENERIC_SHAPE = {
+    "covers": REPORT_SHAPES["earlylight"]["covers"],
+    "records": REPORT_SHAPES["earlylight"]["records"],
+}
+
+#: observations that make a report ungradeable rather than clean
+UNGRADEABLE = ("malformed", "unsupported", "unscanned")
+
+
+def observed(case: dict, report: dict) -> str:
+    """What a validated report shows, judged inside single finding records.
+
+    A finding is a must-not-report signal inside one reported record, or one
+    single record carrying every must-report signal together. Signals spread
+    over unrelated records or fields prove nothing: the CVE and the fixed
+    version of C7 count only where they co-occur in the one finding that
+    couples them. The report must already have passed its tool's coverage
+    probe; a case without a report file is graded by hand.
     """
     if not case["report_file"]:
         return "manual"
+    shape = REPORT_SHAPES.get(case["tool"], GENERIC_SHAPE)
+    texts = [json.dumps(record, ensure_ascii=False)
+             for record in shape["records"](report)]
+    if any(any(signal in text for signal in case["signal"]["must_not_report"])
+           for text in texts):
+        return "finding"
     must_report = case["signal"]["must_report"]
-    found = any(signal in text for signal in case["signal"]["must_not_report"]) or (
-        bool(must_report) and all(signal in text for signal in must_report))
-    return "finding" if found else "no_finding"
+    if must_report and any(all(signal in text for signal in must_report)
+                           for text in texts):
+        return "finding"
+    return "no_finding"
+
+
+def inspect_report(case: dict, raw: str) -> tuple[str, dict]:
+    """Turn one report file's content into an observation and its evidence.
+
+    ``malformed`` is not JSON at all, ``unsupported`` is JSON but not a report
+    of the shape this tool emits, and ``unscanned`` has the shape without any
+    positive proof that the target was analyzed. None of the three is a clean
+    result: ``classify`` grades all of them ``unknown``, so a missing or
+    garbage scan can never read as a passing control.
+    """
+    if not case["report_file"]:
+        return "manual", {}
+    try:
+        report = json.loads(raw)
+    except json.JSONDecodeError:
+        return "malformed", {}
+    if not isinstance(report, dict) or not report:
+        return "unsupported", {}
+    shape = REPORT_SHAPES.get(case["tool"], GENERIC_SHAPE)
+    if not shape["covers"](report):
+        return "unscanned", {}
+    evidence = report.get("evidence")
+    return observed(case, report), evidence if isinstance(evidence, dict) else {}
 
 
 def score(reports: Path) -> int:
-    """Grade the JSON reports in ``reports`` against the matrix. Offline only."""
+    """Grade the JSON reports in ``reports`` against the matrix. Offline only.
+
+    A report that is malformed, empty, of an unsupported shape or silent about
+    what it analyzed counts as a problem to reconcile, never as a pass.
+    """
     matrix = load_fixture()
     if not reports.is_dir():
         print(f"FAIL  the reports directory {reports} does not exist")
@@ -515,7 +637,7 @@ def score(reports: Path) -> int:
     print("case  tool            observation  classification  expected            report")
     problems = []
     for case in matrix["cases"]:
-        text, evidence, label = "", {}, "manual"
+        evidence, label = {}, "manual"
         if case["report_file"]:
             declared = reports / case["report_file"]
             matches = [declared] if declared.is_file() else sorted(
@@ -530,13 +652,10 @@ def score(reports: Path) -> int:
                                 f"the matrix names {case['report_file']}")
             source = matches[0]
             label = source.name
-            raw = source.read_text(encoding="utf-8")
-            text = raw
-            try:
-                evidence = json.loads(raw).get("evidence", {}) or {}
-            except json.JSONDecodeError:
-                evidence = {}
-        observation = observed(case, text)
+            observation, evidence = inspect_report(
+                case, source.read_text(encoding="utf-8"))
+        else:
+            observation = "manual"
         derived = classify(case, observation, evidence)
         wanted = (case.get("expected_classification_with_evidence")
                   if case["report_file"] and evidence and case["evidence_required"]
@@ -558,6 +677,129 @@ def score(reports: Path) -> int:
     return 1 if problems else 0
 
 
+# --------------------------------------------------------- scorer self-tests ---
+#: one minimal report per scored case that satisfies its tool's coverage
+#: probe and the answer key, used to exercise the whole file-to-verdict
+#: handoff offline: the same ``score`` a human runs over real reports
+SYNTHETIC_REPORTS = {
+    "C1": {"ArtifactName": "/scan", "SchemaVersion": 2, "Results": []},
+    "C2": {"matches": [], "source": {"type": "directory", "target": "/scan"}},
+    "C3": {"Vendor/Project": {"Pillow 13.0.0": {"version": "13.0.0"}}},
+    "C4": {"target": "/scan", "findings": [
+        {"detector": "brotli", "cve": CVE, "version": "1.2.0"}]},
+    "C5": {"ArtifactName": "/input/control.tar", "SchemaVersion": 2, "Results": []},
+    "C6": {"target": "mrmap-control:1971", "findings": []},
+    "C7": {"ArtifactName": "/input/prefix.tar", "Results": [
+        {"Target": "os (alpine 3.15.3)", "Type": "os", "Vulnerabilities": [
+            {"VulnerabilityID": CVE, "PkgName": "brotli-libs",
+             "InstalledVersion": "1.2.0-r0",
+             "FixedVersion": "1.2.1-r0"}]}]},
+    "C8": {"matches": [], "source": {"type": "image", "target": "mrmap-control:1971"},
+           "evidence": {"grype_db_build_date": date.today().isoformat()}},
+    "C9": {"ArtifactName": "/scan/pillow-13.0.0.dist-info/sboms/auditwheel.cdx.json",
+           "ArtifactType": "sbom", "Results": []},
+    "C10": {"ArtifactName": "/scan", "SchemaVersion": 2, "Results": []},
+    "C11": {"results": [
+        {"source": {"source": {"path": "pip-26.3.1-py3-none-any.whl"}}}]},
+}
+
+
+def test_the_scorer_refuses_reports_that_never_looked() -> None:
+    """The invalid-report boundary every graded row is guarded by.
+
+    A malformed, empty, unsupported or coverage-silent report must never read
+    as a passing control, and the C7 signal must be matched inside one
+    finding, not as loose substrings of the whole document.
+    """
+    cases = {case["id"]: case for case in load_fixture()["cases"]}
+
+    def grade(case_id: str, raw: str) -> tuple[str, str]:
+        observation, evidence = inspect_report(cases[case_id], raw)
+        return observation, classify(cases[case_id], observation, evidence)
+
+    for case_id, raw, observation, label, why in (
+            ("C5", "{}", "unsupported", "unknown",
+             "an empty object is graded unknown, never as a passing control"),
+            ("C5", "{ not json", "malformed", "unknown",
+             "a scanner that died mid-write is graded unknown"),
+            ("C5", '{"SchemaVersion": 2, "Results": []}', "unscanned", "unknown",
+             "an envelope that never names the scanned artifact proves nothing"),
+            ("C6", "[]", "unsupported", "unknown",
+             "a JSON list is not an earlylight report"),
+            ("C10", json.dumps(SYNTHETIC_REPORTS["C10"]), "no_finding",
+             "true_positive",
+             "an honest empty scan is still the graded true negative"),
+            ("C5", json.dumps(SYNTHETIC_REPORTS["C5"]), "no_finding",
+             "true_positive",
+             "a clean scan that names its artifact stays a graded true negative"),
+    ):
+        got = grade(case_id, raw)
+        check(f"{case_id}: {why}", got == (observation, label),
+              f"observed {got[0]} graded {got[1]}")
+
+    spread = {"ArtifactName": "/input/prefix.tar", "Results": [
+        {"Target": "os (alpine 3.15.3)", "Vulnerabilities": [
+            {"VulnerabilityID": CVE, "PkgName": "brotli-libs",
+             "InstalledVersion": "1.2.0-r0"},
+            {"VulnerabilityID": "CVE-2020-0000", "PkgName": "unrelated",
+             "FixedVersion": "1.2.1-r0"}]}]}
+    got = grade("C7", json.dumps(spread))
+    check("C7 needs the CVE and the fixed version inside the same finding",
+          got == ("no_finding", "false_negative"),
+          f"observed {got[0]} graded {got[1]}")
+    got = grade("C7", json.dumps(SYNTHETIC_REPORTS["C7"]))
+    check("C7 grades the co-located CVE and fixed version as the true positive",
+          got == ("finding", "true_positive"),
+          f"observed {got[0]} graded {got[1]}")
+
+    vendored = {"ArtifactName": "/scan", "Results": [
+        {"Target": "pip-26.3.1-py3-none-any.whl", "Vulnerabilities": [
+            {"VulnerabilityID": "CVE-2025-47280", "PkgName": "setuptools"}]}]}
+    got = grade("C10", json.dumps(vendored))
+    check("a report naming the vendored setuptools is still the graded false positive",
+          got == ("finding", "false_positive"),
+          f"observed {got[0]} graded {got[1]}")
+
+
+def test_the_score_handoff_grades_synthetic_reports() -> None:
+    """The runner's directory-to-verdict handoff, exercised offline.
+
+    Writes the synthetic reports under the exact names ``--plan`` redirects
+    to, grades them through the real ``score``, and checks that corrupting
+    one report is caught instead of scored.
+    """
+    matrix = load_fixture()
+    reports = ROOT / ".score-selftest-1971"
+    try:
+        reports.mkdir()
+        for case in matrix["cases"]:
+            if case["report_file"]:
+                (reports / case["report_file"]).write_text(
+                    json.dumps(SYNTHETIC_REPORTS[case["id"]]), encoding="utf-8")
+        first, second, third = io.StringIO(), io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(first):
+            graded = score(reports)
+        check("the synthetic reports grade exactly as the answer key says",
+              graded == 0, first.getvalue().strip().splitlines()[-1])
+        (reports / "C5-trivy-image.json").write_text("{}", encoding="utf-8")
+        with contextlib.redirect_stdout(second):
+            corrupted = score(reports)
+        check("an empty report is a problem to reconcile, not a passing control",
+              corrupted == 1 and "C5" in second.getvalue(),
+              second.getvalue().strip().splitlines()[-1])
+        (reports / "C10-trivy-pip.json").unlink()
+        with contextlib.redirect_stdout(third):
+            missing = score(reports)
+        check("a missing report is a problem to reconcile, not a passing control",
+              missing == 1 and "C10" in third.getvalue(),
+              third.getvalue().strip().splitlines()[-1])
+    finally:
+        if reports.is_dir():
+            for written in reports.iterdir():
+                written.unlink()
+            reports.rmdir()
+
+
 def run_checks() -> int:
     """Run every guard against the committed record and return the exit code."""
     for test in (test_matrix_is_a_complete_answer_key,
@@ -566,6 +808,8 @@ def run_checks() -> int:
                  test_the_pins_and_tools_match_the_repository_and_their_projects,
                  test_nothing_vulnerable_is_committed_as_evidence,
                  test_the_page_and_the_matrix_describe_each_other,
+                 test_the_scorer_refuses_reports_that_never_looked,
+                 test_the_score_handoff_grades_synthetic_reports,
                  test_the_suite_cannot_become_an_orchestrator):
         try:
             test()

@@ -199,14 +199,20 @@ Seven categories, a closed set - the same discipline that keeps
 ``backend/tests/behave/steps/steps.py`` small: search before adding a
 step, reuse beats invention.
 
-The signatures below are the ones the harness registers *today*, copied
-verbatim from ``npm run bdd:steps`` (``bddgen export``, 45 definitions at
-the SHA of this page). They are a reading map, not the catalogue:
-``steps/*.ts`` is the authority, a step which the export does not list
-does not exist, and no step may be documented here before it is defined.
-What a step *does* belongs to the layers below it - ``support/paths.ts``
-resolves a resource to a screen, the adapter of "Resource adapters" owns
-the selectors - so this page names neither a route nor a selector.
+The complete vocabulary is generated, not maintained: ``npm run
+bdd:steps`` (``bddgen export``) prints every registered signature
+straight from ``steps/*.ts`` - the sole authority, 45 definitions at the
+SHA of this page. A step which the export does not list does not exist,
+and no step may be documented here before it is defined. The table is
+the export's reading map, not a second catalogue: each signature is
+copied verbatim from the export, grouped by category, and the table
+carries the wordings a scenario writes today or an open issue is
+contractually owed; a registered signature which is neither written nor
+owed is answerable to the export and to the unused-step rule below, not
+to this page. What a step *does* belongs to the layers below it -
+``support/paths.ts`` resolves a resource to a screen, the adapter of
+"Resource adapters" owns the selectors - so this page names neither a
+route nor a selector.
 
 .. list-table::
    :header-rows: 1

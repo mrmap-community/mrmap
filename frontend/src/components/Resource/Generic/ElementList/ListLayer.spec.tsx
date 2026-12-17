@@ -62,7 +62,7 @@ const layer = {
   service: { id: "wms-7" },
 };
 
-const renderButton = ({
+const tree = ({
   rowRecord,
   selectedRecord,
   namedRecord,
@@ -70,21 +70,24 @@ const renderButton = ({
   rowRecord?: RaRecord;
   selectedRecord?: RaRecord;
   namedRecord?: RaRecord;
-} = {}) =>
-  render(
-    <AdminContext
-      dataProvider={testDataProvider({})}
-      i18nProvider={polyglotI18nProvider(() => en, "en")}
-    >
-      <ResourceContextProvider value="Layer">
-        <SelectedRecordContextProvider record={selectedRecord}>
-          <RecordContextProvider value={rowRecord}>
-            <LayerMapViewerButton record={namedRecord} size="small" />
-          </RecordContextProvider>
-        </SelectedRecordContextProvider>
-      </ResourceContextProvider>
-    </AdminContext>,
-  );
+} = {}) => (
+  <AdminContext
+    dataProvider={testDataProvider({})}
+    i18nProvider={polyglotI18nProvider(() => en, "en")}
+  >
+    <ResourceContextProvider value="Layer">
+      <SelectedRecordContextProvider record={selectedRecord}>
+        <RecordContextProvider value={rowRecord}>
+          <LayerMapViewerButton record={namedRecord} size="small" />
+        </RecordContextProvider>
+      </SelectedRecordContextProvider>
+    </ResourceContextProvider>
+  </AdminContext>
+);
+
+const renderButton = (
+  records?: Parameters<typeof tree>[0],
+) => render(tree(records));
 
 describe("LayerMapViewerButton", () => {
   it("opens the layer of the row by its own capabilities document", () => {
@@ -104,6 +107,32 @@ describe("LayerMapViewerButton", () => {
     const viewer = screen.getByTestId("viewer");
     expect(viewer.getAttribute("data-url")).toBe(layer.capabilitiesUrl);
     expect(viewer.getAttribute("data-service")).toBe("wms-7");
+  });
+
+  it("hands the document of the layer which the panel selects next", () => {
+    // the panel keeps its footer mounted while its user picks the next layer,
+    // so the button is never remounted: it has to name the document of the
+    // layer which is selected now, not the one of the layer before it. What
+    // the viewer does with it — asking exactly that document — the real button
+    // answers in Button/MapViewerButton.spec.tsx
+    const other = {
+      id: "layer-2",
+      title: "Chlorophyll",
+      capabilitiesUrl:
+        "https://registry.example/api/layers/layer-2/getcapabilities/",
+      service: { id: "wms-8" },
+    };
+    const view = renderButton({ selectedRecord: layer });
+    expect(screen.getByTestId("viewer").getAttribute("data-url")).toBe(
+      layer.capabilitiesUrl,
+    );
+
+    view.rerender(tree({ selectedRecord: other }));
+
+    const viewer = screen.getByTestId("viewer");
+    expect(viewer.getAttribute("data-url")).toBe(other.capabilitiesUrl);
+    expect(viewer.getAttribute("data-service")).toBe("wms-8");
+    expect(viewer.getAttribute("data-layer")).toBe("layer-2");
   });
 
   it("prefers the record it is handed over row and selection", () => {

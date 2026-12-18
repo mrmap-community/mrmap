@@ -32,10 +32,45 @@ const openKeywordList = async (world: E2EWorld) => {
 test.describe("native snapshot pilots on the keyword list region (#1875)", () => {
   test("the region has the accessible structure it was reviewed with", { tag: "@pilot" }, async ({ world }) => {
     await openKeywordList(world);
-    // Placeholder until the first `--update-snapshots` run fills the real
-    // tree into this file; the shape asserted here is the reviewed one:
-    // a table of rows, each with the term cell and its actions.
-    await expect(world.ui.listRegion()).toMatchAriaSnapshot("- table");
+    // The reviewed tree, derived from the source which renders it and from the
+    // DOM model already reviewed in `selector-contract.spec.ts` (its
+    // `termRow`): `ListGuesser` renders the grid as a `DatagridConfigurable`
+    // without bulk actions (`bulkActionButtons={false}`), with one column per
+    // schema field `list_Keyword` answers — `stringRepresentation` then `id`,
+    // the fields of `useFieldsForOperation` — plus the actions `WrapperField`
+    // labeled `ra.list.actions` ("Actions" of the en catalog). That field
+    // holds only the `EditButton`: the Keyword resource definition declares
+    // no show screen, so `hasShow` is false and no Show link renders.
+    // `DatagridHeader` and `DatagridRow` (ra-ui-materialui 5.15.9, the lock
+    // file's version) turn these into the two rowgroups below.
+    //
+    // The two rows are the first keywords of `test_keywords.json` in their
+    // API order: the viewset's `ordering_fields` answer the `sort=id` of
+    // react-admin's default list sort, and the fixture's rows enter the
+    // flushed database as consecutive integer pks — so `meteorology` is id 1
+    // and `climatology` id 2. The text of the two schema-driven column
+    // headers is deliberately NOT pinned: it is a label the parser reads from
+    // the OpenAPI document, not derivable from the frontend source, and the
+    // first `--update-snapshots` review in the owning environment adds it.
+    await expect(world.ui.listRegion()).toMatchAriaSnapshot(`
+      - table:
+        - rowgroup:
+          - row:
+            - columnheader "Actions"
+        - rowgroup:
+          - row:
+            - cell "meteorology"
+            - cell "1"
+            - cell:
+              - link "Edit":
+                - /url: "/Keyword/1/edit"
+          - row:
+            - cell "climatology"
+            - cell "2"
+            - cell:
+              - link "Edit":
+                - /url: "/Keyword/2/edit"
+    `);
   });
 
   test("the region looks like its reviewed baseline", { tag: "@pilot" }, async ({ world }) => {

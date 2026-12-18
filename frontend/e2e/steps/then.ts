@@ -211,6 +211,18 @@ Then("a {word} request matching {string} is answered below 400", async ({ world 
   for (const entry of matching) expect(entry.status, `${entry.method} ${entry.url}`).toBeLessThan(400);
 });
 
+Then("the login form is shown", async ({ world }) => {
+  // The state the axe audit of the anonymous screen is about: react-admin
+  // renders the login page shell before its form mounts, and an audit of that
+  // shell sees nothing to fail (#1875 review, P1). The identity of the form is
+  // its password input — the field labels are translated, so the adapter names
+  // the element they belong to.
+  await expect(
+    world.ui.loginForm(),
+    "the login screen shows no credential form",
+  ).toBeVisible({ timeout: 30_000 });
+});
+
 Then("the current page has no automatically detectable WCAG A or AA violations", async ({ world }) => {
   // The one accessibility assertion of the grammar (#1875): resource-neutral,
   // so any feature may audit the state it just reached. The standard audited,

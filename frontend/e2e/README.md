@@ -289,6 +289,14 @@ keyword registration form. `Given I am an anonymous user` drops the inherited
 login state (cookies included), so the login scan audits the form and not the
 dashboard it would redirect to.
 
+Every audit is preceded by the step which *observes* the state it audits
+(#1875 review, P1): `Then the login form is shown`, `Then the list answers
+with rows`, `Then the "create" dialog of keyword is open` — all existing
+steps of the grammar. axe over a page whose content has not rendered yet is
+green without having seen anything; `reducedMotion: reduce` stills animations
+but never waits for the answers of the backend. The audited DOM is therefore
+the one a reviewer screenshots.
+
 **Reporting.** Per audit, two sanitised JSON attachments ride with the
 scenario: the normative result (open violations plus the baseline-covered
 findings with their linked defect) and the advisories (`best-practice`
@@ -300,10 +308,16 @@ the run-wide scrub of `support/artifactReporter.ts` remains the second net.
 **The baseline.** `support/accessibilityBaseline.ts` is the only place a
 detected violation may be excused, and it starts empty on purpose: the first
 red audit is a finding to review, never a to-be-filed entry, and a *new*
-violation is red. An entry excuses one `<rule id>|<target>` fingerprint (or
-the bare rule id where the linked defect verifies a dynamic target), links a
-reviewed defect, and an entry which stops matching is annotated
-`stale-axe-baseline` until it is removed. No blanket rule suppression.
+violation is red. An entry is `{ fingerprint, dynamic_target?, reviewed_defect }`:
+the fingerprint is one `<rule id>|<target>` pair (or the bare rule id, which
+only a declared `dynamic_target: true` may carry — the case the linked defect
+verifies as generated at runtime), and `reviewed_defect` is an absolute URL of
+the project's issue tracker. `validateBaselineEntry` enforces this at load and
+again on every audit, so a malformed entry fails the run instead of quietly
+excusing its whole rule. One matcher (`isCoveredBy`) decides coverage for the
+partition *and* for the `stale-axe-baseline` annotation of an entry which
+stopped matching — the gate and the report can never mean different things by
+one entry. No blanket rule suppression.
 
 **The gate proves itself.** `specs/accessibility-gate.spec.ts` runs in the
 `contract` project — no stack, no login — against DOM the harness controls:
@@ -320,11 +334,20 @@ npm run a11y:demonstrate   # known-bad fixture + snapshot regression: must exit 
 assertions of #1875 — `toMatchAriaSnapshot` and `toHaveScreenshot` — to one
 reviewed region of the real SPA, the keyword datagrid (deterministic seed,
 sorted first page, the region the selector contract of #1690 already pins).
-They carry `@pilot` and are excluded from `npm test` and `npm run bdd:smoke`
+The inline ARIA tree is reviewed from the source which renders it —
+`ListGuesser` (no bulk actions, the `stringRepresentation`/`id` schema
+columns, the `Actions` `WrapperField` holding only the `EditButton` of a
+resource without a show screen) and the `DatagridHeader`/`DatagridRow` of the
+pinned ra-ui-materialui — and it pins the two first seeded rows with their
+ids and edit links. The text of the two schema-driven column headers is not
+pinned yet: it is an OpenAPI label the review adds on the first run. They
+carry `@pilot` and are excluded from `npm test` and `npm run bdd:smoke`
 until their baselines were generated once in the owning environment — the
 pinned `mcr.microsoft.com/playwright:v1.66.1-jammy` image, Desktop Chrome
 viewport, `reducedMotion: reduce` (set config-wide for exactly this), the en
-locale, the light theme and the acceptance seed. Regenerate, never hand-edit:
+locale, the light theme and the acceptance seed. That run is also where
+`keyword-list-region.png` is created for the first time; neither the PNG nor
+a hand-tuned tree exists before it. Regenerate, never hand-edit:
 
 ```bash
 npm run a11y:pilot -- --update-snapshots   # fills the inline ARIA tree + the PNG

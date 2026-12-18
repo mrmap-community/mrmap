@@ -18,7 +18,9 @@ import type { ListShape, ResourceScreen } from "../paths";
 // the row's `ListItemButton` (`explorerRowContaining`), the `Mui-selected` state
 // class which is the only rendered fact of an explorer row's selection
 // (`explorerRowSelected`), and the element a dialog's `aria-labelledby` names
-// (`dialogFor`) — an ARIA reference rather than a class.
+// (`dialogFor`) — an ARIA reference rather than a class, and the password input
+// of react-admin's `LoginForm` (`loginForm`), whose field labels are translated
+// and therefore name nothing a scenario may carry.
 
 /**
  * The two languages the application offers — `getLocales()` of
@@ -406,6 +408,21 @@ export class UiAdapter {
 
   currentPath() {
     return new URL(this.page.url()).pathname;
+  }
+
+  /**
+   * The credential form of the login screen.
+   *
+   * Documented exception (login form): the accessible names of its fields are
+   * translated, so no name may identify the form for a scenario. `LoginPage.tsx`
+   * renders react-admin's `LoginForm`, which is the only `<form>` of the SPA
+   * holding a password input — the element the credential fields belong to is
+   * therefore the locale independent rendered fact that the login screen
+   * answered, which is what the axe audit of that state needs to wait for
+   * (#1875 review, P1).
+   */
+  loginForm(): Locator {
+    return this.page.locator('form:has(input[type="password"])');
   }
 
   /** Login through the form — used by the one auth scenario that keeps UI login on purpose. */

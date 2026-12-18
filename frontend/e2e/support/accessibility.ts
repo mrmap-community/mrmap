@@ -1,7 +1,11 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 
-import { ACCESSIBILITY_BASELINE, type BaselineEntry } from "./accessibilityBaseline";
+import {
+  ACCESSIBILITY_BASELINE,
+  validateBaselineEntry,
+  type BaselineEntry,
+} from "./accessibilityBaseline";
 
 // The accessibility audit of #1875: one shared helper around the single
 // dependency of the harness (`@axe-core/playwright` 4.14.1, which runs
@@ -48,7 +52,6 @@ export type AuditOutcome = {
   readonly covered: Array<AuditFinding & { reviewed_defect: string }>;
   readonly bestPractice: AuditFinding[];
   readonly incomplete: Array<{ ruleId: string; target: string }>;
-  readonly url: string;
 };
 
 type AxeNodeLike = { target: string[] | string };
@@ -80,21 +83,36 @@ const findingsFrom = (violations: AxeViolationLike[]): AuditFinding[] =>
   );
 
 /**
- * The baseline policy as one pure decision, so it is testable without a
- * browser (`specs/accessibility-gate.spec.ts`): a baseline entry excuses
- * exactly its fingerprint — or its whole rule when the entry is the bare rule
- * id, the shape reserved for verified-dynamic targets. Everything else stays
- * a violation: a second finding of a baselined rule is red, never excused by
- * proximity.
+ * Whether one reviewed baseline entry excuses one finding — the single
+ * authoritative matching rule. The partition of a real audit and the staleness
+ * report of the table both ask it, so an entry can never mean one thing to the
+ * gate and another to the report.
+ *
+ * A `fingerprint` is `<rule id>|<target>`, which excuses that finding of that
+ * reviewed state and nothing else. Only an entry which declares
+ * `dynamic_target` — its `fingerprint` is then the bare rule id, because the
+ * target is generated at runtime — may excuse a rule across targets, and
+ * `validateBaselineEntry` is what makes that declaration reviewable.
+ */
+const isCoveredBy = (finding: AuditFinding, entry: BaselineEntry) =>
+  entry.fingerprint === finding.fingerprint ||
+  (entry.dynamic_target === true && entry.fingerprint === finding.ruleId);
+
+/**
+ * Split axe's normative findings into the ones the baseline excuses and the
+ * ones the gate must fail on. The table is validated on the way in, so a
+ * malformed entry — one which would excuse a whole rule without saying so —
+ * fails the run instead of quietly widening the gate.
  */
 export const partitionByBaseline = (
   findings: readonly AuditFinding[],
   baseline: readonly BaselineEntry[],
 ): { violations: AuditFinding[]; covered: Array<AuditFinding & { reviewed_defect: string }> } => {
+  const entries = baseline.map(validateBaselineEntry);
   const violations: AuditFinding[] = [];
   const covered: Array<AuditFinding & { reviewed_defect: string }> = [];
   for (const finding of findings) {
-    const entry = baseline.find((candidate) => candidate.fingerprint === finding.fingerprint || candidate.fingerprint === finding.ruleId);
+    const entry = entries.find((candidate) => isCoveredBy(finding, candidate));
     if (entry) covered.push({ ...finding, reviewed_defect: entry.reviewed_defect });
     else violations.push(finding);
   }
@@ -117,24 +135,24 @@ const attach = async (testInfo: TestInfo, name: string, data: unknown) => {
 /**
  * Run axe against the current page and apply the gate.
  *
- * `scope` narrows the audit to one reviewed region (a `getByRole`-style
- * locator of the page); without it the audit covers the document, which is
- * what the generic Gherkin step asserts.
+ * The audit always covers the whole document: a region-scoped gate would let a
+ * violation of the chrome around the region stay invisible, which is what
+ * #1688's navigation regressions were. `baseline` is the reviewed table; tests
+ * pass their own to exercise the policy without editing the real one.
  */
 export const auditPage = async (
   page: Page,
   testInfo: TestInfo,
-  options: { scope?: Parameters<AxeBuilder["include"]>[0]; name?: string } = {},
+  options: { name?: string; baseline?: readonly BaselineEntry[] } = {},
 ): Promise<AuditOutcome> => {
-  const builder = new AxeBuilder({ page }).withTags([...WCAG_TAGS]);
-  if (options.scope) builder.include(options.scope);
-  const results = (await builder.analyze()) as unknown as AxeResultsLike;
+  const baseline = (options.baseline ?? ACCESSIBILITY_BASELINE).map(validateBaselineEntry);
+  const results = (await new AxeBuilder({ page }).withTags([...WCAG_TAGS]).analyze()) as unknown as AxeResultsLike;
 
   // The same scan with only the advisory tag, reported but never gating.
   const advisory = (await new AxeBuilder({ page }).withTags([...ADVISORY_TAGS]).analyze()) as unknown as AxeResultsLike;
 
   const normative = findingsFrom(results.violations);
-  const { violations, covered } = partitionByBaseline(normative, ACCESSIBILITY_BASELINE);
+  const { violations, covered } = partitionByBaseline(normative, baseline);
   const bestPractice = findingsFrom(advisory.violations);
   const incomplete = results.incomplete.flatMap((rule) =>
     rule.nodes.map((node) => ({
@@ -160,12 +178,11 @@ export const auditPage = async (
   // A baseline entry which matches nothing is a stale entry — the defect it
   // documents was fixed, or the target drifted. That is not a violation, but
   // it must not rot silently.
-  const liveFingerprints = new Set(normative.map((finding) => finding.fingerprint));
-  for (const entry of ACCESSIBILITY_BASELINE) {
-    if (!liveFingerprints.has(entry.fingerprint) && !normative.some((f) => f.ruleId === entry.fingerprint))
+  for (const entry of baseline) {
+    if (!normative.some((finding) => isCoveredBy(finding, entry)))
       testInfo.annotations.push({ type: "stale-axe-baseline", description: entry.fingerprint });
   }
-  return { violations, covered, bestPractice, incomplete, url };
+  return { violations, covered, bestPractice, incomplete };
 };
 
 /** The gate itself: an open normative violation fails with the actionable
@@ -173,7 +190,7 @@ export const auditPage = async (
 export const expectNoWcagViolations = async (
   page: Page,
   testInfo: TestInfo,
-  options: { scope?: Parameters<AxeBuilder["include"]>[0]; name?: string } = {},
+  options: { name?: string; baseline?: readonly BaselineEntry[] } = {},
 ): Promise<AuditOutcome> => {
   const outcome = await auditPage(page, testInfo, options);
   expect(

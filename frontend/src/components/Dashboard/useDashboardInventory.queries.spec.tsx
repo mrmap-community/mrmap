@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import RESOURCES from "../Resource/Definition";
 import ResourceListCard from "./Cards/ResourceListCard";
 import DashboardHeader from "./DashboardHeader";
-import { dashboardToday } from "./dashboardStatistics";
+import { dashboardToday, hasDashboardHistory } from "./dashboardStatistics";
 import {
   inventoryKpiResources,
   useDashboardCounts,
@@ -84,6 +84,10 @@ describe("the inventory reads of the screen", () => {
 /** the kinds whose list screens keep the update candidates of a service hidden,
  *  which the resource definition of #1091 decides and nothing else */
 const CANDIDATE_KINDS = ["WebMapService", "Layer", "WebFeatureService", "FeatureType"];
+
+/** the kinds whose stock the screen verifies with a Statistical read, as
+ *  dashboardStatistics decides — the spec never hardcodes the same rule twice */
+const VERIFIED_KINDS = inventoryKpiResources.filter(hasDashboardHistory);
 
 /** the seven kinds as the application declares them, so the screen is verified
  *  against the filters its list screens really apply */
@@ -196,11 +200,8 @@ describe("the count of a kind is one read of the whole screen", () => {
     const asked = getList.mock.calls.map(call => call[0]);
     expect(asked.filter(resource => !resource.startsWith("Statistical")).sort())
       .toEqual([...inventoryKpiResources].sort());
-    expect(asked.filter(resource => resource.startsWith("Statistical")).sort()).toEqual([
-      "StatisticalCatalogueService",
-      "StatisticalDatasetMetadataRecord",
-      "StatisticalServiceMetadataRecord",
-    ]);
+    expect(asked.filter(resource => resource.startsWith("Statistical")).sort())
+      .toEqual(VERIFIED_KINDS.map(kind => `Statistical${kind}`).sort());
   });
 
   it("asks the count of a kind the way the list screens of that kind ask it", async () => {
@@ -226,7 +227,7 @@ describe("the count of a kind is one read of the whole screen", () => {
     // number of the kind, and a kind without verified statistics answers that
     // nothing is verified, never a number of its own (#1817)
     expect(screen.getByTestId("line")).toHaveTextContent(
-      "CatalogueService:5 DatasetMetadataRecord:88 ServiceMetadataRecord:4"
+      VERIFIED_KINDS.map(kind => `${kind}:${TOTALS[kind]}`).join(" ")
     );
     for (const kind of CANDIDATE_KINDS) {
       expect(screen.getByTestId("line")).toHaveTextContent(`${kind}:unsupported`);
@@ -261,10 +262,6 @@ const answerWith = (totals: Record<string, number>) =>
       total: 1,
     }
     : { data: [{ id: "one" }], total: totals[resource] });
-
-/** the keys of the reads of the screen are the resource of the read — which is
- *  what lets the one refresh of the header invalidate them by name (#1820) */
-const VERIFIED_KINDS = ["CatalogueService", "DatasetMetadataRecord", "ServiceMetadataRecord"];
 
 /** the dashboard of the screen without its layout: the header of #1820 drives the
  *  real period state, the cards, the circle and the line read the shared reads */

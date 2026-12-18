@@ -5,7 +5,8 @@
 #
 #   * bounds what one acceptance job may consume (mem_limit / cpus), so a
 #     runaway worker or a leaking postgis planner never starves a CONCURRENT
-#     job's stack on the same host, and
+#     job's stack on the same host — redis excepted, whose memory is bounded
+#     by its own `--maxmemory` (#1618), see its service below — and
 #   * frees the fixed host ports and the pinned container name the development
 #     overlay publishes (5555, 5556, 8001, 8090, `backend-dev`), which is what
 #     lets a second job's stack start beside the first. The acceptance browser
@@ -32,7 +33,20 @@ services:
 
   redis:
     ports: !reset []
-    mem_limit: ${E2E_MEM_REDIS:-512m}
+    # Deliberately NO mem_limit. The instance is the broker, the result backend
+    # and the cache, and it already bounds itself with `--maxmemory` from
+    # ${REDIS_MAXMEMORY:-768mb} (docker-compose.yml, #1618) under
+    # `maxmemory-policy volatile-lru`. A container cap below that number is the
+    # #1618 failure mode itself: Redis grows to its own bound, crosses the
+    # cgroup limit and the kernel kills the broker — which takes the queues of
+    # this job's worker down with it, exactly the "one job does not damage
+    # another" promise this file exists for. A cap above it is a second,
+    # independent owner of the same number, and the only way to state it here
+    # would be to restate the whole command — including the `--requirepass` of
+    # #1473 — which would silently undo a security decision whenever the base
+    # file changes. So one number, in one file: REDIS_MAXMEMORY. The CPU cap
+    # stays, it cannot conflict with anything. `scripts/test_redis_memory_bounds.py`
+    # is the guard which refuses a cap without a bound.
     cpus: ${E2E_CPUS_REDIS:-1}
 
   mapserver:

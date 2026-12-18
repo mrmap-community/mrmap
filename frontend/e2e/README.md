@@ -83,7 +83,11 @@ caps per service (all overridable, `E2E_MEM_*`/`E2E_CPUS_*`), so a runaway
 worker or a leaking postgis planner fails one oversized job instead of
 starving its neighbour's stack, and `!reset []` on the development overlay's
 published ports plus a per-project backend container name, so a second stack
-can start while the first holds 5555/5556/8001/8090. The acceptance browser
+can start while the first holds 5555/5556/8001/8090. Redis is the exception:
+its memory is bounded by `--maxmemory` (`REDIS_MAXMEMORY`, #1618) and not by a
+container cap, because a cap below that bound gets the broker OOM-killed and
+takes this job's queues with it — see the comment in the file, and
+`scripts/test_redis_memory_bounds.py` for the guard. The acceptance browser
 only needs the nginx edge; everything else is reachable on the project network.
 The caps are a job bound, not a production sizing — production server and
 process configuration is documented with the deployment, not here.

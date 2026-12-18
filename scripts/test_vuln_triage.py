@@ -88,6 +88,7 @@ class Recorder:
 
     def link_alert(self, alert_number, issue_number):
         self.calls.append(("link_alert", alert_number, issue_number))
+        return True
 
 
 def names(recorder):
@@ -201,11 +202,21 @@ def test_b_label_follows_the_finding_kind():
 
 def test_wrapper_recipe_is_ready_to_use():
     item = triage.plan([alert(30, severity="high", fixed="1.37.0-r35")])[0][0]
-    body = triage.render_body(item)
+    body = triage.render_body(item, "o/r")
     check("wrapper: apk upgrade names the package",
           "RUN apk upgrade --no-cache busybox" in body)
     check("wrapper: expiry marker present", "vuln-expires:" in body)
     check("wrapper: base image is the scanned target", "ghcr.io/mrmap-community/mrmap-backend" in body)
+    check("wrapper: every CVE line links its alert", "security/code-scanning/30" in body)
+
+
+def test_class_b_and_d_bodies_link_their_alerts():
+    item = triage.plan([alert(91, tool="CodeQL", rule="py/xss",
+                              rule_name="Security-and-Quality", severity="high")])[0][0]
+    check("B body links its alert", "security/code-scanning/91" in triage.render_body(item, "o/r"))
+    item = triage.plan([alert(92, rule_name="LanguageSpecificPackageVulnerability",
+                              severity="critical")])[0][0]
+    check("D body links its alert", "security/code-scanning/92" in triage.render_body(item, "o/r"))
 
 
 def test_run_creates_links_and_updates():
@@ -217,6 +228,7 @@ def test_run_creates_links_and_updates():
     check("run: created issues get their alerts linked",
           names(recorder).count("link_alert") == 2, str(names(recorder)))
     check("run: report counts the created issue", report["created"] == 1, str(report))
+    check("run: report counts the links", report["linked"] == 2, str(report))
 
     recorder = Recorder(owned={"C:ghcr.io/mrmap-community/mrmap-backend@sha256:aaa:busybox": 55})
     report, actions = triage.run(recorder, alerts)
@@ -322,6 +334,39 @@ def test_workflow_wiring():
           "github.repository == 'mrmap-community/mrmap'" in text)
 
 
+def test_a_missing_link_endpoint_never_fails_the_run():
+    alerts = [alert(80, severity="high", fixed="f")]
+    recorder = Recorder()
+    recorder.link_alert = lambda a, i: False  # endpoint unavailable, as on github.com
+    report, actions = triage.run(recorder, alerts)
+    check("links: the run survives a disabled link endpoint",
+          report["created"] == 1 and report["linked"] == 0, str(report))
+
+
+def test_link_alert_degrades_only_on_a_missing_endpoint():
+    client = triage.GitHub("o/r", dry_run=False)
+
+    def not_found(args, paginate=False):
+        raise RuntimeError("gh api ... failed: gh: Not Found (HTTP 404)")
+
+    client._gh = not_found
+    check("links: a 404 returns False and disables further attempts",
+          client.link_alert(1, 2) is False and client.links_disabled is True)
+
+    fresh = triage.GitHub("o/r", dry_run=False)
+
+    def server_error(args, paginate=False):
+        raise RuntimeError("gh api ... failed: gh: Server Error (HTTP 500)")
+
+    fresh._gh = server_error
+    raised = False
+    try:
+        fresh.link_alert(1, 2)
+    except RuntimeError:
+        raised = True
+    check("links: real API errors still surface", raised)
+
+
 def main():
     test_parse_alert_reads_every_field()
     test_parse_alert_tolerates_missing_pieces()
@@ -329,6 +374,7 @@ def main():
     test_plan_groups_singles_bundles_and_summary()
     test_b_label_follows_the_finding_kind()
     test_wrapper_recipe_is_ready_to_use()
+    test_class_b_and_d_bodies_link_their_alerts()
     test_same_package_cves_share_one_wrapper_issue()
     test_bundles_link_alerts_in_their_own_repo()
     test_run_creates_links_and_updates()
@@ -336,6 +382,9 @@ def main():
     test_parse_paginated_output_shape()
     test_owned_index_maps_footers()
     test_workflow_wiring()
+
+    test_link_alert_degrades_only_on_a_missing_endpoint()
+    test_a_missing_link_endpoint_never_fails_the_run()
 
     failed = sum(1 for _, ok, _ in RESULTS if not ok)
     for name, ok, detail in RESULTS:

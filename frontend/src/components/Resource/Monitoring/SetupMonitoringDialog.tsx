@@ -130,22 +130,41 @@ const fetchSettingProbes = (
     ),
   ).then((pages) => pages.flat());
 
+/** the created probe keys recorded for one setting, created on demand */
+const keySetOf = (
+  keysBySetting: Map<string, Set<string>>,
+  settingId: string,
+): Set<string> => {
+  let keys = keysBySetting.get(settingId);
+  if (keys === undefined) {
+    keys = new Set();
+    keysBySetting.set(settingId, keys);
+  }
+  return keys;
+};
+
 interface SetupOptions {
   create: CreateFn;
   translate: TranslateFn;
   settingResource: string;
   serviceId?: string;
   target: string;
+  /** setting created by an earlier partial apply, reused as the retry target */
+  createdSettingId?: string;
   schedule: string;
   selectedProposals: ProbeProposal[];
+  /** keys of probes which already exist under the selected target */
   existingKeys: Map<string, RaRecord>;
-  createdKeys: Set<string>;
+  /** keys of probes created locally, tracked per target setting */
+  createdKeysFor: (settingId: string) => Set<string>;
 }
 
 interface SetupResult {
   created: number;
   skipped: number;
   settingCreated: boolean;
+  /** id of the setting created in this run, persisted for a retry */
+  newSettingId?: string;
   errors: ApplyError[];
 }
 
@@ -161,50 +180,62 @@ const submitSetup = async (options: SetupOptions): Promise<SetupResult> => {
     settingResource,
     serviceId,
     target,
+    createdSettingId,
     schedule,
     selectedProposals,
     existingKeys,
-    createdKeys,
+    createdKeysFor,
   } = options;
   const errors: ApplyError[] = [];
   let created = 0;
   let skipped = 0;
   let settingCreated = false;
   let settingId: string | undefined;
+  let newSettingId: string | undefined;
 
   if (target === "new") {
-    try {
-      const record = await create(
-        settingResource,
-        {
-          data: {
-            enabled: false,
-            scheduleInterval: schedule.trim(),
-            service: { id: serviceId },
+    if (createdSettingId !== undefined) {
+      // the setting of an earlier partial apply is the retry target, so a
+      // retry completes it instead of creating a second empty one
+      settingId = createdSettingId;
+    } else {
+      try {
+        const record = await create(
+          settingResource,
+          {
+            data: {
+              enabled: false,
+              scheduleInterval: schedule.trim(),
+              service: { id: serviceId },
+            },
           },
-        },
-        { returnPromise: true },
-      );
-      // the create hook resolves with the created record when asked to
-      // return the promise; guard anyway to keep the contract explicit
-      if (!record) {
-        throw new Error("missing created record");
+          { returnPromise: true },
+        );
+        // the create hook resolves with the created record when asked to
+        // return the promise; guard anyway to keep the contract explicit
+        if (!record) {
+          throw new Error("missing created record");
+        }
+        settingId = String(record.id);
+        newSettingId = settingId;
+        settingCreated = true;
+        created += 1;
+      } catch (error) {
+        pushError(
+          errors,
+          translate("monitoringSetup.target.new"),
+          errorDetail(error),
+        );
       }
-      settingId = String(record.id);
-      settingCreated = true;
-      created += 1;
-    } catch (error) {
-      pushError(
-        errors,
-        translate("monitoringSetup.target.new"),
-        errorDetail(error),
-      );
     }
   } else {
     settingId = target;
   }
 
   if (settingId !== undefined) {
+    // duplicates are decided against the probes of this target only; the
+    // same proposal under another setting is created, not skipped
+    const createdKeys = createdKeysFor(settingId);
     const seen = new Set([...existingKeys.keys(), ...createdKeys]);
     for (const proposal of selectedProposals) {
       if (seen.has(proposal.dedupeKey)) {
@@ -229,7 +260,7 @@ const submitSetup = async (options: SetupOptions): Promise<SetupResult> => {
       }
     }
   }
-  return { created, skipped, settingCreated, errors };
+  return { created, skipped, settingCreated, newSettingId, errors };
 };
 
 /**
@@ -260,7 +291,10 @@ export const SetupMonitoringDialog = ({
   const [selectedExtras, setSelectedExtras] = useState<Set<string>>(new Set());
   const [applying, setApplying] = useState(false);
   const [summary, setSummary] = useState<ApplySummary>();
-  const createdKeys = useRef<Set<string>>(new Set());
+  const [createdSettingId, setCreatedSettingId] = useState<string>();
+  const createdKeysBySetting = useRef<Map<string, Set<string>>>(new Map());
+  // bumps after each apply so the per target keys pick up the new creations
+  const [createdVersion, setCreatedVersion] = useState(0);
 
   const {
     data: settings = [],
@@ -291,8 +325,8 @@ export const SetupMonitoringDialog = ({
     meta: { relatedResource: { resource: config?.serviceResource ?? settingResource, id: serviceId } },
   }, { enabled: hasChildren });
 
-  // the probes which already exist under any setting of the service decide
-  // which proposals are marked as configured and are skipped on apply
+  // the probes of every setting of the service are loaded once; the visible
+  // target selects which of them decide that a proposal is already configured
   const [existingProbes, setExistingProbes] = useState<RaRecord[]>([]);
   const [probesLoading, setProbesLoading] = useState(true);
   const [probesError, setProbesError] = useState<unknown>();
@@ -344,20 +378,30 @@ export const SetupMonitoringDialog = ({
     [config, children, timeoutValue, typeNames],
   );
 
+  // duplicates are decided per selected target: probes stored under another
+  // setting neither mark a proposal as configured nor are skipped on apply;
+  // for an untouched "new" target nothing exists yet, so nothing is skipped
+  const scopedSettingId = target === "new" ? createdSettingId : target;
   const existingKeys = useMemo(() => {
     const keys = new Map<string, RaRecord>();
+    if (scopedSettingId === undefined) return keys;
+    const localKeys = keySetOf(createdKeysBySetting.current, scopedSettingId);
     existingProbes.forEach((record) => {
+      if (String(record.__settingId) !== scopedSettingId) return;
       const resource = String(record.__resource ?? "");
       const identity = probeIdentity(resource, record);
-      if (createdKeys.current.has(identity) || !keys.has(identity)) {
+      if (localKeys.has(identity) || !keys.has(identity)) {
         keys.set(identity, { ...record, type: resource });
       }
     });
-    createdKeys.current.forEach((identity) => {
+    localKeys.forEach((identity) => {
       if (!keys.has(identity)) keys.set(identity, { id: identity });
     });
     return keys;
-  }, [existingProbes]);
+    // createdVersion is the tick which asks for the recomputation after the
+    // keys of the ref above changed; the ref itself never changes identity
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [existingProbes, scopedSettingId, createdVersion, createdKeysBySetting]);
 
   if (config === undefined) return null;
 
@@ -393,18 +437,27 @@ export const SetupMonitoringDialog = ({
     setApplying(true);
     setSummary(undefined);
     try {
-      const { created, skipped, settingCreated, errors } = await submitSetup({
-        create,
-        translate,
-        settingResource,
-        serviceId,
-        target,
-        schedule,
-        selectedProposals,
-        existingKeys,
-        createdKeys: createdKeys.current,
-      });
-      if (created > 0) refresh();
+      const { created, skipped, settingCreated, newSettingId, errors } =
+        await submitSetup({
+          create,
+          translate,
+          settingResource,
+          serviceId,
+          target,
+          createdSettingId,
+          schedule,
+          selectedProposals,
+          existingKeys,
+          createdKeysFor: (settingId) =>
+            keySetOf(createdKeysBySetting.current, settingId),
+        });
+      // the created setting survives an unsuccessful apply: the retry
+      // attaches the remaining probes to it instead of creating another one
+      if (newSettingId !== undefined) setCreatedSettingId(newSettingId);
+      if (created > 0) {
+        refresh();
+        setCreatedVersion((version) => version + 1);
+      }
       if (errors.length === 0) {
         notify("monitoringSetup.notify.applied", { type: "success" });
         onClose();

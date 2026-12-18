@@ -1,6 +1,7 @@
 import type { Reporter } from "@playwright/test/reporter";
 
 import { OUTPUT_DIR, protectArtifacts } from "./artifacts";
+import { writeEnvironmentReport } from "./environment";
 
 // The closing check of the acceptance line (#1688, "Artifact redaction").
 //
@@ -14,7 +15,16 @@ import { OUTPUT_DIR, protectArtifacts } from "./artifacts";
 
 class ArtifactGuard implements Reporter {
   onEnd() {
+    // Stamp the run identity (#1694 AC 1) *before* the scrub pass, so the
+    // stamp is itself scanned like every other artifact. Playwright wiped
+    // `.output/` when the run began — writing here, after the run, is the
+    // earliest the file can exist and still survive.
+    const environment = writeEnvironmentReport(OUTPUT_DIR);
     const { scanned, redacted, storageStates, leaked, dir } = protectArtifacts(OUTPUT_DIR);
+    console.log(
+      `[e2e] environment: test revision ${environment.testRevision}, ` +
+      `build revision ${environment.buildRevision}, project ${environment.project}`,
+    );
     console.log(
       `[e2e] artifacts: ${scanned} json file(s) scanned, ${redacted.length} redacted, ` +
       `${storageStates} storage state(s) removed from ${dir}`,

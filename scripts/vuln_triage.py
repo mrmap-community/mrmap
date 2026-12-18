@@ -50,6 +50,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 
@@ -290,20 +291,45 @@ def render_body(item, repo=''):
 class GitHub:
     """Thin gh wrapper. injectable: the suite passes a recording fake."""
 
-    def __init__(self, repo, dry_run=True):
+    def __init__(self, repo, dry_run=True, pace=1.5, max_retries=4, backoff_base=15):
         self.repo = repo
         self.dry_run = dry_run
         self.links_disabled = False
+        self.pace = pace
+        self.max_retries = max_retries
+        self.backoff_base = backoff_base
 
-    def _gh(self, args, paginate=False):
+    def _gh(self, args, paginate=False, mutating=False):
         command = ['gh', 'api']
         if paginate:
             command.append('--paginate')
         command += args
-        result = subprocess.run(command, capture_output=True, text=True)
-        if result.returncode != 0:
+        attempts = 0
+        while True:
+            result = self._execute(command)
+            if result.returncode == 0:
+                if mutating:
+                    # Pacing between content writes keeps a 96-issue backfill
+                    # from tripping GitHub's secondary rate limit in the first
+                    # place; the retry below is only the safety net.
+                    self._sleep(self.pace)
+                return result.stdout
+            if (mutating and 'secondary rate limit' in result.stderr.lower()
+                    and attempts < self.max_retries):
+                delay = self.backoff_base * (2 ** attempts)
+                attempts += 1
+                print(f'note: secondary rate limit; retrying in {delay}s '
+                      f'({attempts}/{self.max_retries})', file=sys.stderr)
+                self._sleep(delay)
+                continue
             raise RuntimeError(f"gh api {' '.join(args[:1])} failed: {result.stderr.strip()}")
-        return result.stdout
+
+    def _execute(self, command):
+        """Seams the suite replaces: the subprocess call and every pause."""
+        return subprocess.run(command, capture_output=True, text=True)
+
+    def _sleep(self, seconds):
+        time.sleep(seconds)
 
     def open_alerts(self):
         output = self._gh([f'repos/{self.repo}/code-scanning/alerts',
@@ -334,14 +360,14 @@ class GitHub:
             return None
         output = self._gh([f'repos/{self.repo}/issues', '-X', 'POST',
                            '-f', f'title={title}', '-f', f'body={body}',
-                           '-F', f'labels[]={",".join(labels)}'])
+                           '-F', f'labels[]={",".join(labels)}'], mutating=True)
         return json.loads(output).get('number')
 
     def update_issue(self, number, title, body):
         if self.dry_run:
             return
         self._gh([f'repos/{self.repo}/issues/{number}', '-X', 'PATCH',
-                  '-f', f'title={title}', '-f', f'body={body}'])
+                  '-f', f'title={title}', '-f', f'body={body}'], mutating=True)
 
     def link_alert(self, alert_number, issue_number):
         """Best effort: alert-to-issue linking is a preview feature and has no
@@ -363,22 +389,36 @@ class GitHub:
         return True
 
 
-def run(client, alerts=None):
-    """Plan against the open alerts; mutate only when the client allows it."""
+def run(client, alerts=None, max_mutations=None):
+    """Plan against the open alerts; mutate only when the client allows it.
+
+    max_mutations caps create/update calls per run so a large backfill cannot
+    exhaust the job's time or the secondary rate limit; deferred items are
+    picked up by the next scheduled run, the footer key makes that idempotent.
+    """
     if alerts is None:
         alerts = client.open_alerts()
     items, skips = plan(alerts)
     owned = client.owned_index()
     actions = []
+    mutations = 0
     for item in sorted(items, key=lambda i: i['key']):
         existing = owned.get(item['key'])
+        # The budget protects against the secondary rate limit of real writes;
+        # a dry run mutates nothing and must always show the complete plan.
+        if (existing is None and not getattr(client, 'dry_run', False)
+                and max_mutations is not None and mutations >= max_mutations):
+            actions.append(('defer', None, item))
+            continue
         body = render_body(item, client.repo)
         if existing:
             actions.append(('update', existing, item))
             client.update_issue(existing, item['title'], body)
+            mutations += 1
         else:
             existing = client.create_issue(item['title'], body, item['labels'])
             actions.append(('create', existing, item))
+            mutations += 1
         for finding in item['alerts']:
             if existing and not getattr(client, 'links_disabled', False):
                 if client.link_alert(finding.number, existing):
@@ -387,6 +427,7 @@ def run(client, alerts=None):
         'planned': len(items),
         'created': sum(1 for a in actions if a[0] == 'create'),
         'updated': sum(1 for a in actions if a[0] == 'update'),
+        'deferred': sum(1 for a in actions if a[0] == 'defer'),
         'linked': sum(1 for a in actions if a[0] == 'link'),
         'skipped_class_a': len(skips),
         'findings': sum(len(i['alerts']) for i in items) + len(skips),
@@ -401,13 +442,18 @@ def main(argv=None):
                         help='create and update issues; without it nothing is mutated')
     parser.add_argument('--alerts-file', type=argparse.FileType('r'),
                         help='read alerts from a JSON file instead of the API')
+    parser.add_argument('--max-mutations', type=int, default=None,
+                        help='cap create/update calls this run; the rest defers '
+                             'to the next run (rate-limit safety for backfills)')
+    parser.add_argument('--pace', type=float, default=1.5,
+                        help='seconds of pacing between content writes')
     args = parser.parse_args(argv)
     repo = args.repo or os.environ.get('GITHUB_REPOSITORY', '')
     if not repo:
         parser.error('--repo or GITHUB_REPOSITORY is required')
     alerts = json.load(args.alerts_file) if args.alerts_file else None
-    client = GitHub(repo, dry_run=not args.apply)
-    report, actions = run(client, alerts)
+    client = GitHub(repo, dry_run=not args.apply, pace=args.pace)
+    report, actions = run(client, alerts, max_mutations=args.max_mutations)
     for action, number, item in actions:
         label = item['title'] if isinstance(item, dict) else f"alert {item.number}"
         verb = action if args.apply else f'plan {action}'
@@ -416,7 +462,7 @@ def main(argv=None):
         print('dry run: no mutation without --apply')
     print(f"planned {report['planned']} issue(s): {report['created']} create, "
           f"{report['updated']} update, {report['linked']} alerts linked, "
-          f"{report['skipped_class_a']} class-A skipped, "
+          f"{report['deferred']} deferred, {report['skipped_class_a']} class-A skipped, "
           f"{report['findings']} findings covered")
     return 0
 

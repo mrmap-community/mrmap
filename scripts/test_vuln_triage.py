@@ -18,6 +18,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -65,6 +66,7 @@ class Recorder:
     """Stand in for the GitHub adapter: records calls, answers from fixtures."""
 
     repo = "o/r"
+    dry_run = False
 
     def __init__(self, owned=None, new_number=101):
         self.calls = []
@@ -367,6 +369,58 @@ def test_link_alert_degrades_only_on_a_missing_endpoint():
     check("links: real API errors still surface", raised)
 
 
+def test_secondary_rate_limit_retries_with_backoff():
+    client = triage.GitHub("o/r", dry_run=False, pace=0, backoff_base=15, max_retries=4)
+    calls, sleeps = [], []
+
+    def execute(command):
+        calls.append(command)
+        if len(calls) < 3:
+            return SimpleNamespace(returncode=1, stdout="",
+                                   stderr="gh: You have exceeded a secondary rate limit")
+        return SimpleNamespace(returncode=0, stdout='{"number": 5}', stderr="")
+
+    client._execute = execute
+    client._sleep = sleeps.append
+    number = client.create_issue("t", "b", ["type: bug"])
+    check("rate limit: retries and then succeeds", number == 5 and len(calls) == 3,
+          f"{number}, {len(calls)} calls")
+    check("rate limit: exponential backoff is used", sleeps[:2] == [15, 30], str(sleeps))
+    check("rate limit: success resumes pacing after the retries",
+          len(sleeps) == 3 and sleeps[2] == 0, str(sleeps))
+
+
+def test_rate_limit_gives_up_loudly_when_retries_are_exhausted():
+    client = triage.GitHub("o/r", dry_run=False, pace=0, max_retries=2)
+    client._execute = lambda command: SimpleNamespace(
+        returncode=1, stdout="", stderr="gh: secondary rate limit")
+    client._sleep = lambda seconds: None
+    raised = False
+    try:
+        client.update_issue(1, "t", "b")
+    except RuntimeError:
+        raised = True
+    check("rate limit: gives up loudly after max_retries", raised)
+
+
+def test_mutations_are_capped_and_deferred():
+    alerts = [alert(100, rule="CVE-A", severity="high", fixed="f"),
+              alert(101, rule="CVE-B", severity="high", fixed="f",
+                    target="ghcr.io/mrmap-community/mrmap-backend@sha256:bbb")]
+    recorder = Recorder()
+    report, actions = triage.run(recorder, alerts, max_mutations=1)
+    check("cap: first item creates, the next defers",
+          report["created"] == 1 and report["deferred"] == 1, str(report))
+    check("cap: the deferred item stays visible",
+          any(a[0] == "defer" for a in actions))
+    check("cap: the run still reports everything planned", report["planned"] == 2)
+    dry_recorder = Recorder()
+    dry_recorder.dry_run = True
+    report, actions = triage.run(dry_recorder, alerts, max_mutations=1)
+    check("cap: a dry run always shows the whole plan",
+          report["created"] == 2 and report["deferred"] == 0, str(report))
+
+
 def main():
     test_parse_alert_reads_every_field()
     test_parse_alert_tolerates_missing_pieces()
@@ -385,6 +439,9 @@ def main():
 
     test_link_alert_degrades_only_on_a_missing_endpoint()
     test_a_missing_link_endpoint_never_fails_the_run()
+    test_secondary_rate_limit_retries_with_backoff()
+    test_rate_limit_gives_up_loudly_when_retries_are_exhausted()
+    test_mutations_are_capped_and_deferred()
 
     failed = sum(1 for _, ok, _ in RESULTS if not ok)
     for name, ok, detail in RESULTS:

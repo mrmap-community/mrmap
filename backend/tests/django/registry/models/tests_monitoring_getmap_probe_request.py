@@ -1,0 +1,270 @@
+"""The GetMap probe asks the service for what it was configured to check (#742).
+
+``GetMapProbe.build_request`` is the one place where the configured extent,
+reference system and image format of a probe become the parameters of a real
+GetMap request - the UI suggestion is rendered from the very same builder. Be-
+fore #742 it ignored its own configuration: it always took the extent from the
+first scoped layer, sent the reference system as the literal ``"None"`` when
+none was configured, hard coded ``image/png`` and swapped the axis order of
+every 1.3.0 request regardless of the requested CRS.
+
+A ``SimpleTestCase``: the builder only reads the probe's fields and the pars-
+ed capabilities of the client it is handed by ``run_checks``; nothing touches
+the database, so the probe, its layers and the few referenced rows are unsaved
+instances, while the service is a real ``WebMapServiceClient`` over a capabili-
+ties document.
+"""
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
+
+from django.contrib.gis.geos import Point, Polygon
+from django.test import SimpleTestCase
+from registry.models.metadata import MimeType, ReferenceSystem
+from registry.models.monitoring import GetMapProbe
+from registry.ows_lib.wms.wms import WebMapServiceClient
+
+
+class _ScopedLayers:
+    """The scoped layers of a probe without the database behind them.
+
+    ``build_request`` reads the relation through the inherited attributes CTE
+    exactly once; this hands out the same rows the CTE would have returned.
+    """
+
+    def __init__(self, *layers):
+        self._layers = list(layers)
+
+    def with_inherited_attributes_cte(self):
+        return list(self._layers)
+
+
+def _layer(identifier, bbox=None):
+    """A scoped layer with its inherited extent, as the CTE annotates it."""
+    return SimpleNamespace(identifier=identifier, bbox_lat_lon_inherited=bbox)
+
+
+def _reference_system(name):
+    """The reference system row a configured probe would point at."""
+    prefix, _, code = name.partition(":")
+    return ReferenceSystem(prefix=prefix, code=code)
+
+
+def _mime_type(mime_type):
+    """The mime type row a configured probe would point at."""
+    return MimeType(mime_type=mime_type)
+
+
+class _ConfigurableGetMapProbe(GetMapProbe):
+    """A GetMap probe whose scoped layers are given instead of queried."""
+
+    def __init__(self, layers=(), **kwargs):
+        super().__init__(**kwargs)
+        self._scoped_layers = _ScopedLayers(*layers)
+
+    @property
+    def layers(self):
+        return self._scoped_layers
+
+
+def _client(version="1.3.0", formats=("image/png", "image/jpeg"),
+            crs_names=("CRS:84", "EPSG:4326", "EPSG:3857"), layers=""):
+    """A web map service client over a minimal capabilities document.
+
+    ``crs_names`` are advertised in the GetMap request section, spelled the way
+    the given protocol version requires it (``SRS`` for 1.1.1, ``CRS`` for
+    1.3.0).
+    """
+    namespace = 'xmlns="http://www.opengis.net/wms"' if version == "1.3.0" else ""
+    root = "WMS_Capabilities" if version == "1.3.0" else "WMT_MS_Capabilities"
+    crs_tag = "CRS" if version == "1.3.0" else "SRS"
+    exception = "XML" if version == "1.3.0" else "application/vnd.ogc.se_xml"
+    capabilities = f"""
+        <{root} version="{version}" {namespace} xmlns:xlink="http://www.w3.org/1999/xlink">
+            <Service><Name>WMS</Name></Service>
+            <Capability>
+                <Request>
+                    <GetMap>
+                        {''.join(f'<Format>{value}</Format>' for value in formats)}
+                        {''.join(f'<{crs_tag}>{value}</{crs_tag}>' for value in crs_names)}
+                        <DCPType><HTTP><Get>
+                            <OnlineResource xlink:href="https://example.test/wms"/>
+                        </Get></HTTP></DCPType>
+                    </GetMap>
+                </Request>
+                <Exception><Format>{exception}</Format></Exception>
+                {layers}
+            </Capability>
+        </{root}>
+    """.encode()
+    return WebMapServiceClient(capabilities)
+
+
+def _params(request):
+    """The query parameters of a built request, single valued."""
+    return {
+        key: values[0] if len(values) == 1 else values
+        for key, values in parse_qs(urlparse(request.url).query).items()}
+
+
+def _rectangle(west, south, east, north):
+    """A geographic polygon which spans the given degrees."""
+    return Polygon(
+        (west, south), (east, south), (east, north), (west, north), (west, south))
+
+
+class GetMapProbeRequestTest(SimpleTestCase):
+    """What the probe actually asks the service for."""
+
+    #: the configured extent of the probes under test
+    CONFIGURED = _rectangle(4.0, 1.0, 6.0, 3.0)
+    #: an inherited extent differing from the configured one in every ordinate
+    INHERITED = _rectangle(8.0, 5.0, 10.0, 7.0)
+
+    def _probe(self, layers=None, **fields):
+        return _ConfigurableGetMapProbe(
+            layers=layers if layers is not None
+            # by default one scoped layer which inherits an extent
+            else (_layer("layer-1", self.INHERITED),),
+            width=512,
+            height=256,
+            **fields)
+
+    def test_the_configured_extent_is_requested_in_the_configured_crs(self):
+        """Configuration wins over what the layers inherit."""
+        probe = self._probe(
+            bbox_lat_lon=self.CONFIGURED,
+            reference_system=_reference_system("EPSG:3857"),
+            format=_mime_type("image/jpeg"))
+
+        params = _params(probe.build_request(_client()))
+
+        self.assertEqual(params["BBOX"], "4.0,1.0,6.0,3.0")
+        self.assertEqual(params["CRS"], "EPSG:3857")
+        self.assertEqual(params["FORMAT"], "image/jpeg")
+        self.assertEqual(params["LAYERS"], "layer-1")
+        self.assertEqual(params["WIDTH"], "512")
+        self.assertEqual(params["HEIGHT"], "256")
+
+    def test_all_scoped_layers_are_requested_with_one_style_each(self):
+        probe = self._probe(
+            layers=(_layer("a", self.CONFIGURED), _layer("b"), _layer("c")),
+            bbox_lat_lon=self.CONFIGURED,
+            reference_system=_reference_system("EPSG:3857"))
+
+        params = _params(probe.build_request(_client()))
+
+        self.assertEqual(params["LAYERS"], "a,b,c")
+        self.assertEqual(params["STYLES"], ",,")
+
+    def test_a_geographic_crs_asks_1_3_0_for_lat_lon_order(self):
+        """1.3.0 expects the axis order of the CRS; EPSG:4326 is lat/lon."""
+        probe = self._probe(
+            bbox_lat_lon=self.CONFIGURED,
+            reference_system=_reference_system("EPSG:4326"))
+
+        params = _params(probe.build_request(_client(version="1.3.0")))
+
+        self.assertEqual(params["BBOX"], "1.0,4.0,3.0,6.0")
+
+    def test_a_projected_crs_asks_1_3_0_for_x_y_order(self):
+        probe = self._probe(
+            bbox_lat_lon=self.CONFIGURED,
+            reference_system=_reference_system("EPSG:3857"))
+
+        params = _params(probe.build_request(_client(version="1.3.0")))
+
+        self.assertEqual(params["BBOX"], "4.0,1.0,6.0,3.0")
+
+    def test_1_1_1_always_gets_the_extent_in_x_y_order(self):
+        """For 1.1.1 the version, not the CRS, decides the axis order."""
+        probe = self._probe(
+            bbox_lat_lon=self.CONFIGURED,
+            reference_system=_reference_system("EPSG:4326"))
+
+        params = _params(probe.build_request(
+            _client(version="1.1.1", crs_names=("EPSG:4326",))))
+
+        self.assertEqual(params["BBOX"], "4.0,1.0,6.0,3.0")
+        self.assertEqual(params["VERSION"], "1.1.1")
+
+    def test_without_configuration_the_advertised_crs_and_format_are_used(self):
+        """Nothing configured: a system and a format the service really has."""
+        probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+        request = probe.build_request(_client(
+            formats=("image/gif", "image/jpeg", "application/pdf"),
+            crs_names=("EPSG:25832", "EPSG:4326", "CRS:84")))
+
+        params = _params(request)
+        self.assertEqual(params["CRS"], "CRS:84")
+        self.assertEqual(params["FORMAT"], "image/jpeg")
+        self.assertNotIn("None", request.url)
+
+    def test_fallback_prefers_an_advertised_image_format(self):
+        """A format which is no image is never suggested for an image."""
+        probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+        params = _params(probe.build_request(_client(
+            formats=("application/pdf", "image/gif"),
+            crs_names=("EPSG:4326",))))
+
+        self.assertEqual(params["FORMAT"], "image/gif")
+        self.assertEqual(params["CRS"], "EPSG:4326")
+
+    def test_the_extent_falls_back_on_the_inherited_extent_of_the_layers(self):
+        """The first scoped layer may inherit nothing; a later one supplies it."""
+        probe = self._probe(layers=(
+            _layer("no-extent"), _layer("has-extent", self.INHERITED)))
+
+        params = _params(probe.build_request(_client(crs_names=("EPSG:3857",))))
+
+        self.assertEqual(params["BBOX"], "8.0,5.0,10.0,7.0")
+        self.assertEqual(params["CRS"], "EPSG:3857")
+
+    def test_an_unusable_configured_extent_falls_back_on_the_layers(self):
+        """A stored geometry without an area is not sent as if it were valid."""
+        probe = self._probe(bbox_lat_lon=Point(4.0, 1.0))
+
+        params = _params(probe.build_request(_client(crs_names=("EPSG:3857",))))
+
+        self.assertEqual(params["BBOX"], "8.0,5.0,10.0,7.0")
+
+    def test_a_probe_without_any_extent_fails_instead_of_asking_for_all(self):
+        probe = self._probe(layers=(_layer("no-extent"), _layer("neither")))
+
+        with self.assertRaises(ValueError):
+            probe.build_request(_client(crs_names=("EPSG:3857",)))
+
+    def test_an_unparsable_configured_crs_fails_instead_of_being_suggested(self):
+        """A reference system which names no system must not reach the wire."""
+        for prefix, code in (
+                ("", ""), ("None", ""), ("", "4326"),
+                ("EPSG", "abc"), ("not a crs", "1")):
+            with self.subTest(prefix=prefix, code=code):
+                probe = self._probe(
+                    bbox_lat_lon=self.CONFIGURED,
+                    reference_system=ReferenceSystem(prefix=prefix, code=code))
+
+                with self.assertRaises(ValueError):
+                    probe.build_request(_client())
+
+    def test_a_probe_without_advertised_fallbacks_fails(self):
+        """Without a configured value there must be something to fall back on."""
+        cases = (
+            (_client(formats=("image/png",), crs_names=()),
+             "no system advertised"),
+            (_client(formats=("application/pdf", "text/plain")),
+             "no image format advertised"),
+        )
+        for client, why in cases:
+            with self.subTest(why=why):
+                probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+                with self.assertRaises(ValueError):
+                    probe.build_request(client)
+
+    def test_a_probe_without_layers_fails(self):
+        probe = self._probe(layers=(), bbox_lat_lon=self.CONFIGURED)
+
+        with self.assertRaises(ValueError):
+            probe.build_request(_client())

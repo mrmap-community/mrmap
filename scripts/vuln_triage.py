@@ -235,6 +235,13 @@ def render_body(item, repo=''):
     """Body of an owned issue; the footer is the deduplication contract."""
     finding = item['finding']
     lines = []
+
+    def alert_link(one):
+        if repo:
+            return (f"([alert {one.number}]"
+                    f"(https://github.com/{repo}/security/code-scanning/{one.number}))")
+        return f"(alert {one.number})"
+
     if item['kind'] == 'C':
         image = finding.target
         lines += [
@@ -243,7 +250,8 @@ def render_body(item, repo=''):
             '',
         ]
         for one in sorted(item['alerts'], key=lambda f: f.rule):
-            lines.append(f"- {one.rule} ({one.severity}): `{one.installed}` -> `{one.fixed}`")
+            lines.append(f"- {one.rule} ({one.severity}): `{one.installed}` -> "
+                         f"`{one.fixed}` {alert_link(one)}")
         lines += [
             '',
             'No upstream image carries the fixes yet, so a derivative image can:',
@@ -263,19 +271,15 @@ def render_body(item, repo=''):
             where = one.target or 'develop'
             lines.append(f"- {one.rule} `{one.package or one.rule}` "
                          f"({one.severity}) in `{where}`"
-                         + (f" - fixed version `{one.fixed}`" if one.fixed else ''))
+                         + (f" - fixed version `{one.fixed}`" if one.fixed else '')
+                         + f" {alert_link(one)}")
         lines += ['', f"Class {item['kind']}: {classify(item['alerts'][0])[1]}.", '']
     else:  # summary and bundles are pure lists
         lines.append(f"{len(item['alerts'])} finding(s), current snapshot:")
         lines.append('')
         for one in sorted(item['alerts'], key=lambda f: (f.severity, f.rule)):
-            if repo:
-                link = (f"([alert {one.number}]"
-                        f"(https://github.com/{repo}/security/code-scanning/{one.number}))")
-            else:
-                link = f"(alert {one.number})"
             lines.append(f"- [{one.severity}] {one.rule} `{one.package or '-'}` "
-                         f"in `{one.target or one.category or 'repository'}` {link}")
+                         f"in `{one.target or one.category or 'repository'}` {alert_link(one)}")
         lines.append('')
     lines.append(f"`<!-- {FOOTER_VERSION} key={item['key']} -->`")
     return '\n'.join(lines)
@@ -289,6 +293,7 @@ class GitHub:
     def __init__(self, repo, dry_run=True):
         self.repo = repo
         self.dry_run = dry_run
+        self.links_disabled = False
 
     def _gh(self, args, paginate=False):
         command = ['gh', 'api']
@@ -339,10 +344,23 @@ class GitHub:
                   '-f', f'title={title}', '-f', f'body={body}'])
 
     def link_alert(self, alert_number, issue_number):
-        if self.dry_run:
-            return
-        self._gh([f'repos/{self.repo}/code-scanning/alerts/{alert_number}/issues',
-                  '-X', 'PUT', '-F', f'issues[]={issue_number}'])
+        """Best effort: alert-to-issue linking is a preview feature and has no
+        stable REST write endpoint yet (the path 404s on github.com). A missing
+        link must never fail a triage run - every body line already links its
+        alert - so a 404 disables further attempts instead of aborting."""
+        if self.dry_run or self.links_disabled:
+            return False
+        try:
+            self._gh([f'repos/{self.repo}/code-scanning/alerts/{alert_number}/issues',
+                      '-X', 'PUT', '-F', f'issues[]={issue_number}'])
+        except RuntimeError as error:
+            if 'Not Found' in str(error):
+                self.links_disabled = True
+                print('note: alert-to-issue linking is not available through this '
+                      "API version; continuing with in-body links only", file=sys.stderr)
+                return False
+            raise
+        return True
 
 
 def run(client, alerts=None):
@@ -362,13 +380,14 @@ def run(client, alerts=None):
             existing = client.create_issue(item['title'], body, item['labels'])
             actions.append(('create', existing, item))
         for finding in item['alerts']:
-            if existing:
-                actions.append(('link', existing, finding))
-                client.link_alert(finding.number, existing)
+            if existing and not getattr(client, 'links_disabled', False):
+                if client.link_alert(finding.number, existing):
+                    actions.append(('link', existing, finding))
     report = {
         'planned': len(items),
         'created': sum(1 for a in actions if a[0] == 'create'),
         'updated': sum(1 for a in actions if a[0] == 'update'),
+        'linked': sum(1 for a in actions if a[0] == 'link'),
         'skipped_class_a': len(skips),
         'findings': sum(len(i['alerts']) for i in items) + len(skips),
     }
@@ -396,7 +415,8 @@ def main(argv=None):
     if not args.apply:
         print('dry run: no mutation without --apply')
     print(f"planned {report['planned']} issue(s): {report['created']} create, "
-          f"{report['updated']} update, {report['skipped_class_a']} class-A skipped, "
+          f"{report['updated']} update, {report['linked']} alerts linked, "
+          f"{report['skipped_class_a']} class-A skipped, "
           f"{report['findings']} findings covered")
     return 0
 

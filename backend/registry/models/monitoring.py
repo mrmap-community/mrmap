@@ -1051,6 +1051,33 @@ class WebFeatureServiceGetCapabilitiesProbe(
     result_model = WebFeatureServiceGetCapabilitiesProbeResult
 
 
+#: the smallest amount of features or records a probe may ask the monitored
+#: service for. The ows clients forward the configured bound as they get it,
+#: so a bound which is not a positive amount would answer a request without
+#: any bound at all (#742)
+MIN_PROBE_LIMIT = 1
+
+
+def _bounded_probe_limit(bound, field: str) -> int:
+    """The positive amount of features or records a probe request shall ask for.
+
+    Args:
+        bound (int): the bound configured at the probe
+        field (str): the name of the bound's field, named in the error
+
+    Returns:
+        int: the bound, when it bounds the request
+
+    Raises:
+        ValueError: when the bound does not bound the request at all
+    """
+    if bound is None or bound < MIN_PROBE_LIMIT:
+        raise ValueError(
+            f"{field} must be at least {MIN_PROBE_LIMIT} to keep the request "
+            f"of the probe bounded")
+    return bound
+
+
 class WebFeatureServiceGetFeatureProbe(WebFeatureServiceProbe):
     """Probe which requests features of the monitored web feature service."""
 
@@ -1092,11 +1119,27 @@ class WebFeatureServiceGetFeatureProbe(WebFeatureServiceProbe):
             self.check_does_not_contain(response=response)
 
     def build_request(self, client) -> Request:
-        return client.get_feature_kvp_request(
-            type_names=[
+        """Build the get feature request of this probe.
+
+        Raises:
+            ValueError: when no feature type with an identifier or no positive
+                bound is configured. Either would make the request ask the
+                service for all features it has (#742)
+        """
+        type_names = [
+            identifier
+            for identifier in (
                 feature_type.identifier
-                for feature_type in self.feature_types.all()],
-            max_features=self.max_features,
+                for feature_type in self.feature_types.all())
+            if (identifier or "").strip()]
+        if not type_names:
+            raise ValueError(
+                f"{type(self).__name__} {self.pk} has no feature type with an "
+                f"identifier, so the request would name no feature type at all")
+        return client.get_feature_kvp_request(
+            type_names=type_names,
+            max_features=_bounded_probe_limit(
+                self.max_features, "max_features of the get feature probe"),
             srs_name=str(self.reference_system) if self.reference_system else None,
         )
 
@@ -1173,11 +1216,18 @@ class CatalogueServiceGetRecordsProbe(CatalogueServiceProbe):
             self.check_does_not_contain(response=response)
 
     def build_request(self, client) -> Request:
+        """Build the get records request of this probe.
+
+        Raises:
+            ValueError: when no positive bound is configured, since such a
+                request would ask the service for all records it has (#742)
+        """
         return client.get_records_request(
             type_names=self.type_names,
             result_type=self.result_type,
             element_set_name=self.element_set_name,
-            max_records=self.max_records,
+            max_records=_bounded_probe_limit(
+                self.max_records, "max_records of the get records probe"),
         )
 
 

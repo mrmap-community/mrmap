@@ -244,7 +244,7 @@ class GetMapProbeApiTest(TestCase):
 
         relationships = body["data"]["relationships"]
         self.assertEqual(
-            relationships["reference_system"]["data"],
+            relationships["referenceSystem"]["data"],
             {"type": self._resource_type(
                 'registry:referencesystem-detail', self.reference_system.pk),
              "id": str(self.reference_system.pk)})
@@ -272,7 +272,7 @@ class GetMapProbeApiTest(TestCase):
             format="vnd.api+json")
 
         body = self._body(response, expected=201)
-        self.assertIsNone(body["data"]["relationships"]["reference_system"]["data"])
+        self.assertIsNone(body["data"]["relationships"]["referenceSystem"]["data"])
         self.assertIsNone(body["data"]["relationships"]["format"]["data"])
         probe = GetMapProbe.objects.get(pk=body["data"]["id"])
         self.assertIsNone(probe.reference_system)
@@ -285,10 +285,10 @@ class GetMapProbeApiTest(TestCase):
         other_format = MimeType.objects.create(mime_type="image/jpeg")
 
         for query, expected in (
-                (f"reference_system__id={self.reference_system.pk}", 1),
-                (f"format__id={self.format.pk}", 1),
-                (f"format__id={other_format.pk}", 0),
-                (f"reference_system__id={other_system.pk}", 0)):
+                (f"filter[reference_system__id]={self.reference_system.pk}", 1),
+                (f"filter[format__id]={self.format.pk}", 1),
+                (f"filter[format__id]={other_format.pk}", 0),
+                (f"filter[reference_system__id]={other_system.pk}", 0)):
             with self.subTest(query=query):
                 body = self._body(self.client.get(
                     f"{reverse(GET_MAP_PROBE_LIST)}?{query}"))

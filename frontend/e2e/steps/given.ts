@@ -49,6 +49,11 @@ Given("the {word} role has a token", async ({ world }, role) => {
 });
 
 Given("I am an anonymous user", async ({ page }) => {
+  // Anonymous means the context holds no session at all: the bdd project
+  // inherits the login state of the setup project, so clearing only the
+  // token keys of localStorage would leave the session cookie intact and the
+  // SPA would redirect /login to the dashboard.
+  await page.context().clearCookies();
   await page.evaluate((keys: string[]) => keys.forEach((key) => localStorage.removeItem(key)), SESSION_KEYS);
 });
 

@@ -470,14 +470,18 @@ records it answers with exactly such a request (`result_type="hits"`,
 
 ## Examples
 
+Both KVP examples are one HTTP request line each, wrapped onto the indented lines
+for readability only: a client sends them as one line. The parameter names of this
+binding are case-insensitive; the examples spell them as the standard does.
+
 **Count, then read.** A page answer carries the total in
 `numberOfRecordsMatched`; the total of a catalogue of 447773 records is asked for
 on its own with `resultType=hits`, never by paging. `maxRecords` is not part of
 that request: `get_records_request` adds it only when it has a value, so
 `maxRecords=0` is not a spelling this client has.
 
-```text
-GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecords&VERSION=2.0.2
+```http
+GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecords&VERSION=2.0.2 HTTP/1.1
     &typeNames=gmd:MD_Metadata&resultType=hits
     &outputSchema=http://www.isotc211.org/2005/gmd
     &elementSetName=summary&NAMESPACE=xmlns(gmd=http://www.isotc211.org/2005/gmd),xmlns(csw=http://www.opengis.net/cat/csw/2.0.2)
@@ -547,8 +551,8 @@ that was delivered, which is why the viewer pages by `next` and never by
 **Read one record.** The identifier is the one `md_metadata.xml` carries as its
 `fileIdentifier`, and it is the only thing a `GetRecordById` may be built from:
 
-```text
-GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecordById&VERSION=2.0.2
+```http
+GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecordById&VERSION=2.0.2 HTTP/1.1
     &Id=2c4d65c8-b56c-445d-8374-d3492a7d959e
     &outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full
 ```
@@ -642,13 +646,29 @@ path the note names which no longer exists. It needs no database, no network and
 schema location - the namespace URIs are compared as the strings they are.
 
 This module is the guard of the note and has to be green at every revision which
-touches the note or a fixture it cites. It is executed with
-`python manage.py test tests.django.registry.ows_lib.tests_csw_contract_fixtures`
-from ``backend/``, and it passes at the revision this note was last edited; CI
-re-runs it in the ``unit-tests`` shards of the quality-assurance workflow, which
-gates releases - the checks an ordinary pull request requires (script tests and
-the offline docs suite) do not run it, so the command above is what an edit to
-this note owes before it is offered for review.
+touches the note or a fixture it cites. Run it from ``backend/`` with
+`python manage.py test tests.django.registry.ows_lib.tests_csw_contract_fixtures`.
+
+Nothing here asks a reader to take a sentence on trust: what decides is a named
+check, not this paragraph. `scripts/test_docs_build.py` runs in the `repo-tooling`
+job of `.github/workflows/script-tests.yml`, which runs every `scripts/test_*.py`
+suite; the portal build, and with it the toctree entry of this note and the include
+which renders it, runs in the `portal` job of `.github/workflows/docs.yml`, which
+runs when a pull request to `master` or `develop` is opened, synchronized or
+reopened; this module runs in the `unit-tests` job of
+`.github/workflows/quality-assurance.yml`, which runs three shards and which
+`.github/workflows/release-promotion.yml` calls with the merge commit it verified.
+So the green to look for is what those jobs report for the commit under review:
+the checks named `scripts/ suites`, `build the portal` and `unit-tests`, the last of
+them once per shard. A claim of green inside this note is no substitute for them -
+and one difference between the three needs saying. The first two work on the
+runner's checkout; the third runs inside the ``django-tests`` container, to which
+`docker-compose.dev.yml` gives `./backend` of the checkout. The guard opens its
+subjects by path, so the checks which read this note skip there out loud rather than
+passing quietly, which makes a shard no evidence about the note itself: every run
+checks the fixtures, while the promises this note makes about them are checked by
+the run made from a tree which carries `docs/` - the command above, which is what an
+edit here owes before it is offered for review.
 
 ## Decisions this note leaves to a maintainer
 
@@ -697,8 +717,10 @@ A contribution against this contract is complete when:
 - backend and frontend tests cover the permitted and the forbidden behaviour -
   including a caller-supplied URL, a second host in a redirect, an unknown
   `outputSchema` and a non-`MD_Metadata` root;
-- the contract itself holds: `python manage.py test
-  tests.django.registry.ows_lib.tests_csw_contract_fixtures --noinput`, run in the
-  ``django-tests`` service of the development stack ({ref}`compose-profiles` in
-  the portal), and the documentation suite
-  `python3 scripts/test_docs_build.py` pass.
+- the contract itself holds: the guard of this note and the documentation suite
+  `python3 scripts/test_docs_build.py` pass. The guard is run from ``backend/`` of a
+  checkout which carries `docs/`: the ``django-tests`` service of the development
+  stack ({ref}`compose-profiles` in the portal) mounts only ``./backend``, so the
+  checks which read this note skip there;
+- the checks which run them are green for the commit under review: the checks named
+  `scripts/ suites`, `build the portal` and `unit-tests`.

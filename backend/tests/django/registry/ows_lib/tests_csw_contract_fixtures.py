@@ -10,8 +10,18 @@ documented shape is asserted here against the bytes.
 Nothing here touches the database, the network or an XML schema location: the
 namespace URIs are compared as the strings they are, which is exactly the rule the
 note gives for them.
+
+The fixtures travel with ``./backend``, so they are always readable. The note, the
+module sources its claims are anchored to and the workflows it credits a check to
+are above that directory, which ``docker-compose.dev.yml`` does not mount into
+``django-tests``; those reads are skipped out loud where the checkout is not in
+reach, as ``tests/django/test_http_security_settings.py`` does for its host files.
+So the run which is evidence about the note is the one made from a checkout which
+carries ``docs/``.
 """
+import os
 import re
+import unittest
 from pathlib import Path
 from urllib.parse import parse_qsl
 from xml.etree import ElementTree
@@ -29,8 +39,6 @@ GCO = "http://www.isotc211.org/2005/gco"
 XLINK = "http://www.w3.org/1999/xlink"
 
 DJANGO_TESTS = Path(__file__).resolve().parents[2]
-REPO = DJANGO_TESTS.parents[2]
-NOTE = REPO / "docs" / "csw-client.md"
 CSW_DATA = DJANGO_TESTS / "test_data" / "csw"
 RECORDS = CSW_DATA / "get_records.xml"
 HITS = CSW_DATA / "hits.xml"
@@ -39,8 +47,45 @@ POST_REQUEST = CSW_DATA / "get_records_post.xml"
 DOMAIN = CSW_DATA / "get_domain.xml"
 REFUSAL = CSW_DATA / "exception_operation_not_supported.xml"
 CAPABILITIES = CSW_DATA.parent / "capabilities" / "csw" / "2.0.2.xml"
-PREVIEW_PY = REPO / "backend" / "registry" / "helper" / "preview.py"
-ACTION_PY = REPO / "backend" / "registry" / "views" / "service.py"
+
+
+def _repository_root():
+    """The checkout this contract is stated about, or ``None`` without it.
+
+    Counting directories upwards from this file is what worked until the tree
+    around it changed: in ``django-tests`` the module lives at ``/opt/mrmap``, so
+    the same count names ``/opt`` - a directory which exists and holds nothing of
+    the checkout. Anchoring on the two directories a repository root is known by,
+    and letting ``MRMAP_REPO_ROOT`` name it where the layout is unusual, cannot
+    produce a root which is merely a parent of the container.
+    """
+    configured = (os.environ.get("MRMAP_REPO_ROOT") or "").strip()
+    candidates = ([Path(configured).expanduser()] if configured else []) + [
+        candidate for candidate in Path(__file__).resolve().parents]
+    return next((candidate for candidate in candidates
+                 if (candidate / "backend").is_dir()
+                 and (candidate / "docs").is_dir()),
+                None)
+
+
+REPO = _repository_root()
+
+
+def repo_file(*parts):
+    """A file above ``./backend``, or ``None`` where this tree is only ``backend``."""
+    return REPO.joinpath(*parts) if REPO else None
+
+
+NOTE = repo_file("docs", "csw-client.md")
+# the three sources the note anchors its claims to, and the files the own server
+# advertises with: all of them are above ``./backend``, so all of them are read
+# through ``host_file`` / ``host_document``
+PREVIEW_PY = repo_file("backend", "registry", "helper", "preview.py")
+ACTION_PY = repo_file("backend", "registry", "views", "service.py")
+CLIENT_PY = repo_file("backend", "registry", "ows_lib", "csw", "csw.py")
+# spelled as the file on disk is spelled
+SERVER_CAPABILITIES = repo_file("backend", "csw", "capabilitites.xml")
+SERVER_QUERYABLES = repo_file("backend", "csw", "queryables.py")
 
 # the KVP names of the note's parameter table, lower-cased: the binding spells them
 # case-insensitively, so the check below must not be case sensitive either
@@ -68,19 +113,113 @@ def shape(element):
             (element.text or "").strip())
 
 
-def fenced(language):
-    """The fenced code blocks of the note in one language."""
-    return re.findall(rf"^```{language}\n(.*?)^```",
-                      NOTE.read_text(encoding="utf-8"), re.DOTALL | re.MULTILINE)
+def _reaching(path, what):
+    """``path`` when this tree can read it, otherwise a skip saying so."""
+    if path is None or not path.is_file():
+        raise unittest.SkipTest(
+            f"{path} is not in reach of this tree, so {what} is only checkable "
+            f"where the whole checkout is mounted")
+    return path
+
+
+def host_file(path, what):
+    """Read a file above ``./backend``, or skip where this tree does not carry it.
+
+    The convention of ``tests/django/test_http_security_settings.py`` for a host
+    file: skip it out loud. Reading it by guess, or failing to even locate the
+    checkout it should be read from, would have the suite assert about a file it
+    has never seen - the one thing a green contract guard must never mean.
+    """
+    return _reaching(path, what).read_text(encoding="utf-8")
+
+
+def host_document(path, what):
+    """Parse a file above ``./backend``, or skip where this tree does not carry it."""
+    return parse(_reaching(path, what))
+
+
+def the_note():
+    """The contract note this module is the guard of."""
+    return host_file(NOTE, "what it promises")
+
+
+def fenced(language, at_least=1):
+    """The fenced code blocks of the note in one language, at least ``at_least`` of
+    them.
+
+    The minimum is a precondition, not a wish: every check below reads an example
+    out of these blocks, and a note which lost the example leaves such a check
+    looping over nothing - green while guarding nothing. A check which only forbids
+    something says so by asking for none.
+    """
+    blocks = re.findall(rf"^```{language}\n(.*?)^```",
+                        the_note(), re.DOTALL | re.MULTILINE)
+    if len(blocks) < at_least:
+        raise AssertionError(
+            f"the note carries {len(blocks)} fenced block(s) of {language!r}, "
+            f"fewer than the {at_least} its checks are meant to read")
+    return blocks
+
+
+def block_with(blocks, needle, what):
+    """The block of ``blocks`` which carries ``needle``.
+
+    An example the note no longer shows is a broken contract, not a check with
+    nothing to do. Naming the needle tells a reader which example went missing;
+    a bare ``next(...)`` of an empty search only reports ``StopIteration``.
+    """
+    try:
+        return next(block for block in blocks if needle in block)
+    except StopIteration:
+        raise AssertionError(
+            f"no fenced block of the note carries {needle!r}, so {what} has "
+            f"nothing to be checked against")
+
+
+def request_line(block):
+    """The request line of a fenced ``http`` example as ``(method, target, version)``.
+
+    The three parts of one are required, not assumed: a KVP example without them is
+    no example of the GET binding, and Pygments' HTTP lexer refuses it - which is
+    how a fence of this note once failed the documentation build.
+    """
+    try:
+        method, target, version = next(
+            line.strip() for line in block.splitlines() if line.strip()).split()
+    except (StopIteration, ValueError):
+        raise AssertionError(f"this block carries no HTTP request line:\n{block}")
+    return method, target, version
 
 
 def parameters(block):
-    """The query string of a fenced ``http`` example, folded over its continuation
-    lines and lower-cased in its keys, because KVP names are case-insensitive."""
-    request = "".join(line.strip() for line in block.splitlines())
-    query = request.split("?", 1)[1]
+    """The KVP parameters of a fenced ``http`` example.
+
+    The note wraps a long request onto continuation lines for readability only, so
+    they are folded back onto the target of the request line; keys are lower-cased,
+    because KVP names are case-insensitive - the note's own rule.
+    """
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
+    target = request_line(block)[1]
+    if "?" not in target:
+        raise AssertionError(f"this request line carries no query string:\n{block}")
+    query = target.split("?", 1)[1] + "".join(lines[1:])
     return {key.lower(): value for key, value in
             parse_qsl(query, keep_blank_values=True)}
+
+
+def kvp_example(action):
+    """The one KVP example of the note which asks ``action``.
+
+    A count and a page are two different requests and each is shown once; an
+    example which is missing is a broken contract, not a check with nothing to do.
+    """
+    matching = [block for block in fenced("http", at_least=2)
+                if f"REQUEST={action}" in block]
+    if len(matching) != 1:
+        raise AssertionError(
+            f"the note is to show exactly one KVP request for {action}, "
+            f"it shows {len(matching)}")
+    return matching[0]
 
 
 def document_in(blocks, marker):
@@ -98,10 +237,13 @@ class TheNoteNamesRealThings(SimpleTestCase):
 
     PATHS = re.compile(
         r"(?:backend|frontend|scripts|docs)/"
-        r"[\w./-]*\.(?:py|md|rst|json|xml|txt|tsx|ts)")
+        r"[\w./-]*\.(?:py|md|rst|json|xml|txt|tsx|ts)"
+        # the note names the jobs which guard it, and a job of a workflow which is
+        # not there is a guard which never runs
+        r"|\.github/workflows/[\w.-]+\.ya?ml")
 
     def test_every_path_the_note_names_exists(self):
-        note = NOTE.read_text(encoding="utf-8")
+        note = the_note()
         self.assertEqual(
             sorted({path for path in self.PATHS.findall(note)
                     if not (REPO / path).exists()}),
@@ -109,17 +251,19 @@ class TheNoteNamesRealThings(SimpleTestCase):
             msg="the note names a file which is not in the repository")
 
     def test_the_note_cites_the_discovery_documents(self):
-        note = NOTE.read_text(encoding="utf-8")
+        note = the_note()
+        # spelled from the ``backend`` directory the fixture was read from, so the
+        # citation is checked against the bytes this run actually has
         for name in (RECORDS, HITS, RECORD, POST_REQUEST, DOMAIN, REFUSAL,
                      CAPABILITIES):
-            self.assertIn(name.relative_to(REPO).as_posix(), note,
-                          msg=f"{name.name} is a fixture of the contract")
+            cited = "backend/" + name.relative_to(DJANGO_TESTS.parents[1]).as_posix()
+            self.assertIn(cited, note, msg=f"{cited} is a fixture of the contract")
 
     def test_the_note_points_at_the_one_implementation_of_each_rule(self):
         """Every rule the contract states has an authoritative implementation in
         this repository; a builder which reinvents one of them is the second
         implementation this note exists to prevent."""
-        note = NOTE.read_text(encoding="utf-8")
+        note = the_note()
         for authority in ("PreviewSession", "parse_untrusted",
                           "extras.permissions.allowed", "_catalogue_preview_paging",
                           "CatalogueServiceClient", "CSWBuilder", "OGCRequest",
@@ -128,18 +272,47 @@ class TheNoteNamesRealThings(SimpleTestCase):
                           msg=f"{authority} is the authoritative implementation "
                               f"of a rule this contract states")
 
+    # where the note sends a reader to a check, the job it credits has to be a job
+    # of the workflow it names, and the name to look for has to be the name that
+    # workflow reports: a green which is not the one promised is the green this
+    # note exists to rule out
+    ATTRIBUTES = re.compile(
+        r"`(?P<job>[\w-]+)`\s+job\s+of\s+`(?P<file>\.github/workflows/[\w.-]+\.ya?ml)`")
+    LOOKS_FOR = re.compile(r"the checks named (?P<names>.*?)\.\s", re.DOTALL)
+
+    def test_every_check_the_note_sends_a_reader_to_is_reported(self):
+        note = the_note()
+        files = sorted({match["file"] for match in self.ATTRIBUTES.finditer(note)})
+        self.assertTrue(files,
+                        msg="the note sends a reader to no job of no workflow")
+        workflows = {path: host_file(REPO / path, "the job credited to it is read from")
+                     for path in files}
+        for match in self.ATTRIBUTES.finditer(note):
+            self.assertRegex(
+                workflows[match["file"]], rf"(?m)^  {re.escape(match['job'])}:\s*$",
+                msg=f"{match['file']} has no job called {match['job']}")
+        reported = "\n".join(workflows.values())
+        for sentence in self.LOOKS_FOR.finditer(note):
+            names = re.findall(r"`([^`]+)`", sentence["names"])
+            self.assertTrue(names,
+                            msg="nothing is named to look for after 'the checks named'")
+            for name in names:
+                self.assertTrue(
+                    re.search(rf"(?m)^  {re.escape(name)}:\s*$", reported)
+                    or f"name: {name}" in reported,
+                    msg=f"no job of {' and '.join(files)} reports a check called "
+                        f"{name}")
+
 
 class TheKvpExamplesSendWhatTheTablePromises(SimpleTestCase):
     def test_examples_carry_the_service_identity_and_the_supported_version(self):
-        blocks = fenced("http")
-        self.assertTrue(blocks, msg="the note is to show at least one KVP request")
-        for block in blocks:
+        for block in fenced("http", at_least=2):
             params = parameters(block)
             self.assertEqual(params["service"], "CSW")
             self.assertEqual(params["version"], "2.0.2")
 
     def test_examples_send_no_parameter_the_table_does_not_name(self):
-        for block in fenced("http"):
+        for block in fenced("http", at_least=2):
             self.assertFalse(
                 parameters(block).keys() - DOCUMENTED_PARAMETERS,
                 msg="a request outside the parameter matrix must never leave the"
@@ -152,8 +325,7 @@ class TheKvpExamplesSendWhatTheTablePromises(SimpleTestCase):
         ``maxRecords=0`` is no spelling of a count - and a count which carries one
         is a page request wearing the wrong label.
         """
-        count = parameters(next(block for block in fenced("http")
-                                if "REQUEST=GetRecords" in block))
+        count = parameters(kvp_example("GetRecords"))
         self.assertEqual(count["resulttype"], "hits")
         self.assertNotIn("maxrecords", count)
         self.assertEqual(
@@ -169,16 +341,17 @@ class TheKvpExamplesSendWhatTheTablePromises(SimpleTestCase):
             element.attrib[f"{{{XLINK}}}href"]
             for element in parse(CAPABILITIES).iter()
             if f"{{{XLINK}}}href" in element.attrib}
-        for block in fenced("http"):
-            request = "".join(line.strip() for line in block.splitlines())
-            target = request.split()[1].split("?", 1)[0]
+        for block in fenced("http", at_least=2):
+            method, target, version = request_line(block)
+            self.assertEqual((method, version), ("GET", "HTTP/1.1"),
+                             msg="the GET binding is asked for as an HTTP request")
+            target = target.split("?", 1)[0]
             self.assertIn(target, advertised,
                           msg=f"{target} is no href of {CAPABILITIES.name}")
 
     def test_the_record_request_is_built_from_the_identifier_of_the_record(self):
         """One identifier means one thing: the ``fileIdentifier`` of the record."""
-        params = parameters(next(block for block in fenced("http")
-                                 if "REQUEST=GetRecordById" in block))
+        params = parameters(kvp_example("GetRecordById"))
         self.assertEqual(
             params["id"],
             parse(RECORD).findtext(tag(GMD, "fileIdentifier")
@@ -187,7 +360,7 @@ class TheKvpExamplesSendWhatTheTablePromises(SimpleTestCase):
                                         "outputschema", "elementsetname"})
 
     def test_every_documented_parameter_has_a_row_in_the_table(self):
-        note = NOTE.read_text(encoding="utf-8")
+        note = the_note()
         for name in ("service", "version", "request", "typeNames", "NAMESPACE",
                      "outputSchema", "elementSetName", "resultType", "maxRecords",
                      "startPosition", "constraint", "constraintLanguage", "SortBy",
@@ -226,16 +399,19 @@ class APageOfRecords(SimpleTestCase):
         contract only while that is the object ``catalogue_preview`` returns."""
         answered = re.search(
             r"def catalogue_preview\(.*?\n    return \{(?P<body>.*?)\}\s*\n",
-            PREVIEW_PY.read_text(encoding="utf-8"), re.DOTALL)
+            host_file(PREVIEW_PY, "the answer the note documents is this function's"),
+            re.DOTALL)
         self.assertIsNotNone(answered,
                              msg="catalogue_preview returns nothing readable")
-        shown = next(block for block in fenced("json") if '"matched"' in block)
+        shown = block_with(fenced("json"), '"matched"',
+                           "the answer of the preview")
         self.assertEqual(
             set(re.findall(r'"(\w+)":', answered.group("body"))) | {"source"},
             set(re.findall(r'"(\w+)":', shown)),
             msg="the documented answer differs from the returned one")
         self.assertIn('result["source"] = str(service.title)',
-                      ACTION_PY.read_text(encoding="utf-8"),
+                      host_file(ACTION_PY, "the note names this action as the "
+                                           "one that adds source"),
                       msg="source is added by the action, as the note says")
         self.assertIn(f"the {len(self.search)} gmd:MD_Metadata documents", shown,
                       msg="the example describes the records of this fixture")
@@ -520,27 +696,33 @@ class HowTheClientAlreadyReadsTheAdvertisement(SimpleTestCase):
     the capabilities. That advice is only true if the two really differ the way the
     note says, which is checked here against the source of the client."""
 
-    SOURCE = (REPO / "backend" / "registry" / "ows_lib" / "csw"
-              / "csw.py").read_text(encoding="utf-8")
+    @classmethod
+    def setUpClass(cls):
+        # read before Django's class level setup: a skip raised after it would
+        # leave that setup behind, since unittest never tears down a skipped class
+        source = host_file(CLIENT_PY, "how the client reads an advertisement "
+                                      "is in this source")
+        super().setUpClass()
+        cls.source = source
 
     def test_the_max_records_read_ignores_how_the_document_prefixes_it(self):
         """``advertised_max_records`` matches local names, so the same read works for
         every spelling of the ``ows`` prefix."""
-        self.assertIn("[local-name()='OperationsMetadata']", self.SOURCE)
-        self.assertIn("[local-name()='Constraint']", self.SOURCE)
+        self.assertIn("[local-name()='OperationsMetadata']", self.source)
+        self.assertIn("[local-name()='Constraint']", self.source)
         self.assertIn(r're.compile(r"^(\w+:)?maxrecords$", re.IGNORECASE)',
-                      self.SOURCE)
+                      self.source)
 
     def test_the_constraint_read_depends_on_the_prefixes_of_the_document(self):
         """The other read spells the prefix into the expression and resolves it
         through the document's own map - the difference the note points at."""
         self.assertRegex(
-            self.SOURCE,
+            self.source,
             r"\"\./ows:OperationsMetadata/ows:Operation\[@name='GetRecords'\]"
             r"/ows:Constraint/ows:Value\",\s*\n\s*namespaces=self\._capabilities_etree\.nsmap")
 
     def test_the_note_names_both_of_them(self):
-        note = NOTE.read_text(encoding="utf-8")
+        note = the_note()
         for method in ("advertised_max_records()", "get_records_constraints",
                        "queryable_type_name()"):
             with self.subTest(read=method):
@@ -556,8 +738,13 @@ class WhatOwnServerAdvertises(SimpleTestCase):
 
     @classmethod
     def setUpClass(cls):
+        # parsed before Django's class level setup, which a skip raised after it
+        # would leave behind: unittest never tears down a skipped class
+        root = host_document(SERVER_CAPABILITIES,
+                             "what this deployment's /csw advertises stands in "
+                             "this document")
         super().setUpClass()
-        cls.root = parse(REPO / "backend" / "csw" / "capabilitites.xml")
+        cls.root = root
 
     def constraints(self, operation_name):
         operations = {operation.get("name"): operation
@@ -575,7 +762,7 @@ class WhatOwnServerAdvertises(SimpleTestCase):
                          sorted(advertised["SupportedISOQueryables"]))
 
     def test_the_note_names_each_of_them(self):
-        note = NOTE.read_text(encoding="utf-8")
+        note = the_note()
         for name in self.ADVERTISED_ISO_QUERYABLES:
             with self.subTest(queryable=name):
                 self.assertIn(f"`{name}`", note)
@@ -583,7 +770,8 @@ class WhatOwnServerAdvertises(SimpleTestCase):
     def test_what_the_server_accepts_is_wider_than_what_it_advertises(self):
         """``FIELD_MAP`` answers spellings no capabilities document names, which is the
         reason the send is checked against the advertisement and not against the map."""
-        source = (REPO / "backend" / "csw" / "queryables.py").read_text(encoding="utf-8")
+        source = host_file(SERVER_QUERYABLES, "what the server accepts is in "
+                                              "this module")
         accepted = set(re.findall(r'^\s+"([^"]+)":', source, re.MULTILINE))
         self.assertTrue({"dc:title", "dc:abstract", "ows:BoundingBox", "dc:modified",
                          "dc:type", "AnyText"} <= accepted)

@@ -290,6 +290,29 @@ Python dependency-file coverage is unsupported until an exported lock or compati
 is verified. This does not mean binary scanning or a release gate
 has been implemented.
 
+Derivative images of third-party bases
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A Compose service that declares both ``build:`` and ``image:`` is a derivative
+of a third-party base. The daily monitoring builds it from its Dockerfile and
+scans the result as one target (``develop-wrapper-<service>``), which covers
+the base layers and the patched layers together and therefore replaces the
+upstream pull scan instead of duplicating it. The stable lane keeps scanning
+the published release's upstream pins, because that is what operators run.
+
+``docker/postgis/Dockerfile`` is the first derivative: it replaces the
+vendored ``gosu`` binary of ``postgis/postgis:19-3.7-alpine``. Upstream builds
+gosu as a copied-in Go binary on a toolchain whose embedded standard library
+carries the open crypto/tls findings (CVE-2025-68121, CVSS 10.0) that the
+monitoring reported against ``develop-compose-postgis``. gosu only execve's a
+command after dropping privileges and never speaks TLS, the upstream
+maintainer does not consider the class reachable, and the newest gosu release
+is still built on the affected toolchain - so no vendor update resolves it.
+Building the same gosu release on a fixed toolchain takes that binary from 66
+findings to one LOW (verified with the workflow's pinned Trivy); the
+``vuln-expires`` marker in the Dockerfile retires the replacement once
+upstream ships a fixed build.
+
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

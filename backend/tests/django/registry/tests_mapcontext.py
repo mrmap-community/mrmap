@@ -3,12 +3,16 @@ import threading
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
+from accounts.utils import ensure_anonymous_viewer
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.db import connection, connections, transaction
 from django.db.utils import OperationalError
 from django.test import RequestFactory, TestCase, TransactionTestCase
 from django.utils import timezone
+from extras.permissions import set_public
+from guardian.shortcuts import assign_perm
 from registry.models.mapcontext import MapContext, MapContextLayer, WMS_OFFERING_CODE
 from registry.models.metadata import Style
 from registry.models.service import Layer
@@ -27,13 +31,81 @@ LOCK_NOT_AVAILABLE = '55P03'
 
 
 class OwsContextExportTests(TestCase):
+    """The OWS Context export of one map context and who may read it (#1281).
+
+    The document is the content of the map context: the layer titles, styles
+    and extents, the operation ``href``s of the rendering and selection
+    services and the authors of the history. The endpoint therefore answers the
+    map context's own read decision - ``registry.view_mapcontext`` over the row
+    through ``extras.permissions.allowed``, the same answer the JSON:API detail
+    route gives - and refuses everybody else like an absent row. Before this
+    issue the export answered every caller, anonymous ones included.
+
+    The tests ask the endpoint as a caller does: the happy path below is
+    answered for ``User1``, whose group holds the view grant of map context 1
+    from ``setUp``, and the refusals name the actor which does not hold it.
+    """
     fixtures = ['test_users.json', 'test_keywords.json', 'test_crs.json',
                 'test_wms.json', 'test_mapcontext.json']
 
-    def export(self):
-        response = self.client.get('/mrmap-proxy/ows/1')
+    def setUp(self):
+        super().setUp()
+        # the rows of #739 which the fixture load flushes away: the anonymous
+        # request of the public axis needs its guardian user row (tests/AGENTS.md)
+        call_command('sync_role_definitions', verbosity=0)
+        ensure_anonymous_viewer()
+        self.member = get_user_model().objects.get(username='User1')
+        self.outsider = get_user_model().objects.get(username='User2')
+        # the map context is shared the way the platform shares it: a grant of
+        # the group the actor is a member of (Group1 of test_users.json)
+        assign_perm('registry.view_mapcontext',
+                    self.member.groups.get(name='Group1'),
+                    MapContext.objects.get(pk=1))
+        self.client.force_login(self.member)
+
+    def export(self, pk=1):
+        response = self.client.get(f'/mrmap-proxy/ows/{pk}')
         self.assertEqual(response.status_code, 200)
         return response.json()
+
+    def refuse(self, pk=1):
+        """Ask the export and expect the answer of a row which is not there."""
+        response = self.client.get(f'/mrmap-proxy/ows/{pk}')
+        self.assertEqual(response.status_code, 404)
+        # the refusal of map context 1 -- whose granted export does answer both
+        # of these markers (see test_metadata_and_hierarchy) -- carries nothing
+        # of the document it refuses
+        for content in (b'MapContext1', b'/api/registry/mapcontextlayers/'):
+            self.assertNotIn(content, response.content)
+
+    def test_anonymous_is_answered_like_an_absent_map_context(self):
+        self.client.logout()
+        self.refuse()
+
+    def test_a_user_without_the_view_grant_is_answered_like_an_absent_one(self):
+        # User2 is in Group2 and in Default-Permissions, which holds no view
+        # permission at all: neither axis of the facade answers for it
+        self.client.force_login(self.outsider)
+        self.refuse()
+
+    def test_the_grant_is_asked_per_map_context(self):
+        """The granted row is exported, its sibling stays out of reach."""
+        document = self.export()
+        self.assertEqual(document['properties']['subtitle'], 'MapContext1')
+        self.refuse(pk=2)
+
+    def test_the_public_grant_answers_the_anonymous(self):
+        set_public(MapContext.objects.get(pk=1), True)
+        self.client.logout()
+        document = self.export()
+        self.assertEqual(document['properties']['subtitle'], 'MapContext1')
+
+    def test_a_superuser_is_answered_without_holding_a_grant(self):
+        admin = get_user_model().objects.create_superuser(
+            username='mapcontext-export-admin', password='test')
+        self.client.force_login(admin)
+        document = self.export(pk=2)
+        self.assertTrue(document['features'])
 
     def test_metadata_and_hierarchy(self):
         document = self.export()

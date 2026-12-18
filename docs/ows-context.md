@@ -18,6 +18,18 @@ Resources are exported in MPTT preorder with numbered folder paths (`/0`,
 `/0/0`, `/0/1`). This retains sibling order and nesting at arbitrary depth without
 requiring nested GeoJSON features. IDs remain stable when a resource moves.
 
+## Access
+
+The export answers the map context's own read decision and to nobody else: the
+break-glass superuser, a platform-scoped role, an explicit `view_mapcontext`
+grant over the row or the public grant of the anonymous viewer group
+(`extras.permissions.allowed`). Everybody else is answered like an absent row,
+since a 403 would confirm that the context exists. One decision covers the
+whole document: the layers are CASCADE children of the context without a grant
+of their own. The operation `href`s name the services' own URLs, which the
+security proxy guards per request; they reach no caller which does not already
+hold the read decision over this document.
+
 ## Existing documents
 
 No database migration is needed. Re-exporting a stored MapContext produces the

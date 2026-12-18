@@ -2,53 +2,504 @@ import { expect } from "@playwright/test";
 
 import type { E2EWorld } from "./world";
 
-// The Then-async category of the step grammar (#1688): the interval and the
-// deadline live here in code, the feature file only names the terminal state.
-// A step that carried a timeout would make the Gherkin layer unmergeable
-// across machines of different speed.
+// Bounded async waiters of the Gherkin layer (#1693).
+//
+// The rule this module enforces: a Then waits with the native retrying
+// assertions of Playwright (`expect.poll`) against the observable API, with a
+// bounded deadline — never with a sleep. What a scenario waits for here is the
+// *observable* state of a background process; it never waits on a Celery worker
+// log, a queue, or a database row, because the API is the only state authority
+// the harness is allowed to read.
+//
+// The authority for the vocabulary and the wire shape is the backend itself:
+//   - `notify/enums.py` OPERATION_STATES and PROCESS_TYPES — `attributes.state`
+//     of a BackgroundProcess answers one of those string values, derived
+//     server-side by `OperationStateEnum.derive` from the stored status, the
+//     pending Celery results and the action_required flag. The harness reads
+//     that answer; it never re-implements the derivation.
+//   - `notify/filters.py` — the collection answers `filter[processType]`,
+//     `filter[relatedId.in]` and `sort=-dateCreated`, which is exactly the
+//     query `CollectionActivityCard.tsx` issues in the production UI.
+//   - The terminal states are `completed`, `failed` and `aborted`; `pending`
+//     is a *status*, not a state, and never settles anything.
 
-export const WAIT_TIMEOUT_MS = Number(process.env.E2E_WAIT_TIMEOUT ?? 180_000);
-export const WAIT_INTERVAL_MS = Number(process.env.E2E_WAIT_INTERVAL ?? 1_000);
+/** The `states` vocabulary of `notify/enums.py`. */
+export const OPERATION_STATES = [
+  "completed",
+  "failed",
+  "aborted",
+  "queued",
+  "action_required",
+  "retrying",
+  "running_indeterminate",
+  "running",
+] as const;
+export type OperationState = (typeof OPERATION_STATES)[number];
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const TERMINAL_STATES: readonly OperationState[] = ["completed", "failed", "aborted"];
+const STATES = new Set<string>(OPERATION_STATES);
+export const isOperationState = (value: unknown): value is OperationState => STATES.has(String(value));
+export const isTerminalState = (state: string): state is OperationState =>
+  TERMINAL_STATES.includes(state as OperationState);
 
-export type PollOptions = { timeout?: number; interval?: number };
-
-export const pollUntil = async (world: E2EWorld, label: string, probe: () => Promise<boolean>, options: PollOptions = {}) => {
-  const timeout = options.timeout ?? WAIT_TIMEOUT_MS;
-  const interval = options.interval ?? WAIT_INTERVAL_MS;
-  const deadline = Date.now() + timeout;
-  let last: unknown = "no attempt yet";
-  do {
-    try {
-      if (await probe()) return;
-      last = "the probe answered false";
-    } catch (error) {
-      last = error instanceof Error ? error.message : String(error);
-    }
-    await sleep(interval);
-  } while (Date.now() < deadline);
-  world.lastAsyncObservation = last;
-  throw new Error(`${label} did not happen within ${timeout} ms. Last observation: ${last}`);
+/**
+ * The progression "reaches" orders. A process observed further along the line
+ * has passed every state before it, which is what lets "reaches queued" pass
+ * without racing a fast worker; terminal states share the last rank because
+ * they are matched exactly, never by progression — that is what keeps a failed
+ * job from ever satisfying "completed".
+ */
+const REACH_ORDER: Record<OperationState, number> = {
+  queued: 0,
+  running: 1,
+  running_indeterminate: 1,
+  retrying: 1,
+  action_required: 1,
+  completed: 2,
+  failed: 2,
+  aborted: 2,
 };
 
-// The harness's own failure signal: a background process is reported over
-// /api/notify/background-processes, and a finished run is the only proof that
-// out-of-process work completed.
-export const backgroundProcessReachedState = async (world: E2EWorld, processType: string, state: string) => {
-  const response = await world.request.get(
-    `/api/notify/background-processes?sort=-dateCreated&page[size]=25&processType=${encodeURIComponent(processType)}`
+/** The `process_types` vocabulary of `notify/enums.py`. */
+export const PROCESS_TYPES = [
+  "backup",
+  "harvesting",
+  "map_context",
+  "monitoring",
+  "update",
+  "export",
+  "import",
+] as const;
+export type ProcessType = (typeof PROCESS_TYPES)[number];
+const TYPES = new Set<string>(PROCESS_TYPES);
+export const isProcessType = (value: unknown): value is ProcessType => TYPES.has(String(value));
+
+/**
+ * The known ways a scenario triggers a background process (#1693). One table
+ * entry per triggerable process type — the only entry today is the pinned
+ * update-job contract of `registry/urls.py`, which is also the only trigger
+ * whose wire document is pinned by a maintained test (the green behave feature
+ * `json:api/registry/service/wms/manual_update.feature`). A new trigger is
+ * added here, never inline in a step, and only when its POST is as pinned.
+ */
+export interface JobTrigger {
+  /** Where the created job record lives, for the independent completion check. */
+  readonly jobCollection: string;
+  /** Collection the acted-on record is resolved from, by its exact title. */
+  readonly resourceCollection: string;
+  /** JSON:API type of the acted-on record in the trigger document. */
+  readonly resourceType: string;
+  /** POST body builder; `resourceId` is the uuid of the record the job acts on. */
+  readonly trigger: (resourceId: string) => { data: unknown };
+}
+
+export const JOB_TRIGGERS: Record<string, JobTrigger> = {
+  update: {
+    jobCollection: "/api/registry/update/webmapservice-update-jobs",
+    resourceCollection: "/api/registry/wms",
+    resourceType: "WebMapService",
+    trigger: (resourceId) => ({
+      data: {
+        type: "WebMapServiceUpdateJob",
+        relationships: { service: { data: { type: "WebMapService", id: resourceId } } },
+      },
+    }),
+  },
+};
+
+export function triggerFor(processType: string): JobTrigger {
+  const trigger = JOB_TRIGGERS[processType];
+  if (!trigger)
+    throw new Error(
+      `no trigger is known for process type "${processType}" — triggerable types: ${Object.keys(JOB_TRIGGERS).join(", ")}`,
+    );
+  return trigger;
+}
+
+/** Deadline for one settle of an async process; env override for slow runners. */
+export const TIMEOUT_MS = Number(process.env.E2E_WAIT_TIMEOUT ?? 180_000);
+/** How often a bounded waiter re-reads the observable state. */
+export const INTERVAL_MS = Number(process.env.E2E_WAIT_INTERVAL ?? 1_000);
+/** Deadline for an answer which is made by the server rather than produced by
+ * a worker: the job's process row to appear at all (missing vs. pending), and
+ * the job record's completion stamp after the process said `completed`. */
+export const RESOLUTION_TIMEOUT_MS = Number(process.env.E2E_WAIT_RESOLUTION_TIMEOUT ?? 30_000);
+
+export interface BackgroundProcessRecord {
+  readonly id: string;
+  /** Always answered by the API: the serializer derives it from status + timestamps. */
+  readonly state: OperationState;
+  readonly status?: string;
+  readonly progress?: number | null;
+  readonly phase?: string | null;
+  readonly description?: string | null;
+  readonly errorSummary?: string | null;
+  readonly doneAt?: string | null;
+}
+
+interface JsonApiResource {
+  id?: unknown;
+  attributes?: Record<string, unknown>;
+}
+
+interface JsonApiDoc {
+  data?: JsonApiResource | JsonApiResource[];
+  errors?: Array<{ status?: string; code?: string; detail?: string }>;
+}
+
+interface ApiAnswer {
+  status(): number;
+  json(): Promise<unknown>;
+}
+
+/** The plain exception-report message the backend answers for a rejected request. */
+export async function apiError(response: ApiAnswer): Promise<string> {
+  let detail = "";
+  try {
+    const doc = (await response.json()) as JsonApiDoc;
+    detail = doc.errors?.map((error) => error.detail ?? error.code ?? "").filter(Boolean).join("; ") ?? "";
+  } catch {
+    /* a non-JSON error body still reports its status */
+  }
+  return `HTTP ${response.status()}${detail ? `: ${detail}` : ""}`;
+}
+
+function resources(doc: JsonApiDoc): Array<{ id: string } & Record<string, unknown>> {
+  const data = Array.isArray(doc.data) ? doc.data : doc.data ? [doc.data] : [];
+  return data.map((resource) => ({ id: String(resource.id), ...(resource.attributes ?? {}) }));
+}
+
+const JSONAPI_HEADERS = { Accept: "application/vnd.api+json" };
+
+async function collection<T>(
+  world: E2EWorld,
+  path: string,
+  params: Record<string, string> = {},
+): Promise<T[]> {
+  const query = Object.entries(params)
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+    .join("&");
+  const response = await world.request.get(query ? `${path}?${query}` : path, { headers: JSONAPI_HEADERS });
+  if (!response.ok()) throw new Error(`${path} answered ${await apiError(response)}`);
+  return resources((await response.json()) as JsonApiDoc) as T[];
+}
+
+/** The BackgroundProcess rows of one job, newest first. */
+export function listBackgroundProcesses(
+  world: E2EWorld,
+  processType: ProcessType,
+  relatedId: string,
+): Promise<BackgroundProcessRecord[]> {
+  return collection<BackgroundProcessRecord>(world, "/api/notify/backgroundprocess", {
+    "filter[processType]": processType,
+    "filter[relatedId.in]": relatedId,
+    sort: "-dateCreated",
+    "page[size]": "25",
+  });
+}
+
+/**
+ * The job records of one service, newest first (`filter[service]` is pinned by
+ * `WebMapServiceUpdateJobFilterSet`; the model orders by `-date_created`). The
+ * When step takes back unfinished jobs of the service before queueing, so the
+ * newest record is the one the scenario queued.
+ */
+export function listJobsForService(
+  world: E2EWorld,
+  processType: ProcessType,
+  relatedId: string,
+): Promise<BackgroundProcessRecord[]> {
+  return collection<BackgroundProcessRecord>(world, triggerFor(processType).jobCollection, {
+    "filter[service]": relatedId,
+    "page[size]": "25",
+  });
+}
+
+/** The observable state of one background process, read from the API. */
+export async function fetchBackgroundProcess(
+  world: E2EWorld,
+  processId: string,
+): Promise<BackgroundProcessRecord | undefined> {
+  const response = await world.request.get(`/api/notify/backgroundprocess/${processId}`, {
+    headers: JSONAPI_HEADERS,
+  });
+  if (response.status() === 404) return undefined;
+  if (!response.ok()) throw new Error(`background process ${processId} answered ${await apiError(response)}`);
+  const [record] = resources((await response.json()) as JsonApiDoc);
+  if (!record) return undefined;
+  if (typeof record.state !== "string")
+    // the serializer always answers `state`; a record without it cannot be
+    // waited on, and saying so beats polling an undefined state to the deadline
+    throw new Error(`background process ${processId} answered without an observable state`);
+  return record as unknown as BackgroundProcessRecord;
+}
+
+export interface WaitOptions {
+  /** Overall bounded deadline of the wait. */
+  timeout?: number;
+  /** Poll cadence. */
+  interval?: number;
+  /** Deadline for the job's process row to appear at all (missing vs. pending). */
+  resolutionTimeout?: number;
+  /** Process ids that existed before the scenario triggered the job. */
+  knownJobIds?: readonly string[];
+}
+
+/** What the waiter saw last — reported on a timeout instead of a bare expect failure. */
+export function describeObservation(record: BackgroundProcessRecord | undefined): string {
+  if (!record) return "no background process record observed";
+  const observed = record.state ?? record.status ?? "no state";
+  const progress = record.progress === undefined || record.progress === null ? "" : `, progress ${record.progress}`;
+  const phase = record.phase ? `, phase ${record.phase}` : "";
+  return `state "${observed}"${progress}${phase} (background process ${record.id})`;
+}
+
+export interface AsyncCorrelation {
+  readonly processType: string;
+  readonly relatedId?: string;
+  jobIds?: readonly string[];
+  lastObservation?: string;
+}
+
+/** The one diagnostic line every async failure reports: last observed state plus correlation. */
+export function asyncFailureMessage(correlation: AsyncCorrelation, detail: string): string {
+  const parts = [detail];
+  if (correlation.lastObservation) parts.push(`last observed: ${correlation.lastObservation}`);
+  const identity = [`processType=${correlation.processType}`];
+  if (correlation.relatedId) identity.push(`relatedId=${correlation.relatedId}`);
+  if (correlation.jobIds?.length) identity.push(`jobs=${correlation.jobIds.join(",")}`);
+  return `${parts.join("; ")} [${identity.join(", ")}]`;
+}
+
+/**
+ * Wait, bounded, for the background process of a triggered job to reach an
+ * expected observable state (#1693).
+ *
+ * The wait is the composition of two native retrying assertions, which is what
+ * makes the two failure classes distinguishable:
+ *
+ *  1. *resolve* — the process row of THIS job must appear. The step that
+ *     triggered the job captured the pre-existing process ids; everything new
+ *     under (processType, relatedId) belongs to the job. Zero new rows past the
+ *     resolution deadline answers "the job produced no background process at
+ *     all"; more than one answers "the correlation is ambiguous" — the waiter
+ *     refuses to guess which process a Then would be asserting on.
+ *  2. *settle* — the row is polled by id on `attributes.state`. "reaches" is
+ *     monotonic: a process observed past a transient expectation counts as
+ *     having passed it, while a terminal expectation is matched exactly. A
+ *     terminal state that is not the expected one throws inside the poll
+ *     callback, which stops `expect.poll` immediately: a failed job is
+ *     reported as failed without burning the remaining deadline. States which
+ *     have not progressed yet are tolerated until the deadline, which is the
+ *     bounded way of surviving a slow worker. (An observer of a state machine
+ *     can only wait for states which persist long enough to be answered —
+ *     scenarios wait on `queued` and the terminal states, not on a state a
+ *     fast worker may answer between two polls.)
+ *
+ * Sleeps, unbounded retries and a general polling framework are deliberately
+ * absent: each phase is one `expect.poll` with a deadline, and all reads are
+ * observable API answers addressed by the job's own id.
+ */
+export async function expectBackgroundProcessState(
+  world: E2EWorld,
+  processType: ProcessType,
+  relatedId: string,
+  expected: OperationState,
+  options: WaitOptions = {},
+): Promise<BackgroundProcessRecord> {
+  const {
+    timeout = TIMEOUT_MS,
+    interval = INTERVAL_MS,
+    resolutionTimeout = RESOLUTION_TIMEOUT_MS,
+    knownJobIds = [],
+  } = options;
+  const known = new Set(knownJobIds.map(String));
+  const correlation: AsyncCorrelation = { processType, relatedId };
+
+  // Phase 1 — the process row must appear (missing vs. pending).
+  let processId = "";
+  try {
+    await expect
+      .poll(
+        async () => {
+          const rows = (await listBackgroundProcesses(world, processType, relatedId)).filter(
+            (row) => !known.has(row.id),
+          );
+          if (rows.length > 1)
+            // Throwing stops the poll: an ambiguous correlation can never settle.
+            throw new Error(
+              `${rows.length} new background processes match (${rows.map((row) => row.id).join(", ")}) — ` +
+                "the scenario must trigger one job at a time",
+            );
+          correlation.jobIds = rows.map((row) => row.id);
+          return rows.length;
+        },
+        {
+          timeout: resolutionTimeout,
+          intervals: [interval],
+          message: `the ${processType} job never produced a background process for ${relatedId}`,
+        },
+      )
+      .toBe(1);
+    processId = String(correlation.jobIds?.[0]);
+  } catch (error) {
+    throw new Error(asyncFailureMessage(correlation, String(error)), { cause: error });
+  }
+
+  // Phase 2 — the observable state must reach the expectation: exactly for a
+  // terminal expectation, at-least for a transient one; fail fast on a
+  // different terminal state; tolerate bounded absence of progress.
+  let last: BackgroundProcessRecord | undefined;
+  try {
+    await expect
+      .poll(
+        async () => {
+          const record = await fetchBackgroundProcess(world, processId);
+          if (!record) return false;
+          last = record;
+          correlation.lastObservation = describeObservation(record);
+          if (record.state === expected) return true;
+          const observed = REACH_ORDER[record.state];
+          if (!isTerminalState(expected)) return observed > REACH_ORDER[expected];
+          if (isTerminalState(record.state))
+            // A terminal mismatch throws: expect.poll stops on a callback throw,
+            // so a failed job is reported as failed without waiting the deadline.
+            throw new Error(
+              `the ${processType} background process terminated as "${record.state}" while "${expected}" was expected` +
+                (record.errorSummary ? `: ${record.errorSummary}` : ""),
+            );
+          return false;
+        },
+        {
+          timeout,
+          intervals: [interval],
+          message: `the ${processType} background process never reached "${expected}"`,
+        },
+      )
+      .toBe(true);
+  } catch (error) {
+    throw new Error(asyncFailureMessage(correlation, String(error)), { cause: error });
+  }
+  return last as BackgroundProcessRecord;
+}
+
+/**
+ * Independently verify the business outcome of a completed job (#1693): the
+ * process answering `completed` is the *claim*; the job record answering a
+ * `doneAt` timestamp is a read-back of a different row than the process — the
+ * newest job of the service, which is the one the scenario queued because the
+ * When step took back every unfinished job of the service first. Bounded by the
+ * same rule as the waiter — `expect.poll`, deadline, no sleep.
+ */
+export async function expectJobRecordCompleted(
+  world: E2EWorld,
+  processType: ProcessType,
+  relatedId: string,
+  options: Pick<WaitOptions, "timeout" | "interval"> = {},
+): Promise<void> {
+  // The stamp lands with the completed status in the same worker write, so this
+  // observes an answer already made — its budget is the server-answer one, not
+  // a second job deadline.
+  const { timeout = RESOLUTION_TIMEOUT_MS, interval = INTERVAL_MS } = options;
+  try {
+    await expect
+      .poll(
+        async () => {
+          const [newest] = await listJobsForService(world, processType, relatedId);
+          return newest !== undefined && newest.doneAt !== undefined && newest.doneAt !== null;
+        },
+        {
+          timeout,
+          intervals: [interval],
+          message: `the ${processType} job of ${relatedId} never answered a doneAt timestamp`,
+        },
+      )
+      .toBe(true);
+  } catch (error) {
+    throw new Error(asyncFailureMessage({ processType, relatedId }, String(error)), { cause: error });
+  }
+}
+
+/**
+ * The uuid of the record a job acts on, resolved through the API by its exact
+ * title (`filter[title]`, pinned green by `list_webmapservices.feature`). The
+ * API answers the id — no fixture constant travels into a step.
+ */
+export async function resolveResourceId(
+  world: E2EWorld,
+  processType: ProcessType,
+  title: string,
+): Promise<string> {
+  const records = await collection<{ id: string }>(world, triggerFor(processType).resourceCollection, {
+    "filter[title]": title,
+  });
+  if (records.length !== 1)
+    throw new Error(
+      `the ${triggerFor(processType).resourceType} collection answers ${records.length} records titled "${title}" — the step needs exactly one`,
+    );
+  return records[0].id;
+}
+
+/**
+ * Queue one job of a process type for the record titled `title` (the When of
+ * #1693). The sequence is the one the pinned trigger contract requires:
+ *
+ *  1. resolve the record's uuid through the API;
+ *  2. take back update jobs which a previous scenario left unfinished — the
+ *     backend keeps at most one unfinished job per service, so an leftover
+ *     row would answer 400 and make the suite non-rerunnable;
+ *  3. capture the process ids which exist *before* the POST: the waiter of the
+ *     matching Then waits on nothing but the rows which are new after it, which
+ *     is how "job missing" stays distinguishable from "job pending" and a stale
+ *     process of a previous run can never be asserted on;
+ *  4. POST the pinned document and require the 201 it must answer.
+ */
+export async function queueJob(
+  world: E2EWorld,
+  processType: ProcessType,
+  title: string,
+): Promise<{ relatedId: string; knownJobIds: string[] }> {
+  const trigger = triggerFor(processType);
+  const relatedId = await resolveResourceId(world, processType, title);
+
+  // The backend keeps at most one unfinished job per service, so a row a
+  // previous scenario left behind would answer 400; take exactly those back —
+  // jobs of other services are none of this scenario's business.
+  const stale = (await listJobsForService(world, processType, relatedId)).filter(
+    (record) => record.doneAt === undefined || record.doneAt === null,
   );
-  if (!response.ok()) throw new Error(`background process list answered ${response.status()}`);
-  const body = (await response.json()) as { data?: { attributes?: { processType?: string; status?: string } }[] };
-  const match = (body.data ?? []).find((entry) => entry.attributes?.processType === processType);
-  if (!match) throw new Error(`no ${processType} background process in the latest 25`);
-  return match.attributes?.status === state;
-};
+  for (const job of stale) {
+    const deleted = await world.request.delete(`${trigger.jobCollection}/${job.id}`, { headers: JSONAPI_HEADERS });
+    if (!deleted.ok() && deleted.status() !== 404)
+      throw new Error(`the leftover ${processType} job ${job.id} could not be taken back: ${await apiError(deleted)}`);
+  }
 
-export const expectBackgroundProcessState = async (world: E2EWorld, processType: string, state: string) => {
-  await pollUntil(world, `background process ${processType} reaches ${state}`, () =>
-    backgroundProcessReachedState(world, processType, state)
+  const knownJobIds = (await listBackgroundProcesses(world, processType, relatedId)).map((record) => record.id);
+  // The session's CSRF pair (#1910): the token has to be the one in the jar
+  // this request context sends along with the POST — the browser context's jar
+  // is a different one. No `Origin` header is sent: the middleware only
+  // compares an origin which is present, and `write-path-csrf.spec.ts` pins
+  // both sides of that contract.
+  const csrf = (await world.request.cookies(trigger.jobCollection)).find(
+    (cookie) => cookie.name === "csrftoken",
   );
-  expect(world.lastAsyncObservation, "a finished async wait leaves no failure reason").toBeUndefined();
-};
+  if (!csrf)
+    throw new Error(
+      `the request context carries no csrftoken cookie for ${trigger.jobCollection} — ` +
+        "the scenario must authenticate through the API before queueing a job",
+    );
+  const response = await world.request.post(trigger.jobCollection, {
+    data: trigger.trigger(relatedId),
+    headers: {
+      ...JSONAPI_HEADERS,
+      "Content-Type": "application/vnd.api+json",
+      "X-CSRFToken": csrf.value,
+    },
+  });
+  // The trigger is an action of the scenario, so it belongs to the response log
+  // even though the page's network never saw it (world.recordAction).
+  world.recordAction("POST", trigger.jobCollection, response.status());
+  if (response.status() !== 201)
+    throw new Error(`queueing the ${processType} job for "${title}" answered ${await apiError(response)}, expected 201`);
+  return { relatedId, knownJobIds };
+}

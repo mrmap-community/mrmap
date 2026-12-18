@@ -118,6 +118,7 @@ npm run type-check         # the package's own tsc gate, no application imports
 npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
+npm run bdd:worker         # only the @worker tier — needs the stack's celery-worker (#1693)
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
 npm run contract           # the selector contract of #1690 and the step contract of #1691 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
@@ -130,7 +131,9 @@ Gherkin layer at all: Playwright finds no `bdd` project and reports success. It
 also excludes `@intentional-failure`: those scenarios assert something the
 application never renders or never omits, which is the proof that a red scenario
 fails the run loudly and leaves a trace. They are opt-in by name, never part of a
-green tier.
+green tier. The `@worker` tier is excluded from the default runs the same way:
+those scenarios wait for a real Celery worker to run a job, and the default
+stack runs no worker — see the worker tier below (#1693).
 
 Every run also writes the Cucumber-compatible reports of the Gherkin layer into
 `cucumber-report/` (gitignored): `cucumber.json` for machine consumers and
@@ -199,6 +202,59 @@ Reuse is demonstrated in a scenario, not in a table: the flow
 `dataset` (the metadata explorer) through identical step texts. What differs is
 one entry per resource in `support/paths.ts`, which is the whole cost of a new
 family.
+
+### Waiting for background work (issue #1693)
+
+Async server-side work — the update jobs of `notify.BackgroundProcess` — is
+observed, never slept on. A scenario queues a job with
+`When I queue the {word} job for the record named {string}` (the When resolves
+the record by its seeded title, takes back any unfinished job of that record
+through the API, and posts the trigger, asserting the `201` itself), and waits
+with `Then the {word} background process reaches {state}`. Both delegate to the
+single bounded waiter in `support/waiters.ts`, which is two chained
+`expect.poll` phases against the JSON:API — resolve the job's process row by
+`filter[processType]` + `filter[relatedId.in]` excluding the rows that already
+existed when the job was queued (missing vs. pending, with its own deadline),
+then poll that row by id on `attributes.state`. The state is read, never
+re-derived: the derivation belongs to `OperationStateEnum.derive` on the server,
+so the harness needs no mirror of it.
+
+What the waiter guarantees, and `specs/worker-waiter-contract.spec.ts` pins
+without a stack or a browser:
+
+* **fail fast** — a terminal state other than the expected one throws inside the
+  poll callback, which stops `expect.poll` immediately; a failed job is reported
+  as failed, with its `errorSummary` and the last observed state, without
+  burning the remaining deadline;
+* **bounded** — every wait has a deadline; the never-settling case reports the
+  last observation plus the correlation (`processType`, `relatedId`, process
+  ids), the missing case says the job never produced a process at all;
+* **no sleeps, no framework** — native retrying assertions only; there is no
+  polling loop, custom DSL or scheduler to maintain, and no step takes a
+  timeout parameter.
+
+"reaches" is monotonic for a transient expectation — a process observed past
+`queued` has passed it, so waiting for `queued` cannot race a fast worker — while
+a terminal expectation is matched exactly, which is what keeps a failed job from
+ever satisfying `completed`. On `completed` the Then additionally reads back the
+job record itself (a different row, via `filter[service]`) for its completion
+stamp: the business outcome is verified independently of the process state.
+
+The deterministic stack (`postgis redis mapserver backend frontend`) starts no
+Celery worker, so it can only ever answer the states the API itself derives —
+scenarios on it wait for `queued` and the HTTP answers, never for completion.
+Scenarios that need a job actually executed carry `@worker`, are excluded from
+every default tier, and run only via `npm run bdd:worker` against a stack that
+includes `celery-worker` (`docker-compose.prebuilt.yml` pins it). A `@worker`
+scenario silently passing on a workerless stack is impossible: the waiter
+reports the job as missing at its deadline.
+
+The bounded patience is configurable for slow runners: `E2E_WAIT_TIMEOUT`
+(default 180 s per settle), `E2E_WAIT_INTERVAL` (1 s) and
+`E2E_WAIT_RESOLUTION_TIMEOUT` (30 s for the answers the server itself makes —
+the row appearing, the completion stamp landing). The terminal Then raises the
+test's own timeout accordingly, so a slow worker produces the waiter's
+diagnosis, never a bare harness timeout.
 
 ## 5. The generic screen layer (issue #1690)
 

@@ -52,6 +52,18 @@ export class E2EWorld {
     this.responses.length = 0;
   }
 
+  /**
+   * The mutation a When step performs over the request context (#1693). The
+   * page's network never sees an `APIRequestContext` call — it is not browser
+   * traffic — so the layer which performs the action records its answer, and a
+   * Then can assert the observable HTTP result of the scenario's own call from
+   * the one response log. Reads are deliberately not recorded: polling the API
+   * is an observation, not an action of the scenario.
+   */
+  recordAction(method: string, url: string, status: number) {
+    this.responses.push({ url, method, status, headers: {} });
+  }
+
   /** The screen the browser is on, for the message of a list assertion. */
   get currentScreen(): string {
     return new URL(this.page.url()).pathname;
@@ -109,6 +121,33 @@ export class E2EWorld {
 
   rememberToken(role: string, token: string) {
     this.tokens.set(role, token);
+  }
+
+  /**
+   * The job the scenario queued through a When step (#1693). The When records
+   * the correlation (process type, related id, the process ids that already
+   * existed *before* the POST); the matching Then waits on exactly that job —
+   * never on "the newest process of that type", which could be a leftover of a
+   * previous scenario. Kept apart from `created`, which drives the record
+   * read-back of dataset tables.
+   */
+  queued?: { processType: string; relatedId: string; knownJobIds: string[] };
+
+  rememberQueuedJob(processType: string, relatedId: string, knownJobIds: string[]) {
+    this.queued = { processType, relatedId, knownJobIds };
+  }
+
+  /** The queued job a Then waits for; a missing entry names the mistake loudly. */
+  queuedJob(processType: string) {
+    if (!this.queued)
+      throw new Error(
+        `no ${processType} job was queued in this scenario — run the "I queue the <type> job for the record named <name>" When first`,
+      );
+    if (this.queued.processType !== processType)
+      throw new Error(
+        `the scenario queued a "${this.queued.processType}" job, not a "${processType}" one — a Then asserts on the job its When queued`,
+      );
+    return this.queued;
   }
 
   /** A client authenticated with the remembered machine token of a role (#835). */

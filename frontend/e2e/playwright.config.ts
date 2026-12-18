@@ -46,7 +46,12 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'off'
+    video: 'off',
+    // #1875: a machine audit and a pixel baseline need the rendered state to
+    // be the settled state. Transitions and animations are off for every
+    // project — axe never inspects a half-faded toolbar, and an element
+    // screenshot never catches a ripple mid-flight.
+    reducedMotion: 'reduce'
   },
   projects: [
     { name: 'setup', testMatch: /auth\.setup\.ts/ },
@@ -72,6 +77,7 @@ export default defineConfig({
     },
     {
       // The selector contract of #1690 and the step-library contract of #1691.
+      // Also the axe gate of #1875, which proves itself against fixture DOM.
       // Browser tests against a DOM shaped like the react-admin output the
       // adapter is written against — no stack, no login state, no seeded
       // database — because the failure modes they prove (absent, ambiguous,
@@ -84,14 +90,14 @@ export default defineConfig({
       // it also runs on a runner where the stack is absent.
       name: 'contract',
       testDir: './specs',
-      testMatch: /(selector|step)-contract\.spec\.ts/,
+      testMatch: /(selector|step)-contract\.spec\.ts|accessibility-gate\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] }
     },
     {
       name: 'chromium',
-      // the contract specs are the project above — with their own browser and without
-      // the login state they do not need
-      testIgnore: /(selector|step)-contract\.spec\.ts/,
+      // the contract specs are the project above — with their own browser and
+      // without the login state they do not need
+      testIgnore: /(selector|step)-contract\.spec\.ts|accessibility-gate\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], storageState: '.output/state.json' },
       dependencies: ['setup']
     }

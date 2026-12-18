@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import { createBdd, type DataTable } from "playwright-bdd";
 
 import { test } from "../support/fixtures";
+import { expectNoWcagViolations } from "../support/accessibility";
 import { fieldTableRows } from "../support/dataTable";
 import { SCREENS, resourceScreen } from "../support/paths";
 import type { E2EWorld } from "../support/world";
@@ -241,4 +242,26 @@ Then("a {word} request matching {string} is answered below 400", async ({ world 
   const matching = world.lastResponsesFor(new RegExp(pattern)).filter((entry) => entry.method === method.toUpperCase());
   expect(matching.length, `no ${method.toUpperCase()} request matching ${pattern} was recorded`).toBeGreaterThan(0);
   for (const entry of matching) expect(entry.status, `${entry.method} ${entry.url}`).toBeLessThan(400);
+});
+
+Then("the login form is shown", async ({ world }) => {
+  // The state the axe audit of the anonymous screen is about: react-admin
+  // renders the login page shell before its form mounts, and an audit of that
+  // shell sees nothing to fail (#1875 review, P1). The identity of the form is
+  // its password input — the field labels are translated, so the adapter names
+  // the element they belong to.
+  await expect(
+    world.ui.loginForm(),
+    "the login screen shows no credential form",
+  ).toBeVisible({ timeout: 30_000 });
+});
+
+Then("the current page has no automatically detectable WCAG A or AA violations", async ({ world }) => {
+  // The one accessibility assertion of the grammar (#1875): resource-neutral,
+  // so any feature may audit the state it just reached. The standard audited,
+  // the reporting and the baseline policy are decisions of
+  // `support/accessibility.ts`, not of this step — best-practice and
+  // incomplete results are attached but never gate, and the step says nothing
+  // about what axe cannot detect (README "What the audit does not cover").
+  await expectNoWcagViolations(world.page, test.info());
 });

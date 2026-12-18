@@ -62,6 +62,11 @@ NOTES = [
      "The live preview card on a service overview: what it fetches, what it"
      " cancels, and which state belongs to the preview rather than to the"
      " viewer."),
+    ("pygeoapi-cswfacade-evaluation", "pygeoapi-cswfacade-evaluation.md",
+     "The measured #1905 spike on pygeoapi's CSWFacade in front of MrMap's"
+     " ``/csw``: the requests the facade really emits, the conformance and"
+     " security gaps, and the go / no-go inputs. Research only - it takes no"
+     " dependency or architecture decision."),
 ]
 
 PAGE_HEADER = """<!-- Rendered by the portal from ``docs/{note}`` (#1597); this page

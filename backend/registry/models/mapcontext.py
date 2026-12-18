@@ -394,6 +394,20 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
             f"{service._meta.app_label}.view_{service._meta.model_name}",
             service, checker=checker)
 
+    def _bound_ows_offering(self, offering_layer, offering_builder,
+                            request, checker):
+        """The offering of one bound layer as ``(offering, degraded)``.
+
+        The operation ``href``s of an entry travel with the caller only while
+        the per-entry service decision holds; without it the entry is kept as
+        an explicit degraded entry instead of vanishing (#1281).
+        """
+        if not offering_layer:
+            return None, False
+        if not self._ows_layer_viewable(offering_layer, request, checker):
+            return None, True
+        return offering_builder(), False
+
     def as_ows_feature(self, request=None, folder=None, checker=None) -> dict:
         # mandatory attributes of ows feature
         ows_feature = {
@@ -418,22 +432,10 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
                 {"maxscaledenominator": self.layer_scale_max})
         ows_feature["properties"]["folder"] = folder if folder is not None else self.folder_name
 
-        # the operation hrefs of an entry travel with the caller only while
-        # the per-entry service decision holds; without it the entry is kept
-        # as an explicit degraded entry instead of vanishing (#1281)
-        rendering_offering = None
-        selection_offering = None
-        degraded = False
-        if self.rendering_layer_id:
-            if self._ows_layer_viewable(self.rendering_layer, request, checker):
-                rendering_offering = self.rendering_offering()
-            else:
-                degraded = True
-        if self.selection_layer_id:
-            if self._ows_layer_viewable(self.selection_layer, request, checker):
-                selection_offering = self.selection_offering()
-            else:
-                degraded = True
+        rendering_offering, rendering_degraded = self._bound_ows_offering(
+            self.rendering_layer, self.rendering_offering, request, checker)
+        selection_offering, selection_degraded = self._bound_ows_offering(
+            self.selection_layer, self.selection_offering, request, checker)
 
         offerings = [item for item in (rendering_offering, selection_offering)
                      if item]
@@ -445,7 +447,7 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
             if self.layer_style_id and rendering_offering:
                 offering["styles"] = [{"name": self.layer_style.name, "title": self.layer_style.title, "default": True}]
             ows_feature["properties"]["offerings"] = [offering]
-        if degraded:
+        if rendering_degraded or selection_degraded:
             ows_feature["properties"]["degraded"] = DEGRADED_ACCESS
 
         return ows_feature

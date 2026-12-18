@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import { createBdd } from "playwright-bdd";
 
 import { test } from "../support/fixtures";
+import { expectNoWcagViolations } from "../support/accessibility";
 import { SCREENS, resourceScreen } from "../support/paths";
 import type { E2EWorld } from "../support/world";
 import { resolveNamedValue } from "../support/namedValues";
@@ -208,4 +209,14 @@ Then("a {word} request matching {string} is answered below 400", async ({ world 
   const matching = world.lastResponsesFor(new RegExp(pattern)).filter((entry) => entry.method === method.toUpperCase());
   expect(matching.length, `no ${method.toUpperCase()} request matching ${pattern} was recorded`).toBeGreaterThan(0);
   for (const entry of matching) expect(entry.status, `${entry.method} ${entry.url}`).toBeLessThan(400);
+});
+
+Then("the current page has no automatically detectable WCAG A or AA violations", async ({ world }) => {
+  // The one accessibility assertion of the grammar (#1875): resource-neutral,
+  // so any feature may audit the state it just reached. The standard audited,
+  // the reporting and the baseline policy are decisions of
+  // `support/accessibility.ts`, not of this step — best-practice and
+  // incomplete results are attached but never gate, and the step says nothing
+  // about what axe cannot detect (README "What the audit does not cover").
+  await expectNoWcagViolations(world.page, test.info());
 });

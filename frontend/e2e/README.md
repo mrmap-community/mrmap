@@ -74,13 +74,13 @@ docker run --rm --network host --ipc=host \
   -v "$PWD/frontend/e2e:/e2e" -w /e2e \
   -v mrmap-e2e-node-modules:/e2e/node_modules \
   -e E2E_BASE_URL=http://localhost:18085 \
-  mcr.microsoft.com/playwright:v1.65.1-jammy \
+  mcr.microsoft.com/playwright:v1.66.1-jammy \
   bash -lc 'npm ci --no-audit --no-fund && npx playwright test'
 ```
 
 `--network host` reaches the published `frontend` port from the agent host's
 network namespace; the browsers live in the image (`PLAYWRIGHT_BROWSERS_PATH`
-is baked in), the test package is pinned to `@playwright/test` 1.65.1 matching
+is baked in), the test package is pinned to `@playwright/test` 1.66.1 matching
 the image. `npm ci` installs the harness — including `typescript`, so
 `npm run type-check` is a gate the package itself carries, not an import from
 the application. Artifacts land in `.output/` (gitignored): `results.json`,
@@ -269,3 +269,80 @@ exactly one of them red.
 npm run contract           # playwright test --project=contract — no stack, no login
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero
 ```
+
+## 6. The accessibility audit (issue #1875)
+
+One dependency does the auditing: `@axe-core/playwright` 4.14.1, which runs
+axe-core ~4.14.1 in the page — no second rule engine, no scoring system, no
+dashboard. Everything goes through `support/accessibility.ts`: the gate audits
+the normative tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`
+(verified against the axe-core version the lock file pins), and a green
+scenario claims exactly "axe found no automatically detectable A/AA violation
+in this state" — never WCAG, EN 301 549 or BITV conformance.
+
+**The Gherkin side.** One resource-neutral step of the grammar asserts the
+gate — `Then the current page has no automatically detectable WCAG A or AA
+violations` — and `features/accessibility.feature` runs it over the three
+states the stack renders deterministically: the login of an anonymous visitor,
+the authenticated wms and keyword lists with their navigation chrome, and the
+keyword registration form. `Given I am an anonymous user` drops the inherited
+login state (cookies included), so the login scan audits the form and not the
+dashboard it would redirect to.
+
+**Reporting.** Per audit, two sanitised JSON attachments ride with the
+scenario: the normative result (open violations plus the baseline-covered
+findings with their linked defect) and the advisories (`best-practice`
+heuristics and `incomplete` nodes — things axe could not decide). The
+advisories never gate: they are evidence for the manual review, not WCAG
+violations. Attachments carry rule id, impact, help URL and target only, and
+the run-wide scrub of `support/artifactReporter.ts` remains the second net.
+
+**The baseline.** `support/accessibilityBaseline.ts` is the only place a
+detected violation may be excused, and it starts empty on purpose: the first
+red audit is a finding to review, never a to-be-filed entry, and a *new*
+violation is red. An entry excuses one `<rule id>|<target>` fingerprint (or
+the bare rule id where the linked defect verifies a dynamic target), links a
+reviewed defect, and an entry which stops matching is annotated
+`stale-axe-baseline` until it is removed. No blanket rule suppression.
+
+**The gate proves itself.** `specs/accessibility-gate.spec.ts` runs in the
+`contract` project — no stack, no login — against DOM the harness controls:
+the known-good form passes repeatedly, the known-bad form (unlabeled input) is
+asserted red *inside the green tier*, and the baseline policy is unit-tested
+as a pure partition. The `@intentional-failure` twin of the known-bad state
+fails a run with a nonzero exit under its own tier:
+
+```bash
+npm run a11y:demonstrate   # known-bad fixture + snapshot regression: must exit nonzero
+```
+
+**Native pilots.** `specs/accessibility-pilots.spec.ts` brings the two native
+assertions of #1875 — `toMatchAriaSnapshot` and `toHaveScreenshot` — to one
+reviewed region of the real SPA, the keyword datagrid (deterministic seed,
+sorted first page, the region the selector contract of #1690 already pins).
+They carry `@pilot` and are excluded from `npm test` and `npm run bdd:smoke`
+until their baselines were generated once in the owning environment — the
+pinned `mcr.microsoft.com/playwright:v1.66.1-jammy` image, Desktop Chrome
+viewport, `reducedMotion: reduce` (set config-wide for exactly this), the en
+locale, the light theme and the acceptance seed. Regenerate, never hand-edit:
+
+```bash
+npm run a11y:pilot -- --update-snapshots   # fills the inline ARIA tree + the PNG
+```
+
+A deliberate snapshot regression (a row the seed does not hold) is part of the
+`@intentional-failure` tier above, so a content change cannot pass a stale
+baseline silently. The dashboard family stays with #1997/#1821 — no snapshot
+harness is duplicated here for it.
+
+**What the audit does not cover** — the manual gaps remain with the
+reviewers: keyboard operability, focus order and focus visibility (axe checks
+some of 2.4.x statically, never the tab sequence), the maps and the geometry
+editor (leaflet canvases are opaque to axe), charts, media, reading order,
+contrast of transient states, and every requirement beyond what axe
+auto-detects of A/AA. Sonar: the `sonarcloud` job of the quality-assurance
+workflow analyses the repository only where `vars.SONAR_ORGANIZATION`,
+`vars.SONAR_PROJECT_KEY` and `SONAR_TOKEN` are configured (forks and PRs
+without them skip it), and no accessibility-specific rules are visible from
+this repository — the machine accessibility gate of the frontend is therefore
+this axe audit, not the Sonar profile.

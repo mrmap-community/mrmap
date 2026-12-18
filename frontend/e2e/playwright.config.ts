@@ -46,7 +46,12 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'off'
+    video: 'off',
+    // #1875: a machine audit and a pixel baseline need the rendered state to
+    // be the settled state. Transitions and animations are off for every
+    // project — axe never inspects a half-faded toolbar, and an element
+    // screenshot never catches a ripple mid-flight.
+    reducedMotion: 'reduce'
   },
   projects: [
     { name: 'setup', testMatch: /auth\.setup\.ts/ },
@@ -83,14 +88,14 @@ export default defineConfig({
       // it also runs on a runner where the stack is absent.
       name: 'contract',
       testDir: './specs',
-      testMatch: /selector-contract\.spec\.ts/,
+      testMatch: /selector-contract\.spec\.ts|accessibility-gate\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] }
     },
     {
       name: 'chromium',
-      // the contract spec is the project above — with its own browser and without
-      // the login state it does not need
-      testIgnore: /selector-contract\.spec\.ts/,
+      // the contract specs are the project above — with their own browser and
+      // without the login state they do not need
+      testIgnore: /selector-contract\.spec\.ts|accessibility-gate\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], storageState: '.output/state.json' },
       dependencies: ['setup']
     }

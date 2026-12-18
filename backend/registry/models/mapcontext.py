@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from extras.permissions import allowed
 from mptt2.models import Node
 from registry.managers.mapcontext import (MapContextLayerManager,
                                           MapContextManager)
@@ -16,6 +17,11 @@ from simple_history.models import HistoricalRecords
 
 
 WMS_OFFERING_CODE = "http://www.opengis.net/spec/owc-geojson/1.0/req/wms"
+
+#: the marker of an entry whose service the viewer of an export may not read:
+#: the entry keeps its place in the hierarchy but no operation ``href`` of the
+#: upstream service travels with it (#1281)
+DEGRADED_ACCESS = "access"
 
 
 def latest_history(instance):
@@ -109,7 +115,16 @@ class MapContext(models.Model):
         history = latest_history(self)
         return history.history_date if history else None
 
-    def as_ows_context(self, request=None):
+    def as_ows_context(self, request=None, checker=None):
+        """The OWS Context GeoJSON document of this map context.
+
+        ``request`` is the request of the export which builds the absolute
+        ids; its user is the viewer the per-entry service decisions of
+        ``as_ows_feature`` are asked for. ``checker`` is that viewer's
+        shared ``ObjectPermissionChecker`` -- the caller which exports to a
+        request loads the guardian grants once and passes it here, so the
+        entries of one document never re-load them per row.
+        """
         # MPTT preorder preserves sibling order without loading ancestors at an
         # arbitrary fixed depth. Folder segments are viewer-compatible indexes.
         layers = sorted(self.map_context_layers.all(), key=lambda layer: (layer.mptt_tree_id, layer.mptt_lft))
@@ -120,7 +135,8 @@ class MapContext(models.Model):
             sibling_counts[parent] = index + 1
             folder = f"{folders.get(parent, '')}/{index}"
             folders[layer.pk] = folder
-            features.append(layer.as_ows_feature(request=request, folder=folder))
+            features.append(layer.as_ows_feature(
+                request=request, folder=folder, checker=checker))
         # mandatory attributes
         ows_context = {
             "type": "FeatureCollection",
@@ -356,7 +372,29 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
         history = latest_history(self)
         return history.history_date if history else None
 
-    def as_ows_feature(self, request=None, folder=None) -> dict:
+    def _ows_layer_viewable(self, offering_layer, request, checker) -> bool:
+        """Whether the viewer of an export receives ``offering_layer``'s
+        operation ``href``s.
+
+        Those ``href``s are the upstream service's own operation URLs with the
+        layer identifier and the style name in their query, so they are asked
+        over with the service's own view permission -- the same decision as
+        the service's API detail route. The context's grant says nothing about
+        the services its entries embed (#1281). An export without a request
+        has no viewer to decide for and answers no protected ``href``; the
+        endpoint always passes its request.
+        """
+        service = offering_layer.service if offering_layer else None
+        if service is None:
+            # nothing is protected on a row without a service; the offering
+            # builders answer for it exactly as they did before
+            return True
+        return allowed(
+            getattr(request, "user", None),
+            f"{service._meta.app_label}.view_{service._meta.model_name}",
+            service, checker=checker)
+
+    def as_ows_feature(self, request=None, folder=None, checker=None) -> dict:
         # mandatory attributes of ows feature
         ows_feature = {
             "type": "Feature",
@@ -380,16 +418,25 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
                 {"maxscaledenominator": self.layer_scale_max})
         ows_feature["properties"]["folder"] = folder if folder is not None else self.folder_name
 
-        offerings = []
-        rendering_offering = self.rendering_offering()
-        selection_offering = self.selection_offering()
+        # the operation hrefs of an entry travel with the caller only while
+        # the per-entry service decision holds; without it the entry is kept
+        # as an explicit degraded entry instead of vanishing (#1281)
+        rendering_offering = None
+        selection_offering = None
+        degraded = False
+        if self.rendering_layer_id:
+            if self._ows_layer_viewable(self.rendering_layer, request, checker):
+                rendering_offering = self.rendering_offering()
+            else:
+                degraded = True
+        if self.selection_layer_id:
+            if self._ows_layer_viewable(self.selection_layer, request, checker):
+                selection_offering = self.selection_offering()
+            else:
+                degraded = True
 
-        if rendering_offering:
-            offerings.append(rendering_offering)
-
-        if selection_offering:
-            offerings.append(selection_offering)
-
+        offerings = [item for item in (rendering_offering, selection_offering)
+                     if item]
         if offerings:
             # Both operations belong to the same offering; their active flags are
             # independent extensions used by the viewer.
@@ -398,5 +445,7 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
             if self.layer_style_id and rendering_offering:
                 offering["styles"] = [{"name": self.layer_style.name, "title": self.layer_style.title, "default": True}]
             ows_feature["properties"]["offerings"] = [offering]
+        if degraded:
+            ows_feature["properties"]["degraded"] = DEGRADED_ACCESS
 
         return ows_feature

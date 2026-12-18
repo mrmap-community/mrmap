@@ -2,6 +2,7 @@ from django.db.models.query import Prefetch
 from django.http import Http404
 from extras.permissions import allowed
 from extras.viewsets import JSONDetailView
+from guardian.shortcuts import ObjectPermissionChecker
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
 from registry.models.mapcontext import MapContext, MapContextLayer
 from registry.models.service import WebMapServiceOperationUrl
@@ -18,12 +19,13 @@ class OwsContextView(JSONDetailView):
     not exist, exactly like the detail route of
     ``extras.permissions.DjangoObjectPermissionsOrAnonReadOnly``.
 
-    One decision covers the whole document. ``MapContextLayer`` rows are
-    CASCADE children of the context without an owner or grant of their own, so
-    the context's view grant is the only statement of who may read them. The
-    operation ``href``s name the services' own URLs, which the security proxy
-    guards per request on its own; they reach no caller which does not already
-    hold the read decision over this document.
+    Within an answered document the entries which bind a service are decided
+    per entry (#1281): the operation ``href``s name the upstream services'
+    own URLs with the layer identifier in the query, and they travel only
+    with a caller the service's own ``view_webmapservice`` decision answers
+    yes to -- the same decision as the service's API detail route. Without it
+    the entry is kept as a degraded entry (``properties.degraded``) whose
+    hierarchy stays but which answers no upstream URL.
     """
 
     def get_object(self, queryset=None):
@@ -68,4 +70,19 @@ class OwsContextView(JSONDetailView):
 
     def get_data(self, context):
         map_context: MapContext = self.object
-        return map_context.as_ows_context(request=self.request)
+        # the viewer's checker loads the guardian grants of the embedded
+        # services once for the whole document, so the per-entry decisions of
+        # as_ows_feature answer from the cache (#1281); the prefetched layers
+        # already carry their services, so no further fetch loads them
+        user = getattr(self.request, 'user', None)
+        checker = None
+        if user is not None and user.is_authenticated:
+            checker = ObjectPermissionChecker(user)
+            services = set()
+            for layer in map_context.map_context_layers.all():
+                for entry_layer in (layer.rendering_layer, layer.selection_layer):
+                    if entry_layer is not None and entry_layer.service_id:
+                        services.add(entry_layer.service)
+            if services:
+                checker.prefetch_perms(services)
+        return map_context.as_ows_context(request=self.request, checker=checker)

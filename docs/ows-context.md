@@ -24,11 +24,15 @@ The export answers the map context's own read decision and to nobody else: the
 break-glass superuser, a platform-scoped role, an explicit `view_mapcontext`
 grant over the row or the public grant of the anonymous viewer group
 (`extras.permissions.allowed`). Everybody else is answered like an absent row,
-since a 403 would confirm that the context exists. One decision covers the
-whole document: the layers are CASCADE children of the context without a grant
-of their own. The operation `href`s name the services' own URLs, which the
-security proxy guards per request; they reach no caller which does not already
-hold the read decision over this document.
+since a 403 would confirm that the context exists.
+
+Within an answered document the entries which bind a service are decided per
+entry: the operation `href`s name the upstream service's own URLs with the
+layer identifier in the query, so they travel only with a caller the service's
+own `view_webmapservice` decision answers yes to — the same decision as the
+service's API detail route. Without it the entry is kept as an explicit
+degraded entry (`properties.degraded: "access"`) which retains its title,
+folder and scales but answers no upstream URL.
 
 ## Existing documents
 

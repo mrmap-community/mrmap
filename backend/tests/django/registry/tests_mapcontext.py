@@ -12,8 +12,9 @@ from django.db.utils import OperationalError
 from django.test import RequestFactory, TestCase, TransactionTestCase
 from django.utils import timezone
 from extras.permissions import set_public
-from guardian.shortcuts import assign_perm
-from registry.models.mapcontext import MapContext, MapContextLayer, WMS_OFFERING_CODE
+from guardian.shortcuts import assign_perm, remove_perm
+from registry.models.mapcontext import (
+    DEGRADED_ACCESS, MapContext, MapContextLayer, WMS_OFFERING_CODE)
 from registry.models.metadata import Style
 from registry.models.service import Layer
 from registry.views_ows.mapcontext import OwsContextView
@@ -44,6 +45,9 @@ class OwsContextExportTests(TestCase):
     The tests ask the endpoint as a caller does: the happy path below is
     answered for ``User1``, whose group holds the view grant of map context 1
     from ``setUp``, and the refusals name the actor which does not hold it.
+    Within an answered document the operation ``href``s of an entry are asked
+    over per entry with the bound service's own view grant (#1281): without it
+    the entry is kept as an explicit degraded entry answering no upstream URL.
     """
     fixtures = ['test_users.json', 'test_keywords.json', 'test_crs.json',
                 'test_wms.json', 'test_mapcontext.json']
@@ -64,9 +68,26 @@ class OwsContextExportTests(TestCase):
         self.client.force_login(self.member)
 
     def export(self, pk=1):
+        return self.export_response(pk).json()
+
+    def export_response(self, pk=1):
         response = self.client.get(f'/mrmap-proxy/ows/{pk}')
         self.assertEqual(response.status_code, 200)
-        return response.json()
+        return response
+
+    def grant_service_view(self, *layers):
+        """Share the services behind ``layers`` with the exporting member.
+
+        A map context grant says nothing about the services its entries
+        embed; the platform shares a service by granting its view permission
+        to a group the caller belongs to (#1281), which is what the export
+        asks per entry.
+        """
+        group = self.member.groups.get(name='Group1')
+        for layer in layers:
+            service = layer.service
+            assign_perm(f'{service._meta.app_label}.view_{service._meta.model_name}',
+                        group, service)
 
     def refuse(self, pk=1):
         """Ask the export and expect the answer of a row which is not there."""
@@ -107,6 +128,58 @@ class OwsContextExportTests(TestCase):
         document = self.export(pk=2)
         self.assertTrue(document['features'])
 
+    def test_a_member_without_the_service_grant_gets_a_degraded_entry(self):
+        """The context grant alone does not carry the upstream URLs (#1281).
+
+        The operation ``href``s name the upstream service's own URLs with the
+        layer identifier in the query; the holder of ``view_mapcontext`` who
+        does not hold ``view_webmapservice`` over the bound service is answered
+        an explicit degraded entry: the hierarchy stays, no URL travels.
+        """
+        response = self.export_response()
+        entry = response.json()['features'][0]
+        self.assertEqual(entry['properties']['degraded'], DEGRADED_ACCESS)
+        self.assertNotIn('offerings', entry['properties'])
+        # the entry is kept, not dropped: title, folder and the place in the
+        # hierarchy stay with the caller
+        self.assertEqual(entry['properties']['title'], 'mc1_node1')
+        self.assertEqual(entry['properties']['folder'], '/0')
+        # no upstream URL of the bound service travels with the degraded entry
+        self.assertNotIn(b'example.com/wms', response.content)
+        self.assertNotIn(b'SERVICE=WMS', response.content)
+
+    def test_the_service_grant_carries_the_operation_hrefs(self):
+        """The entry is answered in full to the holder of both grants."""
+        self.grant_service_view(MapContextLayer.objects.get(pk=1).rendering_layer)
+        response = self.export_response()
+        entry = response.json()['features'][0]
+        self.assertNotIn('degraded', entry['properties'])
+        offerings = entry['properties']['offerings']
+        self.assertEqual([offering['code'] for offering in offerings],
+                         [WMS_OFFERING_CODE])
+        operations = offerings[0]['operations']
+        self.assertEqual([operation['code'] for operation in operations],
+                         ['GetMap'])
+        self.assertIn('example.com/wms', operations[0]['href'])
+        self.assertIn(b'example.com/wms', response.content)
+
+    def test_revoking_the_view_grant_answers_like_an_absent_row(self):
+        """A grant taken back stops answering immediately (#1281)."""
+        self.export()
+        remove_perm('registry.view_mapcontext',
+                    self.member.groups.get(name='Group1'),
+                    MapContext.objects.get(pk=1))
+        self.refuse()
+
+    def test_revoking_the_publicity_answers_like_an_absent_row(self):
+        """The public grant taken back stops answering the anonymous too."""
+        map_context = MapContext.objects.get(pk=1)
+        set_public(map_context, True)
+        self.client.logout()
+        self.export()
+        set_public(map_context, False)
+        self.refuse()
+
     def test_metadata_and_hierarchy(self):
         document = self.export()
         self.assertEqual(document['id'], 'http://testserver/mrmap-proxy/ows/1')
@@ -131,6 +204,9 @@ class OwsContextExportTests(TestCase):
         style = Style.objects.create(layer=layer.rendering_layer, name='configured', title='Configured style')
         selection_layer = Layer.objects.filter(is_queryable=True).exclude(pk=layer.rendering_layer_id).first()
         self.assertIsNotNone(selection_layer)
+        # the operation hrefs travel with the holder of the services' own view
+        # grants, not with the context grant alone (#1281)
+        self.grant_service_view(layer.rendering_layer, selection_layer)
         # QuerySet update deliberately bypasses unrelated model scale validation.
         MapContextLayer.objects.filter(pk=1).update(
             layer_style=style, layer_scale_min=0, layer_scale_max=50000,
@@ -191,9 +267,13 @@ class OwsContextExportTests(TestCase):
             parent = child
         context = OwsContextView().get_queryset().get(pk=1)
         # Exporting the prefetched flat tree needs no recursive ancestor queries,
-        # including groups beyond the endpoint's former four-level preload.
+        # including groups beyond the endpoint's former four-level preload. The
+        # per-entry service decision is asked per entry of the same walk, so it
+        # is held still here like the offering builders: its own answer is the
+        # subject of the degraded-entry tests, not this query-count regression.
         with patch.object(MapContextLayer, 'rendering_offering', return_value=None), \
-                patch.object(MapContextLayer, 'selection_offering', return_value=None):
+                patch.object(MapContextLayer, 'selection_offering', return_value=None), \
+                patch.object(MapContextLayer, '_ows_layer_viewable', return_value=True):
             with self.assertNumQueries(0):
                 document = context.as_ows_context(request=RequestFactory().get('/'))
         deepest = next(feature for feature in document['features'] if feature['properties']['title'] == 'deep group 5')

@@ -24,6 +24,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    celery-capacity-telemetry
    celery-task-performance-export
    observability-inventory
+   retention-storage-inventory
    observability-integration
    celery-task-orm-audit
    outbound-ogc-request-audit
@@ -67,6 +68,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    release-lifecycle-dry-run
    schedule-optimization-v3
    code-quality
+   security-scanner-benchmark
    keyword-triggers
    systemtest-bdd-architecture
    definition_of_done

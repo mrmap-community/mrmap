@@ -119,8 +119,9 @@ npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
-npm run contract           # the selector contract of #1690 — no stack, no login
+npm run contract           # the selector contract of #1690 and the step contract of #1691 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
+npm run bdd:discovery      # the vocabulary check of #1691 — no browsers, no stack
 ```
 
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
@@ -142,7 +143,62 @@ scenario stays where Playwright puts it: `.output/<test-dir>/trace.zip`.
 Where to put a scenario, and what a step may say, is specified by #1688 (step
 grammar) and #1687 (waiting and assertion invariants): a step is one of
 `Given/When/Then` of the grammar, all UI knowledge lives in
-`support/adapters/`, and no step waits on a timeout or a CSS selector.
+`support/adapters/`, and no step waits on a timeout or a CSS selector. The
+authoritative text for both is
+`docs/source/development/systemtest-bdd-architecture.rst`; the subsection below
+is what #1691 added to prove the vocabulary half of it mechanically.
+
+### A bounded vocabulary, checked by the generator (issue #1691)
+
+The vocabulary is what `steps/` registers — `npm run bdd:steps` prints it, and a
+step no feature file reaches is deleted rather than kept "for later". That page
+states the rules in one place, including when a new step is justified and what no
+step may take over from the adapter; this section is only how they are enforced.
+
+`bddgen` already refuses an undefined step, so the interesting question is the
+rest of what the generator knows:
+
+| Case | What the generator reports |
+| --- | --- |
+| a step text no definition answers | `Missing step definitions`, plus the snippet |
+| two definitions match one text (expression + overlapping regex) | `Multiple definitions matched scenario step.` |
+| one pattern registered in two step files | the same message, naming both files |
+| a definition which cannot receive the table a scenario supplies | `Found step definitions with incorrect arguments` |
+
+```bash
+npm run bdd:discovery      # discovery/check.mjs — one bddgen run per case
+```
+
+It spawns the native generator per case (`bddgen -c playwright.discovery.config.ts
+--tags <case>`) and asserts the message the generator itself prints; it parses no
+Gherkin and knows no grammar. The cases live in `discovery/features/` behind
+their own config because the generator aborts the whole project at the first
+problem — a scenario which demonstrates a broken step would otherwise stop every
+real run before it reached a scenario. Nothing in `discovery/` is ever executed,
+and no tier runs its `@discovery:` tags. Its positive case is the shipped
+vocabulary itself, generated from `playwright.config.ts`.
+
+One limit is part of the contract, and the check pins it: a Data Table is a step
+*argument*, so its columns are invisible to discovery — `@discovery:data-table`
+requires that a malformed table generates **cleanly**. The shape is therefore
+validated by the step that consumes it: `Then the screen shows the field values:`
+reads its rows through `fieldTableRows` (`support/dataTable.ts`), which demands
+the header `field` and `value` as the *whole* header — a column named twice or a
+third column beside the two is a table whose extra cells no pair reads — at
+least one row, and no blank cell, and names the offending row when it does not
+get them. Each accepted pair is then asserted as the pairing it states, in one
+row of the show layout (`seesFieldValue` of the UI adapter), never as two
+independent text lookups which a record showing the two values under the other
+labels would satisfy. `specs/step-contract.spec.ts` proves both directions — the
+accepted pairing and each refused shape — without a stack or a browser session,
+in the same `contract` project as the selector contract.
+
+Reuse is demonstrated in a scenario, not in a table: the flow
+`Two resource families answer the same step definitions` in
+`features/resource-screens.feature` runs `wms` (the service datagrid) and
+`dataset` (the metadata explorer) through identical step texts. What differs is
+one entry per resource in `support/paths.ts`, which is the whole cost of a new
+family.
 
 ## 5. The generic screen layer (issue #1690)
 
@@ -162,7 +218,7 @@ translation catalog can drift here. There is no resource registry module, no lab
 table, no per-resource adapter class and no schema diagnostic — each was a second
 source of truth for a fact `SCREENS` or the live DOM already answers.
 
-Four rules hold the layer honest:
+Five rules hold the layer honest:
 
 - **No counting of our own.** Every assertion is a native Playwright assertion on
   a strict locator, so a control that renders late is waited for and a control
@@ -209,6 +265,19 @@ Four rules hold the layer honest:
   is Playwright's strict-mode error. Names are matched escaped and anchored
   ("export" beside "Exportieren", never one for the other), and the row and
   dialog action vocabularies are validated at runtime.
+- **A field/value pair is one row of the show layout.** `seesFieldValue(field,
+  value)` — the assertion of `Then the screen shows the field values:` — is
+  answered by the single element which holds the label the app renders for the
+  field *and* the value the scenario names: the row `SimpleShowLayout` builds
+  around each of its fields (`RaSimpleShowLayout-row`, a documented selector
+  exception) with the label of `Labeled` (`RaLabeled-label`) inside it and the
+  value in a descendant which neither is that label nor contains it. Two
+  `seesText` calls cannot state the association: they are satisfied by a record
+  titled "Beta" whose abstract is "Alpha" answering Title="Alpha" (#1691
+  review). Both halves are matched exactly and anchored, the lookup is scoped to
+  `screenRegion()` — the rows of the chrome around the record are not its rows —
+  and a field the screen renders twice is reported by the count, not resolved
+  with `first()`.
 
 The steps of this layer are `When I open the record … of <resource>`,
 `When I switch the language to <language>` and the `Then … offers the … action` /
@@ -240,14 +309,17 @@ close that gap, and both are red by construction:
   cells of `DatagridRow`, the datagrid's links with their `aria-label`, the
   explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
   state class, the `ListWithDialogs` dialog whose `aria-labelledby` names the
-  title of `DialogHeader`), covering the failure modes a healthy application
-  cannot produce — absent, wrong role, a row of the aside rather than of the
-  list region, a prefix title ("WMS1" beside "WMS10"), an abstract *exactly*
-  equal to another title, an explorer row titled "WMS1 Ost" quoting "WMS1" in
-  its abstract, two equal-name rows of which only one renders the action,
-  duplicates, late rendering, the sole wrong dialog, a dialog of a longer-named
-  record whose body reads the intended title exactly, two dialogs of one title,
-  and step words outside the vocabulary. One of them runs every probe of the
+  title of `DialogHeader`, the `RaSimpleShowLayout-row` of `SimpleShowLayout`
+  with the `RaLabeled-label` of `Labeled`), covering the failure modes a healthy
+  application cannot produce — absent, wrong role, a row of the aside rather
+  than of the list region, a prefix title ("WMS1" beside "WMS10"), an abstract
+  *exactly* equal to another title, an explorer row titled "WMS1 Ost" quoting
+  "WMS1" in its abstract, two equal-name rows of which only one renders the
+  action, duplicates, late rendering, the sole wrong dialog, a dialog of a
+  longer-named record whose body reads the intended title exactly, two dialogs of
+  one title, a value which sits under the label of another field, a field row
+  whose label the field's own `Labeled` nests below the row, and step words
+  outside the vocabulary. One of them runs every probe of the
   negative feature against the DOM of a healthy screen and asserts that the very
   locator whose absence the probe claims resolves to exactly one control there:
   a locator which matched nothing could otherwise turn a deliberate failure

@@ -12,7 +12,8 @@
     "bdd:demonstrate": "bddgen && E2E_INTENTIONAL_FAILURE=1 playwright test --project=bdd --grep '@intentional-failure'",
     "a11y:pilot": "bddgen && playwright test --grep '@pilot'",
     "a11y:demonstrate": "bddgen && playwright test --grep '@intentional-failure' --project=contract --project=chromium",
-    "bdd:steps": "bddgen export"
+    "bdd:steps": "bddgen export",
+    "bdd:discovery": "node discovery/check.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

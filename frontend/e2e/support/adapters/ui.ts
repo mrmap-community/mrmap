@@ -17,10 +17,13 @@ import type { ListShape, ResourceScreen } from "../paths";
 // rows, the `MuiTypography-subtitle1` title element `ExplorerView` renders in
 // the row's `ListItemButton` (`explorerRowContaining`), the `Mui-selected` state
 // class which is the only rendered fact of an explorer row's selection
-// (`explorerRowSelected`), and the element a dialog's `aria-labelledby` names
-// (`dialogFor`) — an ARIA reference rather than a class, and the password input
+// (`explorerRowSelected`), the element a dialog's `aria-labelledby` names
+// (`dialogFor`), an ARIA reference rather than a class, the password input
 // of react-admin's `LoginForm` (`loginForm`), whose field labels are translated
-// and therefore name nothing a scenario may carry.
+// and therefore name nothing a scenario may carry, and the
+// `RaSimpleShowLayout-row` `SimpleShowLayout` gives each of its fields beside the
+// `RaLabeled-label` element `Labeled` renders for it (`fieldValueRow`, which
+// pairs a field with its value).
 
 /**
  * The two languages the application offers — `getLocales()` of
@@ -370,6 +373,64 @@ export class UiAdapter {
 
   text(): Promise<string> {
     return this.page.evaluate(() => document.body.innerText);
+  }
+
+  /**
+   * The row in which the screen shows one field of the shown record together
+   * with `value` — the association a step asserts about a field, which the two
+   * text lookups `seesText(field)` and `seesText(value)` cannot make: they are
+   * satisfied by any screen that renders both strings anywhere, so a record
+   * titled "Beta" whose abstract is "Alpha" answers a step naming Title="Alpha"
+   * (#1691 review). Both halves of the claim are therefore decided by one
+   * element, and the only element holding a field and its value together is the
+   * row `SimpleShowLayout` builds around each of its children.
+   *
+   * Documented exception (show field row): the row is the class
+   * `SimpleShowLayout` gives the `Labeled` it wraps each field in
+   * (`RaSimpleShowLayout-row`) and its label is the element `Labeled` renders
+   * for the field (`RaLabeled-label`) — both literal classes of the pinned
+   * components, like the exceptions named at the top. `Labeled` puts no class of
+   * its own on its root, so the row class is the only anchor the pair has, and a
+   * field which brings its own `Labeled` — `RecordFields` and `ServiceDetailsCard`
+   * do — nests the label one level deeper, which is why the label is looked for
+   * *inside* the row rather than as its direct child.
+   *
+   * The label decides *which* row and is matched exactly: the row of a longer
+   * label is not the row of the field the step names. The value is matched in a
+   * descendant of that row which neither is the label nor contains it — a value
+   * read out of the label itself, or out of an element whose text is the label
+   * beside the answer, is the label being read back, not an answer the record
+   * gave.
+   *
+   * Scoped to `screenRegion()`: a show screen renders exactly one record, so the
+   * rows of the screen are the rows of that record, and a same-labelled row of
+   * the chrome around it never answers. A field which renders twice answers its
+   * own count for `seesFieldValue` to report — nothing here picks one with
+   * `first()`.
+   */
+  fieldValueRow(field: string, value: string): Locator {
+    const label = ".RaLabeled-label";
+    return this.screenRegion()
+      .locator(".RaSimpleShowLayout-row")
+      .filter({ has: this.page.locator(label, { hasText: exactName(field) }) })
+      .filter({
+        has: this.page.locator(`*:not(${label}):not(:has(${label}))`, {
+          hasText: exactName(value),
+        }),
+      });
+  }
+
+  /**
+   * The assertion of one field/value pair: exactly one row of the show layout
+   * answers it. The message and the render deadline stay with the rendering rule
+   * they belong to, so the step which asks for the pair names neither a selector
+   * nor a timeout — the same shape as `seesText`.
+   */
+  async seesFieldValue(field: string, value: string) {
+    await expect(
+      this.fieldValueRow(field, value),
+      `the screen shows no value "${value}" of the field "${field}"`,
+    ).toHaveCount(1, { timeout: 30_000 });
   }
 
   async seesText(text: string) {

@@ -1,5 +1,8 @@
 node_modules/
 .output/
+# the outputDir of the discovery config of #1691: it never executes a test, but
+# Playwright owns the directory it is given
+.output-discovery/
 .features-gen/
 test-results/
 playwright-report/

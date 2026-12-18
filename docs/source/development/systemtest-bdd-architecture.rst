@@ -168,14 +168,23 @@ application build (own pinned ``package.json``, outside the
 
    frontend/e2e/
      features/     Gherkin .feature files, one per business journey
-     steps/        step definitions grouped by the seven categories
+     steps/        step definitions, one file per Gherkin keyword plus the
+                   hook file; the seven categories below are how a step is
+                   judged, not the file layout
      support/      shared plumbing: world and context, adapters, waiters,
-                   redaction; no selector an adapter owns is duplicated here
+                   redaction, the Data Table contract; no selector an
+                   adapter owns is duplicated here
      specs/        existing plain specs (performance and platform boot),
                    preserved per "Anti-duplication"
+     discovery/    the step-discovery cases of #1691 and the check which
+                   runs them through the generator; deliberately broken,
+                   never executed, never part of a scenario tier
      helpers/      fixtures.ts (seeded ids and titles), session.ts
      acceptance_seed.py
      playwright.config.ts   gains the BDD project beside setup/chromium
+     playwright.discovery.config.ts   the same generator over
+                   ``discovery/features`` alone, so a case which documents a
+                   broken vocabulary cannot turn a real run red
 
 Gherkin files carry no UUID, no CSS selector and no timeout. Those live
 in ``helpers/fixtures.ts``, the adapters and the step layer - which is
@@ -190,61 +199,179 @@ Seven categories, a closed set - the same discipline that keeps
 ``backend/tests/behave/steps/steps.py`` small: search before adding a
 step, reuse beats invention.
 
+The complete vocabulary is generated, not maintained: ``npm run
+bdd:steps`` (``bddgen export``) prints every registered signature
+straight from ``steps/*.ts`` - the sole authority, 45 definitions at the
+SHA of this page. A step which the export does not list does not exist,
+and no step may be documented here before it is defined. The table is
+the export's reading map, not a second catalogue: each signature is
+copied verbatim from the export, grouped by category, and the table
+carries the wordings a scenario writes today or an open issue is
+contractually owed; a registered signature which is neither written nor
+owed is answerable to the export and to the unused-step rule below, not
+to this page. What a step *does* belongs to the layers below it -
+``support/paths.ts`` resolves a resource to a screen, the adapter of
+"Resource adapters" owns the selectors - so this page names neither a
+route nor a selector.
+
 .. list-table::
    :header-rows: 1
-   :widths: 16 44 40
+   :widths: 14 46 40
 
    * - Category
-     - Shape (business-readable English)
-     - Maps to
+     - Executable signature
+     - Written by a scenario today
    * - Given-auth
-     - ``Given I am signed in as "<role>"``;
-       ``Given I am an anonymous visitor``
-     - the storage states of ``support/session.ts``, one per role
+     - ``Given the acceptance stack answers``;
+       ``Given I am authenticated as {word} through the API``;
+       ``Given I am an anonymous user``;
+       ``Given the {word} role has a token``
+     - ``Given the acceptance stack answers`` - the three role steps
+       are written by the per-role journeys of #1692
    * - Given-state
-     - ``Given the "<resource>" list``;
-       ``Given the record "<name>" of "<resource>"``
-     - a resource adapter; only ever the deterministic seeded state
+     - ``Given the seed data is visible to me``;
+       ``Given the title of the seeded {word} is known to me``
+     - *(none yet - the create flow of #1692)*
    * - When-nav
-     - ``When I open the "<menu entry>" screen``;
-       ``When I search for "<term>"``
-     - navigation by accessible name, never a raw URL with a fixed id
+     - ``When I open the {screen} screen``;
+       ``When I open the list of {word}``;
+       ``When I open the record {string} of {word}``;
+       ``When I open the path {string}``;
+       ``When I search for {string}``
+     - ``When I open the record "{seed.wms.title}" of wms``
    * - When-form
-     - ``When I fill in:`` (Data Table: label, value);
-       ``When I press "<button>"``
-     - ``getByLabel`` and ``getByRole`` over MUI and React-Admin
-       accessible names
+     - ``When I open the create form of {word}``;
+       ``When I fill the form field {string} with {string}``;
+       ``When I choose {string} for the form field {string}``;
+       ``When I submit the form``
+     - *(none yet - the create flow of #1692, whose Data Table contract
+       is below)*
    * - Then-outcome
-     - ``Then I see "<text>"``; ``Then I see <n> rows``;
-       ``Then I see the fields:`` (Data Table);
-       ``Then the row "<x>" shows "<value>"``
-     - visible outcomes; row counts allowed, order only where a sort is
-       the behaviour under test
+     - ``Then I should see {string}``;
+       ``Then the list answers with rows``;
+       ``Then the list shows the record named {string}``;
+       ``Then the screen shows the field values:`` (Data Table);
+       ``Then the {string} dialog of the record {string} of {word} is open``;
+       ``Then the record {string} of {word} is selected``
+     - ``Then the list shows the record named "{seed.dataset.title}"``
    * - Then-async
-     - ``Then the background process for "<action>" finishes``;
-       ``Then the service "<x>" becomes running``
-     - ``support/waiters.ts``: bounded state-based polling; interval and
-       deadline live in code, the terminal state is the assertion
+     - ``Then every API call of the scenario is answered below 400``;
+       ``Then a {word} request matching {string} is answered below 400``;
+       ``Then the {word} background process reaches {word}``
+     - ``Then every API call of the scenario is answered below 400`` -
+       the background-process step is #1693's
    * - Then-never
-     - ``Then no error alert appears``
-     - the existing ``expectNoForbiddenAlert`` over ``FORBIDDEN_ALERTS``
-       in ``helpers/session.ts``
+     - ``Then I should not see {string}``;
+       ``Then the {string} action of the record {string} of {word} is missing``;
+       ``Then no error alert appears``; ``Then the write is refused``
+     - ``Then no error alert appears``; the absence probe of
+       ``selector-negatives.feature`` writes the pair
+       ``Then the record "<record>" of <resource> offers the "<action>" action``
+       and its negative counterpart
 
-Three rules keep the grammar small:
+A row whose third column names an issue is the executable form of what
+that issue is contractually owed - the step is registered so its
+consumer writes the same English, and the discovery check below keeps it
+resolvable. It is the one exception to "added with its consumer" below,
+and it does not survive that issue: a definition still unwritten after
+#1692 and #1693 have landed is deleted, not documented.
+
+Reuse is what the grammar is for, and it is demonstrated rather than
+claimed: ``frontend/e2e/features/resource-screens.feature`` runs one
+scenario over the service datagrid (``wms``) and the metadata explorer
+(``dataset``) in which not one step is written for either family - the
+same ``When I open the list of {word}``, the same
+``Then the list shows the record named {string}``, the same
+``Then the screen shows the field values:``. A second resource family
+costs an entry in ``support/paths.ts``, not a second vocabulary; #1692
+adds the create flow and #1693 the asynchronous assertions over the
+steps that are already here.
+
+**Data Tables belong to the step which consumes them.** A table is a step
+argument, not part of the step text, so nothing in the Gherkin layer can
+say whether it is well-formed - see "Step discovery" below. A step which
+takes a table therefore validates its shape itself and names the
+offending row, which is the only way a broken table becomes a readable
+failure instead of an assertion about nothing. The one shipped table
+step, ``Then the screen shows the field values:``, reads its rows through
+``fieldTableRows`` in ``support/dataTable.ts``, which requires the header
+``field`` and ``value``, at least one row beneath it, and no blank cell;
+each accepted pair is then observed on the screen the scenario is on
+through the adapter's text observation, the value going through the same
+named-value resolution as every other step argument. Any further table
+step - the form-filling direction is #1692's - validates itself through
+this one helper rather than inventing a second header rule.
+``specs/step-contract.spec.ts`` proves both the accepted and the refused
+shape without a stack.
+
+**Step discovery is the generator's job.** ``npm run bdd:discovery``
+runs ``bddgen`` - the native generator, not a parser this harness owns -
+once per case over ``discovery/features`` and asserts the failure the
+generator itself reports for a vocabulary which cannot work:
+
+- a step text no definition answers: ``Missing step definitions``, with
+  the snippet the author would have had to write;
+- two definitions which both match one text, whether as two cucumber
+  expressions or as an expression and the regular expression it overlaps:
+  ``Multiple definitions matched scenario step.``, naming both files;
+- one pattern registered in two step files, which the registry keeps
+  silently until a scenario matches it: the same message, and the reason
+  a copied assertion is a red check rather than a coin flip on load order;
+- a definition whose signature cannot receive what the scenario supplies,
+  the table of "Data Tables" above arriving nowhere:
+  ``Found step definitions with incorrect arguments``.
+
+The check needs neither browsers nor the stack - a vocabulary problem is
+a generation-time fact - and it is the reason the broken cases live in
+``discovery/`` behind ``playwright.discovery.config.ts`` instead of in
+``features/``: the generator aborts the whole project at the first
+problem, so a scenario which demonstrates a broken step would stop every
+real run before it reached a scenario. Its positive case is the shipped
+vocabulary itself, generated from ``playwright.config.ts``; the case
+``@discovery:data-table`` asserts the documented limit of discovery by
+requiring that a malformed table *does* generate cleanly.
+
+Rules which keep the grammar small:
 
 - A step is **resource-neutral**. ``When I register a WMS`` is not a
-  generic step - ``When I fill in:`` plus the press-button step compose
-  it. A domain step needs a named reason the
+  generic step - the create-form, fill-field and submit steps of the
+  table above compose it. A domain step needs a named reason the
   composition cannot express, exactly as ``steps/steps.py`` differs from
   ``steps/manual_updates.py`` in the Behave suite.
 - Step text is English a reviewer who never saw the DOM can verify
   against a screenshot of the run. A sentence naming a widget class or a
   URL fragment sits in the wrong layer.
-- Duplication guard (#1691): the step registry lists every defined step.
-  A new step whose wording differs from an existing one by a synonym
-  needs its commit message to name the considered step and why it does
-  not fit - the gate ``frontend/src/components/AGENTS.md`` enforces for
-  components, applied to steps.
+- Duplication guard (#1691): the step registry lists every defined step
+  (``npm run bdd:steps``) and the discovery check above refuses a text
+  which is claimed twice. A new step whose wording differs from an
+  existing one by a synonym needs its commit message to name the
+  considered step and why it does not fit - the gate
+  ``frontend/src/components/AGENTS.md`` enforces for components, applied
+  to steps.
+- A step is added **with its consumer**, never in anticipation - the one
+  exception being a row of the table above whose third column names the
+  issue that owes it. A definition no feature file reaches outside that
+  exception is deleted, not documented: an unused step is a second way to
+  say something which has no second way yet, and the next author reads it
+  as a decision.
+- The assertion lives in the step, not in the feature file. A scenario
+  never chooses a locator, a timeout or a retry; those are the adapter's
+  and the world's, which is what makes the same step true for a screen
+  written tomorrow.
+
+**Reserved for #1875.** One step text is reserved by this page and is
+deliberately *not* implemented here, so the accessibility assertion keeps
+one owner and this contract cannot be half-implemented by the issue that
+documents it. The reserved text::
+
+    Then the current page has no automatically detectable WCAG A or AA violations
+
+#1875 owns the axe-core helper, the fixture which injects it, the tag
+which routes it, and the exemption list for findings the application
+cannot fix yet. Until that PR lands, no feature file may write the step,
+no step file may define a partial version of it, and the discovery case
+for a missing step uses a different text on purpose - the reserved step
+is not a demonstration of "missing".
 
 Scenario-state lifetimes
 ========================
@@ -326,6 +453,12 @@ meaningful tag (``@skip``); this list is equally short:
 A tag with no job and no documented meaning is drift. #1698's tier table
 and this list change together, never alone.
 
+The ``@discovery:`` prefix of #1691 is the one tag family which is not CI
+routing: those tags route a *generation* case, not a tier. Each names the
+single scenario the step-discovery check generates in one ``bddgen`` run,
+they exist only under ``discovery/features``, and no tier executes them.
+A tag outside both lists - the five above and that prefix - is drift.
+
 Selector policy
 ===============
 
@@ -335,7 +468,8 @@ step grammar gives a feature file no way to express one. Allowed in the
 step layer as *documented* exceptions, matching what the audit found:
 third-party widget surfaces without an accessible contract (the leaflet
 map and its zoom controls), and one generic row-count selector *inside*
-the ``Then I see <n> rows`` step rather than scattered across specs.
+the adapter's ``listRows()`` - the locator behind
+``Then the list answers with rows`` - rather than scattered across specs.
 ``data-testid`` is unused in production code today (all 236 hits are
 inside unit-spec mocks); adopting a test-id contract is the last resort
 of #1690 and needs a PR that amends this page at the same time.
@@ -424,6 +558,10 @@ Known gaps and open decisions
   or vendored is #1694's decision, recorded here.
 - Whether the seeded row selector gains an accessible contract is #1690's
   decision; until then it stays the second documented exception.
+- The accessibility assertion is reserved by name for #1875 in "Generic
+  step grammar" above; until that PR lands the harness has no WCAG check,
+  which means an accessible-name regression is caught here only where a
+  step selects a control by its name.
 
 When to touch this page
 =======================

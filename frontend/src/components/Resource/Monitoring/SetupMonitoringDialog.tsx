@@ -14,6 +14,7 @@ import {
   useNotify,
   useRefresh,
   useTranslate,
+  type DataProvider,
   type RaRecord,
 } from "react-admin";
 
@@ -94,6 +95,40 @@ const toggleKey = (
 
 type CreateFn = ReturnType<typeof useCreate>[0];
 type TranslateFn = ReturnType<typeof useTranslate>;
+
+/** tags probes with the setting they were loaded for and their source resource */
+const tagProbes = (
+  probes: RaRecord[],
+  settingId: string,
+  resource: string,
+): RaRecord[] =>
+  probes.map((probe) => ({
+    ...probe,
+    __settingId: settingId,
+    __resource: resource,
+  }));
+
+/** fetches the probes of one setting, tagged with setting and resource */
+const fetchSettingProbes = (
+  dataProvider: DataProvider,
+  settingResource: string,
+  settingId: string,
+  resources: string[],
+): Promise<RaRecord[]> =>
+  Promise.all(
+    resources.map((resource) =>
+      dataProvider
+        .getList(resource, {
+          pagination: { page: 1, perPage: 100 },
+          sort: { field: "id", order: "ASC" },
+          filter: {},
+          meta: {
+            relatedResource: { resource: settingResource, id: settingId },
+          },
+        })
+        .then(({ data }) => tagProbes(data, settingId, resource)),
+    ),
+  ).then((pages) => pages.flat());
 
 interface SetupOptions {
   create: CreateFn;
@@ -276,24 +311,12 @@ export const SetupMonitoringDialog = ({
     setProbesLoading(true);
     setProbesError(undefined);
     Promise.all(
-      settings.flatMap((setting) =>
-        probeSources.map((resource) =>
-          dataProvider
-            .getList(resource, {
-              pagination: { page: 1, perPage: 100 },
-              sort: { field: "id", order: "ASC" },
-              filter: {},
-              meta: {
-                relatedResource: { resource: settingResource, id: String(setting.id) },
-              },
-            })
-            .then(({ data }) =>
-              data.map((record) => ({
-                ...record,
-                __settingId: String(setting.id),
-                __resource: resource,
-              })),
-            ),
+      settings.map((setting) =>
+        fetchSettingProbes(
+          dataProvider,
+          settingResource,
+          String(setting.id),
+          probeSources,
         ),
       ),
     )

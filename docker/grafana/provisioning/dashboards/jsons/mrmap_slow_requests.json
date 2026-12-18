@@ -21,8 +21,8 @@
           "refId": "A",
           "datasource": { "type": "victoriametrics-logs-datasource", "uid": "victorialogs" },
           "editorMode": "code",
-          "queryType": "stats",
-          "expr": "Slow Request Detected | stats by (_time:1m) count() as slow"
+          "queryType": "statsRange",
+          "expr": "Slow Request Detected | stats count() as slow"
         }
       ]
     },

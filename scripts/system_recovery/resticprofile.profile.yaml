@@ -15,10 +15,13 @@
 #      through `docker run -v <vol>:/src:ro ... tar`: the backup actor needs
 #      only docker-group membership, never a root mount of the volume dirs;
 #   4. resticprofile runs restic over the staging tree (schedule, locks,
-#      retention, JSON status all stay resticprofile/restic's own);
+#      retention, JSON status all stay resticprofile/restic's own); every
+#      snapshot carries a run-<id> tag so the runner selects exactly this
+#      run's snapshot instead of trusting the repository's newest entry;
 #   5. start runs as post-run-success AND post-run-error fatal hooks: the
-#      stack comes back up whatever the backup did, and a failed start hook
-#      makes the profile run red.
+#      writers come back up with `up -d --wait` whatever the backup did —
+#      Compose only returns once their healthchecks (postgis pg_isready,
+#      backend) are green — and a failed start hook makes the profile run red.
 #
 # Run the PoC on demand:
 #   resticprofile --config scripts/system_recovery/resticprofile.profile.yaml run mrmap-cold
@@ -28,9 +31,10 @@
 # The runner (scripts/system_recovery/run_poc.sh) exports the environment this
 # profile interpolates: MRMAP_SR_PROJECT (the disposable Compose project),
 # MRMAP_SR_STACK_DIR (the stack's working directory), MRMAP_SR_REPO (the
-# restic repository directory), MRMAP_SR_STAGING (the staging root) and
-# MRMAP_SR_RESTIC_IMAGE (the pinned restic image from
-# scripts/system_recovery.json). Nothing here holds a secret value.
+# restic repository directory), MRMAP_SR_STAGING (the staging root),
+# MRMAP_SR_RUN_ID (the per-run snapshot tag suffix) and MRMAP_SR_RESTIC_IMAGE
+# (the pinned restic image from scripts/system_recovery.json). Nothing here
+# holds a secret value.
 
 global:
   version: "0.34.0"          # config-format pin: refuses an older reader, not a scheduler
@@ -49,6 +53,7 @@ profiles:
     tag:
       - mrmap
       - "project-${MRMAP_SR_PROJECT}"
+      - "run-${MRMAP_SR_RUN_ID}"
     exclude:
       - ".DS_Store"
       - "__pycache__"
@@ -67,10 +72,11 @@ profiles:
 
     hooks:
       - stage: pre-backup
-        description: "cold window: stop the writers of the volumes being staged"
+        description: "cold window opens: stop the writers of the volumes being staged"
         run: >-
+          sh -c 'date +%s > "${MRMAP_SR_TMP}/t0" &&
           docker compose -p "${MRMAP_SR_PROJECT}" -f "${MRMAP_SR_STACK_DIR}/docker-compose.yml"
-          stop backend celery-beat celery-worker postgis redis
+          stop backend celery-beat celery-worker postgis redis'
         fatal: true
       - stage: pre-backup
         description: "quiesce assertion: refuse to stage while any writer container runs (no live PGDATA copy)"
@@ -85,14 +91,15 @@ profiles:
           sh "${MRMAP_SR_STACK_DIR}/scripts/system_recovery/stage_volumes.sh"
         fatal: true
       - stage: post-run-success
-        description: "cold window ends after a successful backup"
+        description: "cold window ends after a successful backup: writers return, healthchecks green"
         run: >-
-          docker compose -p "${MRMAP_SR_PROJECT}" -f "${MRMAP_SR_STACK_DIR}/docker-compose.yml"
-          up -d
+          sh -c 'docker compose -p "${MRMAP_SR_PROJECT}" -f "${MRMAP_SR_STACK_DIR}/docker-compose.yml"
+          up -d --wait backend celery-beat celery-worker postgis redis &&
+          date +%s > "${MRMAP_SR_TMP}/t1"'
         fatal: true
       - stage: post-run-error
         description: "the stack comes back even when the backup failed"
         run: >-
           docker compose -p "${MRMAP_SR_PROJECT}" -f "${MRMAP_SR_STACK_DIR}/docker-compose.yml"
-          up -d
+          up -d --wait backend celery-beat celery-worker postgis redis
         fatal: true

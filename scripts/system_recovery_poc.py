@@ -148,10 +148,59 @@ def check_cold_policy(inv):
     fatal_count = len(re.findall(r"fatal: true", profile))
     if fatal_count < len(hooks):
         problems.append("a hook is not fatal: a non-fatal cold hook lets restic run against a live stack")
-    if "post-run-success" not in stages or "up -d" not in stages["post-run-success"]:
+    if "post-run-success" not in stages:
         problems.append("no post-run-success hook bringing the stack back up")
-    if "post-run-error" not in stages or "up -d" not in stages["post-run-error"]:
+    if "post-run-error" not in stages:
         problems.append("no post-run-error hook: a failed backup must not leave the stack down")
+    # the cold window is only an honest downtime figure if the start hooks
+    # gate on healthchecks: `up -d --wait` returns when Compose saw them green
+    for name in ("post-run-success", "post-run-error"):
+        body = stages.get(name, "")
+        if "up -d --wait" not in body:
+            problems.append(
+                f"the fatal {name} hook starts the stack without --wait: the cold "
+                "window would end when the start command was issued, not when the "
+                "writers are actually ready again"
+            )
+    # the downtime figure is only honest if its boundaries are stamped by the
+    # hooks that open and close the window themselves - the runner records the
+    # interval between these two stamps, never the profile process lifetime
+    stop_hook = next((b for b in pre if "stop " in b), "")
+    if 'date +%s > "${MRMAP_SR_TMP}/t0"' not in stop_hook:
+        problems.append(
+            "the stop hook does not stamp the cold window opening (t0): the "
+            "recorded cold window would be an assumption, not a measurement"
+        )
+    if 'date +%s > "${MRMAP_SR_TMP}/t1"' not in stages.get("post-run-success", ""):
+        problems.append(
+            "the post-run-success hook does not stamp the cold window close (t1) "
+            "after its `up -d --wait` returned: the writers-ready moment would "
+            "not be measured"
+        )
+    # one authoritative writer set (policy.writer_services). resticprofile runs
+    # hooks in a plain shell that cannot see the runner's bash array, so the
+    # hooks name the services literally and every list is held against the
+    # inventory here
+    writers = (inv.get("policy") or {}).get("writer_services")
+    if not writers:
+        problems.append("the inventory has no policy.writer_services list")
+    else:
+        for stage, body in hooks:
+            if "docker compose" not in body or not re.search(r"\b(stop|up)\b", body):
+                continue
+            for writer in writers:
+                if not re.search(rf"(?<![\w-]){re.escape(writer)}(?![\w-])", body):
+                    problems.append(
+                        f"the fatal {stage} hook does not name the writer "
+                        f"{writer!r} of policy.writer_services"
+                    )
+    # every snapshot must carry the run id, so the restore selects its source
+    # by tag instead of trusting repository recency
+    if "run-${MRMAP_SR_RUN_ID}" not in profile:
+        problems.append(
+            "the profile's snapshot tag lacks the per-run run-${MRMAP_SR_RUN_ID} "
+            "tag the runner selects the restore source by"
+        )
     for row in inv["inventory"]:
         if row["kind"] == "named-volume" and row["decision"] == "include" and row.get("cold_backup"):
             owner = row["owner"]
@@ -249,6 +298,10 @@ def check_deployment_matrix(inv):
         problems.append("the restic image tag does not carry the pinned version")
     if re.search(r":(latest|main)\b", json.dumps(inv["tools"])):
         problems.append("a tool is pinned to a floating tag")
+    commands = " ".join(restic.get("json_status_commands", []))
+    for command in ("snapshots --json", "stats --json", "check --json"):
+        if command not in commands:
+            problems.append(f"the restic {command} capability is not substantiated in json_status_commands")
     return problems
 
 
@@ -269,6 +322,19 @@ def check_evidence(inv):
                 f"{measurement['id']}: evidence says {entry.get('status')!r}, the inventory says {measurement['status']!r}")
         if measurement["status"] == "pending_live_run" and measured:
             problems.append(f"{measurement['id']}: a pending figure is reported as measured")
+        if measurement["status"] != "pending_live_run":
+            # the inventory only leaves pending once the live run happened:
+            # then every declared figure must really be in the report, and a
+            # number must be a positive number - a hollow "measured" is red
+            for field in measurement.get("fields", []):
+                value = entry.get(field)
+                if value is None:
+                    problems.append(f"{measurement['id']}.{field}: declared but missing from the evidence")
+                elif field.endswith("_json") or field == "repository_check":
+                    if not isinstance(value, dict):
+                        problems.append(f"{measurement['id']}.{field}: not the JSON object the run records")
+                elif not (isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0):
+                    problems.append(f"{measurement['id']}.{field}: not a positive measured number")
     if measured:
         verification = evidence.get("verification", {})
         for expected, actual in (
@@ -280,6 +346,33 @@ def check_evidence(inv):
                 problems.append(f"{actual}: restored digest differs from the expected one")
         if verification.get("media_owner_before") != verification.get("media_owner_after_restore"):
             problems.append("restored media ownership differs from the pre-backup ownership")
+        # a measured report proves the verification with digests and counts,
+        # not with prose: shapes are enforced, not existence hoped for
+        for key, value in verification.items():
+            if key.endswith("digest_expected") or key.endswith("digest_restored"):
+                if not re.fullmatch(r"[0-9a-f]{64}", str(value)):
+                    problems.append(f"verification.{key}: not a sha256 hex digest")
+        for key in ("probe_rows_before", "probe_rows_at_snapshot", "probe_rows_after_restore"):
+            if not isinstance(verification.get(key), int):
+                problems.append(f"verification.{key}: the measured row counts are missing")
+        if not re.fullmatch(r"[0-9a-f]+", str(verification.get("snapshot", ""))):
+            problems.append("verification.snapshot: the restore source snapshot is not recorded")
+        if not re.fullmatch(r"run-\S+", str(verification.get("snapshot_tag", ""))):
+            problems.append("verification.snapshot_tag: the restore was not proven against this run's snapshot tag")
+        unconditional = {r["id"] for r in inv["inventory"]
+                         if r["kind"] == "named-volume" and r["decision"] == "include"
+                         and not r.get("conditional")}
+        conditional = {r["id"] for r in inv["inventory"]
+                       if r["kind"] == "named-volume" and r["decision"] == "include"
+                       and r.get("conditional")}
+        staged = set(verification.get("staged_volumes", []))
+        for volume in sorted(unconditional - staged):
+            problems.append(f"verification.staged_volumes: {volume} is included unconditionally but never staged")
+        for volume in sorted(staged - unconditional - conditional):
+            problems.append(f"verification.staged_volumes: {volume} is not part of the include set")
+        skipped = set(verification.get("skipped_conditional_volumes", []))
+        for volume in sorted(skipped - conditional):
+            problems.append(f"verification.skipped_conditional_volumes: {volume} is not a conditional include")
     for path, value in _flatten_strings(evidence, "evidence"):
         if PEM_SHAPE.search(value):
             problems.append(f"{path}: private key material in the evidence")
@@ -341,8 +434,6 @@ def check_runner_safety(inv):
             problems.append(f"line {i + 1}: docker volume create without the job-ownership label")
     if 'RESTORE_PREFIX="$PROJECT-sr1746-$SR_RUN_ID"' not in runner:
         problems.append("restore volumes are not named uniquely per project and run: concurrent runs could collide")
-    if "mktemp" not in runner:
-        problems.append("seed files are not written to a per-run temporary directory")
     if "SR_CREATED_VOLUMES+=(" not in runner:
         problems.append("created volumes are not registered for cleanup")
     rms = [i for i, line in code if "docker volume rm" in line]
@@ -370,17 +461,62 @@ def check_runner_safety(inv):
                     f"line {i + 1}: {call.group(1)} {call.group(2)} names a volume this run "
                     "did not restore: the live data of the stack is never mutated")
 
+    # the cold-window and measurement contract, enforced where it is decided:
+    # in the executable lines of the runner itself (comments cannot satisfy it)
+    code_text = "\n".join(line for _, line in code)
+    writers = (inv.get("policy") or {}).get("writer_services") or []
+    declared_writers = re.search(r"^WRITERS=\(([^)]*)\)", code_text, re.M)
+    if not writers:
+        problems.append("the inventory declares no policy.writer_services to hold the runner against")
+    elif not declared_writers:
+        problems.append("the runner has no WRITERS array to hold against policy.writer_services")
+    elif sorted(declared_writers.group(1).split()) != sorted(writers):
+        problems.append(
+            f"the runner's WRITERS array {sorted(declared_writers.group(1).split())} "
+            f"is not the inventory's policy.writer_services {sorted(writers)}")
+    for needle, what in (
+        ('printenv POSTGRES_USER', "does not read the database user from the running stack"),
+        ('printenv POSTGRES_DB', "does not read the database name from the running stack"),
+        ("up -d --wait", "never gates a stack start on Compose's healthchecks"),
+        ("check --json", "does not run restic check after the cold backups"),
+        ("snapshots --json --tag", "selects the restore source without the per-run snapshot tag"),
+        (".staging-manifest", "does not gate on the stager's manifest of what really entered the snapshot"),
+        ('SR_TMP="$(mktemp', "does not write its seed files to a per-run temporary directory"),
+        ('MRMAP_SR_STAGING="$(mktemp', "does not create the staging root as a per-run private directory"),
+        ('export MRMAP_SR_TMP="$SR_TMP"', "does not hand the hook-stamped cold window directory to the profile"),
+        ('cat "$SR_TMP/t0"', "does not read back the cold window stamp of the stop hook"),
+        ('cat "$SR_TMP/t1"', "does not read back the cold window stamp of the post-run hook"),
+    ):
+        if needle not in code_text:
+            problems.append(f"the runner {what}")
+    if not re.search(r'pg_isready\s+-U\s+"\$DB_USER"\s+-d\s+"\$SR_DB"', code_text):
+        problems.append("the runner probes postgres with pg_isready unscoped: "
+                        "without -d it can pass against any database the user may open")
+
     stager = (ROOT / inv["artifacts"]["runner"]).with_name("stage_volumes.sh")
     if not stager.is_file():
         problems.append(f"the staging hook next to the runner is missing: {stager}")
     else:
         staged = stager.read_text()
+        staged_code = "\n".join(l for l in staged.splitlines() if not l.lstrip().startswith("#"))
         if "com.docker.compose.volume" not in staged:
             problems.append("the stager does not resolve the live volumes through Compose's "
                             "ownership labels: a wrong name is silently backed up empty")
         if re.search(r'\$\{?MRMAP_SR_PROJECT\}?-\$\{?vol', staged):
             problems.append("the stager guesses docker volume names from the project name "
                             "instead of resolving them from the labels")
+        if "chmod -R a+rX" not in staged_code:
+            problems.append("the stager does not open the staged tree for the backup actor "
+                            "(restic runs as a non-root user and cannot read e.g. 0700 PGDATA)")
+        if "rm -rf" not in staged_code:
+            problems.append("the stager does not reset each staging subtree: a merged tar would "
+                            "leak files deleted since the previous backup into this snapshot")
+        if "conditional" not in staged_code:
+            problems.append("the stager does not distinguish conditional includes: a not-deployed "
+                            "optional tier would abort every run of the PoC")
+        if ".staging-manifest" not in staged_code:
+            problems.append("the stager writes no staging manifest: the runner cannot prove which "
+                            "volumes entered the snapshot")
     return problems
 
 

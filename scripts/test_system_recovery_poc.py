@@ -143,6 +143,47 @@ planted("dropping the post-run-error hook goes red (stack must come back after f
             **inv["artifacts"],
             "profile": _tampered_profile("comes back even when the backup failed")}),
         poc.check_cold_policy, False, "post-run-error")
+
+
+def _edited_profile(transform):
+    profile = (POC_DIR / "resticprofile.profile.yaml").read_text()
+    tampered = transform(profile)
+    assert tampered != profile, "the profile tampering changed nothing"
+    tmp = Path(tempfile.mkdtemp(prefix="sr1746-profile-")) / "profile.yaml"
+    tmp.write_text(tampered)
+    return str(tmp)
+
+
+planted("a post-run start without --wait goes red (the cold window would lie)",
+        lambda inv: inv.__setitem__("artifacts", {
+            **inv["artifacts"],
+            "profile": _edited_profile(lambda t: t.replace("up -d --wait", "up -d"))}),
+        poc.check_cold_policy, False, "without --wait")
+planted("a stop hook that drops a writer of policy.writer_services goes red",
+        lambda inv: inv.__setitem__("artifacts", {
+            **inv["artifacts"],
+            "profile": _edited_profile(lambda t: t.replace(
+                "stop backend celery-beat celery-worker postgis redis",
+                "stop backend celery-beat celery-worker postgis"))}),
+        poc.check_cold_policy, False, "does not name the writer")
+planted("a snapshot tag without the per-run id goes red (restore could fake its source)",
+        lambda inv: inv.__setitem__("artifacts", {
+            **inv["artifacts"],
+            "profile": _edited_profile(
+                lambda t: t.replace('"run-${MRMAP_SR_RUN_ID}"', '"hourly-system-poc"'))}),
+        poc.check_cold_policy, False, "run-${MRMAP_SR_RUN_ID}")
+planted("a stop hook that does not stamp the cold window opening goes red (downtime would be an assumption)",
+        lambda inv: inv.__setitem__("artifacts", {
+            **inv["artifacts"],
+            "profile": _edited_profile(lambda t: t.replace(
+                'sh -c \'date +%s > "${MRMAP_SR_TMP}/t0" &&\n', "sh -c '"))}),
+        poc.check_cold_policy, False, "stamp the cold window opening")
+planted("a post-run hook that does not stamp the writers-ready moment goes red",
+        lambda inv: inv.__setitem__("artifacts", {
+            **inv["artifacts"],
+            "profile": _edited_profile(lambda t: t.replace(
+                'redis &&\n          date +%s > "${MRMAP_SR_TMP}/t1"\'', "redis'"))}),
+        poc.check_cold_policy, False, "stamp the cold window close")
 planted("a custody item for an unrequired variable goes red",
         lambda inv: inv["secret_custody"]["items"].append(
             {"name": "NOT_REQUIRED", "custody": "nowhere"}),
@@ -192,12 +233,32 @@ check("private key material in the evidence goes red",
       any("private key material" in p for p in planted_problems), str(planted_problems))
 
 
+UNCONDITIONAL_INCLUDES = sorted(
+    r["id"] for r in INVENTORY_DATA["inventory"]
+    if r["kind"] == "named-volume" and r["decision"] == "include" and not r.get("conditional"))
+CONDITIONAL_INCLUDES = sorted(
+    r["id"] for r in INVENTORY_DATA["inventory"]
+    if r["kind"] == "named-volume" and r["decision"] == "include" and r.get("conditional"))
+
+
+def _backup_measurement(seconds):
+    """The shape run_poc.sh writes per cold backup: wall time, the cold window
+    (stop hook until post-run `up -d --wait` saw every healthcheck green,
+    which is also the writers-ready latency), restic's JSON stats and the last
+    line of the post-backup `restic check --json`."""
+    return {"status": "measured", "wall_seconds": seconds,
+            "cold_window_seconds": seconds - 1,
+            "writer_ready_at_snapshot_seconds": seconds - 1,
+            "stats_json": {"total_bytes_added": 4096},
+            "repository_check": {"stats": {"total_count": 12}}}
+
+
 def make_measured(e):
     e["status"] = "measured"
     e["measurements"] = {
-        "initial-cold-backup": {"status": "measured", "wall_seconds": 42},
-        "incremental-cold-backup": {"status": "measured", "wall_seconds": 7},
-        "second-incremental-cold-backup": {"status": "measured", "wall_seconds": 6},
+        "initial-cold-backup": _backup_measurement(42),
+        "incremental-cold-backup": _backup_measurement(7),
+        "second-incremental-cold-backup": _backup_measurement(6),
         "fresh-volume-restore": {"status": "measured", "restore_seconds": 30,
                                  "stack_back_up_seconds": 12},
     }
@@ -210,6 +271,13 @@ def make_measured(e):
         "second_incremental_file_digest_restored": "c" * 64,
         "media_owner_before": "1000:1000",
         "media_owner_after_restore": "1000:1000",
+        "probe_rows_before": 12,
+        "probe_rows_at_snapshot": 14,
+        "probe_rows_after_restore": 14,
+        "snapshot": "ab12cd34",
+        "snapshot_tag": "run-20261218-093000-1a2b3c4d",
+        "staged_volumes": UNCONDITIONAL_INCLUDES,
+        "skipped_conditional_volumes": CONDITIONAL_INCLUDES,
     }
 
 
@@ -247,6 +315,97 @@ check("the second incremental is a required measurement",
       if "second-incremental-cold-backup" in json.loads(EVIDENCE.read_text())["measurements"]
       else False,
       "the committed evidence does not carry the second incremental")
+
+
+def hollow(field, backup="initial-cold-backup"):
+    def break_it(e):
+        make_measured(e)
+        del e["measurements"][backup][field]
+    return break_it
+
+
+for hollow_field in ("wall_seconds", "cold_window_seconds",
+                     "writer_ready_at_snapshot_seconds", "repository_check"):
+    planted_problems = evidence_with(hollow(hollow_field), promote_inventory)
+    check(f"a measured report without {hollow_field} goes red",
+          any(hollow_field in p and "missing" in p for p in planted_problems),
+          str(planted_problems))
+
+
+def zero_measurement(e):
+    make_measured(e)
+    e["measurements"]["initial-cold-backup"]["cold_window_seconds"] = 0
+
+
+check("a zero cold window reported as measured goes red",
+      any("cold_window_seconds" in p and "positive" in p
+          for p in evidence_with(zero_measurement, promote_inventory)),
+      str(evidence_with(zero_measurement, promote_inventory)))
+
+
+def prose_check(e):
+    make_measured(e)
+    e["measurements"]["initial-cold-backup"]["repository_check"] = "clean"
+
+
+check("a repository check reported as prose instead of JSON goes red",
+      any("repository_check" in p and "JSON object" in p
+          for p in evidence_with(prose_check, promote_inventory)),
+      str(evidence_with(prose_check, promote_inventory)))
+
+
+def short_digest(e):
+    make_measured(e)
+    e["verification"]["seed_file_digest_expected"] = "abc123"
+
+
+check("a truncated digest in a measured report goes red",
+      any("seed_file_digest_expected" in p and "sha256" in p
+          for p in evidence_with(short_digest, promote_inventory)),
+      str(evidence_with(short_digest, promote_inventory)))
+
+
+def untagged(e):
+    make_measured(e)
+    del e["verification"]["snapshot_tag"]
+
+
+check("a restore without the run-tag proof goes red",
+      any("snapshot_tag" in p for p in evidence_with(untagged, promote_inventory)),
+      str(evidence_with(untagged, promote_inventory)))
+
+
+def unstaged(e):
+    make_measured(e)
+    e["verification"]["staged_volumes"] = [
+        v for v in UNCONDITIONAL_INCLUDES if v != "backend-media"]
+
+
+check("an unstaged unconditional include in a measured report goes red",
+      any("backend-media" in p and "never staged" in p
+          for p in evidence_with(unstaged, promote_inventory)),
+      str(evidence_with(unstaged, promote_inventory)))
+
+
+def invented_staged(e):
+    make_measured(e)
+    e["verification"]["staged_volumes"] = UNCONDITIONAL_INCLUDES + ["not-an-include"]
+
+
+check("a staged volume outside the include set goes red",
+      any("not-an-include" in p and "not part of the include set" in p
+          for p in evidence_with(invented_staged, promote_inventory)),
+      str(evidence_with(invented_staged, promote_inventory)))
+
+
+def no_probe_rows(e):
+    make_measured(e)
+    del e["verification"]["probe_rows_at_snapshot"]
+
+
+check("missing probe row counts in a measured report go red",
+      any("probe_rows_at_snapshot" in p for p in evidence_with(no_probe_rows, promote_inventory)),
+      str(evidence_with(no_probe_rows, promote_inventory)))
 
 # --- the runner is host-safe (review 6397440916) ------------------------------
 
@@ -332,6 +491,53 @@ tampered_runner("staging without the Compose ownership labels goes red",
                 "does not resolve the live volumes",
                 stager=lambda text: text.replace("com.docker.compose.volume",
                                                  "not-the-compose-volume-label"))
+tampered_runner("a staged tree that stays unreadable for the backup actor goes red",
+                None,
+                "open the staged tree",
+                stager=lambda text: text.replace("chmod -R a+rX", "# chmod removed"))
+tampered_runner("staging that merges into the previous subtree goes red (deleted files would leak)",
+                None,
+                "reset each staging subtree",
+                stager=lambda text: text.replace(
+                    "rm -rf '/dst/volumes/${vol}' && mkdir -p", "mkdir -p"))
+tampered_runner("aborting on a not-deployed conditional volume goes red",
+                None,
+                "conditional includes",
+                stager=lambda text: text.replace("conditional", "optional"))
+tampered_runner("a stager without the manifest the runner gates on goes red",
+                None,
+                "staging manifest",
+                stager=lambda text: text.replace(".staging-manifest", ".no-manifest"))
+tampered_runner("a runner whose WRITERS array drifts from policy.writer_services goes red",
+                lambda text: text.replace(
+                    'WRITERS=(backend celery-beat celery-worker postgis redis)',
+                    'WRITERS=(backend celery-beat celery-worker postgis)'),
+                "policy.writer_services")
+tampered_runner("a pg_isready probe without the database goes red (it can pass against any db)",
+                lambda text: text.replace('pg_isready -U "$DB_USER" -d "$SR_DB"',
+                                          'pg_isready -U "$DB_USER"'),
+                "pg_isready")
+tampered_runner("a runner that reads no database identity from the stack goes red",
+                lambda text: text.replace('printenv POSTGRES_USER', 'printenv NOT_THE_USER'),
+                "database user")
+tampered_runner("a runner that never gates a start on healthchecks goes red",
+                lambda text: text.replace("up -d --wait", "up -d"),
+                "healthchecks")
+tampered_runner("a runner without the post-backup repository check goes red",
+                lambda text: text.replace("check --json", "check"),
+                "restic check")
+tampered_runner("selecting the restore source by repository recency goes red",
+                lambda text: text.replace("snapshots --json --tag", "snapshots --json"),
+                "snapshot tag")
+tampered_runner("a runner that ignores the staging manifest goes red",
+                lambda text: text.replace(".staging-manifest", ".no-manifest"),
+                "stager's manifest")
+tampered_runner("a runner that does not read back the stop hook's cold window stamp goes red",
+                lambda text: text.replace('cat "$SR_TMP/t0"', 'cat "$SR_TMP/never"'),
+                "cold window stamp of the stop hook")
+tampered_runner("a runner that does not read back the post-run hook's cold window stamp goes red",
+                lambda text: text.replace('cat "$SR_TMP/t1"', 'cat "$SR_TMP/never"'),
+                "cold window stamp of the post-run hook")
 _no_stager_dir = Path(tempfile.mkdtemp(prefix="sr1746-nostager-"))
 (_no_stager_dir / "run_poc.sh").write_text(RUNNER)
 check("a runner whose staging hook is missing goes red",

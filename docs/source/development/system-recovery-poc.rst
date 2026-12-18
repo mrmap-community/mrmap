@@ -45,7 +45,9 @@ mirrors that status, and the validator check ``evidence-honest`` refuses to let
 a pending figure be reported as measured. The numbers belong to the first run
 of ``scripts/system_recovery/run_poc.sh`` on a docker host (see
 `Reproducing the live proof`_); when it passes, its report replaces the pending
-entries and this page quotes them.
+entries, and the maintainer's commit that promotes the inventory's own status to
+measured is what ``evidence-honest`` accepts only together with measured figures
+in that report — never one without the other.
 
 What is validated here (offline, deterministic)
 ================================================
@@ -70,9 +72,21 @@ holds against the committed reality:
     services (``backend``, ``celery-beat``, ``celery-worker``, ``postgis``,
     ``redis``) and a second fatal hook asserts no writer container is still
     running before anything is staged. ``post-run-success`` **and**
-    ``post-run-error`` hooks bring the stack back up, so a failed backup never
-    leaves the deployment down. The database volume (``db-data-18``) and the
-    broker's RDB store (``mem-db-data``) are the rows marked ``cold_backup``.
+    ``post-run-error`` hooks bring the stack back up with ``up -d --wait``, so a
+    failed backup never leaves the deployment down and a cold window only ends
+    once Compose itself has seen every writer healthcheck green. The two
+    boundary hooks stamp the window's opening and closing epoch
+    (``${MRMAP_SR_TMP}/t0`` and ``t1``) themselves, so the recorded cold window
+    is the interval the writers were really down — not the profile process
+    lifetime (``wall_seconds``, which additionally covers resticprofile's own
+    start-up and retention). The
+    names each
+    hook stops are cross-checked against the inventory's
+    ``policy.writer_services``, so a hook cannot quietly drop a writer, and every
+    snapshot carries a ``run-<id>`` tag so a restore can prove which run it came
+    from instead of trusting repository recency. The database
+    volume (``db-data-18``) and the broker's RDB store (``mem-db-data``) are the
+    rows marked ``cold_backup``.
 
 ``no-inline-secrets`` / ``secret-custody-complete``
     The profile references the repository only via ``password-file`` (0600,
@@ -127,7 +141,16 @@ holds against the committed reality:
     project *and* the run id; no cleanup may sweep resources it did not create;
     ``create``/``remove`` helpers may only address the restored set, never the
     live volumes of the stack; and the staging hook must resolve those live
-    volumes through Compose's own labels rather than guess a name. The suite
+    volumes through Compose's own labels rather than guess a name. The same gate
+    holds the measurement contract where it is decided: the runner's ``WRITERS``
+    array must equal ``policy.writer_services``, it must read the database user
+    and name from the *running* stack rather than assume them and scope every
+    ``pg_isready`` to that database, gate each start on ``up -d --wait``, stamp
+    the cold window's boundaries in the two boundary hooks and read them back,
+    run
+    ``restic check --json`` after each cold backup, select the restore source by
+    the per-run snapshot tag rather than by repository recency, and gate on the
+    stager's manifest. The suite
     plants each violation and asserts the gate goes red.
 
 ``evidence-honest`` / ``record-wired``
@@ -155,19 +178,30 @@ No MrMap code change. Four host-side pieces, each doing one thing:
     labels Compose itself sets (``com.docker.compose.project`` and
     ``com.docker.compose.volume``), never guessed from a naming convention:
     a guessed name would be auto-created empty by ``docker run -v`` and the
-    backup would prove nothing. It also copies the deployment's ``.env`` into
-    ``config/`` with mode 0600 (credential custody). restic then reads only
-    the staging tree.
+    backup would prove nothing. A volume whose row is ``conditional`` and is
+    not deployed by this stack is skipped instead of aborting the run; an
+    unconditional include that cannot be resolved stays fatal. Each subtree is
+    reset before it is filled, so files deleted since the previous run cannot
+    survive into this snapshot from the last one, and the tree is opened
+    ``a+rX`` afterwards because restic runs as the unprivileged backup actor and
+    could not otherwise read a ``0700`` PGDATA. It also copies the deployment's
+    ``.env`` into ``config/`` with mode 0600 (credential custody) and writes
+    ``.staging-manifest``, the record of which volumes really entered the
+    snapshot — the runner refuses to continue unless every unconditional include
+    appears in it. restic then reads only the staging tree.
 
 ``scripts/system_recovery/run_poc.sh``
-    the disposable-stack proof: seeds durable state (a random file in media and
-    import, 1000 probe rows), runs three cold backups via
+    the disposable-stack proof: derives the database user and name from the
+    running stack instead of assuming them, seeds durable state (a random file in
+    media and import, 1000 probe rows), runs three cold backups via
     ``resticprofile run mrmap-cold`` — the full snapshot, an incremental after
-    a second set of writes, and a second incremental after a third set —
-    restores the last snapshot into fresh per-run volumes, boots postgis on the
+    a second set of writes, and a second incremental after a third set — and
+    selects this run's snapshot by its run tag, refusing unless exactly the three
+    snapshots it just made carry that tag. It restores that snapshot into fresh
+    per-run volumes and boots postgis on the
     restored copy through a Compose ``external`` volume override (the live
     database volume of the stack is never mutated, so the proof cannot be a
-    freshly initialised cluster), and verifies digests, ownership and row
+    freshly initialised cluster), then verifies digests, ownership and row
     counts; it writes the evidence report and exits red on any mismatch. Host
     safety comes first: it fails closed on a pre-existing project or a
     pre-existing volume name *before* it creates anything or installs its
@@ -191,10 +225,17 @@ RPO and RTO, stated not papered over
   rule, and the schedule interval is the operator's lever.
 * **RTO**: the live run measures ``restore_seconds`` (restic restore of the last
   snapshot into the per-run fresh volumes) and ``stack_back_up_seconds`` (until
-  ``pg_isready`` is green on the restored volume), and each of the three cold
-  runs records its wall seconds plus ``restic stats`` — the size the full
-  snapshot took and what each incremental added on top. No figure is claimed
-  before that run.
+  ``pg_isready``, scoped to the stack's own database, is green on the restored
+  volume). Each of the three cold runs records ``wall_seconds`` for the whole
+  resticprofile run plus ``cold_window_seconds`` — how long the writers were
+  actually stopped, measured between the epoch stamps the fatal stop hook and
+  the fatal post-run hook write themselves (the closing stamp only after
+  ``up -d --wait`` saw every healthcheck green), which is also
+  ``writer_ready_at_snapshot_seconds`` —
+  and restic's own ``stats_json`` plus the ``repository_check`` line, so sizes
+  and integrity come from restic rather than from a paraphrase of it. The
+  inventory's ``measurements`` list names exactly these keys per measurement. No
+  figure is claimed before that run.
 
 Reproducing the live proof
 ==========================
@@ -206,9 +247,19 @@ On a host with docker, as the backup actor (docker group only):
     $ export COMPOSE_PROJECT_NAME=<disposable-name>       # AGENTS.md ownership rule
     $ export MRMAP_SR_REPO=<dir>                          # the restic repository
     $ export MRMAP_SR_PASSWORD_FILE=<0600 file>            # restic key, outside the project
-    $ scripts/system_recovery/run_poc.sh system-recovery-report.json
+    $ scripts/system_recovery/run_poc.sh
 
     $ resticprofile --config scripts/system_recovery/resticprofile.profile.yaml check mrmap-cold
+
+Without an argument the runner writes its report to the evidence artifact the
+inventory names in ``artifacts.evidence_report`` — that is
+``docs/source/development/evidence/system-recovery-1746-report.json``, the
+exact path the validator reads — so a passing run lands where this record
+publishes its figures. Moving the record from ``pending_live_run`` to measured
+is still the maintainer's commit, and ``scripts/system_recovery_poc.py`` goes
+red whenever report and inventory disagree about which figures are measured.
+Pass a path as the first argument to write the report somewhere else instead,
+which is what a rehearsal whose figures must not enter the record should do.
 
 The runner owns its whole lifecycle: it addresses only its own project
 (``-p "$COMPOSE_PROJECT_NAME"``), aborts before creating anything — and before
@@ -221,8 +272,13 @@ stack are never mutated: the restore boots postgis on the restored copy through
 a Compose ``external`` volume override. It prints PASS only when the restored
 digests, ownership and row counts match.
 
-Upstream limitations (as observed, restic 0.19.0 / resticprofile 0.34.0)
-=========================================================================
+Upstream limitations (documented upstream behaviour, restic 0.19.0 / resticprofile 0.34.0)
+==========================================================================================
+
+The authoritative list is ``upstream_limitations`` in
+``scripts/system_recovery.json``. These are restic's and resticprofile's
+behaviours as declared upstream at the pinned versions — not observations of a
+run, which the pending evidence status of the report says plainly enough.
 
 * restic has **no PostgreSQL quiescing** — copying a running PGDATA is
   unsound by design, hence the cold hook chain. Hot ``pg_basebackup``-style
@@ -230,17 +286,15 @@ Upstream limitations (as observed, restic 0.19.0 / resticprofile 0.34.0)
   ``pg_dump`` guidance stays as the logical complement.
 * resticprofile 0.34.0 declares restic 0.19 as its tested pairing; restic
   0.20.0 exists but its pairing is undeclared upstream, so the matrix pins the
-  declared pair and records the actual one.
-* restic preserves numeric UID/GID as scanned and does no id mapping — the
-  restore must run as the same actor that scanned, which is why ownership is
-  measured before/after rather than trusted.
+  declared pair and records the actual one at run time.
+* restic stores numeric UID/GID as the scanning user recorded them and does no
+  id mapping — mapping is the operator's, so the restore must run as the actor
+  that scanned and ownership is measured before/after rather than trusted.
 * restic has no Compose awareness: the volume set is this inventory's job and
   the validator turns "new service, unclassified volume" into a red check.
-* Scheduling needs the host scheduler to be able to run the backup user's
-  jobs; the profile validates the schedule shape, the operator's host owns
-  actual firing.
 * A locked repository blocks a run until ``restic unlock`` (upstream lock
-  design); every unlock is an operational signal, not something to script away.
+  design). The PoC never auto-unlocks: a stale lock makes the run red and stays
+  visible to the operator as the operational signal it is.
 
 Not validated here
 ==================

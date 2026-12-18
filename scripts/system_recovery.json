@@ -42,9 +42,9 @@
       "role": "wrapper: profiles, scheduling, hooks, lock handling, retention",
       "upstream": "https://github.com/creativeprojects/resticprofile",
       "pinned_version": "0.34.0",
-      "packaging": "pinned release binary (minimal packaging, SHA256 against the upstream checksums file recorded by the runner); the upstream container image is the alternative the runner records but does not require",
+      "packaging": "pinned release binary (minimal packaging; verification of its SHA256 against the upstream checksums file is host preparation of the backup actor, the runner records the version it actually ran)",
       "schedule_support": "schedule section per profile (time, permission); the PoC runs on demand with `resticprofile run mrmap-cold` and validates the schedule shape with `resticprofile check <profile>`",
-      "lock_semantics": "restic itself refuses to run against a locked repository; the PoC clears stale locks only via the documented `restic unlock` path and records every unlock in the evidence",
+      "lock_semantics": "restic itself refuses to run against a locked repository; the PoC never auto-unlocks: a locked repository makes the run red and the operator resolves it through the documented `restic unlock` path (a stale lock surviving a cold run is an operational signal, not something the harness hides)",
       "hook_failure_semantics": "stop runs as a fatal pre-backup hook: if the stack did not stop, no backup starts. start runs as post-run-success AND post-run-error hooks: the stack comes back up whatever the backup did, and a failed start hook makes the profile run red"
     },
     "compatibility_recorded_by_runner": [
@@ -63,7 +63,7 @@
       "backend_processes": "UID/GID 1000:1000 (mrmapuser/mrmapgroup per docker/backend/alpine.Dockerfile) - media, import, log and celery-state contents carry this ownership and a restore must preserve it",
       "postgres": "the postgis/postgis image's own database user; PGDATA ownership is the image's contract, the PoC restores the whole volume so it is preserved without chown",
       "exception": "the only root container of the stack is docker-api's haproxy sidecar (user: 0:0); it is stateless and excluded from backup",
-      "verification": "run_poc.sh records `restic ls`/`docker exec stat -c '%u:%g'` of MEDIA_ROOT before backup and after restore; equal or the run is red"
+      "verification": "run_poc.sh records `stat -c '%u:%g'` of the seeded file inside backend before backup and of the same file on the restored volume after restore; equal or the run is red"
     }
   },
   "deployment_matrix": {
@@ -93,8 +93,10 @@
   },
   "policy": {
     "cold_backup_rule": "No unsupported live PGDATA copy: the database volume is only ever snapshotted while the postgresql container is stopped by the fatal pre-backup hook. Restic has no PostgreSQL quiescing; copying a running PGDATA is explicitly unsupported by this policy, not merely discouraged.",
-    "cold_window": "the writer services are stopped for the backup (single writer set: postgres, redis broker, media/import writers); the measured cold window is the acceptable-downtime figure the record quotes",
-    "staging_rule": "restic never opens /var/lib/docker/volumes (root-owned, off-limits to the docker-group backup actor): fatal pre-backup hooks stage each included volume to a staging tree via `docker run -v <vol>:/src:ro ... tar` (scripts/system_recovery/stage_volumes.sh), so restic reads only the staging directory, every volume read is read-only, and the quiesce assertion hook guarantees the copy was taken while the writers were stopped",
+    "writer_services": ["backend", "celery-beat", "celery-worker", "postgis", "redis"],
+    "cold_window": "the writer services listed in writer_services are stopped for the backup (single writer set: the postgres server, the redis broker, and the application services that write media, import and beat state); scripts/system_recovery_poc.py holds the runner's WRITERS array and every stop/quiesce/start hook against that one list. The measured cold window is the acceptable-downtime figure the record quotes: its boundaries are epoch stamps written by the two boundary hooks themselves - the fatal stop hook as it stops the writers and the fatal post-run hook once its `up -d --wait` saw every writer healthcheck green - so it is the writers' real downtime, not the profile process lifetime",
+    "snapshot_tagging": "every snapshot carries a run-<id> tag written by the profile (run-${MRMAP_SR_RUN_ID}); the runner selects the restore source by that tag and refuses to accept fewer than the three snapshots this run wrote - never by repository recency, which a concurrent or leftover run could fake",
+    "staging_rule": "restic never opens /var/lib/docker/volumes (root-owned, off-limits to the docker-group backup actor): fatal pre-backup hooks stage each included volume to a staging tree via `docker run -v <vol>:/src:ro ... tar` (scripts/system_recovery/stage_volumes.sh), so restic reads only the staging directory, every volume read is read-only, and the quiesce assertion hook guarantees the copy was taken while the writers were stopped. The extract container resets each subtree before filling it (a merged tar would leak files deleted since the previous backup), preserves the source's numeric ownership, and opens the tree a+rX so the non-root restic process can read what a root container staged. A conditional include whose optional tier is not deployed is skipped and recorded in the staging manifest; the runner fails the run if any unconditional include is missing from that manifest",
     "inclusion_default": "every named volume declared by the production Compose file is classified exactly once - included, excluded with a reason, or legacy-unmounted - scripts/system_recovery_poc.py refuses an unclassified volume",
     "restic_excludes": [
       ".DS_Store",
@@ -244,18 +246,18 @@
     ]
   },
   "measurements": [
-    {"id": "initial-cold-backup", "label": "first cold backup of a seeded stack", "status": "pending_live_run", "fields": ["wall_seconds", "stats_json"]},
-    {"id": "incremental-cold-backup", "label": "second cold backup after new writes (first incremental)", "status": "pending_live_run", "fields": ["wall_seconds", "stats_json"]},
-    {"id": "second-incremental-cold-backup", "label": "third cold backup after further writes (second incremental)", "status": "pending_live_run", "fields": ["wall_seconds", "stats_json"]},
+    {"id": "initial-cold-backup", "label": "first cold backup of a seeded stack", "status": "pending_live_run", "fields": ["wall_seconds", "cold_window_seconds", "writer_ready_at_snapshot_seconds", "stats_json", "repository_check"]},
+    {"id": "incremental-cold-backup", "label": "second cold backup after new writes (first incremental)", "status": "pending_live_run", "fields": ["wall_seconds", "cold_window_seconds", "writer_ready_at_snapshot_seconds", "stats_json", "repository_check"]},
+    {"id": "second-incremental-cold-backup", "label": "third cold backup after further writes (second incremental)", "status": "pending_live_run", "fields": ["wall_seconds", "cold_window_seconds", "writer_ready_at_snapshot_seconds", "stats_json", "repository_check"]},
     {"id": "fresh-volume-restore", "label": "restore of the last snapshot into fresh volumes plus verified restart", "status": "pending_live_run", "fields": ["restore_seconds", "stack_back_up_seconds"]}
   ],
   "upstream_limitations": [
     "restic has no PostgreSQL quiescing: a live PGDATA copy is unsound by design, hence the cold policy (hooks stop the stack); hot pg_basebackup-style backup is an upstream gap of restic, not a MrMap gap",
     "resticprofile 0.34.0 declares restic 0.19 as its tested pairing; newer restic pairs are recorded at run time, not assumed",
     "restic stores no UID/GID mapping beyond uid/gid numbers as recorded by the scanning user; restores must run as the same actor that scanned, so 1000:1000 ownership round-trips (restic issue tracker: numeric id preservation is by design, mapping is the operator's)",
-    "restic has no native Compose awareness: the volume set is discovered by the runner from `docker compose config`, and a new service that adds a named volume must be classified in this inventory or the validator goes red",
+    "restic has no native Compose awareness: the include set is this inventory's classification (held against the Compose file offline by scripts/system_recovery_poc.py), the stager resolves each live docker volume through Compose's ownership labels, and a new service that adds a named volume must be classified in this inventory or the validator goes red",
     "schedule correctness needs the host scheduler (systemd/cron permission of the backup user); the PoC validates the schedule shape, the operator's host owns actual firing",
-    "a locked repository blocks a run until `restic unlock` (upstream lock design); the PoC records every unlock so an operator sees lock frequency as an operational signal"
+    "a locked repository blocks a run until `restic unlock` (upstream lock design); the PoC never auto-unlocks, so a stale lock simply makes the run red and stays visible to the operator as the operational signal it is"
   ],
   "integration_design": {
     "shape": "minimal: no MrMap code change. One host-side profile file (scripts/system_recovery/resticprofile.profile.yaml), one runner for the PoC (scripts/system_recovery/run_poc.sh), this inventory plus the offline validator in scripts/. Scheduling, hooks, locks, JSON status and retention are resticprofile's, the repository and deduplication are restic's, the classification of what is durable state is this file's",

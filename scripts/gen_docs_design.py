@@ -67,6 +67,11 @@ NOTES = [
      " demonstrably used and which are not, the reference fixtures and the"
      " deterministic generator that stand in for the 147 MB tile feed, and what"
      " production access did not allow to verify."),
+    ("pygeoapi-cswfacade-evaluation", "pygeoapi-cswfacade-evaluation.md",
+     "The measured #1905 spike on pygeoapi's CSWFacade in front of MrMap's"
+     " ``/csw``: the requests the facade really emits, the conformance and"
+     " security gaps, and the go / no-go inputs. Research only - it takes no"
+     " dependency or architecture decision."),
 ]
 
 PAGE_HEADER = """<!-- Rendered by the portal from ``docs/{note}`` (#1597); this page
@@ -105,6 +110,12 @@ DECISIONS = [
      "Proposed technical observability contract: direct OTLP, pinned evaluation"
      " versions, privacy and process boundaries, independent metrics and gates"
      " before legacy diagnostics can retire."),
+    ("ADR-0004-retention-and-storage-growth-policy",
+     "architecture/decisions/ADR-0004-retention-and-storage-growth-policy.md",
+     "Proposed retention contract: measurement before any deletion, the sizes"
+     " which are not one number, unavailable never zero, existing `0` semantics"
+     " preserved, destructive policies off by default, and the gate each"
+     " unbounded family must close before it may be swept."),
     ("ADR-README", "architecture/decisions/README.md",
      "The conventions the records are written under: numbering, what each status"
      " commits the project to, and how a record is superseded rather than edited."

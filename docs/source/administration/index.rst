@@ -31,6 +31,13 @@ deployment-shape side of operations: its machine-readable form is
 ``scripts/low_memory_deployment.json``, held against the committed Compose
 files and resolvers by ``scripts/test_low_memory_deployment.py``.
 
+The storage baseline runbook is the disk-side counterpart of that one, and it
+deliberately ships as commands rather than as a tool: everything it asks an
+operator to run is a native PostgreSQL function or a coreutils program, so the
+reading can be taken to any host, including one the platform does not own. Its
+subject is what #1498 inventoried in :ref:`retention-storage-inventory` -
+which stored thing grows, who owns it and what bounds it today.
+
 .. toctree::
    :maxdepth: 2
 
@@ -39,3 +46,4 @@ files and resolvers by ``scripts/test_low_memory_deployment.py``.
    permissions
    fetch-host-policy
    low-memory-operator-runbook
+   storage-baseline-operator-runbook

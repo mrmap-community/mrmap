@@ -130,6 +130,20 @@ class DashboardFileTests(SimpleTestCase):
 class QueryContractTests(SimpleTestCase):
     """Every query of every panel reads the series as the exporter writes it."""
 
+    def test_every_timeseries_panel_asks_the_store_for_a_range(self):
+        # the pinned VictoriaLogs plugin renders queryType "stats" as an
+        # instant stats_query - one value per series stamped with the query
+        # time - so a timeseries panel only becomes a curve when it asks for
+        # the range (docs.victoriametrics.com/victorialogs/integrations/
+        # grafana/); "logs" answers rows, not buckets (#2217)
+        for panel, target in _targets():
+            if panel["type"] == "timeseries":
+                self.assertEqual(
+                    target.get("queryType"), "statsRange",
+                    "panel %s is a timeseries but asks for %r, which the "
+                    "plugin does not serve as a range"
+                    % (panel["id"], target.get("queryType")))
+
     def test_every_event_filter_is_an_event_the_exporter_publishes(self):
         for panel, target in _targets():
             for event in re.findall(r'"event=([a-z0-9_]+)"',

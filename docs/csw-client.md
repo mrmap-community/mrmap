@@ -476,7 +476,7 @@ on its own with `resultType=hits`, never by paging. `maxRecords` is not part of
 that request: `get_records_request` adds it only when it has a value, so
 `maxRecords=0` is not a spelling this client has.
 
-```text
+```http
 GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecords&VERSION=2.0.2
     &typeNames=gmd:MD_Metadata&resultType=hits
     &outputSchema=http://www.isotc211.org/2005/gmd
@@ -547,7 +547,7 @@ that was delivered, which is why the viewer pages by `next` and never by
 **Read one record.** The identifier is the one `md_metadata.xml` carries as its
 `fileIdentifier`, and it is the only thing a `GetRecordById` may be built from:
 
-```text
+```http
 GET https://gdk.geoportal.hessen.de/pycsw/csw.py?SERVICE=CSW&REQUEST=GetRecordById&VERSION=2.0.2
     &Id=2c4d65c8-b56c-445d-8374-d3492a7d959e
     &outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full
@@ -640,6 +640,15 @@ that the note's own examples carry exactly the parameters its tables promise and
 that the fenced request and refusal documents are the fixtures; and it fails on a
 path the note names which no longer exists. It needs no database, no network and no
 schema location - the namespace URIs are compared as the strings they are.
+
+This module is the guard of the note and has to be green at every revision which
+touches the note or a fixture it cites. It is executed with
+`python manage.py test tests.django.registry.ows_lib.tests_csw_contract_fixtures`
+from ``backend/``, and it passes at the revision this note was last edited; CI
+re-runs it in the ``unit-tests`` shards of the quality-assurance workflow, which
+gates releases - the checks an ordinary pull request requires (script tests and
+the offline docs suite) do not run it, so the command above is what an edit to
+this note owes before it is offered for review.
 
 ## Decisions this note leaves to a maintainer
 

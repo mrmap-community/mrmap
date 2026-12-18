@@ -117,7 +117,13 @@ def entries_in(block: str) -> list[str]:
         if not stripped or stripped.startswith(":") \
                 or re.match(r"\.\.(\s|$)", stripped):
             continue
-        entries.append(stripped.split(" #")[0].split("<<")[0].strip())
+        entry = stripped.split(" #")[0].split("<<")[0].strip()
+        # Sphinx and MyST accept the ``Title <document>`` spelling, where the
+        # title is decoration and the bracketed target names the page; an
+        # entry read through its title hides the page it links and reports
+        # that page as an orphan.
+        titled = re.fullmatch(r".*\s<([^<>]+)>", entry)
+        entries.append(titled.group(1) if titled else entry)
     return entries
 
 
@@ -313,6 +319,27 @@ def test_markdown_toctree_entries_are_flush_left() -> None:
                          and not line.strip().startswith(":")]
     check("toctree entries of a Markdown page are flush left", not indented,
           "; ".join(indented))
+
+
+def test_toctree_entries_survive_the_title_url_spelling() -> None:
+    """A ``Title <document>`` entry names the page behind its title.
+
+    Sphinx and MyST accept that spelling, so the extraction the reachability
+    walk is built on has to read the bracketed target through the title and
+    survive the indent the entry may carry with it - an entry read whole
+    resolves to nothing and its page is reported as an orphan.
+    """
+    text = ("```{toctree}\n"
+            ":hidden:\n"
+            "\n"
+            "plain-page\n"
+            "The Titled Page <titled-page>\n"
+            "    An Indented Title <nested/indented-page>\n"
+            "```\n")
+    got = entries_in(blocks(text, "toctree")[0])
+    check("toctree entries read the target through a 'Title <URL>' title",
+          got == ["plain-page", "titled-page", "nested/indented-page"],
+          repr(got))
 
 
 def test_title_adornments_are_long_enough() -> None:
@@ -1025,6 +1052,7 @@ def main() -> int:
     test_every_document_is_reachable_from_the_root()
     test_no_directive_is_written_in_the_wrong_dialect()
     test_markdown_toctree_entries_are_flush_left()
+    test_toctree_entries_survive_the_title_url_spelling()
     test_title_adornments_are_long_enough()
     test_theme_assets_exist()
     test_doc_references_resolve()

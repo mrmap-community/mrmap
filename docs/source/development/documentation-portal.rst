@@ -239,6 +239,54 @@ application; the docs image and Read the Docs currently use the default
 ``auto`` mode. A green build under ``on`` is evidence the reference really was
 generated. The page itself tells the reader which of the two it is looking at.
 
+.. _docs-portal-openapi:
+
+The generated OpenAPI reference
+===============================
+
+The machine-readable description of the REST interface is not written by hand
+and is not derived during a portal build. ``scripts/gen_openapi_reference.py``
+reuses **drf-spectacular's own** ``spectacular`` management command - there is
+no extraction framework of MrMap's own - and commits one representative
+artifact at ``docs/source/api/openapi.yaml``:
+
+.. code-block:: bash
+
+    python3 scripts/gen_openapi_reference.py            # in the backend environment
+    python3 scripts/gen_openapi_reference.py --check    # regenerate, compare bytes
+    python3 scripts/gen_openapi_reference.py --validate # the offline gate alone
+
+Two properties make that artifact shippable. It is produced from a **scrubbed
+environment**: every ``DJANGO_*``, ``MRMAP_*``, database, proxy and credential
+variable the caller carries is removed and a throwaway key is set, so schema
+generation is a function of the checkout rather than of somebody's shell, and
+never of a deployment's secrets. And it passes a **validation gate** before it
+is accepted: an OpenAPI 3.x mapping, the ``info`` block ``SPECTACULAR_SETTINGS``
+declares at this checkout's ``VERSION``, a non-empty ``paths`` of absolute
+paths, schema objects under ``components``, and no ``servers`` entry - an
+artifact in a repository names no host. Generation is deterministic, so
+``--check`` is a real equality test and the gate is what
+``scripts/test_docs_build.py`` runs over the committed file.
+
+The portal page is ``MRMAP_DOCS_OPENAPI`` with the same three modes as autodoc:
+
+.. code-block:: bash
+
+    MRMAP_DOCS_OPENAPI=auto  # the default: render the artifact, or state its absence
+    MRMAP_DOCS_OPENAPI=on    # a missing artifact fails the build
+    MRMAP_DOCS_OPENAPI=off   # the section states that it was configured away
+
+``auto`` is what the docs image and Read the Docs use: the page shows the
+document's summary, a preview, and a download of the committed bytes when the
+artifact is there, and names the generator and the refresh command when it is
+not - never an empty section. The mode a build used lands in
+``provenance.json`` under ``openapi``.
+
+Interactive renderers are absent here on purpose. The published portal loads no
+script from anywhere (#1597's offline rule), so a Swagger UI or Redoc bundle
+belongs to the running instance, which renders the document it cannot get
+stale at ``/api/schema/swagger-ui``.
+
 .. _docs-portal-identity:
 
 Build identity
@@ -258,6 +306,7 @@ Every HTML build writes ``provenance.json`` beside its output:
       "source_digest": "sha256:97aba388...",
       "autodoc": "placeholders:django-not-installed",
       "diagrams": "static",
+      "openapi": "placeholders:absent",
       "pages": 81
     }
 

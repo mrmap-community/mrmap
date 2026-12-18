@@ -6,7 +6,7 @@
  * overriding a theme from the docs tree is how a portal ends up with a
  * stylesheet nobody owns. These rules cover only what the theme gets wrong for
  * *this* corpus: the long code blocks the configuration pages quote, the wide
- * tables the design notes carry, and the two containers docs/source/_ext/
+ * tables the design notes carry, and the containers docs/source/_ext/
  * mrmap_docs.py emits. The class names below are the ones that extension
  * writes - a rule for a class nothing emits is dead weight that reads as intent.
  */
@@ -60,14 +60,36 @@ table.docutils {
     font-weight: 700;
 }
 
+/* The generated OpenAPI reference (#1600): the summary of a document too large
+ * to print, above the preview of it. It reads as a presented artifact, not as
+ * a code block somebody pasted. */
+.mrmap-openapi {
+    margin: 1em 0;
+    padding: 0.75em 1em;
+    border-left: 3px solid #2980b9;
+    background: #f8f9fa;
+}
+
+.mrmap-openapi__title {
+    font-weight: 700;
+}
+
+.mrmap-openapi__note {
+    font-size: 0.85em;
+    font-style: italic;
+    color: #404040;
+}
+
 @media (prefers-color-scheme: dark) {
     .mrmap-diagram,
+    .mrmap-openapi,
     .mrmap-reference-unavailable {
         background: #2d2d2d;
     }
 
     .mrmap-diagram__title,
-    .mrmap-diagram__note {
+    .mrmap-diagram__note,
+    .mrmap-openapi__note {
         color: #bfbfbf;
     }
 }

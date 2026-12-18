@@ -124,11 +124,17 @@ export interface ProbeProposal {
 /** ids of a relationship value however the provider handed it over */
 export const toIds = (value: unknown): string[] => {
   if (value === undefined || value === null) return [];
-  const list = Array.isArray(value)
-    ? value
-    : typeof value === "object" && Array.isArray((value as { data?: unknown }).data)
-      ? ((value as { data: unknown[] }).data as unknown[])
-      : [value];
+  let list: unknown[];
+  if (Array.isArray(value)) {
+    list = value;
+  } else if (
+    typeof value === "object" &&
+    Array.isArray((value as { data?: unknown }).data)
+  ) {
+    list = (value as { data: unknown[] }).data;
+  } else {
+    list = [value];
+  }
   return list
     .map((item) => {
       if (typeof item === "string" || typeof item === "number") return String(item);
@@ -137,6 +143,13 @@ export const toIds = (value: unknown): string[] => {
       return "";
     })
     .filter(Boolean);
+};
+
+/** sort ids deterministically, independent of the platform's default collation */
+const compareIds = (a: string, b: string): number => {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
 };
 
 /**
@@ -153,15 +166,20 @@ export const probeIdentity = (
     case "GetMapProbe":
       return [
         probeResource,
-        toIds(record.layers).sort().join(","),
-        toIds(record.referenceSystem).sort().join(","),
+        toIds(record.layers).sort(compareIds).join(","),
+        toIds(record.referenceSystem).sort(compareIds).join(","),
       ].join("|");
     case "WebFeatureServiceGetFeatureProbe":
-      return [probeResource, toIds(record.featureTypes).sort().join(",")].join("|");
+      return [
+        probeResource,
+        toIds(record.featureTypes).sort(compareIds).join(","),
+      ].join("|");
     case "CatalogueServiceGetRecordsProbe":
       return [
         probeResource,
-        String(record.typeNames ?? DEFAULT_TYPE_NAMES),
+        typeof record.typeNames === "string"
+          ? record.typeNames
+          : DEFAULT_TYPE_NAMES,
       ].join("|");
     default:
       return probeResource;

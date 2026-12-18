@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactElement,
+  type SetStateAction,
+} from "react";
 import {
   useCreate,
   useDataProvider,
@@ -62,6 +70,133 @@ interface ApplySummary {
 const errorDetail = (error: unknown): string =>
   error instanceof Error && error.message ? error.message : String(error);
 
+/** records a failure once — identical rows would collide as list keys */
+const pushError = (errors: ApplyError[], label: string, detail: string) => {
+  if (
+    !errors.some((error) => error.label === label && error.detail === detail)
+  ) {
+    errors.push({ label, detail });
+  }
+};
+
+/** toggle a key in one of the two selection sets without mutating it */
+const toggleKey = (
+  setter: Dispatch<SetStateAction<Set<string>>>,
+  key: string,
+) => {
+  setter((current) => {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+};
+
+type CreateFn = ReturnType<typeof useCreate>[0];
+type TranslateFn = ReturnType<typeof useTranslate>;
+
+interface SetupOptions {
+  create: CreateFn;
+  translate: TranslateFn;
+  settingResource: string;
+  serviceId?: string;
+  target: string;
+  schedule: string;
+  selectedProposals: ProbeProposal[];
+  existingKeys: Map<string, RaRecord>;
+  createdKeys: Set<string>;
+}
+
+interface SetupResult {
+  created: number;
+  skipped: number;
+  settingCreated: boolean;
+  errors: ApplyError[];
+}
+
+/**
+ * Creates the selected probes — and the new setting on demand — sequentially,
+ * so that a probe which duplicates an already created one is skipped even
+ * before the provider answers with the persisted records.
+ */
+const submitSetup = async (options: SetupOptions): Promise<SetupResult> => {
+  const {
+    create,
+    translate,
+    settingResource,
+    serviceId,
+    target,
+    schedule,
+    selectedProposals,
+    existingKeys,
+    createdKeys,
+  } = options;
+  const errors: ApplyError[] = [];
+  let created = 0;
+  let skipped = 0;
+  let settingCreated = false;
+  let settingId: string | undefined;
+
+  if (target === "new") {
+    try {
+      const record = await create(
+        settingResource,
+        {
+          data: {
+            enabled: false,
+            scheduleInterval: schedule.trim(),
+            service: { id: serviceId },
+          },
+        },
+        { returnPromise: true },
+      );
+      // the create hook resolves with the created record when asked to
+      // return the promise; guard anyway to keep the contract explicit
+      if (!record) {
+        throw new Error("missing created record");
+      }
+      settingId = String(record.id);
+      settingCreated = true;
+      created += 1;
+    } catch (error) {
+      pushError(
+        errors,
+        translate("monitoringSetup.target.new"),
+        errorDetail(error),
+      );
+    }
+  } else {
+    settingId = target;
+  }
+
+  if (settingId !== undefined) {
+    const seen = new Set([...existingKeys.keys(), ...createdKeys]);
+    for (const proposal of selectedProposals) {
+      if (seen.has(proposal.dedupeKey)) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        await create(
+          proposal.probeResource,
+          { data: { ...proposal.data, setting: { id: settingId } } },
+          { returnPromise: true },
+        );
+        seen.add(proposal.dedupeKey);
+        createdKeys.add(proposal.dedupeKey);
+        created += 1;
+      } catch (error) {
+        pushError(
+          errors,
+          translate(proposal.labelKey, proposal.labelOptions),
+          errorDetail(error),
+        );
+      }
+    }
+  }
+  return { created, skipped, settingCreated, errors };
+};
+
 /**
  * Guided setup of the monitoring of one service (#745): proposes the probes
  * which make sense for the protocol, lets the operator select and adjust them
@@ -84,7 +219,7 @@ export const SetupMonitoringDialog = ({
   const [target, setTarget] = useState<string>("new");
   const targetTouched = useRef(false);
   const [schedule, setSchedule] = useState(DEFAULT_SCHEDULE);
-  const [timeout, setTimeoutValue] = useState(DEFAULT_TIMEOUT);
+  const [timeoutValue, setTimeoutValue] = useState(DEFAULT_TIMEOUT);
   const [typeNames, setTypeNames] = useState(DEFAULT_TYPE_NAMES);
   const [deselected, setDeselected] = useState<Set<string>>(new Set());
   const [selectedExtras, setSelectedExtras] = useState<Set<string>>(new Set());
@@ -182,8 +317,8 @@ export const SetupMonitoringDialog = ({
     () =>
       config === undefined
         ? []
-        : buildProposals(config, children, { timeout, typeNames }),
-    [config, children, timeout, typeNames],
+        : buildProposals(config, children, { timeout: timeoutValue, typeNames }),
+    [config, children, timeoutValue, typeNames],
   );
 
   const existingKeys = useMemo(() => {
@@ -209,19 +344,9 @@ export const SetupMonitoringDialog = ({
   const toggle = (proposal: ProbeProposal) => {
     setSummary(undefined);
     if (proposal.optional) {
-      setSelectedExtras((current) => {
-        const next = new Set(current);
-        if (next.has(proposal.key)) next.delete(proposal.key);
-        else next.add(proposal.key);
-        return next;
-      });
+      toggleKey(setSelectedExtras, proposal.key);
     } else {
-      setDeselected((current) => {
-        const next = new Set(current);
-        if (next.has(proposal.key)) next.delete(proposal.key);
-        else next.add(proposal.key);
-        return next;
-      });
+      toggleKey(setDeselected, proposal.key);
     }
   };
 
@@ -244,66 +369,18 @@ export const SetupMonitoringDialog = ({
   const apply = async () => {
     setApplying(true);
     setSummary(undefined);
-    const errors: ApplyError[] = [];
-    let created = 0;
-    let skipped = 0;
-    let settingCreated = false;
-    let settingId: string | undefined;
     try {
-      if (target === "new") {
-        try {
-          const record = await create(
-            settingResource,
-            {
-              data: {
-                enabled: false,
-                scheduleInterval: schedule.trim(),
-                service: { id: serviceId },
-              },
-            },
-            { returnPromise: true },
-          );
-          settingId = String(record.id);
-          settingCreated = true;
-          created += 1;
-        } catch (error) {
-          errors.push({
-            label: translate("monitoringSetup.target.new"),
-            detail: errorDetail(error),
-          });
-        }
-      } else {
-        settingId = target;
-      }
-
-      if (settingId !== undefined) {
-        const seen = new Set([
-          ...existingKeys.keys(),
-          ...createdKeys.current,
-        ]);
-        for (const proposal of selectedProposals) {
-          if (seen.has(proposal.dedupeKey)) {
-            skipped += 1;
-            continue;
-          }
-          try {
-            await create(
-              proposal.probeResource,
-              { data: { ...proposal.data, setting: { id: settingId } } },
-              { returnPromise: true },
-            );
-            seen.add(proposal.dedupeKey);
-            createdKeys.current.add(proposal.dedupeKey);
-            created += 1;
-          } catch (error) {
-            errors.push({
-              label: translate(proposal.labelKey, proposal.labelOptions),
-              detail: errorDetail(error),
-            });
-          }
-        }
-      }
-
+      const { created, skipped, settingCreated, errors } = await submitSetup({
+        create,
+        translate,
+        settingResource,
+        serviceId,
+        target,
+        schedule,
+        selectedProposals,
+        existingKeys,
+        createdKeys: createdKeys.current,
+      });
       if (created > 0) refresh();
       if (errors.length === 0) {
         notify("monitoringSetup.notify.applied", { type: "success" });
@@ -359,6 +436,108 @@ export const SetupMonitoringDialog = ({
   const optionalProposals = proposals.filter((p) => p.optional);
   const mandatoryProposals = proposals.filter((p) => !p.optional);
 
+  let settingsContent: ReactElement;
+  if (settingsPending) {
+    settingsContent = <CircularProgress size={20} />;
+  } else if (settingsError) {
+    settingsContent = (
+      <Alert severity="error">
+        {translate("monitoringSetup.error.load", {
+          detail: errorDetail(settingsError),
+        })}
+      </Alert>
+    );
+  } else if (settings.length === 0) {
+    settingsContent = (
+      <Typography variant="body2" color="text.secondary">
+        {translate("monitoringSetup.target.noneExisting")}
+      </Typography>
+    );
+  } else {
+    settingsContent = (
+      <RadioGroup
+        value={target}
+        onChange={(event) => {
+          targetTouched.current = true;
+          setTarget(event.target.value);
+          setSummary(undefined);
+        }}
+      >
+        {settings.map((setting) => (
+          <FormControlLabel
+            key={String(setting.id)}
+            value={String(setting.id)}
+            disabled={applying}
+            control={<Radio />}
+            label={
+              <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                <Typography component="span">
+                  {String(setting.scheduleInterval ?? "")}
+                </Typography>
+                <Chip
+                  size="small"
+                  label={translate(
+                    setting.enabled
+                      ? "monitoringSetup.target.enabled"
+                      : "monitoringSetup.target.disabled",
+                  )}
+                  color={setting.enabled ? "success" : "default"}
+                />
+                <Typography variant="body2" color="text.secondary" component="span">
+                  {translate("monitoringSetup.target.probes", {
+                    smart_count: existingProbes.filter(
+                      (probe) => probe.__settingId === String(setting.id),
+                    ).length,
+                  })}
+                </Typography>
+              </Stack>
+            }
+          />
+        ))}
+        <FormControlLabel
+          value="new"
+          disabled={applying}
+          control={<Radio />}
+          label={translate("monitoringSetup.target.new")}
+        />
+      </RadioGroup>
+    );
+  }
+
+  let probesContent: ReactElement;
+  if (probesError) {
+    // without the answer on what already exists applying would
+    // duplicate probes, so the dialog fails closed
+    probesContent = (
+      <Alert severity="error">
+        {translate("monitoringSetup.error.load", {
+          detail: errorDetail(probesError),
+        })}
+      </Alert>
+    );
+  } else if (probesLoading) {
+    probesContent = <CircularProgress size={20} />;
+  } else {
+    probesContent = (
+      <Stack spacing={0.5}>
+        {mandatoryProposals.map(renderProposal)}
+        {optionalProposals.length > 0 && (
+          <>
+            <Typography variant="body2" color="text.secondary" sx={{ pt: 1 }}>
+              {translate("monitoringSetup.proposals.optionalHint")}
+            </Typography>
+            {optionalProposals.map(renderProposal)}
+          </>
+        )}
+        {hasChildren && children.length === 0 && (
+          <Typography variant="body2" color="text.secondary">
+            {translate("monitoringSetup.proposals.emptyChildren")}
+          </Typography>
+        )}
+      </Stack>
+    );
+  }
+
   return (
     <ContextBasedDialog
       open
@@ -391,66 +570,7 @@ export const SetupMonitoringDialog = ({
 
         <Box>
           <Typography variant="subtitle1">{translate("monitoringSetup.target.title")}</Typography>
-          {settingsPending ? (
-            <CircularProgress size={20} />
-          ) : settingsError ? (
-            <Alert severity="error">
-              {translate("monitoringSetup.error.load", {
-                detail: errorDetail(settingsError),
-              })}
-            </Alert>
-          ) : settings.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              {translate("monitoringSetup.target.noneExisting")}
-            </Typography>
-          ) : (
-            <RadioGroup
-              value={target}
-              onChange={(event) => {
-                targetTouched.current = true;
-                setTarget(event.target.value);
-                setSummary(undefined);
-              }}
-            >
-              {settings.map((setting) => (
-                <FormControlLabel
-                  key={String(setting.id)}
-                  value={String(setting.id)}
-                  disabled={applying}
-                  control={<Radio />}
-                  label={
-                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                      <Typography component="span">
-                        {String(setting.scheduleInterval ?? "")}
-                      </Typography>
-                      <Chip
-                        size="small"
-                        label={translate(
-                          setting.enabled
-                            ? "monitoringSetup.target.enabled"
-                            : "monitoringSetup.target.disabled",
-                        )}
-                        color={setting.enabled ? "success" : "default"}
-                      />
-                      <Typography variant="body2" color="text.secondary" component="span">
-                        {translate("monitoringSetup.target.probes", {
-                          smart_count: existingProbes.filter(
-                            (probe) => probe.__settingId === String(setting.id),
-                          ).length,
-                        })}
-                      </Typography>
-                    </Stack>
-                  }
-                />
-              ))}
-              <FormControlLabel
-                value="new"
-                disabled={applying}
-                control={<Radio />}
-                label={translate("monitoringSetup.target.new")}
-              />
-            </RadioGroup>
-          )}
+          {settingsContent}
           {target === "new" && (
             <Box sx={{ pl: 4 }}>
               <TextField
@@ -480,40 +600,13 @@ export const SetupMonitoringDialog = ({
           <Typography variant="subtitle1">
             {translate("monitoringSetup.proposals.title")}
           </Typography>
-          {probesError ? (
-            // without the answer on what already exists applying would
-            // duplicate probes, so the dialog fails closed
-            <Alert severity="error">
-              {translate("monitoringSetup.error.load", {
-                detail: errorDetail(probesError),
-              })}
-            </Alert>
-          ) : probesLoading ? (
-            <CircularProgress size={20} />
-          ) : (
-            <Stack spacing={0.5}>
-              {mandatoryProposals.map(renderProposal)}
-              {optionalProposals.length > 0 && (
-                <>
-                  <Typography variant="body2" color="text.secondary" sx={{ pt: 1 }}>
-                    {translate("monitoringSetup.proposals.optionalHint")}
-                  </Typography>
-                  {optionalProposals.map(renderProposal)}
-                </>
-              )}
-              {hasChildren && children.length === 0 && (
-                <Typography variant="body2" color="text.secondary">
-                  {translate("monitoringSetup.proposals.emptyChildren")}
-                </Typography>
-              )}
-            </Stack>
-          )}
+          {probesContent}
 
           <Stack direction="row" spacing={2} sx={{ pt: 2 }}>
             <TextField
               label={translate("monitoringSetup.proposals.timeout")}
               type="number"
-              value={timeout}
+              value={timeoutValue}
               onChange={(event) => {
                 const next = Number(event.target.value);
                 if (!Number.isNaN(next)) setTimeoutValue(next);
@@ -557,8 +650,11 @@ export const SetupMonitoringDialog = ({
                   smart_count: summary.skipped,
                 })}
               </Typography>
-              {summary.errors.map((error, index) => (
-                <Typography variant="body2" key={index}>
+              {summary.errors.map((error) => (
+                <Typography
+                  variant="body2"
+                  key={`${error.label}|${error.detail}`}
+                >
                   {translate("monitoringSetup.error.create", {
                     label: error.label,
                     detail: error.detail,

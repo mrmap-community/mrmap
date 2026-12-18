@@ -392,37 +392,49 @@ class GitHub:
 def run(client, alerts=None, max_mutations=None):
     """Plan against the open alerts; mutate only when the client allows it.
 
-    max_mutations caps create/update calls per run so a large backfill cannot
-    exhaust the job's time or the secondary rate limit; deferred items are
-    picked up by the next scheduled run, the footer key makes that idempotent.
+    Two passes: creates first, then updates. The mutation budget exists for
+    GitHub's secondary rate limit on content *creation*, so it may never let a
+    flood of idempotent updates starve the creates that fill real gaps. A
+    deferred create is picked up by the next run, the footer key makes that
+    idempotent.
     """
     if alerts is None:
         alerts = client.open_alerts()
     items, skips = plan(alerts)
     owned = client.owned_index()
+    planned = [(item, owned.get(item['key'])) for item in sorted(items, key=lambda i: i['key'])]
     actions = []
     mutations = 0
-    for item in sorted(items, key=lambda i: i['key']):
-        existing = owned.get(item['key'])
-        # The budget protects against the secondary rate limit of real writes;
-        # a dry run mutates nothing and must always show the complete plan.
-        if (existing is None and not getattr(client, 'dry_run', False)
-                and max_mutations is not None and mutations >= max_mutations):
-            actions.append(('defer', None, item))
-            continue
+
+    def apply_item(item, existing):
         body = render_body(item, client.repo)
-        if existing:
-            actions.append(('update', existing, item))
-            client.update_issue(existing, item['title'], body)
-            mutations += 1
-        else:
+        if existing is None:
             existing = client.create_issue(item['title'], body, item['labels'])
             actions.append(('create', existing, item))
-            mutations += 1
+        else:
+            actions.append(('update', existing, item))
+            client.update_issue(existing, item['title'], body)
         for finding in item['alerts']:
             if existing and not getattr(client, 'links_disabled', False):
                 if client.link_alert(finding.number, existing):
                     actions.append(('link', existing, finding))
+        return existing
+
+    for item, existing in planned:
+        if existing is not None:
+            continue
+        # The budget guards real content writes; a dry run mutates nothing and
+        # must always show the complete plan.
+        if (not getattr(client, 'dry_run', False)
+                and max_mutations is not None and mutations >= max_mutations):
+            actions.append(('defer', None, item))
+            continue
+        apply_item(item, None)
+        mutations += 1
+    for item, existing in planned:
+        if existing is None:
+            continue
+        apply_item(item, existing)
     report = {
         'planned': len(items),
         'created': sum(1 for a in actions if a[0] == 'create'),

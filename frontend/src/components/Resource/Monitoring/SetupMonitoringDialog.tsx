@@ -1,0 +1,576 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCreate,
+  useDataProvider,
+  useGetList,
+  useNotify,
+  useRefresh,
+  useTranslate,
+  type RaRecord,
+} from "react-admin";
+
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  CircularProgress,
+  Divider,
+  FormControlLabel,
+  FormHelperText,
+  Radio,
+  RadioGroup,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+
+import ContextBasedDialog from "../../Dialog/Dialog";
+import DialogHeader from "../../Dialog/DialogHeader";
+import {
+  buildProposals,
+  CRONTAB_PATTERN,
+  DEFAULT_SCHEDULE,
+  DEFAULT_TIMEOUT,
+  DEFAULT_TYPE_NAMES,
+  getSetupConfig,
+  probeIdentity,
+  type ProbeProposal,
+} from "./monitoringSetupConfig";
+
+export interface SetupMonitoringDialogProps {
+  /** resource of the monitoring setting of the shown service */
+  settingResource: string;
+  /** id of the shown service; the dialog fetches nothing without it */
+  serviceId?: string;
+  onClose: () => void;
+}
+
+interface ApplyError {
+  label: string;
+  detail: string;
+}
+
+interface ApplySummary {
+  created: number;
+  skipped: number;
+  settingCreated: boolean;
+  errors: ApplyError[];
+}
+
+const errorDetail = (error: unknown): string =>
+  error instanceof Error && error.message ? error.message : String(error);
+
+/**
+ * Guided setup of the monitoring of one service (#745): proposes the probes
+ * which make sense for the protocol, lets the operator select and adjust them
+ * and creates only the selected ones — opening, applying or cancelling never
+ * runs a probe, and a new setting stays deactivated until it is activated in
+ * its edit form.
+ */
+export const SetupMonitoringDialog = ({
+  settingResource,
+  serviceId,
+  onClose,
+}: SetupMonitoringDialogProps) => {
+  const translate = useTranslate();
+  const notify = useNotify();
+  const refresh = useRefresh();
+  const dataProvider = useDataProvider();
+  const [create] = useCreate();
+  const config = getSetupConfig(settingResource);
+
+  const [target, setTarget] = useState<string>("new");
+  const targetTouched = useRef(false);
+  const [schedule, setSchedule] = useState(DEFAULT_SCHEDULE);
+  const [timeout, setTimeoutValue] = useState(DEFAULT_TIMEOUT);
+  const [typeNames, setTypeNames] = useState(DEFAULT_TYPE_NAMES);
+  const [deselected, setDeselected] = useState<Set<string>>(new Set());
+  const [selectedExtras, setSelectedExtras] = useState<Set<string>>(new Set());
+  const [applying, setApplying] = useState(false);
+  const [summary, setSummary] = useState<ApplySummary>();
+  const createdKeys = useRef<Set<string>>(new Set());
+
+  const {
+    data: settings = [],
+    isPending: settingsPending,
+    error: settingsError,
+  } = useGetList(settingResource, {
+    pagination: { page: 1, perPage: 100 },
+    sort: { field: "id", order: "ASC" },
+    filter: {},
+    meta: { relatedResource: { resource: config?.serviceResource ?? settingResource, id: serviceId } },
+  });
+
+  // the first existing setting is the sensible target; only without any
+  // setting, or after the operator decided otherwise, stays "new" selected
+  const settingIds = settings.map((setting) => String(setting.id)).join(",");
+  useEffect(() => {
+    if (targetTouched.current || settingsPending) return;
+    setTarget(settings.length > 0 ? String(settings[0].id) : "new");
+    // the settings list is stable while the dialog is open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsPending, settingIds]);
+
+  const hasChildren = config?.childResource !== undefined;
+  const { data: children = [] } = useGetList(config?.childResource ?? settingResource, {
+    pagination: { page: 1, perPage: 100 },
+    sort: { field: "id", order: "ASC" },
+    filter: {},
+    meta: { relatedResource: { resource: config?.serviceResource ?? settingResource, id: serviceId } },
+  }, { enabled: hasChildren });
+
+  // the probes which already exist under any setting of the service decide
+  // which proposals are marked as configured and are skipped on apply
+  const [existingProbes, setExistingProbes] = useState<RaRecord[]>([]);
+  const [probesLoading, setProbesLoading] = useState(true);
+  const [probesError, setProbesError] = useState<unknown>();
+  const probeSources = useMemo(
+    () =>
+      config === undefined
+        ? []
+        : [config.capabilitiesProbe, config.operationProbe].map(
+            (probe) => probe.resource,
+          ),
+    [config],
+  );
+  useEffect(() => {
+    if (config === undefined || settingsPending) return;
+    let cancelled = false;
+    setProbesLoading(true);
+    setProbesError(undefined);
+    Promise.all(
+      settings.flatMap((setting) =>
+        probeSources.map((resource) =>
+          dataProvider
+            .getList(resource, {
+              pagination: { page: 1, perPage: 100 },
+              sort: { field: "id", order: "ASC" },
+              filter: {},
+              meta: {
+                relatedResource: { resource: settingResource, id: String(setting.id) },
+              },
+            })
+            .then(({ data }) =>
+              data.map((record) => ({
+                ...record,
+                __settingId: String(setting.id),
+                __resource: resource,
+              })),
+            ),
+        ),
+      ),
+    )
+      .then((pages) => {
+        if (!cancelled) setExistingProbes(pages.flat());
+      })
+      .catch((error) => {
+        if (!cancelled) setProbesError(error);
+      })
+      .finally(() => {
+        if (!cancelled) setProbesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // the settings list is stable while the dialog is open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config, settingsPending, settingIds, probeSources]);
+
+  const proposals = useMemo(
+    () =>
+      config === undefined
+        ? []
+        : buildProposals(config, children, { timeout, typeNames }),
+    [config, children, timeout, typeNames],
+  );
+
+  const existingKeys = useMemo(() => {
+    const keys = new Map<string, RaRecord>();
+    existingProbes.forEach((record) => {
+      const resource = String(record.__resource ?? "");
+      const identity = probeIdentity(resource, record);
+      if (createdKeys.current.has(identity) || !keys.has(identity)) {
+        keys.set(identity, { ...record, type: resource });
+      }
+    });
+    createdKeys.current.forEach((identity) => {
+      if (!keys.has(identity)) keys.set(identity, { id: identity });
+    });
+    return keys;
+  }, [existingProbes]);
+
+  if (config === undefined) return null;
+
+  const isChecked = (proposal: ProbeProposal): boolean =>
+    proposal.optional ? selectedExtras.has(proposal.key) : !deselected.has(proposal.key);
+
+  const toggle = (proposal: ProbeProposal) => {
+    setSummary(undefined);
+    if (proposal.optional) {
+      setSelectedExtras((current) => {
+        const next = new Set(current);
+        if (next.has(proposal.key)) next.delete(proposal.key);
+        else next.add(proposal.key);
+        return next;
+      });
+    } else {
+      setDeselected((current) => {
+        const next = new Set(current);
+        if (next.has(proposal.key)) next.delete(proposal.key);
+        else next.add(proposal.key);
+        return next;
+      });
+    }
+  };
+
+  const selectedProposals = proposals.filter(
+    (proposal) => proposal.unavailableKey === undefined && isChecked(proposal),
+  );
+  const scheduleValid = CRONTAB_PATTERN.test(schedule.trim());
+  const targetIsValid =
+    target === "new"
+      ? scheduleValid
+      : settings.some((setting) => String(setting.id) === target);
+  const canApply =
+    !applying &&
+    !probesLoading &&
+    !probesError &&
+    !settingsError &&
+    targetIsValid &&
+    selectedProposals.length > 0;
+
+  const apply = async () => {
+    setApplying(true);
+    setSummary(undefined);
+    const errors: ApplyError[] = [];
+    let created = 0;
+    let skipped = 0;
+    let settingCreated = false;
+    let settingId: string | undefined;
+    try {
+      if (target === "new") {
+        try {
+          const record = await create(
+            settingResource,
+            {
+              data: {
+                enabled: false,
+                scheduleInterval: schedule.trim(),
+                service: { id: serviceId },
+              },
+            },
+            { returnPromise: true },
+          );
+          settingId = String(record.id);
+          settingCreated = true;
+          created += 1;
+        } catch (error) {
+          errors.push({
+            label: translate("monitoringSetup.target.new"),
+            detail: errorDetail(error),
+          });
+        }
+      } else {
+        settingId = target;
+      }
+
+      if (settingId !== undefined) {
+        const seen = new Set([
+          ...existingKeys.keys(),
+          ...createdKeys.current,
+        ]);
+        for (const proposal of selectedProposals) {
+          if (seen.has(proposal.dedupeKey)) {
+            skipped += 1;
+            continue;
+          }
+          try {
+            await create(
+              proposal.probeResource,
+              { data: { ...proposal.data, setting: { id: settingId } } },
+              { returnPromise: true },
+            );
+            seen.add(proposal.dedupeKey);
+            createdKeys.current.add(proposal.dedupeKey);
+            created += 1;
+          } catch (error) {
+            errors.push({
+              label: translate(proposal.labelKey, proposal.labelOptions),
+              detail: errorDetail(error),
+            });
+          }
+        }
+      }
+
+      if (created > 0) refresh();
+      if (errors.length === 0) {
+        notify("monitoringSetup.notify.applied", { type: "success" });
+        onClose();
+      } else {
+        setSummary({ created, skipped, settingCreated, errors });
+      }
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const renderProposal = (proposal: ProbeProposal) => {
+    const configured =
+      proposal.unavailableKey === undefined && existingKeys.has(proposal.dedupeKey);
+    return (
+      <FormControlLabel
+        key={proposal.key}
+        disabled={proposal.unavailableKey !== undefined || applying}
+        control={
+          <Checkbox
+            checked={isChecked(proposal)}
+            onChange={() => toggle(proposal)}
+            slotProps={{
+              input: {
+                "aria-label": translate(proposal.labelKey, proposal.labelOptions),
+              },
+            }}
+          />
+        }
+        label={
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            <Typography component="span">
+              {translate(proposal.labelKey, proposal.labelOptions)}
+            </Typography>
+            {proposal.unavailableKey !== undefined && (
+              <Typography variant="body2" color="text.secondary" component="span">
+                {translate(proposal.unavailableKey)}
+              </Typography>
+            )}
+            {configured && (
+              <Chip
+                size="small"
+                label={translate("monitoringSetup.proposals.alreadyConfigured")}
+              />
+            )}
+          </Stack>
+        }
+      />
+    );
+  };
+
+  const optionalProposals = proposals.filter((p) => p.optional);
+  const mandatoryProposals = proposals.filter((p) => !p.optional);
+
+  return (
+    <ContextBasedDialog
+      open
+      onClose={applying ? undefined : onClose}
+      maxWidth="md"
+      fullWidth
+      contentDividers={false}
+      title={
+        <DialogHeader onClose={applying ? undefined : onClose}>
+          {translate("monitoringSetup.title")}
+        </DialogHeader>
+      }
+      actions={
+        <>
+          <Button onClick={onClose} disabled={applying}>
+            {translate("ra.action.cancel")}
+          </Button>
+          <Button variant="contained" onClick={apply} disabled={!canApply}>
+            {applying
+              ? translate("monitoringSetup.applying")
+              : translate("monitoringSetup.apply")}
+          </Button>
+        </>
+      }
+    >
+      <Stack spacing={2} sx={{ py: 1 }}>
+        <Typography variant="body2" color="text.secondary">
+          {translate("monitoringSetup.description")}
+        </Typography>
+
+        <Box>
+          <Typography variant="subtitle1">{translate("monitoringSetup.target.title")}</Typography>
+          {settingsPending ? (
+            <CircularProgress size={20} />
+          ) : settingsError ? (
+            <Alert severity="error">
+              {translate("monitoringSetup.error.load", {
+                detail: errorDetail(settingsError),
+              })}
+            </Alert>
+          ) : settings.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              {translate("monitoringSetup.target.noneExisting")}
+            </Typography>
+          ) : (
+            <RadioGroup
+              value={target}
+              onChange={(event) => {
+                targetTouched.current = true;
+                setTarget(event.target.value);
+                setSummary(undefined);
+              }}
+            >
+              {settings.map((setting) => (
+                <FormControlLabel
+                  key={String(setting.id)}
+                  value={String(setting.id)}
+                  disabled={applying}
+                  control={<Radio />}
+                  label={
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <Typography component="span">
+                        {String(setting.scheduleInterval ?? "")}
+                      </Typography>
+                      <Chip
+                        size="small"
+                        label={translate(
+                          setting.enabled
+                            ? "monitoringSetup.target.enabled"
+                            : "monitoringSetup.target.disabled",
+                        )}
+                        color={setting.enabled ? "success" : "default"}
+                      />
+                      <Typography variant="body2" color="text.secondary" component="span">
+                        {translate("monitoringSetup.target.probes", {
+                          smart_count: existingProbes.filter(
+                            (probe) => probe.__settingId === String(setting.id),
+                          ).length,
+                        })}
+                      </Typography>
+                    </Stack>
+                  }
+                />
+              ))}
+              <FormControlLabel
+                value="new"
+                disabled={applying}
+                control={<Radio />}
+                label={translate("monitoringSetup.target.new")}
+              />
+            </RadioGroup>
+          )}
+          {target === "new" && (
+            <Box sx={{ pl: 4 }}>
+              <TextField
+                label={translate("monitoringSetup.target.schedule")}
+                value={schedule}
+                onChange={(event) => {
+                  setSchedule(event.target.value);
+                  setSummary(undefined);
+                }}
+                fullWidth
+                margin="dense"
+                disabled={applying}
+                error={!scheduleValid}
+                helperText={
+                  scheduleValid
+                    ? translate("monitoringSetup.target.scheduleHelper")
+                    : translate("monitoringSetup.target.scheduleInvalid")
+                }
+              />
+            </Box>
+          )}
+        </Box>
+
+        <Divider />
+
+        <Box>
+          <Typography variant="subtitle1">
+            {translate("monitoringSetup.proposals.title")}
+          </Typography>
+          {probesError ? (
+            // without the answer on what already exists applying would
+            // duplicate probes, so the dialog fails closed
+            <Alert severity="error">
+              {translate("monitoringSetup.error.load", {
+                detail: errorDetail(probesError),
+              })}
+            </Alert>
+          ) : probesLoading ? (
+            <CircularProgress size={20} />
+          ) : (
+            <Stack spacing={0.5}>
+              {mandatoryProposals.map(renderProposal)}
+              {optionalProposals.length > 0 && (
+                <>
+                  <Typography variant="body2" color="text.secondary" sx={{ pt: 1 }}>
+                    {translate("monitoringSetup.proposals.optionalHint")}
+                  </Typography>
+                  {optionalProposals.map(renderProposal)}
+                </>
+              )}
+              {hasChildren && children.length === 0 && (
+                <Typography variant="body2" color="text.secondary">
+                  {translate("monitoringSetup.proposals.emptyChildren")}
+                </Typography>
+              )}
+            </Stack>
+          )}
+
+          <Stack direction="row" spacing={2} sx={{ pt: 2 }}>
+            <TextField
+              label={translate("monitoringSetup.proposals.timeout")}
+              type="number"
+              value={timeout}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                if (!Number.isNaN(next)) setTimeoutValue(next);
+              }}
+              disabled={applying}
+              sx={{ width: 160 }}
+              slotProps={{ htmlInput: { min: 1 } }}
+            />
+            {config.childResource === undefined && (
+              <TextField
+                label={translate("monitoringSetup.proposals.typeNames")}
+                value={typeNames}
+                onChange={(event) => {
+                  setTypeNames(event.target.value);
+                  setSummary(undefined);
+                }}
+                disabled={applying}
+                sx={{ flexGrow: 1 }}
+              />
+            )}
+          </Stack>
+          {config.childResource === undefined && (
+            <FormHelperText>
+              {translate("monitoringSetup.proposals.typeNamesHelper")}
+            </FormHelperText>
+          )}
+        </Box>
+
+        {summary !== undefined && (
+          <Alert
+            severity={summary.errors.length > 0 ? "warning" : "success"}
+          >
+            <Stack spacing={0.5}>
+              <Typography variant="body2">
+                {translate("monitoringSetup.summary.created", {
+                  smart_count: summary.created,
+                })}
+              </Typography>
+              <Typography variant="body2">
+                {translate("monitoringSetup.summary.skipped", {
+                  smart_count: summary.skipped,
+                })}
+              </Typography>
+              {summary.errors.map((error, index) => (
+                <Typography variant="body2" key={index}>
+                  {translate("monitoringSetup.error.create", {
+                    label: error.label,
+                    detail: error.detail,
+                  })}
+                </Typography>
+              ))}
+            </Stack>
+          </Alert>
+        )}
+      </Stack>
+    </ContextBasedDialog>
+  );
+};
+
+export default SetupMonitoringDialog;

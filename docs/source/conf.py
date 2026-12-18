@@ -130,7 +130,11 @@ templates_path = ["_templates"]
 # tree can never be picked up as source. That keeps authored content and
 # generated output separate even when someone builds in place, which is what the
 # docs Makefile and the docs image of ``docker/docs`` both do.
-exclude_patterns = ["build", "_build", ".doctrees", "locale", "**/.ipynb_checkpoints"]
+# ``**/_autosummary`` is the same rule for the stub pages #1599's autosummary
+# blocks write beside their page when the application is importable: they are
+# generated output of the build, never its input.
+exclude_patterns = ["build", "_build", ".doctrees", "locale",
+                    "**/_autosummary", "**/.ipynb_checkpoints"]
 
 # -- MyST configuration ------------------------------------------------------
 

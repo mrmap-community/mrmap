@@ -12,3 +12,18 @@ Module Index
    :maxdepth: 4
 
    security
+
+Module Summary
+##############
+
+Standard ``autosummary`` index of the proxy entry points documented by automodule
+above; generated and placeholdered under exactly the autodoc decision described
+on :ref:`models` (#1599). Representative, not exhaustive.
+
+.. autosummary::
+   :toctree: _autosummary
+
+   registry.proxy.wms_proxy.WebMapServiceProxy
+   registry.proxy.wfs_proxy.WebFeatureServiceProxy
+   registry.proxy.wfs_proxy.XMLRequestParser
+   registry.proxy.wfs_proxy.GMLParser

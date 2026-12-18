@@ -9,6 +9,9 @@ const state = vi.hoisted(() => ({
   locale: "en",
   stats: { status: "ready", days: [], inventory: null } as unknown,
   count: { total: 12 as number | undefined, isPending: false, error: undefined as unknown, filterValues: {} },
+  // the window the card asks its statistics of: `undefined` leaves the decision
+  // to the default of the read, which is the 30 days of a card of its own
+  period: undefined as number | undefined,
 }));
 
 vi.mock("react-admin", () => ({
@@ -24,7 +27,10 @@ vi.mock("react-admin", () => ({
 }));
 
 vi.mock("../useDashboardStatistics", () => ({
-  useDashboardStatistics: () => state.stats,
+  useDashboardStatistics: (_resource: string, _count: unknown, period?: number) => {
+    state.period = period;
+    return state.stats;
+  },
 }));
 
 vi.mock("@mui/x-charts/SparkLineChart", () => ({
@@ -41,6 +47,7 @@ beforeEach(() => {
   state.locale = "en";
   state.count = { total: 12, isPending: false, error: undefined, filterValues: {} };
   state.stats = { status: "ready", days: [], inventory: null };
+  state.period = undefined;
 });
 
 describe("compact CardWithIcon", () => {
@@ -122,6 +129,16 @@ describe("compact CardWithIcon", () => {
     state.stats = { status: "ready", days: [], inventory: { delta: -2, percent: -20 } };
     render(<MemoryRouter><CardWithIcon icon={icon} to="/CatalogueService" compact /></MemoryRouter>);
     expect(screen.getByText("Change −2 · −20% from the period start")).toBeInTheDocument();
+  });
+
+  it("asks its statistics of the window the screen chose", () => {
+    render(<MemoryRouter><CardWithIcon icon={icon} to="/CatalogueService" compact period={7} /></MemoryRouter>);
+    expect(state.period).toBe(7);
+  });
+
+  it("leaves the window to the default of its own read without one", () => {
+    render(<MemoryRouter><CardWithIcon icon={icon} to="/CatalogueService" compact /></MemoryRouter>);
+    expect(state.period).toBeUndefined();
   });
 });
 

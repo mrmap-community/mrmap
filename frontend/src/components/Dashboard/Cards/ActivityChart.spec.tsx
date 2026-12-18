@@ -1,10 +1,13 @@
 import type { ActivitySource } from "../dashboardActivity";
 
+import { ThemeProvider } from "@mui/material";
+import { createTheme } from "@mui/material/styles";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import de from "../../../i18n/de";
 import en from "../../../i18n/en";
+import { dashboardResourceColor } from "../dashboardColors";
 import { dashboardStatistics } from "../dashboardStatistics";
 import ActivityChart from "./ActivityChart";
 
@@ -23,6 +26,7 @@ type PlotProps = {
     data: string[]; height: number;
     valueFormatter: (day: string, context: { location: string }) => string;
     tickInterval: (day: string, index: number) => boolean;
+    tickLabelStyle: { fontSize: number; fill: string };
   }[];
   yAxis: {
     min: number; max?: number; tickNumber?: number; tickMinStep?: number; domainLimit?: string; width: number | string; label: string;
@@ -233,5 +237,66 @@ describe("ActivityChart", () => {
     expect(props.xAxis[0].valueFormatter("2026-11-26", { location: "tick" })).toBe("26. Nov.");
     expect(props.xAxis[0].valueFormatter("2026-11-26", { location: "tooltip" })).toBe("26. Nov. 2026");
     expect(within(openCoverage()).getByText(/^Dienstemetadatensätze: Vollständig für den gewählten Zeitraum/)).toBeInTheDocument();
+  });
+
+  it("names only a bounded number of days of the widest window", () => {
+    // the header answers 7, 30 and 90 days for the whole screen; the widest of
+    // them is the one whose day labels would collide, so the plot names a bounded
+    // number of days and the tooltip answers the exact date of every one of them
+    state.sources = [{
+      resource: "ServiceMetadataRecord",
+      statistics: dashboardStatistics(
+        [{ id: "2026-11-26", day: "2026-11-26", new: 20000, updated: 0, deleted: 0 }],
+        1, 100, 90, "2026-11-26",
+      ),
+    }];
+    render(<ActivityChart resources={resources} period={90} />);
+    const props = plot();
+    expect(props.xAxis[0].data).toHaveLength(90);
+    const named = props.xAxis[0].data
+      .filter((day, index) => props.xAxis[0].tickInterval(day, index));
+    expect(named).toHaveLength(10);
+    expect(named[0]).toBe("2026-08-29");
+    expect(named.at(-1)).toBe("2026-11-18");
+    // the first day of the window is named exactly, never guessed from a label
+    expect(props.xAxis[0].valueFormatter("2026-08-29", { location: "tooltip" }))
+      .toBe("Aug 29, 2026");
+  });
+
+  it("draws its ink from the theme and its series from the resource", async () => {
+    // the admin answers a light and a dark theme: the ink of the plot follows the
+    // palette, so the axes stay legible in both, while a series keeps the color of
+    // its resource — the one color the donut, the lines and the bars name a kind
+    // with (#1820, #1821)
+    const ra = await vi.importActual<typeof import("react-admin")>("react-admin");
+    // the two themes of the admin, built as the admin itself builds them
+    const light = createTheme(ra.defaultLightTheme);
+    const dark = createTheme(ra.defaultDarkTheme);
+    const kinds = ["CatalogueService", "DatasetMetadataRecord", "ServiceMetadataRecord"];
+    const { unmount } = render(
+      <ThemeProvider theme={light}>
+        <ActivityChart resources={resources} period={30} />
+      </ThemeProvider>,
+    );
+    expect(plot().xAxis[0].tickLabelStyle.fill).toBe(light.palette.text.secondary);
+    expect(plot().series.map(line => line.color)).toEqual(
+      kinds.map(kind => dashboardResourceColor(light, kind)));
+    const lightInk = plot().xAxis[0].tickLabelStyle.fill;
+    unmount();
+
+    render(
+      <ThemeProvider theme={dark}>
+        <ActivityChart resources={resources} period={30} />
+      </ThemeProvider>,
+    );
+    const props = plot();
+    expect(props.xAxis[0].tickLabelStyle.fill).toBe(dark.palette.text.secondary);
+    expect(props.xAxis[0].tickLabelStyle.fill).not.toBe(lightInk);
+    // a kind is named with the color of its palette in both modes, which is the
+    // one color the donut and the bars name it with as well
+    expect(props.series.map(line => line.color)).toEqual(
+      kinds.map(kind => dashboardResourceColor(dark, kind)));
+    expect(dashboardResourceColor(dark, "ServiceMetadataRecord"))
+      .not.toBe(dashboardResourceColor(light, "ServiceMetadataRecord"));
   });
 });

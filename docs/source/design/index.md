@@ -38,6 +38,7 @@ Two conventions to read them with:
 | ows-context | The OGC OWS Context GeoJSON profile the instance exports at ``/mrmap-proxy/ows/<id>`` and the viewer consumes. |
 | ows-context-interoperability | The acceptance contract for the exported OWS Context against the clients that consume it. A proposed clarification, not an assertion that every row of it is implemented. |
 | live-service-previews | The live preview card on a service overview: what it fetches, what it cancels, and which state belongs to the preview rather than to the viewer. |
+| pygeoapi-cswfacade-evaluation | The measured #1905 spike on pygeoapi's CSWFacade in front of MrMap's ``/csw``: the requests the facade really emits, the conformance and security gaps, and the go / no-go inputs. Research only - it takes no dependency or architecture decision. |
 | design/images/metadata-collection/README | The manifest beside those pictures: which file renders the implemented interface and which a proposal, and from which commit it was made. |
 | design/images/metadata-editor/README | The manifest beside those pictures: which file renders the implemented interface and which a proposal, and from which commit it was made. |
 
@@ -53,6 +54,7 @@ metadata-editor-design
 ows-context
 ows-context-interoperability
 live-service-previews
+pygeoapi-cswfacade-evaluation
 images/metadata-collection/README
 images/metadata-editor/README
 decisions/index

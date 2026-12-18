@@ -35,6 +35,12 @@
       "allowedVersions": "<6.1.0"
     },
     {
+      "description": "Hold jsdom below 31.3.0: vitest's jsdom Blob shim cannot read the bytes of a jsdom Blob since the generated utils.js moved to webidl2js-api.js (vitest-dev/vitest#12288). Unpin once a vitest release supports jsdom 31.3",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["jsdom"],
+      "allowedVersions": "<31.3.0"
+    },
+    {
       "description": "Keep Django compatible with django-celery-beat 2.9.0",
       "matchManagers": ["pip_requirements"],
       "matchPackageNames": ["Django"],

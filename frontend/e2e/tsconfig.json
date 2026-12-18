@@ -12,6 +12,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["playwright.config.ts", "helpers/**/*.ts", "specs/**/*.ts", "steps/**/*.ts", "support/**/*.ts"],
+  "include": ["playwright.config.ts", "playwright.discovery.config.ts", "helpers/**/*.ts", "specs/**/*.ts", "steps/**/*.ts", "support/**/*.ts", "discovery/**/*.ts"],
   "exclude": ["node_modules", ".features-gen", ".output", "cucumber-report"]
 }

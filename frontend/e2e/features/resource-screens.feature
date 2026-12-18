@@ -60,6 +60,32 @@ Feature: Resource screens through one generic adapter
     Then the record "{seed.dataset.title}" of dataset is selected
     And no error alert appears
 
+  Scenario: Two resource families answer the same step definitions
+    # The reuse criterion of #1691, demonstrated in one flow instead of in a
+    # table: the two resources below belong to different screen families — the
+    # service datagrid and the metadata explorer — and not one step in this
+    # scenario is written for either of them. Each step text is defined exactly
+    # once in `steps/`; what "the list" means is decided by `support/paths.ts`
+    # and the adapter for the resource the scenario names, and the shape of the
+    # table below by `support/dataTable.ts` alone. A second resource family
+    # therefore costs no second vocabulary, which is the
+    # only thing a bounded grammar is worth (#1692 adds the create flow over the
+    # same steps, #1693 the asynchronous assertions).
+    Given the acceptance stack answers
+    When I open the list of wms
+    Then the list answers with rows
+    And the list shows the record named "{seed.wms.title}"
+    When I open the record "{seed.wms.title}" of wms
+    Then the screen shows the field values:
+      | field | value            |
+      | Title | {seed.wms.title} |
+    When I open the list of dataset
+    Then the list answers with rows
+    And the list shows the record named "{seed.dataset.title}"
+    When I open the record "{seed.dataset.title}" of dataset
+    Then the record "{seed.dataset.title}" of dataset is selected
+    And no error alert appears
+
   Scenario: A list-level action is a control of the screen, not of a row
     # `EXPORT` belongs to the toolbar of the list, which renders outside the
     # table; the row locators stay the only way to a record.

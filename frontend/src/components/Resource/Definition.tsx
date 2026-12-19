@@ -34,6 +34,8 @@ import ListCatalogueServiceUpdateJob from './CatalogueServiceUpdateJob/ListCatal
 import ShowCatalogueServiceUpdateJob from './CatalogueServiceUpdateJob/ShowCatalogueServiceUpdateJob';
 import ListDatasetMetadataRecord from './DatasetMetadataRecord/ListDatasetMetadataRecord';
 import ShowDatasetMetadataRecord from './DatasetMetadataRecord/ShowDatasetMetadataRecord';
+import ListFeatureType, { FEATURE_TYPE_LIST_FIELDS } from './Generic/ElementList/ListFeatureType';
+import ListLayer, { LAYER_LIST_FIELDS } from './Generic/ElementList/ListLayer';
 import { CreateMetadataRecord } from './Generic/MetadataEditor/CreateMetadataRecord';
 import MetadataEditorRoute from './Generic/MetadataEditor/MetadataEditorRoute';
 import SelectedElementViewerCard from './Generic/ServiceShow/SelectedElementViewerCard';
@@ -65,25 +67,6 @@ import { WmsShow } from './WebMapService/Show/WmsShow';
 import { ShowWebMapServiceUpdate } from './WebMapServiceUpdateJob/ShowWebMapServiceUpdateJob';
 
 
-/**
- * The attributes the screens which list the registered layers and feature types answer apart from
- * the columns their grid shows.
- *
- * `service` is no column of these screens and nobody would switch one on: it is the service the
- * viewer button beside the rows opens, and a row which does not name its service has nothing to
- * open. The columns a generic list keeps by default are named beside it, because the request which
- * answers a page goes out before the grid registered its columns - the rows of a first visit would
- * answer without their titles otherwise. The details panel of the web map service list drives the
- * fieldset of that list the same way, for the `preview_url` of `ServiceDetailsCard`.
- */
-const ELEMENT_LIST_FIELDS = [
-  "id",
-  "title",
-  "abstract",
-  "string_representation",
-  "service",
-];
-
 const RESOURCES: Array<ResourceProps> = [
   { name: "ServiceAlert", list: ListServiceAlert, options: { label: "serviceAlerts.title", menu: { group: "System", order: 5 } } },
   {
@@ -109,12 +92,12 @@ const RESOURCES: Array<ResourceProps> = [
   {name: "WebMapServiceProxySetting", icon: MultipleStopIcon, },
   {name: "WebMapServiceOperationUrl", icon: HttpIcon},
   {name: "HistoricalWebMapService"},
-  {name: "Layer", icon: LayersIcon, options: { menu: { group: "WMS", order: 20 }, list: { filter: { is_update_candidate: false }, aside: SelectedElementViewerCard, sparseFieldsets: [{ type: "Layer", fields: ELEMENT_LIST_FIELDS }]} }},
+  {name: "Layer", list: ListLayer, icon: LayersIcon, options: { menu: { group: "WMS", order: 20 }, list: { filter: { is_update_candidate: false }, aside: SelectedElementViewerCard, sparseFieldsets: [{ type: "Layer", fields: LAYER_LIST_FIELDS }]} }},
   
   
   {name: "WebFeatureService", show: WfsShow, list: ListWebFeatureService, icon: TravelExploreIcon, options: { menu: { group: "WFS", order: 10 }, list: { filter: { is_update_candidate: false }, additionalActions: WfsViewerButtons } }},
   {name: "WebFeatureServiceProxySetting", icon: MultipleStopIcon},
-  {name: "FeatureType", icon: NotListedLocationIcon, options: { menu: { group: "WFS", order: 30 }, list: { filter: { is_update_candidate: false }, aside: SelectedElementViewerCard, sparseFieldsets: [{ type: "FeatureType", fields: ELEMENT_LIST_FIELDS }]} }},
+  {name: "FeatureType", list: ListFeatureType, icon: NotListedLocationIcon, options: { menu: { group: "WFS", order: 30 }, list: { filter: { is_update_candidate: false }, aside: SelectedElementViewerCard, sparseFieldsets: [{ type: "FeatureType", fields: FEATURE_TYPE_LIST_FIELDS }]} }},
   
   
   {

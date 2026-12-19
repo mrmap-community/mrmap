@@ -12,9 +12,12 @@ number from a measured one:
 *   **``rho`` only when comparable**, and then always as a ``periodic_only``
     lower bound; **queue depth is an integer count**, never seconds;
 *   everything unobserved stays ``null`` with its reason, a stale snapshot is
-    *served as stale* rather than quietly re-labelled fresh, and the reader
-    path is a cache read: no schedule walk, no broker round trip, no
-    attempt-table query.
+    *served as stale* rather than quietly re-labelled fresh, the reader path
+    is a cache read - no schedule walk, no broker round trip, no
+    attempt-table query, and **no rebuild a reader pays for** (#2288) - and
+    beat's fire rebuilds instead of asking whether the answer still looks
+    current, which is what keeps the served answer from ageing past its TTL
+    while everybody insists it is fresh.
 """
 
 import json
@@ -36,7 +39,10 @@ from system.capacity_demand import FINGERPRINT_CACHE_KEY
 from system.models import CeleryTaskAttempt
 
 from system import capacity_snapshot
+from system.apps import (CAPACITY_SNAPSHOT_REFRESH_TASK_NAME,
+                         create_capacity_snapshot_refresh_task)
 from system.capacity_snapshot import BUILD_LOCK_KEY, DATETIME_KEYS
+from system.tasks import refresh_capacity_snapshot
 
 UTC = ZoneInfo("UTC")
 AT = datetime(2026, 6, 10, 7, 17, 13, tzinfo=UTC)
@@ -286,6 +292,31 @@ class SnapshotBuildTests(SeededDeployment):
         self.assertIsInstance(snapshot["demand"]["horizon"]["start"], str)
         self.assertIsInstance(snapshot["snapshot_at"], datetime)
 
+    def test_the_build_asks_the_backlog_about_the_fleet_it_just_observed(self):
+        """#2288: the fleet is asked for once, then believed by both rounds.
+
+        The topology verdict is the deployment's answer of who is live; the
+        backlog broadcasts of the same build collect until exactly those
+        nodes replied. An unreachable fleet names nobody, so its rounds
+        stay unbounded - an unknown fleet is not a fleet of zero workers.
+        """
+        self.hourly("probes", "registry.tasks.monitoring.run_probe_check",
+                    "monitoring")
+        with observed(fleet({"celery@a": (4, ["monitoring"]),
+                             "celery@b": (2, ["update"])})), \
+                patch.object(capacity_snapshot, "observe_message_backlog",
+                             return_value=NO_BACKLOG) as backlog:
+            capacity_snapshot.build_capacity_snapshot(at=AT)
+        self.assertEqual(
+            backlog.call_args.kwargs["expected_workers"], ["celery@a", "celery@b"])
+
+        with observed(UNREACHABLE), \
+                patch.object(capacity_snapshot, "observe_message_backlog",
+                             return_value=NO_BACKLOG) as backlog:
+            capacity_snapshot.build_capacity_snapshot(at=AT)
+        self.assertIsNone(
+            backlog.call_args.kwargs["expected_workers"])
+
     def test_refresh_answers_unchanged_while_the_snapshot_is_current(self):
         """Beat's cadence is cheap when nothing moved: one fingerprint read."""
         with observed(fleet({"celery@a": (4, ["monitoring"])})), \
@@ -301,7 +332,7 @@ class SnapshotBuildTests(SeededDeployment):
 
 @override_settings(CACHES=LOC_MEM)
 class SnapshotServingTests(SeededDeployment):
-    """The reader path: a cache read, one bounded rebuild, honest staleness."""
+    """The reader path: a cache read, honest staleness, and never a build."""
 
     def setUp(self):
         super().setUp()
@@ -348,40 +379,48 @@ class SnapshotServingTests(SeededDeployment):
         build.assert_not_called()
         self.assertTrue(answer["stale"])
 
-    def test_the_horizon_aging_by_less_than_a_rebuild_is_worth_stays_stale(self):
-        """Same definitions, seconds of age: beat's refresh fixes it, not a
-        second walk for a reader that happened to arrive a moment earlier."""
-        with override_settings(CAPACITY_SNAPSHOT_TTL_SECONDS=1,
-                               CAPACITY_SNAPSHOT_MIN_REBUILD_SECONDS=600):
-            self.read()
-            self.age_the_snapshot(5)
-            with patch.object(capacity_snapshot,
-                              "build_capacity_snapshot") as build:
-                answer = self.read()
-            build.assert_not_called()
-            self.assertTrue(answer["stale"])
+    def test_a_snapshot_which_aged_past_its_ttl_is_never_rebuilt_by_a_reader(self):
+        """#2288: the reader of a stale answer is served, it does not walk.
 
-    def test_a_changed_schedule_definition_rebuilds_and_bookkeeping_does_not(self):
-        builds = {"count": 0}
-        real = capacity_snapshot.build_capacity_snapshot
+        The measured bug: a request that found the snapshot past its TTL
+        rebuilt it inline - seconds of schedule walk on top of its own
+        130 ms of SQL, while beat was sitting on the same answer. Serving
+        stale is the whole contract; replacing the answer is the row's job.
+        """
+        self.read()
+        self.age_the_snapshot(2 * 3600)
+        with patch.object(capacity_snapshot,
+                          "build_capacity_snapshot") as build:
+            answer = self.read()
+        build.assert_not_called()
+        self.assertTrue(answer["stale"])
+        # and it is still the materialized answer, not a verdict
+        self.assertTrue(answer["available"])
+        self.assertEqual(answer["queues"]["monitoring"]["queue_depth"], 0)
 
-        def counting(*args, **kwargs):
-            builds["count"] += 1
-            return real(*args, **kwargs)
+    def test_a_fingerprint_move_is_answered_as_stale_until_beat_refreshes(self):
+        """Same for moved definitions: the reader names the gap, beat fills it.
 
+        The fingerprint is what tells the two apart - an aged answer and an
+        answer about schedules which are no longer the schedules - so the
+        reader still reads it, and still builds nothing. Beat's per-dispatch
+        bookkeeping save must not move it (django-celery-beat re-saves the
+        row on every dispatch), the crontab edit must.
+        """
         with observed(fleet({"celery@a": (4, ["monitoring"])}),
                       queue_depths=depths({"monitoring": 0})), \
-                patch.object(capacity_snapshot, "build_capacity_snapshot",
-                             side_effect=counting):
+                patch.object(capacity_snapshot,
+                             "build_capacity_snapshot",
+                             wraps=capacity_snapshot.build_capacity_snapshot) as build:
             self.read()
-            self.assertEqual(builds["count"], 1)
+            self.assertEqual(build.call_count, 1)
 
             # beat's per-dispatch bookkeeping save is not a schedule change
             self.row.last_run_at = timezone.now()
             self.row.total_run_count = 7
             self.row.save()
             answer = self.read()
-            self.assertEqual(builds["count"], 1)
+            self.assertEqual(build.call_count, 1)
             self.assertFalse(answer["stale"])
 
             # the definition is - as soon as the fingerprint interval passed
@@ -389,17 +428,32 @@ class SnapshotServingTests(SeededDeployment):
             self.row.crontab.save()
             cache.delete(FINGERPRINT_CACHE_KEY)
             answer = self.read()
-            self.assertEqual(builds["count"], 2)
-            self.assertFalse(answer["stale"])
+            self.assertEqual(build.call_count, 1)
+            self.assertTrue(answer["stale"])
 
-    def test_a_failed_rebuild_serves_the_stale_answer(self):
+            # beat's fire is the one that replaces the answer; afterwards
+            # the very same read is fresh again
+            capacity_snapshot.refresh()
+            self.assertEqual(build.call_count, 2)
+            self.assertFalse(self.read()["stale"])
+
+    def test_a_failing_rebuild_never_loses_the_working_answer(self):
+        """A build which blows up leaves the previous answer where it is.
+
+        The exception is beat's to see - the fire fails and celery says so;
+        the endpoint degrades to the stale answer it still holds, never to
+        nothing.
+        """
         self.read()
         self.age_the_snapshot(2 * 3600)
         with patch.object(capacity_snapshot, "build_capacity_snapshot",
                           side_effect=RuntimeError("the walk blew up")):
-            answer = self.read()
+            with self.assertRaises(RuntimeError):
+                capacity_snapshot.refresh(force=True)
+        answer = self.read()
         self.assertTrue(answer["stale"])
         self.assertIsNotNone(answer["queues"])
+        self.assertIsNone(cache.get(BUILD_LOCK_KEY))
 
     def test_a_failed_first_build_answers_a_verdict_without_counts(self):
         with patch.object(capacity_snapshot, "build_capacity_snapshot",
@@ -417,6 +471,59 @@ class SnapshotServingTests(SeededDeployment):
         answer = self.read()
         self.assertFalse(answer["available"])
         self.assertIn("being built", answer["reason"])
+
+    def test_the_beat_fire_replaces_an_answer_which_still_reads_as_current(self):
+        """#2288's other half: a fire rebuilds, it does not ask first.
+
+        The row fires at exactly the TTL's interval and ``built_at`` is the
+        *start* of the last build, so the fire arrives at an age of TTL
+        minus one build duration and a freshness check says "still current"
+        - decided by the duration of the very build it would have skipped.
+        Measured, 89 of 95 fires answered unchanged that way while their
+        readers walked the schedules themselves.
+        """
+        with override_settings(CAPACITY_SNAPSHOT_TTL_SECONDS=900):
+            self.read()
+            self.age_the_snapshot(895)
+            self.assertTrue(capacity_snapshot.snapshot_is_current())
+            with observed(fleet({"celery@a": (4, ["monitoring"])}),
+                          queue_depths=depths({"monitoring": 0})), \
+                    patch.object(capacity_snapshot,
+                                 "build_capacity_snapshot",
+                                 wraps=capacity_snapshot.build_capacity_snapshot) as build:
+                summary = refresh_capacity_snapshot.run()
+            self.assertEqual(build.call_count, 1)
+            self.assertTrue(summary["refreshed"])
+            # the reader of that very moment is not the one that walks
+            self.assertFalse(self.read()["stale"])
+
+
+@override_settings(CACHES=LOC_MEM)
+class CapacityRefreshRowTests(SeededDeployment):
+    """The beat row is the only thing that refreshes what is served."""
+
+    def test_the_row_fires_at_least_once_per_ttl(self):
+        """The one pair the two halves of #2288 have to keep.
+
+        A cadence longer than the TTL would serve answers nobody refreshed
+        as stale forever; the row and ``settings.py`` are the two ends of
+        it, so the promise is checked where both are readable.
+        """
+        create_capacity_snapshot_refresh_task(sender=None)
+        row = PeriodicTask.objects.get(
+            name=CAPACITY_SNAPSHOT_REFRESH_TASK_NAME)
+        self.assertEqual(row.task, "system.tasks.refresh_capacity_snapshot")
+        minute = row.crontab.minute
+        if minute.startswith("*/"):
+            fires_per_hour = 60 / int(minute[2:])
+        elif minute == "*":
+            fires_per_hour = 60
+        else:
+            fires_per_hour = len([part for part in minute.split(",") if part])
+        self.assertGreater(fires_per_hour, 0)
+        self.assertLessEqual(
+            3600 / fires_per_hour,
+            capacity_snapshot._setting("CAPACITY_SNAPSHOT_TTL_SECONDS", 900))
 
 
 @override_settings(CACHES=LOC_MEM, ROOT_URLCONF="system.urls")
@@ -621,7 +728,7 @@ class BrokerObservationTests(TestCase):
         inspector.active.return_value = {"celery@a": [{"id": 1}, {"id": 2}]}
         inspector.reserved.return_value = {"celery@a": [{"id": 3}]}
         fake = SimpleNamespace(
-            control=SimpleNamespace(inspect=lambda timeout: inspector))
+            control=SimpleNamespace(inspect=lambda timeout, limit=None: inspector))
         with patch.object(capacity_snapshot, "app", fake):
             answer = capacity_snapshot.observe_message_backlog(force=True)
         self.assertTrue(answer["available"])
@@ -629,12 +736,37 @@ class BrokerObservationTests(TestCase):
         self.assertEqual(answer["workers"]["celery@a"],
                          {"active": 2, "reserved": 1})
 
+    def test_the_backlog_broadcast_waits_only_for_the_observed_fleet(self):
+        """#2288: the build's two inspect rounds end with the fleet it saw.
+
+        ``active`` and ``reserved`` are asked about the workers the topology
+        verdict just enumerated, so kombu stops each collect with that many
+        replies in instead of draining to the timeout - the measured 3.4 s
+        build bought its numbers from workers which had answered within
+        milliseconds.
+        """
+        inspector = Mock()
+        inspector.active.return_value = {"celery@a": [{"id": 1}]}
+        inspector.reserved.return_value = {"celery@a": [], "celery@b": []}
+        limits = []
+
+        def inspect(timeout, limit=None):
+            limits.append(limit)
+            return inspector
+
+        fake = SimpleNamespace(control=SimpleNamespace(inspect=inspect))
+        with patch.object(capacity_snapshot, "app", fake):
+            answer = capacity_snapshot.observe_message_backlog(
+                force=True, expected_workers=["celery@a", "celery@b"])
+        self.assertEqual(limits, [2, 2])
+        self.assertEqual(answer["totals"], {"active": 1, "reserved": 0})
+
     def test_a_fleet_that_does_not_answer_the_broadcast_is_unobserved(self):
         inspector = Mock()
         inspector.active.side_effect = ConnectionError("no console")
         inspector.reserved.return_value = None
         fake = SimpleNamespace(
-            control=SimpleNamespace(inspect=lambda timeout: inspector))
+            control=SimpleNamespace(inspect=lambda timeout, limit=None: inspector))
         with patch.object(capacity_snapshot, "app", fake):
             answer = capacity_snapshot.observe_message_backlog(force=True)
         self.assertFalse(answer["available"])
@@ -644,7 +776,7 @@ class BrokerObservationTests(TestCase):
         inspector.active.return_value = {"celery@a": [{"id": 1}]}
         inspector.reserved.return_value = None
         fake = SimpleNamespace(
-            control=SimpleNamespace(inspect=lambda timeout: inspector))
+            control=SimpleNamespace(inspect=lambda timeout, limit=None: inspector))
         with patch.object(capacity_snapshot, "app", fake):
             answer = capacity_snapshot.observe_message_backlog(force=True)
         self.assertTrue(answer["available"])

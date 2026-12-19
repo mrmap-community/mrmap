@@ -204,20 +204,24 @@ def bound_task_attempt_samples(self, *args, **kwargs):
 def refresh_capacity_snapshot(self, *args, **kwargs):
     """Keeps the #1326 capacity snapshot materialized.
 
-    The endpoint is a cache read by design - the walk of every enabled
+    The endpoint is a cache read by contract - the walk of every enabled
     schedule belongs here, on beat's cadence, not on an administrator's
-    request. ``refresh`` rebuilds only when the cached snapshot went stale
-    (its TTL expired or the schedule fingerprint moved) and only while no
-    other build holds the lock, so a beat fire that finds the snapshot
-    current costs one fingerprint read and answers "unchanged".
+    request, and no read past the TTL rebuilds what it reads (#2288).
+    Every fire therefore rebuilds (``refresh(force=True)``): the cadence
+    equals the TTL and ``built_at`` ages by the build duration, so a
+    freshness check at dispatch time is a coin flip - measured, 89 of 95
+    fires answered "unchanged" while their readers paid for the walk
+    themselves. The cheap manual path stays one ``refresh()`` without
+    force: it answers "unchanged" from a single fingerprint read while
+    the snapshot is current.
 
-    Runs on ``db-routines`` as a singleton, twice an hour on a beat row
-    created at migrate (``system/apps.py``); the TTL in ``settings.py`` and
-    this cadence are what bound the age of what the endpoint serves.
+    Runs on ``db-routines`` as a singleton, every quarter-hour on a beat
+    row created at migrate (``system/apps.py``); the TTL in ``settings.py``
+    and this cadence are what bound the age of what the endpoint serves.
     """
     from system.capacity_snapshot import refresh
 
-    summary = refresh()
+    summary = refresh(force=True)
     if summary.get("refreshed"):
         logger.info(
             "Capacity snapshot (#1326): rebuilt for a %s day horizon over "

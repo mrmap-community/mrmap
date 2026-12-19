@@ -202,6 +202,7 @@ class FeatureTypeFilterSet(GeoFilterSet):
         model = FeatureType
         fields = {
             'id': ['exact', 'icontains', 'contains', 'in'],
+            'identifier': ['exact', 'icontains', 'contains'],
             'title': ['exact', 'icontains', 'contains'],
             'abstract': ['exact', 'icontains', 'contains']
         }

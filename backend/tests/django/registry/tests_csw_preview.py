@@ -19,6 +19,7 @@ from guardian.shortcuts import assign_perm
 from lxml import etree
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
 from registry.helper.preview import PAGE_SIZE, PreviewError
+from registry.models.metadata import MetadataContact
 from registry.models.service import CatalogueService, CatalogueServiceOperationUrl
 from registry.proxy.mixins import Http423
 from registry.views.service import CatalogueServiceViewSet, NestedWebMapServiceViewSet
@@ -119,10 +120,13 @@ class CswPreviewTests(TestCase):
     def setUp(self):
         User = get_user_model()
         self.user = User.objects.create(username="previewer")
+        contact = MetadataContact.objects.create(name="Preview catalogue contact")
         self.service = CatalogueService.objects.create(
             title="Harbour catalogue",
             version=202,
             service_url="https://csw.example/records",
+            metadata_contact=contact,
+            service_contact=contact,
             xml_backup_file=ContentFile(CSW_CAPABILITIES, name="csw.xml"),
         )
         self.service.xml_backup_file.seek(0)

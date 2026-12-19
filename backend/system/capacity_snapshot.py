@@ -390,12 +390,7 @@ def build_capacity_snapshot(at=None, horizon_days=None):
     queues = _queue_answers(declared, demand, topology, depths, messages,
                             observed, pools, horizon_seconds, gaps)
     rho = _fleet_rho(demand, fleet_slots, topology, gaps)
-    if demand["walk"]["budget_exhausted"]:
-        gaps.add(GAP_WALK_BUDGET_EXHAUSTED)
-    if demand["walk"]["truncated_settings"]:
-        gaps.add(GAP_SCHEDULES_TRUNCATED)
-    if demand["schedules"]["excluded"]["unreadable"]:
-        gaps.add(GAP_SCHEDULE_UNREADABLE)
+    _demand_gaps(demand, gaps)
 
     snapshot = {
         "id": "deployment",
@@ -410,23 +405,7 @@ def build_capacity_snapshot(at=None, horizon_days=None):
         "schedules": demand["schedules"],
         "gaps": sorted(gaps),
         "pools": pools,
-        "fleet": {
-            # a partial sum over the workers which did answer would state a
-            # fleet size the snapshot did not observe: the number is answered
-            # only when every pool's concurrency was, and
-            # ``workers_with_unknown_slots`` says how many were not
-            "unique_worker_slots": (
-                None if not pools or any(
-                    p["slots"] is None for p in pools)
-                else sum(p["slots"] for p in pools)),
-            "workers_observed": len(pools),
-            "workers_with_unknown_slots": sum(
-                1 for p in pools if p["slots"] is None),
-            "declared_queues": declared,
-            "zero_consumer_queues": (
-                topology.get("zero_consumer_queues")
-                if topology.get("available") else None),
-        },
+        "fleet": _fleet_answer(pools, declared, topology),
         "queues": queues,
         "messages": messages,
         "rho": rho,
@@ -527,6 +506,42 @@ def _fleet_slot_seconds(pools, horizon_seconds):
         return None
     total = sum(p["slots"] for p in pools)
     return total * horizon_seconds
+
+
+def _fleet_answer(pools, declared, topology):
+    """The fleet section of the snapshot, as observed.
+
+    A partial sum over the workers which did answer would state a fleet
+    size the snapshot did not observe: ``unique_worker_slots`` is answered
+    only when every pool's concurrency was, and
+    ``workers_with_unknown_slots`` says how many were not.
+    """
+    unknown_slots = sum(1 for pool in pools if pool["slots"] is None)
+    return {
+        "unique_worker_slots": (
+            None if not pools or unknown_slots
+            else sum(pool["slots"] for pool in pools)),
+        "workers_observed": len(pools),
+        "workers_with_unknown_slots": unknown_slots,
+        "declared_queues": declared,
+        "zero_consumer_queues": (
+            topology.get("zero_consumer_queues")
+            if topology.get("available") else None),
+    }
+
+
+def _demand_gaps(demand, gaps):
+    """What the schedule walk could not answer whole, as named gaps.
+
+    Added after ``_fleet_rho`` has answered: a gap is a statement about
+    this snapshot, never an input to the ratio beside it.
+    """
+    if demand["walk"]["budget_exhausted"]:
+        gaps.add(GAP_WALK_BUDGET_EXHAUSTED)
+    if demand["walk"]["truncated_settings"]:
+        gaps.add(GAP_SCHEDULES_TRUNCATED)
+    if demand["schedules"]["excluded"]["unreadable"]:
+        gaps.add(GAP_SCHEDULE_UNREADABLE)
 
 
 def _queue_entry(name, declared, zero_consumers, topology_ok, consumers,

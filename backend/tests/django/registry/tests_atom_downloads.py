@@ -24,6 +24,7 @@ mapped by ``MDMetadataXmlMapper.extract_mapped_values``, which is the only
 authority for a link because links are not persisted.
 """
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
@@ -661,3 +662,40 @@ class DatasetDownloadResolverTests(TestCase):
         self.assertGreater(len(page.captured_queries), 0)
         self.assertEqual(len(page.captured_queries),
                          len(whole.captured_queries))
+
+    # -- reads only -------------------------------------------------------
+
+    def test_answering_fetches_nothing_and_writes_nothing(self):
+        """A linkage is somebody else's url: the resolver never connects to it.
+
+        The links of a document are handed over as they are stored, so a link
+        to a link-local address is answered as a source too - deciding whether
+        to follow it is the consumer's, and on the server side that is the host
+        policy of ``extras.ssrf`` (#1474), never this resolver's. The two
+        layers a fetch of Mr.Map always goes through are therefore blocked
+        here: ``requests.Session.request``, which the ``GuardedSession`` of
+        that module inherits, and ``HTTPConnection._new_conn``, the socket
+        layer its ``HostPolicyMixin`` wraps. Blocking them blocks any fetch
+        this feature could grow, while the answer has to stay the same - and
+        stays a read: no service is registered, no relation is created.
+        """
+        self.visible('rr', document=dataset_document(
+            'de.mrmap.rr',
+            links=[download_link('https://169.254.169.254/latest/meta-data/'),
+                   download_link('https://example.org/rr/fluren.zip')]))
+        services = WebMapService.objects.count()
+        layers = Layer.objects.count()
+        relations = MetadataRelation.objects.count()
+
+        fetch = AssertionError('a download link was connected to')
+        with patch('requests.Session.request', side_effect=fetch), \
+                patch('urllib3.connectionpool.HTTPConnection._new_conn',
+                      side_effect=fetch):
+            descriptors = self.descriptors()
+
+        self.assertEqual(len(descriptors), 1)
+        self.assertEqual(len(descriptors[0].sources), 2)
+        # answering is a read: no registration, no edit, no relation
+        self.assertEqual(WebMapService.objects.count(), services)
+        self.assertEqual(Layer.objects.count(), layers)
+        self.assertEqual(MetadataRelation.objects.count(), relations)

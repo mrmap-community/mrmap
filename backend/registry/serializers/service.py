@@ -54,6 +54,7 @@ from rest_framework_json_api.relations import (
     ResourceRelatedField, SerializerMethodResourceRelatedField)
 from rest_framework_json_api.serializers import (HyperlinkedIdentityField,
                                                  ModelSerializer)
+from rest_framework_json_api.utils import undo_format_field_name
 
 
 #: the read-only answer of the stored owner of #733, one text for the three
@@ -729,6 +730,26 @@ class WebMapServiceListSerializer(
     class Meta:
         model = WebMapService
         fields = "__all__"
+
+    def get_fields(self):
+        # constructing the preview url reads and parses the whole stored
+        # capabilities document per row, so the field follows the opt-in rule
+        # of the explorer attributes: a request which narrows this resource
+        # type with a sparse fieldset gets it only when it names it, and a
+        # list which doesn't show a preview never pays for one. Without a
+        # request - the schema build - or without a fieldset for this type -
+        # the detail screens - the field is answered as always.
+        fields = super().get_fields()
+        request = self.context.get('request')
+        if request is None:
+            return fields
+        requested = request.query_params.get(f'fields[{self.Meta.model.__name__}]')
+        if requested is None:
+            return fields
+        names = {undo_format_field_name(name.strip()) for name in requested.split(',')}
+        if 'preview_url' not in names:
+            fields.pop('preview_url', None)
+        return fields
 
     def get_xml_backup_file_secured(self, instance):
         request = self.context.get("request")

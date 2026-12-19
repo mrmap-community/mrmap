@@ -115,7 +115,7 @@ def send(content):
 
 @override_settings(MEDIA_ROOT=TemporaryDirectory().name)
 class CswPreviewTests(TestCase):
-    """The catalogue preview of `api/csw/<pk>/preview/`."""
+    """The catalogue preview of `api/registry/csw/<pk>/preview`."""
 
     def setUp(self):
         User = get_user_model()
@@ -141,14 +141,14 @@ class CswPreviewTests(TestCase):
         self.client.force_authenticate(self.user)
 
     def get(self, **params):
-        return self.client.get(f"/api/csw/{self.service.pk}/preview/", params)
+        return self.client.get(f"/api/registry/csw/{self.service.pk}/preview", params)
 
     # -- permission and route
 
     def test_unauthenticated_is_denied(self):
         client = APIClient()
         with send(document([])):
-            response = client.get(f"/api/csw/{self.service.pk}/preview/")
+            response = client.get(f"/api/registry/csw/{self.service.pk}/preview")
         self.assertIn(response.status_code, (401, 403))
 
     def test_without_object_permission_is_denied(self):
@@ -156,7 +156,7 @@ class CswPreviewTests(TestCase):
         client = APIClient()
         client.force_authenticate(outsider)
         with send(document([])):
-            response = client.get(f"/api/csw/{self.service.pk}/preview/")
+            response = client.get(f"/api/registry/csw/{self.service.pk}/preview")
         self.assertIn(response.status_code, (403, 404))
 
     def test_preview_action_is_only_offered_by_the_catalogue_route(self):

@@ -460,7 +460,13 @@ def _catalogue_preview(service, caller, query):
     client = stored_client(service)
     from registry.ows_lib.csw.csw import CatalogueServiceClient
     client = CatalogueServiceClient(capabilities=client._capabilities, session=client.session)
-    start = integer(query.get("start"), 1, 1_000_000)
+    try:
+        start = int(query.get("start"))
+    except (TypeError, ValueError):
+        # A mistyped page cursor must not fail the preview; fall back to the first page.
+        start = 1
+    if start < 1 or start > 1_000_000:
+        raise PreviewError("limit", 400)
     request = client.get_records_request(result_type="results", max_records=PAGE_SIZE, start_position=start)
     # The registry operation URL, not a caller-supplied distribution URL.
     request.url = update_queryparams(service.operation_urls.get(

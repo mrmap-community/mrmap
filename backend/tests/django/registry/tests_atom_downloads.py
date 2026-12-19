@@ -262,7 +262,10 @@ class ClassifyOnlineLinkTests(SimpleTestCase):
 class DatasetDownloadResolverTests(TestCase):
     """The resolver over stored documents, grants and relations."""
 
-    fixtures = ["test_wms.json"]
+    #: the history rows of test_wms.json name their user by natural key and
+    #: loaddata resolves that while it loads, so the users must be loaded
+    #: first or the class dies in setUpClass
+    fixtures = ["test_users.json", "test_wms.json"]
 
     @classmethod
     def setUpTestData(cls):

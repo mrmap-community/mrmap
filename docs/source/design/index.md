@@ -40,6 +40,7 @@ Two conventions to read them with:
 | live-service-previews | The live preview card on a service overview: what it fetches, what it cancels, and which state belongs to the preview rather than to the viewer. |
 | atom-1-legacy-download-inventory | The evidence the ATOM epic builds on: which legacy download variants are demonstrably used and which are not, the reference fixtures and the deterministic generator that stand in for the 147 MB tile feed, and what production access did not allow to verify. |
 | pygeoapi-cswfacade-evaluation | The measured #1905 spike on pygeoapi's CSWFacade in front of MrMap's ``/csw``: the requests the facade really emits, the conformance and security gaps, and the go / no-go inputs. Research only - it takes no dependency or architecture decision. |
+| cswfacade-benchmark-decision | The #1906 decision record on how epic #1904's Records surface is to be served: the facade against the direct endpoint under one comparable workload, the approved SLO gates, why a benchmark cannot rescue a facade whose answers are empty, and the recommendation the maintainers are asked to confirm. |
 | design/images/metadata-collection/README | The manifest beside those pictures: which file renders the implemented interface and which a proposal, and from which commit it was made. |
 | design/images/metadata-editor/README | The manifest beside those pictures: which file renders the implemented interface and which a proposal, and from which commit it was made. |
 
@@ -57,6 +58,7 @@ ows-context-interoperability
 live-service-previews
 atom-1-legacy-download-inventory
 pygeoapi-cswfacade-evaluation
+cswfacade-benchmark-decision
 images/metadata-collection/README
 images/metadata-editor/README
 decisions/index

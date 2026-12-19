@@ -53,6 +53,10 @@ CAPABILITIES = MetadataOriginEnum.CAPABILITIES.value
 class DcatFixtures:
     """The parts a DCAT selection is decided over, one call each."""
 
+    # an explicit ``organization=None`` of published() is a real fixture --
+    # a service without an owner -- and must not fall back to the default
+    _UNSET = object()
+
     @classmethod
     def setUpTestData(cls):
         ensure_anonymous_viewer()
@@ -124,9 +128,15 @@ class DcatFixtures:
             origin=EDITOR if curated else CAPABILITIES,
             is_internal=curated)
 
-    def published(self, record, organization=None, curated=True):
-        """The shortest way to an exportable record: one live owned layer."""
-        service = self.wms(organization or self.organization)
+    def published(self, record, organization=_UNSET, curated=True):
+        """The shortest way to an exportable record: one live owned layer.
+
+        Only an unnamed organization defaults to ``cls.organization``; an
+        explicit ``None`` publishes through a service without an owner --
+        the ownerless half of the registry, which ``exportable`` excludes.
+        """
+        service = self.wms(
+            self.organization if organization is self._UNSET else organization)
         element = self.layer(service)
         self.couple(record, element, curated=curated)
         return service, element
@@ -290,11 +300,16 @@ class IdentityTests(DcatFixtures, TestCase):
     """One dataset is exported once, decided deterministically."""
 
     def test_the_same_dataset_of_two_services_is_exported_once(self):
+        # equal evidence and equal date stamps: the winner of the identity
+        # is decided by the file_identifier, the third tie break of canonical
+        same_date = datetime(2020, 1, 1, tzinfo=timezone.utc)
         first = self.record(code="same", code_space="de.mrmap.",
-                            file_identifier="de.mrmap.same.first")
+                            file_identifier="de.mrmap.same.first",
+                            date_stamp=same_date)
         self.published(first, organization=self.organization, curated=False)
         second = self.record(code="same", code_space="de.mrmap.",
-                             file_identifier="de.mrmap.same.second")
+                             file_identifier="de.mrmap.same.second",
+                             date_stamp=same_date)
         self.published(second, organization=self.other_organization,
                        curated=False)
 

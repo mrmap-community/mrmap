@@ -66,6 +66,11 @@ Verified links are `{protocol, serviceId, selection, title}`. The browser keeps
 previous positions for navigation; the map shows only the current page.
 Unsupported response schemas, invalid pagination and excess records are rejected.
 ISO mapping is reused only for field parsing, without the persistence handler.
+CSW discovery as a whole - which operations and parameters a request may carry,
+which binding sends it, who sends it and which bounds hold it - is contracted in
+[the CSW client contract](csw-client.md); the bounds named here, the page size of
+25 records included, are bounds of the preview as a whole and hold for that
+contract too, which is why they are not restated there.
 
 Preview errors contain `{"error": "code"}`. Codes include `denied`, `disabled`,
 `unavailable`, `ogc`, `malformed`, `format`, `crs`, `schema`, `extent`, `limit`,

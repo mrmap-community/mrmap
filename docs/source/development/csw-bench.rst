@@ -1,8 +1,8 @@
 .. _csw-bench:
 
-===========================================
+===============================================
 CSW benchmark: the CSWFacade comparison (#1906)
-===========================================
+===============================================
 
 Epic `#1904 <https://github.com/mrmap-community/mrmap/issues/1904>`_ asks for
 an OGC API — Records surface; issue

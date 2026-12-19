@@ -220,3 +220,33 @@ consumer tests, operator settings/schedule snapshot, historical retention/backup
 decision, rollout owner and rollback evidence. Preserve #1104 resource visibility
 and #1497 data protection; native observability retention is not domain deletion
 authority.
+
+## Matched benchmark of the shipped legacy (#1777)
+
+`scripts/observability_bench.py` runs the workloads and collectors which already
+exist - `task_perf_runner.sh` of #1396, `http_process_bench.py` of #1617 and
+`stack_memory_profile` - in the order which makes two arms comparable. It adds no
+measurement of its own. The two arms differ only in the opt-in knobs of the
+legacy observability, so their difference is the overhead answer.
+
+The protocol is data, and a run is named by its digest rather than by remembered
+shell history: [arms and cells](evidence/observability-1777-arms.json),
+[budget ceilings](evidence/observability-1777-budgets.json),
+[what was measured, from which SHA, and what is still owed](evidence/observability-1777-results.json).
+
+```bash
+python3 scripts/observability_bench.py run --arm diagnostics-off --profile dev
+python3 scripts/observability_bench.py run --arm legacy-shipped  --profile dev
+python3 scripts/observability_bench.py baseline --in backend/observability-bench
+python3 scripts/observability_bench.py report  --in backend/observability-bench
+python3 scripts/observability_bench.py verify  --in backend/observability-bench
+```
+
+Every budget is a ceiling on a **ratio** against the reference arm of the same
+cell, never an absolute wall-clock figure - absolute numbers are a property of the
+host, and a gate on those is the flaky timing gate this issue forbids. A budget
+whose cell nobody measured is a `skip`, not a pass. Read the limitations of the
+results record before quoting any figure: the recorded pair is a tooling
+verification at reduced repeats over one cell of seven, and its memory dimension
+is empty because the sampler could not see the stack's containers from the host it
+was driven from.

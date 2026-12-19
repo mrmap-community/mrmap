@@ -1,0 +1,217 @@
+{
+  "schema": "mrmap.observability-results.v1",
+  "issue": 1777,
+  "parent": 1775,
+  "adr": "ADR-0003",
+  "measured_on": "2026-11-29",
+  "status": "tooling verification, not the baseline of record",
+  "purpose": "The matched-pair protocol, its arms and its budgets are recorded in observability-1777-arms.json and observability-1777-budgets.json. This file records what was actually run against them, from which commit, with which exact command, what came back, and what is still owed before a figure may be quoted as the legacy baseline. It is a record of a run, not a results table to compare against: see limitations.",
+  "git": {
+    "baseline_develop_sha": "b333e15c15db5abf724ba34fd800b475ccfda403",
+    "measured_revisions": [
+      "922a2f0157",
+      "ea756354df"
+    ],
+    "measured_branch": "agent/issue-1777",
+    "working_tree_dirty": false,
+    "note": "The first sittings were measured at 922a2f0157 from a tree which carried this tool's own untracked scratch directories, so the manifests say dirty: true; those directories were removed and the recorded pair was measured at ea756354df with dirty: false. A run is citable only from a clean tree, which verify reports."
+  },
+  "arms_file": {
+    "path": "docs/source/development/evidence/observability-1777-arms.json",
+    "sha256_prefix": "3c30459bb30f720c",
+    "budgets_file": "docs/source/development/evidence/observability-1777-budgets.json",
+    "note": "Every manifest of the run carries this digest, and verify refuses a run whose arms file is not this one, so a quoted figure names its protocol rather than remembering it."
+  },
+  "host": {
+    "kernel": "6.12.107+deb13-amd64",
+    "machine": "Linux",
+    "cores": 20,
+    "memory_mb_total": 96561,
+    "python": "3.13.15",
+    "docker": "29.8.2",
+    "compose_project": "mrmap-issue-1777-bench",
+    "profile": "dev",
+    "loader_mode": "stack",
+    "note": "Absolute latency and throughput are a property of this host, which is why every budget is a ratio against the reference arm of the same cell and none is an absolute wall-clock figure."
+  },
+  "commands": {
+    "note": "Run from a checkout of the measured revision. Every command ran under the host-wide test lock, one stack at a time, and the stack was torn down before the next arm so that neither arm shared a container with the other.",
+    "measure_both_arms": [
+      "flock -x /tmp/mrmap-test.lock -c 'python3 scripts/observability_bench.py run --arm diagnostics-off --cell service-list --profile dev --repeats 1 --requests 60 --warmup 8 --concurrency 4'",
+      "flock -x /tmp/mrmap-test.lock -c 'python3 scripts/observability_bench.py run --arm legacy-shipped --cell service-list --profile dev --repeats 1 --requests 60 --warmup 8 --concurrency 4'"
+    ],
+    "paired_baseline": "flock -x /tmp/mrmap-test.lock -c 'python3 scripts/observability_bench.py baseline --in backend/observability-bench'",
+    "readable_table": "flock -x /tmp/mrmap-test.lock -c 'python3 scripts/observability_bench.py report --in backend/observability-bench'",
+    "offline_checks": "flock -x /tmp/mrmap-test.lock -c 'python3 scripts/observability_bench.py verify --in backend/observability-bench'",
+    "suites": [
+      "python3 scripts/test_observability_bench.py",
+      "python3 scripts/test_http_process_bench.py",
+      "python3 scripts/test_stack_memory_profile.py"
+    ]
+  },
+  "protocol_as_run": {
+    "protocol_of_the_file": {
+      "repeats": 7,
+      "requests": 300,
+      "warmup_requests": 50,
+      "concurrency": 8,
+      "seed": 20261121,
+      "boot_timeout_seconds": 900
+    },
+    "overrides_of_this_run": {
+      "repeats": 1,
+      "requests": 60,
+      "warmup_requests": 8,
+      "concurrency": 4
+    },
+    "note": "The overrides are recorded in each manifest rather than lost, which is what makes the shortfall visible. This is a smoke reading: it proves the two arms run, measure and compare, and it is far too small to be the baseline of record."
+  },
+  "cells_measured": [
+    "service-list"
+  ],
+  "cells_never_measured": [
+    "harvesting-import",
+    "harvesting-fan-out",
+    "monitoring-probe",
+    "housekeeping",
+    "proxy",
+    "service-list-ws"
+  ],
+  "results": {
+    "service-list": {
+      "diagnostics-off": {
+        "boot": {
+          "attempts": 3,
+          "first_response_s": 11.86,
+          "ready_status": 200
+        },
+        "warmup": {
+          "requests": 8,
+          "errors": 0,
+          "rps": 8.29,
+          "p50_ms": 287.1,
+          "p95_ms": 687.8,
+          "p99_ms": 687.8
+        },
+        "load": {
+          "requests": 60,
+          "errors": 0,
+          "rps": 13.47,
+          "p50_ms": 272.1,
+          "p95_ms": 515.8,
+          "p99_ms": 583.5,
+          "peer_p95_ms": 470.2,
+          "status_hist": {
+            "200": 60
+          },
+          "endpoints": {
+            "/api/registry/keywords": 30,
+            "/api/registry/wms": 20,
+            "/api/registry/harvesting/harvesting-jobs": 10
+          }
+        },
+        "storage_delta": {
+          "/var/mrmap/backend/media/logs": {
+            "files": 0,
+            "kilobytes": 0
+          },
+          "/var/mrmap/backend/media/security_proxy/logs": {
+            "files": 0,
+            "kilobytes": 0
+          }
+        },
+        "duration_seconds": 48.1
+      },
+      "legacy-shipped": {
+        "boot": {
+          "attempts": 2,
+          "first_response_s": 5.87,
+          "ready_status": 200
+        },
+        "warmup": {
+          "requests": 8,
+          "errors": 0,
+          "rps": 8.72,
+          "p50_ms": 274.1,
+          "p95_ms": 648.9,
+          "p99_ms": 648.9
+        },
+        "load": {
+          "requests": 60,
+          "errors": 0,
+          "rps": 15.18,
+          "p50_ms": 234.5,
+          "p95_ms": 535.8,
+          "p99_ms": 584.5,
+          "peer_p95_ms": 426.3,
+          "status_hist": {
+            "200": 60
+          },
+          "endpoints": {
+            "/api/registry/keywords": 30,
+            "/api/registry/wms": 20,
+            "/api/registry/harvesting/harvesting-jobs": 10
+          }
+        },
+        "storage_delta": {
+          "/var/mrmap/backend/media/logs": {
+            "files": 4,
+            "kilobytes": 16
+          },
+          "/var/mrmap/backend/media/security_proxy/logs": {
+            "files": 0,
+            "kilobytes": 0
+          }
+        },
+        "duration_seconds": 44.5
+      }
+    }
+  },
+  "observations": [
+    "Both arms served 60 of 60 requests with zero errors and a 200 on every request, over the weighted endpoint mix of the cell, so the two readings are of the same work reaching the same web tier.",
+    "The legacy detector left evidence of itself: legacy-shipped wrote 4 files and 16 KiB into /var/mrmap/backend/media/logs, which is where the slow-request dumps go, while diagnostics-off wrote nothing to either watched directory. That is the arm doing what its definition claims, observed in the artifact rather than asserted.",
+    "The boot of the arm measured first answered at 11.86 s and the second at 5.87 s. Both are within the protocol's 900 s boot budget and neither is a result, but the gap is the size of the effect the protocol exists to keep out of a load figure.",
+    "The memory dimension came back empty on both arms: the sampler recorded every container of the project in lost_containers and read no cgroup at all. verify passed it, because it guarded the runtime and http tables and not the memory table - now fixed, and the same artifacts refuse today."
+  ],
+  "budget_verdicts": {
+    "reference_arm": "diagnostics-off",
+    "checks": 13,
+    "pass": [
+      {
+        "metric": "http.load.p95_ms",
+        "ratio": 1.0388,
+        "max_ratio": 1.35
+      },
+      {
+        "metric": "http.load.peer_p95_ms",
+        "ratio": 0.9066,
+        "max_ratio": 1.5
+      }
+    ],
+    "fail": [
+      {
+        "metric": "http.load.rps",
+        "ratio": 1.1269,
+        "max_ratio": 1.0,
+        "meaning": "Not a claim that the detector makes the web tier faster. The budgets file defines this wire the other way round on purpose: rps is inverse-cost, so an arm delivering more per second than the same work with the detector off is the signal that the two arms were not comparable. At repeats=1 and warmup_requests=8 there is no coefficient of variation to weigh it against, so this reading says the run was too small to settle anything, which is what the limitations record. It is kept rather than dropped because refuse-an-exceeded-budget is the behaviour under test."
+      }
+    ],
+    "skipped": 10,
+    "skip_reason": "Ten checks name a cell this sitting never measured. A budget nobody measured is a skip and not a pass, which is the point of the distinction."
+  },
+  "limitations": [
+    "The pair is a smoke reading, not the baseline. The protocol asks for seven repeats of 300 requests behind 50 warmup requests at concurrency 8; this run used one repeat of 60 behind 8 at concurrency 4. With repeats=1 there is no coefficient of variation, so nothing here distinguishes a 12% throughput difference from the noise of which arm booted first.",
+    "One cell of seven. Of the 13 budget checks, 10 are skipped because harvesting-import, harvesting-fan-out, monitoring-probe, housekeeping, proxy and service-list-ws were never run. The issue asks for representative HTTP list/proxy and Celery/harvest workloads; only the HTTP list half is covered, and the whole Celery/harvest half - the runtime dimension, the SQL counts and the per-arm detectors - is absent.",
+    "No memory figures. The sampler never saw a container of the project: it lists each of the five in lost_containers and carries no cgroup reading, so there is no PSS, no private memory and no total-stack resource figure for either arm. The cause is the host, not the tool: the driver resolved container init PIDs through the docker CLI and this sandbox cannot see those PIDs in its own /proc even as root, so /proc/<pid>/cgroup has nothing to resolve and there is no path to read. A citable run therefore has to be driven from a host whose /proc can see the daemon's container processes - which is also why verify now refuses a sampled cell with an empty memory table rather than publishing a baseline with the memory dimension silently missing.",
+    "The web tier was loaded from inside its own stack, addressing http://localhost:8001 from the backend container. That is deliberate and is what the loader mode records, but it is a different network path from a host-side load and its absolute numbers are not comparable with the #1617 reading, only its ratios are.",
+    "Single host, single sitting, no repeated sitting. The issue asks for variability and a comparison budget; the budget file carries the ceilings and the protocol carries the seven repeats, and neither has yet been exercised end to end on one host across sittings. The figures above are one sample of a protocol that defines itself as seven.",
+    "Boot times, and therefore which arm paid for a cold Django import, depended on arm order: diagnostics-off ran first in both sittings. Reversing the order is part of what a citable run owes, and the protocol's warmup is sized for it.",
+    "The storage deltas are of the two watched directories only - the slow-request dumps and the security-proxy analysis logs - and 16 KiB over 4 files is an existence proof that the detector wrote, not a measurement of what it costs to write."
+  ],
+  "owed_before_a_citable_baseline": [
+    "Run the full protocol figures - repeats=7, requests=300, warmup_requests=50, concurrency=8 - with no overrides, on a host where the sampler can read the containers of the project.",
+    "Measure all seven cells for both arms, so no budget check is skipped and the Celery/harvest half of the issue exists in the artifact.",
+    "Alternate the arm order across sittings, and report the coefficient of variation the protocol is built to produce.",
+    "Quote the pair only from a clean tree at a named revision, with the arms-file digest, which manifest, report and verify all three now record and refuse without."
+  ]
+}

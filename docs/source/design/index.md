@@ -38,6 +38,7 @@ Two conventions to read them with:
 | ows-context | The OGC OWS Context GeoJSON profile the instance exports at ``/mrmap-proxy/ows/<id>`` and the viewer consumes. |
 | ows-context-interoperability | The acceptance contract for the exported OWS Context against the clients that consume it. A proposed clarification, not an assertion that every row of it is implemented. |
 | live-service-previews | The live preview card on a service overview: what it fetches, what it cancels, and which state belongs to the preview rather than to the viewer. |
+| atom-1-legacy-download-inventory | The evidence the ATOM epic builds on: which legacy download variants are demonstrably used and which are not, the reference fixtures and the deterministic generator that stand in for the 147 MB tile feed, and what production access did not allow to verify. |
 | csw-client | The contract for discovering what a registered catalogue holds: the CSW 2.0.2 operations and parameters a request may carry, which binding sends it, who is allowed to send it and which bounds that send is held to, plus the fixtures a builder, an execution layer and a viewer are built against independently. |
 | pygeoapi-cswfacade-evaluation | The measured #1905 spike on pygeoapi's CSWFacade in front of MrMap's ``/csw``: the requests the facade really emits, the conformance and security gaps, and the go / no-go inputs. Research only - it takes no dependency or architecture decision. |
 | design/images/metadata-collection/README | The manifest beside those pictures: which file renders the implemented interface and which a proposal, and from which commit it was made. |
@@ -55,6 +56,7 @@ metadata-editor-design
 ows-context
 ows-context-interoperability
 live-service-previews
+atom-1-legacy-download-inventory
 csw-client
 pygeoapi-cswfacade-evaluation
 images/metadata-collection/README

@@ -1,0 +1,47 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/2006/vcard/ns#> .
+@prefix ns2: <http://www.w3.org/ns/adms#> .
+@prefix ns3: <http://www.w3.org/ns/locn#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<urn:mrmap-spike:gdi-bw-02.xml> a dcat:Dataset ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/DAILY> ;
+    dcterms:description "PEGELONLINE (www.pegelonline.wsv.de) ist das gewässerkundliche Informationssystem der WSV. PEGELONLINE bietet den Zugang zu unplausibilisierten Messwerten (Rohdaten) für Wasserstände und Abflüsse sowie weiteren Parametern, die an den Pegeln der WSV gemessen, zu PEGELONLINE übertragen und für 30 Tage kostenfrei zur Verfügung gestellt werden. Alle veröffentlichten Messstellen der WSV sind hier dokumentiert (http://www.pegelonline.wsv.de/gast/pegelinformationen). Die Messwerte können mittels verschiedener Webservices visualisiert und bezogen werden. (http://www.pegelonline.wsv.de/webservice/ueberblick)" ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns3:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[6.098034,47.23942],[6.098034,55.054344],[15.578555,55.054344],[15.578555,47.23942],[6.098034,47.23942]]]}}"^^geo:asGeoJSON ],
+        [ a dcterms:Location ;
+            ns3:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[6.098,47.239],[6.098,55.054],[15.579,55.054],[15.579,47.239],[6.098,47.239]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:title "PEGELONLINE, gewässerkundliches Informationssystem der WSV" ;
+    ns2:identifier [ a ns2:Identifier ;
+            skos:notation "5E243836-9359-40AD-B887-E0A526F3979E" ] ;
+    dcat:contactPoint [ a ns1:Organization ;
+            ns1:fn "ITZBund - Informationstechnikzentrum Bund, Poststelle" ;
+            ns1:hasEmail <mailto:pegelonline@itzbund.de> ],
+        [ a ns1:Organization ;
+            ns1:fn "ITZBund - Informationstechnikzentrum Bund, Poststelle" ;
+            ns1:hasEmail <mailto:pegelonline@itzbund.de> ],
+        [ a ns1:Organization ;
+            ns1:fn "GDWS - Generaldirektion Wasserstraßen und Schifffahrt" ;
+            ns1:hasEmail <mailto:gdws@wsv.bund.de> ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcterms:title "http://www.pegelonline.wsv.de" ;
+            dcat:accessURL <http://www.pegelonline.wsv.de> ] ;
+    dcat:theme <urn:mrmap-spike:keyword:envi>,
+        <urn:mrmap-spike:keyword:mobilithek_category_waterroads_and_water>,
+        <urn:mrmap-spike:keyword:opendata>,
+        <urn:mrmap-spike:keyword:tran> .
+
+<urn:mrmap-spike:keyword:envi> a skos:Concept ;
+    skos:prefLabel "ENVI" .
+
+<urn:mrmap-spike:keyword:mobilithek_category_waterroads_and_water> a skos:Concept ;
+    skos:prefLabel "mobilithek_category_WATERROADS_AND_WATER" .
+
+<urn:mrmap-spike:keyword:opendata> a skos:Concept ;
+    skos:prefLabel "opendata" .
+
+<urn:mrmap-spike:keyword:tran> a skos:Concept ;
+    skos:prefLabel "TRAN" .

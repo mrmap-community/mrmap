@@ -37,6 +37,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    celery-task-runtime-benchmarks
    etf-conformity-retirement
    metadata-transform-inventory
+   dcat-consumer-standards-decision
    orm-static-analysis
    capacity-snapshot
    background-notifications
@@ -46,6 +47,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    prebuilt-images
    agent-capacity
    runtime-memory-baselines
+   runtime-memory-regression
    test-memory
    celery-healthcheck-overhead
    http-process-profiles
@@ -73,3 +75,4 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    systemtest-bdd-architecture
    definition_of_done
    vscode-configuration
+   system-recovery-poc

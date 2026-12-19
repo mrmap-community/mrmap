@@ -74,13 +74,13 @@ docker run --rm --network host --ipc=host \
   -v "$PWD/frontend/e2e:/e2e" -w /e2e \
   -v mrmap-e2e-node-modules:/e2e/node_modules \
   -e E2E_BASE_URL=http://localhost:18085 \
-  mcr.microsoft.com/playwright:v1.65.1-jammy \
+  mcr.microsoft.com/playwright:v1.66.1-jammy \
   bash -lc 'npm ci --no-audit --no-fund && npx playwright test'
 ```
 
 `--network host` reaches the published `frontend` port from the agent host's
 network namespace; the browsers live in the image (`PLAYWRIGHT_BROWSERS_PATH`
-is baked in), the test package is pinned to `@playwright/test` 1.65.1 matching
+is baked in), the test package is pinned to `@playwright/test` 1.66.1 matching
 the image. `npm ci` installs the harness — including `typescript`, so
 `npm run type-check` is a gate the package itself carries, not an import from
 the application. Artifacts land in `.output/` (gitignored): `results.json`,
@@ -119,8 +119,9 @@ npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
-npm run contract           # the selector contract of #1690 — no stack, no login
+npm run contract           # the selector contract of #1690 and the step contract of #1691 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
+npm run bdd:discovery      # the vocabulary check of #1691 — no browsers, no stack
 ```
 
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
@@ -142,7 +143,62 @@ scenario stays where Playwright puts it: `.output/<test-dir>/trace.zip`.
 Where to put a scenario, and what a step may say, is specified by #1688 (step
 grammar) and #1687 (waiting and assertion invariants): a step is one of
 `Given/When/Then` of the grammar, all UI knowledge lives in
-`support/adapters/`, and no step waits on a timeout or a CSS selector.
+`support/adapters/`, and no step waits on a timeout or a CSS selector. The
+authoritative text for both is
+`docs/source/development/systemtest-bdd-architecture.rst`; the subsection below
+is what #1691 added to prove the vocabulary half of it mechanically.
+
+### A bounded vocabulary, checked by the generator (issue #1691)
+
+The vocabulary is what `steps/` registers — `npm run bdd:steps` prints it, and a
+step no feature file reaches is deleted rather than kept "for later". That page
+states the rules in one place, including when a new step is justified and what no
+step may take over from the adapter; this section is only how they are enforced.
+
+`bddgen` already refuses an undefined step, so the interesting question is the
+rest of what the generator knows:
+
+| Case | What the generator reports |
+| --- | --- |
+| a step text no definition answers | `Missing step definitions`, plus the snippet |
+| two definitions match one text (expression + overlapping regex) | `Multiple definitions matched scenario step.` |
+| one pattern registered in two step files | the same message, naming both files |
+| a definition which cannot receive the table a scenario supplies | `Found step definitions with incorrect arguments` |
+
+```bash
+npm run bdd:discovery      # discovery/check.mjs — one bddgen run per case
+```
+
+It spawns the native generator per case (`bddgen -c playwright.discovery.config.ts
+--tags <case>`) and asserts the message the generator itself prints; it parses no
+Gherkin and knows no grammar. The cases live in `discovery/features/` behind
+their own config because the generator aborts the whole project at the first
+problem — a scenario which demonstrates a broken step would otherwise stop every
+real run before it reached a scenario. Nothing in `discovery/` is ever executed,
+and no tier runs its `@discovery:` tags. Its positive case is the shipped
+vocabulary itself, generated from `playwright.config.ts`.
+
+One limit is part of the contract, and the check pins it: a Data Table is a step
+*argument*, so its columns are invisible to discovery — `@discovery:data-table`
+requires that a malformed table generates **cleanly**. The shape is therefore
+validated by the step that consumes it: `Then the screen shows the field values:`
+reads its rows through `fieldTableRows` (`support/dataTable.ts`), which demands
+the header `field` and `value` as the *whole* header — a column named twice or a
+third column beside the two is a table whose extra cells no pair reads — at
+least one row, and no blank cell, and names the offending row when it does not
+get them. Each accepted pair is then asserted as the pairing it states, in one
+row of the show layout (`seesFieldValue` of the UI adapter), never as two
+independent text lookups which a record showing the two values under the other
+labels would satisfy. `specs/step-contract.spec.ts` proves both directions — the
+accepted pairing and each refused shape — without a stack or a browser session,
+in the same `contract` project as the selector contract.
+
+Reuse is demonstrated in a scenario, not in a table: the flow
+`Two resource families answer the same step definitions` in
+`features/resource-screens.feature` runs `wms` (the service datagrid) and
+`dataset` (the metadata explorer) through identical step texts. What differs is
+one entry per resource in `support/paths.ts`, which is the whole cost of a new
+family.
 
 ## 5. The generic screen layer (issue #1690)
 
@@ -162,7 +218,7 @@ translation catalog can drift here. There is no resource registry module, no lab
 table, no per-resource adapter class and no schema diagnostic — each was a second
 source of truth for a fact `SCREENS` or the live DOM already answers.
 
-Four rules hold the layer honest:
+Five rules hold the layer honest:
 
 - **No counting of our own.** Every assertion is a native Playwright assertion on
   a strict locator, so a control that renders late is waited for and a control
@@ -209,6 +265,19 @@ Four rules hold the layer honest:
   is Playwright's strict-mode error. Names are matched escaped and anchored
   ("export" beside "Exportieren", never one for the other), and the row and
   dialog action vocabularies are validated at runtime.
+- **A field/value pair is one row of the show layout.** `seesFieldValue(field,
+  value)` — the assertion of `Then the screen shows the field values:` — is
+  answered by the single element which holds the label the app renders for the
+  field *and* the value the scenario names: the row `SimpleShowLayout` builds
+  around each of its fields (`RaSimpleShowLayout-row`, a documented selector
+  exception) with the label of `Labeled` (`RaLabeled-label`) inside it and the
+  value in a descendant which neither is that label nor contains it. Two
+  `seesText` calls cannot state the association: they are satisfied by a record
+  titled "Beta" whose abstract is "Alpha" answering Title="Alpha" (#1691
+  review). Both halves are matched exactly and anchored, the lookup is scoped to
+  `screenRegion()` — the rows of the chrome around the record are not its rows —
+  and a field the screen renders twice is reported by the count, not resolved
+  with `first()`.
 
 The steps of this layer are `When I open the record … of <resource>`,
 `When I switch the language to <language>` and the `Then … offers the … action` /
@@ -240,14 +309,17 @@ close that gap, and both are red by construction:
   cells of `DatagridRow`, the datagrid's links with their `aria-label`, the
   explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
   state class, the `ListWithDialogs` dialog whose `aria-labelledby` names the
-  title of `DialogHeader`), covering the failure modes a healthy application
-  cannot produce — absent, wrong role, a row of the aside rather than of the
-  list region, a prefix title ("WMS1" beside "WMS10"), an abstract *exactly*
-  equal to another title, an explorer row titled "WMS1 Ost" quoting "WMS1" in
-  its abstract, two equal-name rows of which only one renders the action,
-  duplicates, late rendering, the sole wrong dialog, a dialog of a longer-named
-  record whose body reads the intended title exactly, two dialogs of one title,
-  and step words outside the vocabulary. One of them runs every probe of the
+  title of `DialogHeader`, the `RaSimpleShowLayout-row` of `SimpleShowLayout`
+  with the `RaLabeled-label` of `Labeled`), covering the failure modes a healthy
+  application cannot produce — absent, wrong role, a row of the aside rather
+  than of the list region, a prefix title ("WMS1" beside "WMS10"), an abstract
+  *exactly* equal to another title, an explorer row titled "WMS1 Ost" quoting
+  "WMS1" in its abstract, two equal-name rows of which only one renders the
+  action, duplicates, late rendering, the sole wrong dialog, a dialog of a
+  longer-named record whose body reads the intended title exactly, two dialogs of
+  one title, a value which sits under the label of another field, a field row
+  whose label the field's own `Labeled` nests below the row, and step words
+  outside the vocabulary. One of them runs every probe of the
   negative feature against the DOM of a healthy screen and asserts that the very
   locator whose absence the probe claims resolves to exactly one control there:
   a locator which matched nothing could otherwise turn a deliberate failure
@@ -269,3 +341,103 @@ exactly one of them red.
 npm run contract           # playwright test --project=contract — no stack, no login
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero
 ```
+
+## 6. The accessibility audit (issue #1875)
+
+One dependency does the auditing: `@axe-core/playwright` 4.14.1, which runs
+axe-core ~4.14.1 in the page — no second rule engine, no scoring system, no
+dashboard. Everything goes through `support/accessibility.ts`: the gate audits
+the normative tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`
+(verified against the axe-core version the lock file pins), and a green
+scenario claims exactly "axe found no automatically detectable A/AA violation
+in this state" — never WCAG, EN 301 549 or BITV conformance.
+
+**The Gherkin side.** One resource-neutral step of the grammar asserts the
+gate — `Then the current page has no automatically detectable WCAG A or AA
+violations` — and `features/accessibility.feature` runs it over the three
+states the stack renders deterministically: the login of an anonymous visitor,
+the authenticated wms and keyword lists with their navigation chrome, and the
+keyword registration form. `Given I am an anonymous user` drops the inherited
+login state (cookies included), so the login scan audits the form and not the
+dashboard it would redirect to.
+
+Every audit is preceded by the step which *observes* the state it audits
+(#1875 review, P1): `Then the login form is shown`, `Then the list answers
+with rows`, `Then the "create" dialog of keyword is open` — all existing
+steps of the grammar. axe over a page whose content has not rendered yet is
+green without having seen anything; `reducedMotion: reduce` stills animations
+but never waits for the answers of the backend. The audited DOM is therefore
+the one a reviewer screenshots.
+
+**Reporting.** Per audit, two sanitised JSON attachments ride with the
+scenario: the normative result (open violations plus the baseline-covered
+findings with their linked defect) and the advisories (`best-practice`
+heuristics and `incomplete` nodes — things axe could not decide). The
+advisories never gate: they are evidence for the manual review, not WCAG
+violations. Attachments carry rule id, impact, help URL and target only, and
+the run-wide scrub of `support/artifactReporter.ts` remains the second net.
+
+**The baseline.** `support/accessibilityBaseline.ts` is the only place a
+detected violation may be excused, and it starts empty on purpose: the first
+red audit is a finding to review, never a to-be-filed entry, and a *new*
+violation is red. An entry is `{ fingerprint, dynamic_target?, reviewed_defect }`:
+the fingerprint is one `<rule id>|<target>` pair (or the bare rule id, which
+only a declared `dynamic_target: true` may carry — the case the linked defect
+verifies as generated at runtime), and `reviewed_defect` is an absolute URL of
+the project's issue tracker. `validateBaselineEntry` enforces this at load and
+again on every audit, so a malformed entry fails the run instead of quietly
+excusing its whole rule. One matcher (`isCoveredBy`) decides coverage for the
+partition *and* for the `stale-axe-baseline` annotation of an entry which
+stopped matching — the gate and the report can never mean different things by
+one entry. No blanket rule suppression.
+
+**The gate proves itself.** `specs/accessibility-gate.spec.ts` runs in the
+`contract` project — no stack, no login — against DOM the harness controls:
+the known-good form passes repeatedly, the known-bad form (unlabeled input) is
+asserted red *inside the green tier*, and the baseline policy is unit-tested
+as a pure partition. The `@intentional-failure` twin of the known-bad state
+fails a run with a nonzero exit under its own tier:
+
+```bash
+npm run a11y:demonstrate   # known-bad fixture + snapshot regression: must exit nonzero
+```
+
+**Native pilots.** `specs/accessibility-pilots.spec.ts` brings the two native
+assertions of #1875 — `toMatchAriaSnapshot` and `toHaveScreenshot` — to one
+reviewed region of the real SPA, the keyword datagrid (deterministic seed,
+sorted first page, the region the selector contract of #1690 already pins).
+The inline ARIA tree is reviewed from the source which renders it —
+`ListGuesser` (no bulk actions, the `stringRepresentation`/`id` schema
+columns, the `Actions` `WrapperField` holding only the `EditButton` of a
+resource without a show screen) and the `DatagridHeader`/`DatagridRow` of the
+pinned ra-ui-materialui — and it pins the two first seeded rows with their
+ids and edit links. The text of the two schema-driven column headers is not
+pinned yet: it is an OpenAPI label the review adds on the first run. They
+carry `@pilot` and are excluded from `npm test` and `npm run bdd:smoke`
+until their baselines were generated once in the owning environment — the
+pinned `mcr.microsoft.com/playwright:v1.66.1-jammy` image, Desktop Chrome
+viewport, `reducedMotion: reduce` (set config-wide for exactly this), the en
+locale, the light theme and the acceptance seed. That run is also where
+`keyword-list-region.png` is created for the first time; neither the PNG nor
+a hand-tuned tree exists before it. Regenerate, never hand-edit:
+
+```bash
+npm run a11y:pilot -- --update-snapshots   # fills the inline ARIA tree + the PNG
+```
+
+A deliberate snapshot regression (a row the seed does not hold) is part of the
+`@intentional-failure` tier above, so a content change cannot pass a stale
+baseline silently. The dashboard family stays with #1997/#1821 — no snapshot
+harness is duplicated here for it.
+
+**What the audit does not cover** — the manual gaps remain with the
+reviewers: keyboard operability, focus order and focus visibility (axe checks
+some of 2.4.x statically, never the tab sequence), the maps and the geometry
+editor (leaflet canvases are opaque to axe), charts, media, reading order,
+contrast of transient states, and every requirement beyond what axe
+auto-detects of A/AA. Sonar: the `sonarcloud` job of the quality-assurance
+workflow analyses the repository only where `vars.SONAR_ORGANIZATION`,
+`vars.SONAR_PROJECT_KEY` and `SONAR_TOKEN` are configured (forks and PRs
+without them skip it), and no accessibility-specific rules are visible from
+this repository — the machine accessibility gate of the frontend is therefore
+this axe audit, not the Sonar profile.

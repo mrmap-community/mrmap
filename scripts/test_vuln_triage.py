@@ -421,6 +421,22 @@ def test_mutations_are_capped_and_deferred():
           report["created"] == 2 and report["deferred"] == 0, str(report))
 
 
+def test_updates_cannot_starve_creates():
+    # The live backfill had 81 updates sorting before 15 creates; a budget that
+    # counts updates lets them consume the budget and defer every create.
+    alerts = [alert(110, rule="CVE-A", severity="high", fixed="f"),
+              alert(111, rule="CVE-B", severity="high", fixed="f",
+                    target="ghcr.io/mrmap-community/mrmap-backend@sha256:bbb")]
+    items, _ = triage.plan(alerts)
+    items.sort(key=lambda i: i['key'])
+    owned = {items[0]['key']: 77}  # the earlier key is the existing issue
+    recorder = Recorder(owned=owned)
+    report, actions = triage.run(recorder, alerts, max_mutations=1)
+    check("budget: a create is never starved by earlier updates",
+          report["created"] == 1 and report["updated"] == 1 and report["deferred"] == 0,
+          str(report))
+
+
 def main():
     test_parse_alert_reads_every_field()
     test_parse_alert_tolerates_missing_pieces()
@@ -442,6 +458,7 @@ def main():
     test_secondary_rate_limit_retries_with_backoff()
     test_rate_limit_gives_up_loudly_when_retries_are_exhausted()
     test_mutations_are_capped_and_deferred()
+    test_updates_cannot_starve_creates()
 
     failed = sum(1 for _, ok, _ in RESULTS if not ok)
     for name, ok, detail in RESULTS:

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:georss="http://www.georss.org/georss" xmlns:inspire_dls="http://inspire.ec.europa.eu/schemas/inspire_dls/1.0" xmlns:lang="de">
+  <title>INSPIRE Download Service Feed für  Hauskoordinaten</title>
+  <subtitle>INSPIRE Download Service von Landesamt für Vermessung und Geobasisinformationen </subtitle>
+  <link href="https://www.geoportal.rlp.de/mapbender/php/mod_inspireAtomFeedISOMetadata.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;outputFormat=iso19139&amp;generateFrom=wmslayer&amp;layerid=61689" rel="describedby" type="application/xml"/>
+  <link href="https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;type=SERVICE&amp;generateFrom=wmslayer&amp;layerid=61689" rel="self" type="application/atom+xml" hreflang="de" title="Selbstreferenz"/>
+  <link href="https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;type=SERVICE&amp;generateFrom=wmslayer&amp;wfsid=&amp;layerid=61689&amp;getopensearch=true" rel="search" type="application/opensearchdescription+xml" title="Open Search Beschreibung des INSPIRE Download Dienstes für den Datensatz Hauskoordinaten"/>
+  <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;type=SERVICE&amp;generateFrom=wmslayer&amp;layerid=61689</id>
+  <rights>NONE</rights>
+  <updated>2026-12-17T01:05:23+01:00</updated>
+  <author>
+    <name>Landesamt für Vermessung und Geobasisinformationen </name>
+    <email>contact@example.invalid</email>
+  </author>
+  <entry>
+    <title>Feed Entry fuer: Hauskoordinaten - generiert aus WMS Datenquelle</title>
+    <inspire_dls:spatial_dataset_identifier_code>07e8a679-31b4-ae8c-eaee-6ac56ecb7439</inspire_dls:spatial_dataset_identifier_code>
+    <inspire_dls:spatial_dataset_identifier_namespace>https://registry.gdi-de.org/id/de.rp.vermkv/</inspire_dls:spatial_dataset_identifier_namespace>
+    <link href="https://www.geoportal.rlp.de/mapbender/php/mod_dataISOMetadata.php?outputFormat=iso19139&amp;id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439" rel="describedby" type="application/xml"/>
+    <link rel="alternate" href="https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;type=DATASET&amp;generateFrom=wmslayer&amp;layerid=61689" type="application/atom+xml" hreflang="de" title="Feed für den pre-defined Datensatz Hauskoordinaten"/>
+    <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;type=DATASET&amp;generateFrom=wmslayer&amp;layerid=61689</id>
+    <rights>NONE</rights>
+    <updated>2026-12-17T01:05:23+01:00</updated>
+    <summary>Nähere Beschreibung des Feedinhaltes: Hauskoordinaten (georeferenzierte Gebäudeadressen) sind die Verbindung zwischen der Adresse eines Gebäudes und seiner exakten Lage. Eine Hauskoordinate besteht aus dem Gebäudekennzeichen (Schlüssel Verwaltungseinheit, Adresse) und der zugehörigen Gebäudekoordinate. </summary>
+    <georss:polygon>48.9 6 51 6 51 8.6 48.9 8.6 48.9 6</georss:polygon>
+    <category term="http://www.opengis.net/def/crs/EPSG/25832" label="EPSG/0/25832"/>
+  </entry>
+</feed>

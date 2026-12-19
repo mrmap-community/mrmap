@@ -48,6 +48,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    agent-capacity
    runtime-memory-baselines
    runtime-memory-regression
+   csw-bench
    test-memory
    celery-healthcheck-overhead
    http-process-profiles

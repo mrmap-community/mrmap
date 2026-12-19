@@ -170,6 +170,49 @@ look like one.
 - Removed pycharm run configurations, cause there are outdated and the common development environment is vscode.
 - migrate to docker compose cli plugin v2.x.x
 
+## [0.3.1](https://github.com/mrmap-community/mrmap/compare/v0.3.0...v0.3.1) (2026-12-19)
+
+
+### Fixed
+
+* address [#1623](https://github.com/mrmap-community/mrmap/issues/1623) (new) ([4033b58](https://github.com/mrmap-community/mrmap/commit/4033b584074d5d4bad703bca0b62db14a7f1172c))
+* address [#1623](https://github.com/mrmap-community/mrmap/issues/1623) (review) ([73a9cdd](https://github.com/mrmap-community/mrmap/commit/73a9cdd82c76b97d5d3b7ee1bc3843303ff20035))
+* address [#1623](https://github.com/mrmap-community/mrmap/issues/1623) (review) ([5024186](https://github.com/mrmap-community/mrmap/commit/5024186064765fb0e60435e0431ababc3ab191e4))
+* address [#1691](https://github.com/mrmap-community/mrmap/issues/1691) (ci) ([5649453](https://github.com/mrmap-community/mrmap/commit/56494539b0497604fdc522922357e3da43d8eb04))
+* address [#1691](https://github.com/mrmap-community/mrmap/issues/1691) (new) ([dd15cb9](https://github.com/mrmap-community/mrmap/commit/dd15cb9f8a4dc3b7d75420f4141d3a06d92876d6))
+* address [#1691](https://github.com/mrmap-community/mrmap/issues/1691) (review) ([9061fa0](https://github.com/mrmap-community/mrmap/commit/9061fa0702bbacdec415bdc0e6180d7431b3df2f))
+* address [#1691](https://github.com/mrmap-community/mrmap/issues/1691) (review) ([741211b](https://github.com/mrmap-community/mrmap/commit/741211b7388109b22835cefbd4c70a98103f1c57))
+* address [#1746](https://github.com/mrmap-community/mrmap/issues/1746) (new) ([92cbd3f](https://github.com/mrmap-community/mrmap/commit/92cbd3f63622fd9afbd9b6fd2efa8ad8eb65de98))
+* address [#1746](https://github.com/mrmap-community/mrmap/issues/1746) (review) ([d64f5ea](https://github.com/mrmap-community/mrmap/commit/d64f5ea59a166e35c90f5593acef04bf7a083e60))
+* address [#1746](https://github.com/mrmap-community/mrmap/issues/1746) (review) ([7cda4ca](https://github.com/mrmap-community/mrmap/commit/7cda4ca608d14621492ee11d4733af9d6d04e84c))
+* address [#1821](https://github.com/mrmap-community/mrmap/issues/1821) (new) ([4aa1612](https://github.com/mrmap-community/mrmap/commit/4aa1612a0db1e0af236323c533524488cf2dc167))
+* address [#1875](https://github.com/mrmap-community/mrmap/issues/1875) (new) ([3da2913](https://github.com/mrmap-community/mrmap/commit/3da2913d78593a952417ef79c4a75a68efe30d8b))
+* address [#1875](https://github.com/mrmap-community/mrmap/issues/1875) (review) ([6a8f67c](https://github.com/mrmap-community/mrmap/commit/6a8f67c9afd04aadbda860c52e098a0fd54e633b))
+* address [#1875](https://github.com/mrmap-community/mrmap/issues/1875) (review) ([3b29f91](https://github.com/mrmap-community/mrmap/commit/3b29f9168089c327cc2e964ae29d7a65b5531ac7))
+* address [#1886](https://github.com/mrmap-community/mrmap/issues/1886) (new) ([129513e](https://github.com/mrmap-community/mrmap/commit/129513e29caf040ba68da6ce3c9b121d5b8bbb80))
+* address [#1886](https://github.com/mrmap-community/mrmap/issues/1886) (review) ([7b7ae4d](https://github.com/mrmap-community/mrmap/commit/7b7ae4db8e593a3199251b50e5dee3f546337ed8))
+* address [#1896](https://github.com/mrmap-community/mrmap/issues/1896) (ci) ([a7c8712](https://github.com/mrmap-community/mrmap/commit/a7c87122169dff385feefb8431ce3337a35e4e91))
+* address [#1896](https://github.com/mrmap-community/mrmap/issues/1896) (new) ([1699db8](https://github.com/mrmap-community/mrmap/commit/1699db897aad718ca71ebb65e87c8a00d03f05f5))
+* address [#1896](https://github.com/mrmap-community/mrmap/issues/1896) (review) ([57b3825](https://github.com/mrmap-community/mrmap/commit/57b382565a19c390557c5c2653d81765491acc7b))
+* address [#1905](https://github.com/mrmap-community/mrmap/issues/1905) (ci) ([920ffc5](https://github.com/mrmap-community/mrmap/commit/920ffc5b34650b17052e684d8671b8971207f60a))
+* address [#1905](https://github.com/mrmap-community/mrmap/issues/1905) (new) ([87e88cf](https://github.com/mrmap-community/mrmap/commit/87e88cf5023b9d3e70f9758a6e66ac2a39857ab7))
+* address [#1971](https://github.com/mrmap-community/mrmap/issues/1971) (new) ([21fe1a9](https://github.com/mrmap-community/mrmap/commit/21fe1a915db86df7cf4878f2bd6e61e9c124ab72))
+* address [#1971](https://github.com/mrmap-community/mrmap/issues/1971) (review) ([113062e](https://github.com/mrmap-community/mrmap/commit/113062e479c3df7bae9cb6950e1defa33c6750bd))
+* address [#2003](https://github.com/mrmap-community/mrmap/issues/2003) (new) ([1cc4003](https://github.com/mrmap-community/mrmap/commit/1cc40030f6734a942f8b45ebb250402fc38831e1))
+* **ci:** keep triage runs alive when the alert link endpoint is absent ([e430eea](https://github.com/mrmap-community/mrmap/commit/e430eeaba59a5df9a71913722b403d0845858add))
+* **ci:** let the triage budget starve nothing but its own kind ([eff4493](https://github.com/mrmap-community/mrmap/commit/eff44934647625ab821c110d075e58fa56ddb412))
+* **ci:** pace triage writes and survive secondary rate limits ([ae03fe0](https://github.com/mrmap-community/mrmap/commit/ae03fe0a80299b0c58205c74ccf9ed2a31d005f1))
+* **compose:** update PostGIS image ([5bf8321](https://github.com/mrmap-community/mrmap/commit/5bf832156e18de88c5f88a096d0e46ec94c6f641))
+* **compose:** update PostGIS image ([179af01](https://github.com/mrmap-community/mrmap/commit/179af016c8fd79e2544173b200ed904715df3e2d))
+* **grafana:** query the VictoriaLogs timeseries panels as ranges ([9703c62](https://github.com/mrmap-community/mrmap/commit/9703c620f476a069ea1f5ff5b241174f55916fb1))
+* **security:** attribute code scanning alerts to one lane and gate ledger cleanup ([b2d703c](https://github.com/mrmap-community/mrmap/commit/b2d703cc09fd3519be09cc709578ae310783084e))
+* **security:** build a wrapper image for the postgis gosu findings ([8f4a64a](https://github.com/mrmap-community/mrmap/commit/8f4a64a646f4edef4cee3da1208d476f4ac04a44))
+* **security:** close alerts of a retired scan lane with a tombstone upload ([8d9bf8b](https://github.com/mrmap-community/mrmap/commit/8d9bf8b38d8f8b279aa393851ba798d38f8f4848))
+* **security:** correct vulnerability monitoring lifecycle ([51c9b79](https://github.com/mrmap-community/mrmap/commit/51c9b79c9da082049561a135db06c6f45f616aa1))
+* **security:** restore vulnerability scan guards ([1e05af6](https://github.com/mrmap-community/mrmap/commit/1e05af603aac16e4a62eb943259b47fabd292b9e))
+* **security:** use slim Grafana image ([6a9c66c](https://github.com/mrmap-community/mrmap/commit/6a9c66c0c5f23a01ee30855e176bfb2e4b8fdebb))
+* **security:** use slim Grafana image ([fa309f9](https://github.com/mrmap-community/mrmap/commit/fa309f9864dcce647570a733f73ce3abb21daa29))
+
 ## [0.3.0](https://github.com/mrmap-community/mrmap/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 

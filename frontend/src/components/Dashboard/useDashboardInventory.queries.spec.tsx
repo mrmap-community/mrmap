@@ -1,22 +1,25 @@
 import type { ReactNode } from "react";
 import {
   type AuthProvider,
+  type I18nProvider,
   CoreAdminContext, ListBase, ResourceDefinitionContextProvider,
   testDataProvider, useListContext,
 } from "react-admin";
 
 import { QueryClient } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import RESOURCES from "../Resource/Definition";
 import ResourceListCard from "./Cards/ResourceListCard";
-import { dashboardToday } from "./dashboardStatistics";
+import DashboardHeader from "./DashboardHeader";
+import { dashboardToday, hasDashboardHistory } from "./dashboardStatistics";
 import {
   inventoryKpiResources,
   useDashboardCounts,
   useDashboardInventory,
 } from "./useDashboardInventory";
+import { useDashboardPeriod } from "./useDashboardPeriod";
 
 vi.mock("../../context/HttpClientContext", () => ({
   useHttpClientContext: () => ({ api: { getOperation: () => ({}) }, isPending: false }),
@@ -81,6 +84,10 @@ describe("the inventory reads of the screen", () => {
 /** the kinds whose list screens keep the update candidates of a service hidden,
  *  which the resource definition of #1091 decides and nothing else */
 const CANDIDATE_KINDS = ["WebMapService", "Layer", "WebFeatureService", "FeatureType"];
+
+/** the kinds whose stock the screen verifies with a Statistical read, as
+ *  dashboardStatistics decides — the spec never hardcodes the same rule twice */
+const VERIFIED_KINDS = inventoryKpiResources.filter(hasDashboardHistory);
 
 /** the seven kinds as the application declares them, so the screen is verified
  *  against the filters its list screens really apply */
@@ -193,11 +200,8 @@ describe("the count of a kind is one read of the whole screen", () => {
     const asked = getList.mock.calls.map(call => call[0]);
     expect(asked.filter(resource => !resource.startsWith("Statistical")).sort())
       .toEqual([...inventoryKpiResources].sort());
-    expect(asked.filter(resource => resource.startsWith("Statistical")).sort()).toEqual([
-      "StatisticalCatalogueService",
-      "StatisticalDatasetMetadataRecord",
-      "StatisticalServiceMetadataRecord",
-    ]);
+    expect(asked.filter(resource => resource.startsWith("Statistical")).sort())
+      .toEqual(VERIFIED_KINDS.map(kind => `Statistical${kind}`).sort());
   });
 
   it("asks the count of a kind the way the list screens of that kind ask it", async () => {
@@ -223,10 +227,180 @@ describe("the count of a kind is one read of the whole screen", () => {
     // number of the kind, and a kind without verified statistics answers that
     // nothing is verified, never a number of its own (#1817)
     expect(screen.getByTestId("line")).toHaveTextContent(
-      "CatalogueService:5 DatasetMetadataRecord:88 ServiceMetadataRecord:4"
+      VERIFIED_KINDS.map(kind => `${kind}:${TOTALS[kind]}`).join(" ")
     );
     for (const kind of CANDIDATE_KINDS) {
       expect(screen.getByTestId("line")).toHaveTextContent(`${kind}:unsupported`);
+    }
+  });
+});
+
+/** the totals a refresh answers: none of them is a number of `TOTALS`, so a card
+ *  which kept the answer of the earlier read can never pass as one which asked
+ *  the api again */
+const REFRESHED_TOTALS: Record<string, number> = {
+  WebMapService: 42,
+  Layer: 8,
+  WebFeatureService: 4,
+  FeatureType: 13,
+  CatalogueService: 6,
+  DatasetMetadataRecord: 89,
+  ServiceMetadataRecord: 5,
+};
+
+/** the answer of the api for one read of the screen, with the totals a caller chooses */
+const answerWith = (totals: Record<string, number>) =>
+  async (resource: string) => (resource.startsWith("Statistical")
+    ? {
+      data: [{
+        id: dashboardToday(),
+        day: dashboardToday(),
+        new: totals[resource.replace("Statistical", "")],
+        updated: 0,
+        deleted: 0,
+      }],
+      total: 1,
+    }
+    : { data: [{ id: "one" }], total: totals[resource] });
+
+/** the dashboard of the screen without its layout: the header of #1820 drives the
+ *  real period state, the cards, the circle and the line read the shared reads */
+const Screen = () => {
+  const { period, setPeriod, refresh, refreshedAt } = useDashboardPeriod();
+  const resources = [...inventoryKpiResources];
+  const sources = useDashboardInventory(resources, period);
+  const counts = useDashboardCounts(resources);
+  return (
+    <>
+      <DashboardHeader
+        period={period}
+        onPeriodChange={setPeriod}
+        onRefresh={refresh}
+        refreshedAt={refreshedAt}
+      />
+      {resources.map(kind => (
+        <ResourceListCard key={kind} resource={kind} withList={false} compact period={period} />
+      ))}
+      <div data-testid="donut">
+        {counts.map(source => `${source.resource}:${source.count ?? source.status}`).join(" ")}
+      </div>
+      <div data-testid="line">
+        {sources.map(source => `${source.resource}:${source.count ?? source.status}`).join(" ")}
+      </div>
+    </>
+  );
+};
+
+const i18nProvider: I18nProvider = {
+  translate: key => key,
+  changeLocale: async () => undefined,
+  getLocale: () => "en",
+};
+
+const askEveryKind = async (totals: Record<string, number>) => {
+  const getList = vi.fn().mockImplementation(answerWith(totals));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <CoreAdminContext
+      dataProvider={testDataProvider({ getList })}
+      authProvider={authProvider}
+      i18nProvider={i18nProvider}
+      queryClient={queryClient}
+    >
+      <ResourceDefinitionContextProvider definitions={definitions}>
+        <Screen />
+      </ResourceDefinitionContextProvider>
+    </CoreAdminContext>
+  );
+  await waitFor(() => expect(screen.getByTestId("donut"))
+    .toHaveTextContent(inventoryKpiResources.map(kind => `${kind}:${totals[kind]}`).join(" ")));
+  await waitFor(() => {
+    for (const kind of inventoryKpiResources) {
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(totals[kind]));
+    }
+  });
+  return getList;
+};
+
+const askedOf = (getList: ReturnType<typeof vi.fn>, resource: string) =>
+  getList.mock.calls.filter(call => call[0] === resource).length;
+
+const clickRefresh = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "dashboard.header.refresh" }));
+};
+
+/**
+ * The counts of the screen are read with `staleTime: Infinity` (#1814), so a
+ * count is never asked again by the age of its answer: the one refresh of the
+ * header is what re-reads the deployment. If its invalidation ever stopped
+ * reaching one of the shared reads, the card of that kind would answer the
+ * number of the last click forever — beside the cards which did re-read, and
+ * with the header naming the moment of the click as if everything answered again.
+ */
+describe("the one refresh re-asks the shared reads of the screen", () => {
+  it("asks every read of the screen exactly once before anything is refreshed", async () => {
+    const getList = await askEveryKind(TOTALS);
+    for (const kind of inventoryKpiResources) {
+      expect(askedOf(getList, kind), `the count read of ${kind}`).toBe(1);
+    }
+    for (const kind of VERIFIED_KINDS) {
+      expect(askedOf(getList, `Statistical${kind}`)).toBe(1);
+    }
+    expect(getList).toHaveBeenCalledTimes(inventoryKpiResources.length + VERIFIED_KINDS.length);
+  });
+
+  it("asks the api again for every kind whose answer the header claims to have refreshed", async () => {
+    const getList = await askEveryKind(TOTALS);
+    await clickRefresh();
+    // the count of a kind is never asked twice by one click, and never left out
+    await waitFor(() => {
+      for (const kind of inventoryKpiResources) {
+        expect(askedOf(getList, kind), `the count read of ${kind}`).toBe(2);
+      }
+      for (const kind of VERIFIED_KINDS) {
+        expect(askedOf(getList, `Statistical${kind}`)).toBe(2);
+      }
+    });
+    expect(getList).toHaveBeenCalledTimes(2 * (inventoryKpiResources.length + VERIFIED_KINDS.length));
+  });
+
+  it("answers the new number in the tile, the circle and the line of a kind", async () => {
+    const getList = await askEveryKind(TOTALS);
+    getList.mockImplementation(answerWith(REFRESHED_TOTALS));
+    await clickRefresh();
+    for (const kind of inventoryKpiResources) {
+      const refreshed = REFRESHED_TOTALS[kind];
+      await waitFor(() => {
+        expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(refreshed));
+        expect(screen.getByTestId("donut")).toHaveTextContent(`${kind}:${refreshed}`);
+      });
+    }
+    // the verified stock answers the number of the refresh too, or the line of
+    // the window would draw the stock of the click before it
+    expect(screen.getByTestId("line")).toHaveTextContent(
+      VERIFIED_KINDS.map(kind => `${kind}:${REFRESHED_TOTALS[kind]}`).join(" ")
+    );
+  });
+
+  it("names the window of the header without paying for it and answers every window of it", async () => {
+    const getList = await askEveryKind(TOTALS);
+    const askedBefore = getList.mock.calls.length;
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "dashboard.header.period" }));
+    fireEvent.click(screen.getAllByRole("option")[0]);
+    // the shortest window of the screen: the widest read of the daily statistics
+    // already holds its days, so a new window asks nothing of its own
+    expect(getList.mock.calls).toHaveLength(askedBefore);
+    // and the whole screen still answers one number per kind — no card keeps an
+    // answer of another window beside it
+    for (const kind of inventoryKpiResources) {
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(TOTALS[kind]));
+      expect(screen.getByTestId("donut")).toHaveTextContent(`${kind}:${TOTALS[kind]}`);
+    }
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "dashboard.header.period" }));
+    fireEvent.click(screen.getAllByRole("option")[2]);
+    expect(getList.mock.calls).toHaveLength(askedBefore);
+    for (const kind of inventoryKpiResources) {
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(TOTALS[kind]));
     }
   });
 });

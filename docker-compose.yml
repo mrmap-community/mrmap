@@ -65,12 +65,22 @@ x-otel-env: &otel-env
 services:
 
   postgis:
-    # Derivative of postgis/postgis:19-3.7-alpine: docker/postgis/Dockerfile
+    # Derivative of the upstream postgis line: docker/postgis/Dockerfile
     # replaces the vendored gosu binary, whose embedded Go standard library
     # carries the bulk of this image's open findings (crypto/tls class,
-    # CVSS 10.0) with a build on a fixed toolchain. Like backend and frontend
-    # this is "build from a checkout"; the deployment builds it, and the daily
-    # monitoring scans the same build as its develop-wrapper-postgis target.
+    # CVSS 10.0) with a build on the patched toolchain. Like backend and
+    # frontend this is "build from a checkout"; the deployment builds it, and
+    # the daily monitoring scans that build as its develop-wrapper-postgis
+    # target.
+    # #1981: that base is a PostgreSQL major version line above the one the
+    # latest published release runs, 18-3.6-alpine, and PostgreSQL supports no
+    # in-place major upgrade, so accepting it is an operator decision of its
+    # own. The daily scan covers the built derivative, so no scan reported
+    # that upstream line itself and its status is unknown. The assessed
+    # digest, the gosu and Go evidence for the assessed image and the open
+    # maintainer decision are the "Third-party Compose image triage" ledger
+    # of docs/source/development/code-quality.rst; do not duplicate them here.
+    # Built FROM the upstream image: postgis/postgis:19-3.7-alpine.
     build:
       context: ./docker/postgis
     image: mrmap-postgis:19-3.7-w1

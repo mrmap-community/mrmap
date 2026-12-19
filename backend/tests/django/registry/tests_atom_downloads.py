@@ -265,8 +265,10 @@ class DatasetDownloadResolverTests(TestCase):
 
     #: the history rows of test_wms.json name their user by natural key and
     #: loaddata resolves that while it loads, so the users must be loaded
-    #: first or the class dies in setUpClass
-    fixtures = ["test_users.json", "test_wms.json"]
+    #: first; the wms rows name their keywords by natural key too, so the
+    #: keyword rows must exist before loaddata fills the m2m, which dies in
+    #: setUpClass with "Keyword matching query does not exist" otherwise
+    fixtures = ["test_users.json", "test_keywords.json", "test_wms.json"]
 
     @classmethod
     def setUpTestData(cls):

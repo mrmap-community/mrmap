@@ -12,6 +12,7 @@ import type {
   OWSResource as PlainResource,
   OWSResourceProperties,
   Offering,
+  Operation,
 } from "../../../../ows-lib/OwsContext/types";
 
 import {
@@ -23,6 +24,7 @@ import {
   advertisedExtent,
   coverageExtent,
   elementCapabilitiesUrl,
+  isResource,
   unsupportedOf,
 } from "./singleLayerContext";
 
@@ -207,6 +209,73 @@ describe("advertisedExtent", () => {
       -180, -90, 180, 90,
     ]);
     expect(advertisedExtent(resource({}))).toEqual([-180, -90, 180, 90]);
+  });
+});
+
+describe("isResource", () => {
+  /** an offering of one code, with the operations the document binds to it */
+  const offering = (code: string, operations: Operation[] = []): Offering => ({
+    code,
+    operations,
+  });
+
+  /** a GetMap as the document of a WMS service binds it, GET by default */
+  const getMap = (method: Operation["method"] = "GET"): Operation => ({
+    code: "GetMap",
+    method,
+    href: "https://example.org/wms?REQUEST=GetMap",
+  });
+
+  it("names the node which is called by name", () => {
+    expect(isResource(resource({ name: "layer_a" }))).toBe(true);
+  });
+
+  it("names a node which is only called by its qualified name", () => {
+    expect(
+      isResource(
+        resource({ offerings: [{ code: WFS_CODE, qualifiedName: "ns:layer_a" }] }),
+      ),
+    ).toBe(true);
+  });
+
+  it("names the node which asks for a map, however the operation is bound", () => {
+    expect(isResource(resource({ offerings: [offering(WMS_CODE, [getMap()])] }))).toBe(true);
+    expect(isResource(resource({ offerings: [offering(WMS_CODE, [getMap("POST")])] }))).toBe(
+      true,
+    );
+  });
+
+  it("does not name the service or a group which carries nothing but its document", () => {
+    expect(
+      isResource(
+        resource({
+          offerings: [
+            offering(WMS_CODE, [
+              { code: "GetCapabilities", method: "GET", href: "https://example.org/wms" },
+            ]),
+            offering(WFS_CODE, [
+              {
+                code: "DescribeFeatureType",
+                method: "GET",
+                href: "https://example.org/wfs",
+              },
+            ]),
+          ],
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not name a node without a name, an offering or an operation", () => {
+    expect(isResource(resource({}))).toBe(false);
+    expect(isResource(resource({ offerings: [offering(WMS_CODE)] }))).toBe(false);
+    expect(isResource(resource({ offerings: [offering(WMS_CODE, [])] }))).toBe(false);
+  });
+
+  it("does not name a node with a name which is no text or only spaces", () => {
+    expect(isResource(resource({ name: "   " }))).toBe(false);
+    expect(isResource(resource({ name: 42 }))).toBe(false);
+    expect(isResource(resource({ name: null }))).toBe(false);
   });
 });
 

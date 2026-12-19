@@ -15,8 +15,8 @@ import { useMapViewerBase } from './MapViewerBase'
  * layer tree and the settings of the full screen viewer.
  *
  * `MapViewerCore` is the viewer as a screen and needs the drawer and tab list contexts its tree
- * opens; `PreviewMap` of the live preview draws an image and the features one request handed it and
- * does not know the document at all. Neither of them is a map which renders an OWS context inside a
+ * opens; `PreviewMap` of the live preview draws the rectangles of the catalogue records and does
+ * not know the document at all. Neither of them is a map which renders an OWS context inside a
  * card, which is what a preview of a single element asks for, so the shell lives here and both the
  * viewer and the previews use the same controls to render.
  */

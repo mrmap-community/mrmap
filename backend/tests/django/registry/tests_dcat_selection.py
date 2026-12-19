@@ -28,6 +28,7 @@ permission facade of #734 with the public axis of #739, and
 * the whole answer is one bounded statement, the heavy columns deferred.
 """
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from accounts.models.groups import Organization
 from accounts.utils import ensure_anonymous_viewer
@@ -71,10 +72,11 @@ class DcatFixtures:
         cls.superuser = user_model.objects.create(
             username="dcat-admin", is_superuser=True, is_staff=True)
 
-    def wms(self, organization=None, is_active=True, candidate_of=None):
+    def wms(self, organization=None, is_active=True, candidate_of=None,
+            url=None):
         return WebMapService.objects.create(
             title="DCAT wms", version=130, origin=CAPABILITIES,
-            service_url=f"https://example.com/wms/{uuid4().hex}",
+            service_url=url or f"https://example.com/wms/{uuid4().hex}",
             metadata_contact=self.contact, service_contact=self.contact,
             owner=organization, is_active=is_active,
             update_candidate_of=candidate_of)

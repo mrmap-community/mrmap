@@ -122,7 +122,7 @@ class CswPreviewTests(TestCase):
         self.service = CatalogueService.objects.create(
             title="Harbour catalogue",
             service_url="https://csw.example/records",
-            xml_backup=ContentFile(CSW_CAPABILITIES, name="csw.xml"),
+            xml_backup_file=ContentFile(CSW_CAPABILITIES, name="csw.xml"),
         )
         self.service.xml_backup_file.seek(0)
         CatalogueServiceOperationUrl.objects.create(

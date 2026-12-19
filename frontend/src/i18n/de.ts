@@ -277,7 +277,7 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
   },
   livePreview: {
     title: "Live-Vorschau",
-    storedDiscovery: "Auswahl aus gespeicherten Capabilities. Bilder, Features und Katalogeinträge werden live abgerufen.",
+    storedDiscovery: "Die Auswahl der Layer und Feature-Types kommt aus dem Register. Jede Vorschau wird aus dem Capabilities-Dokument gerendert, das die api für das gewählte Element erzeugt.",
     source: "Quelle: %{source} · Letzter erfolgreicher Abruf: %{time}",
     loading: "Live-Vorschau wird geladen", search: "Registrierte Auswahl durchsuchen",
     layer: "Layer", featureType: "Feature-Type", select: "Layer oder Feature-Type auswählen",
@@ -303,7 +303,8 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       stale: "Der gewählte Layer oder Feature-Type fehlt in der gespeicherten Dienstdefinition.",
       discovery: "Gespeicherte Dienstdefinition oder Auswahl konnte nicht geladen werden.",
       operation: "Der benötigte registrierte Operationsendpunkt ist nicht verfügbar.",
-      spatialVersion: "Dieser räumlich eingeschränkte WFS kann mit seiner registrierten Version oder Geometriedefinition nicht angezeigt werden."
+      spatialVersion: "Dieser räumlich eingeschränkte WFS kann mit seiner registrierten Version oder Geometriedefinition nicht angezeigt werden.",
+      notAdvertised: "Das Capabilities-Dokument bietet den gewählten Layer oder Feature-Type nicht an. Die Vorschau kann ihn nicht rendern."
     }
   },
   layerInspection: {

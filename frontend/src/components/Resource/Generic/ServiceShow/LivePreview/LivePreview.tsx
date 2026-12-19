@@ -43,6 +43,7 @@ import {
   advertisedExtent,
   coverageExtent,
   elementCapabilitiesUrl,
+  isResource,
   unsupportedOf,
 } from "../singleLayerContext";
 import PreviewMap from "./PreviewMap";
@@ -294,7 +295,7 @@ const PreviewOfElement = ({
   // ranks the stored extent of the element above the one the service states, and the stored
   // extent alone for as long as no document has arrived
   const active = owsContext.getActiveFeatures();
-  const leaf = active.find((feature) => feature.children.length === 0);
+  const leaf = active.find(isResource);
   const area = leaf === undefined ? stored : advertisedExtent(leaf);
   const reasons = unsupportedOf(active);
 

@@ -48,8 +48,26 @@ const ofTree = (feature: OWSResource, treeId: number): boolean => {
   return folder === root || folder.startsWith(`${root}/`);
 };
 
-/** A group node asks for nothing of its own; only the resources below it are rendered. */
-const isResource = (feature: OWSResource): boolean => feature.children.length === 0;
+/** The operations a service node advertises for itself; no rendering request belongs to them. */
+const SERVICE_OPERATIONS = new Set(["GetCapabilities", "DescribeFeatureType"]);
+
+/**
+ * A group node asks for nothing of its own; only the resources below it are rendered. The document
+ * names them apart: a rendering operation — a GetMap or a GetFeature, however it is bound — or the
+ * qualified name of a feature type belongs to a resource, while the service and its grouping layers
+ * carry nothing but their own document.
+ */
+export const isResource = (feature: OWSResource): boolean => {
+  const name = feature.properties?.name;
+  if (typeof name === "string" && name.trim().length > 0) return true;
+  return (feature.properties?.offerings ?? []).some(
+    (offering) =>
+      offering.qualifiedName !== undefined ||
+      (offering.operations ?? []).some(
+        (operation) => !SERVICE_OPERATIONS.has(operation.code),
+      ),
+  );
+};
 
 /** The records handed to the activation, keyed by the resource the appended document made of them. */
 const leafRecords = new WeakMap<OWSResource, RaRecord>();

@@ -52,6 +52,14 @@ def is_value_spec(entry):
 # single valued and has to be answered by exactly one value (#990).
 MANY_VALUE_FIELDS = (JSONField, ArrayField)
 
+# The reserved key of the provenance every item of a `_values` spec carries:
+# the document path of the element the traversal read the item from, named by
+# get_element_path - the very identity the parsed instances are cached under.
+# No field of a model or a value spec is named like this (fields never start
+# with "_"), so readers of mapped_values() can always tell provenance apart
+# from values (#670: every evidence item names where it was found).
+XML_PATH_KEY = "_xml_path"
+
 
 def row_items(value):
     """what the row writers iterate: the given list, the empty answer for
@@ -378,7 +386,10 @@ class XmlMapper:
         Every element the value spec's _base_xpath names becomes one dict, in
         document order; a field which matches several nodes inside one element
         answers a list. The values are kept exactly as the XPath names them -
-        only an explicit _parser may transform one. The list is attached to the
+        only an explicit _parser may transform one. Every dict additionally
+        carries the document path of its element under XML_PATH_KEY, named by
+        the traversal itself - the provenance #670 asks for costs no second
+        pass over the XML. The list is attached to the
         parsed instance under `_<name>_values`, so the mapped representation of
         the whole document carries it without a second traversal (#981).
         """
@@ -386,13 +397,14 @@ class XmlMapper:
             base_xpath = value_spec.get("_base_xpath", ".")
             fields = value_spec.get("fields", {})
             elements = xml_element.xpath(base_xpath, namespaces=namespaces)
-            values = [
-                {
+            values = []
+            for el in elements:
+                item = {
                     name: self.parse_field(el, xpath_or_spec, namespaces)
                     for name, xpath_or_spec in fields.items()
                 }
-                for el in elements
-            ]
+                item[XML_PATH_KEY] = self.get_element_path(el)
+                values.append(item)
             setattr(instance, f"_{value_name}_values", values)
 
     def _get_flat_fields(self, spec):
@@ -555,7 +567,9 @@ class XmlMapper:
         specs (_values) as extracted. Multiple values stay lists, the order is
         document order and the values are the ones the document carries; a
         single valued field answers the one value the mapper kept for it
-        (#990).
+        (#990). Every item of a value spec names the document path of its
+        element under XML_PATH_KEY, so evidence carries its provenance out of
+        the one traversal (#670).
 
         This is the read side of the single forward traversal xml_to_django()
         performs - persistence reads the very same parsed instances - so an

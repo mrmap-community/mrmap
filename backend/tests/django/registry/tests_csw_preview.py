@@ -121,6 +121,7 @@ class CswPreviewTests(TestCase):
         self.user = User.objects.create(username="previewer")
         self.service = CatalogueService.objects.create(
             title="Harbour catalogue",
+            version=202,
             service_url="https://csw.example/records",
             xml_backup_file=ContentFile(CSW_CAPABILITIES, name="csw.xml"),
         )

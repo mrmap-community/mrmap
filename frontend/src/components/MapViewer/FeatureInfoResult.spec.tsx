@@ -73,4 +73,73 @@ describe("feature info presentation", () => {
     );
     expect(screen.queryByText("livePreview.noFeatures")).toBeNull();
   });
+
+  it("lists the properties of all features of an identify answer", () => {
+    showResult(
+      JSON.stringify({
+        features: [
+          { type: "Feature", properties: { name: "Aa", population: 100 } },
+          { type: "Feature", properties: { name: "Bb" } },
+        ],
+      }),
+      "application/json",
+    );
+    expect(screen.getByText("name: Aa")).toBeInTheDocument();
+    expect(screen.getByText("population: 100")).toBeInTheDocument();
+    expect(screen.getByText("name: Bb")).toBeInTheDocument();
+  });
+
+  it("lists the own values of a feature without properties", () => {
+    showResult(
+      JSON.stringify({ features: [{ type: "Feature", id: "42" }] }),
+      "application/geo+json",
+    );
+    expect(screen.getByText("id: 42")).toBeInTheDocument();
+  });
+
+  it("steps one feature at a time through a paginated identify answer", () => {
+    render(
+      <AdminContext
+        dataProvider={testDataProvider()}
+        i18nProvider={i18nProvider}
+      >
+        <FeatureInfoResult
+          text={JSON.stringify({
+            features: [
+              { type: "Feature", properties: { name: "Aa" } },
+              { type: "Feature", properties: { name: "Bb" } },
+            ],
+          })}
+          contentType="application/json"
+          paginate
+        />
+      </AdminContext>,
+    );
+    // one feature after the other, the first cannot be stepped back
+    expect(screen.getByText("Aa")).toBeInTheDocument();
+    expect(screen.queryByText("Bb")).not.toBeInTheDocument();
+    const next = screen.getByRole("button", { name: "ra.navigation.next" });
+    const previous = screen.getByRole("button", {
+      name: "ra.navigation.previous",
+    });
+    expect(previous).toBeDisabled();
+
+    fireEvent.click(next);
+    expect(screen.getByText("Bb")).toBeInTheDocument();
+    expect(screen.queryByText("Aa")).not.toBeInTheDocument();
+    expect(next).toBeDisabled();
+
+    fireEvent.click(previous);
+    expect(screen.getByText("Aa")).toBeInTheDocument();
+  });
+
+  it("falls back to the raw answer when a json content type does not answer json", () => {
+    showResult("<html>not json</html>", "application/json");
+    expect(screen.getByText("<html>not json</html>")).toBeInTheDocument();
+  });
+
+  it("falls back to the formatted json when the answer holds no features", () => {
+    showResult('{"count": 1}', "application/json");
+    expect(screen.getByText(/"count": 1/)).toBeInTheDocument();
+  });
 });

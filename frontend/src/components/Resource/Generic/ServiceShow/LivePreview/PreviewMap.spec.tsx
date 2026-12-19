@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from "react";
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import PreviewMap from "./PreviewMap";
@@ -70,6 +70,13 @@ describe("preview geometry", () => {
     expect(state.rectangles[1]?.color).toBe("#c14400");
     state.click?.();
     expect(onSelectRecord).toHaveBeenCalled();
+  });
+  it("grows the map on demand and shrinks it again", () => {
+    render(<PreviewMap records={[]} extent={[0, -2, 4, 0]} />);
+    fireEvent.click(screen.getByText("livePreview.expandMap"));
+    expect(screen.getByText("livePreview.collapseMap")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("livePreview.collapseMap"));
+    expect(screen.getByText("livePreview.expandMap")).toBeInTheDocument();
   });
   it("names a missing extent instead of fitting the map to it", () => {
     render(<PreviewMap records={[]} extent={null} />);

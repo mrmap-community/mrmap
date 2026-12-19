@@ -80,6 +80,29 @@ describe("catalogue preview requests", () => {
     hook.unmount();
     expect(state.request).not.toHaveBeenCalled();
   });
+  it("drops work cancelled while the debounce elapses", async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const hook = renderHook(() => usePreview("CSW", "service", { start: 1 }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    act(() => {
+      // the debounce elapses and the work is withdrawn before it continues
+      vi.advanceTimersByTime(250);
+      client.cancelQueries({
+        queryKey: ["livePreview", "CSW", "service", { start: 1 }],
+      });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(10);
+    });
+    expect(state.request).not.toHaveBeenCalled();
+    hook.unmount();
+  });
   it("does not send MrMap credentials to an origin supplied by a schema", async () => {
     state.endpoint = "https://unrelated.test/preview";
     const hook = renderHook(() => usePreview("CSW", "service", { start: 1 }), {

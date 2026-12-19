@@ -123,6 +123,13 @@ describe("elementCapabilitiesUrl", () => {
     expect(url?.toString()).toBe("https://mrmap.test/api/registry/wms/1/document");
   });
 
+  it("rejects a path which cannot be resolved against the deployment", () => {
+    // starts as a path but names an unusable host, so resolution fails
+    expect(
+      elementCapabilitiesUrl({ id: 1, capabilitiesUrl: "//portal:bad/wms" }),
+    ).toBeUndefined();
+  });
+
   it("rejects a document which is not asked for over http(s)", () => {
     expect(
       elementCapabilitiesUrl({ id: 1, capabilitiesUrl: "ftp://example.org/doc" }),
@@ -387,6 +394,31 @@ describe("activateElement", () => {
     expect(
       context.features[1].properties.offerings?.[0].operations?.[0]["x-authentication-id"],
     ).toBe("missing:auth-1");
+  });
+});
+
+describe("elementCapabilitiesUrl", () => {
+  it("resolves the capabilities path of an element against this deployment", () => {
+    expect(
+      elementCapabilitiesUrl({
+        id: "el1",
+        capabilitiesUrl: "/api/layer/el1/capabilities",
+      })?.href,
+    ).toBe("https://mrmap.test/api/layer/el1/capabilities");
+    expect(
+      elementCapabilitiesUrl({
+        id: "el1",
+        capabilitiesUrl: "https://upstream.example/capabilities",
+      })?.href,
+    ).toBe("https://upstream.example/capabilities");
+  });
+
+  it("answers nothing when the element names no capabilities document", () => {
+    expect(elementCapabilitiesUrl(undefined)).toBeUndefined();
+    expect(elementCapabilitiesUrl({ id: "el1" })).toBeUndefined();
+    expect(
+      elementCapabilitiesUrl({ id: "el1", capabilitiesUrl: "ftp://example.org/x" }),
+    ).toBeUndefined();
   });
 });
 

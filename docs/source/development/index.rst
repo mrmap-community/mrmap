@@ -37,6 +37,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    celery-task-runtime-benchmarks
    etf-conformity-retirement
    metadata-transform-inventory
+   dcat-consumer-standards-decision
    orm-static-analysis
    capacity-snapshot
    background-notifications

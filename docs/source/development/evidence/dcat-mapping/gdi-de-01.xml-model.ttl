@@ -1,0 +1,122 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/ns/locn#> .
+@prefix ns2: <http://www.w3.org/ns/adms#> .
+@prefix ns3: <http://www.w3.org/2006/vcard/ns#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<urn:mrmap-spike:gdi-de-01.xml> a dcat:Dataset ;
+    dcterms:description "Der Kreis Herford hat mit Hilfe des Planungsbüros Bockermann+Fritze ein Alltagsradwegenetz ausgearbeitet. Die Ergebnisse wurden im Frühjahr 2023 im Umwelt- und Planungsausschuss des Kreises Herford präsentiert. Das Alltagsradwegenetz stellt einen möglichen Ausbau der Fahrradinfrastruktur im Kreis Herford dar, mit dem das Ziel verfolgt wird, ein leistungsfähiges Radwegenetz für Berufspendler aufzubauen. Die Schwierigkeit bei der Realisierung besteht unter anderem in dem begrenzten Straßenraum (Bebauung, Eigentumsverhältnisse und topographische Rahmenbedingungen) sowie den unterschiedlichen Zuständigkeiten (Kommunen, Kreis, Land, Bund). Dadurch sind Änderungen der Planung / Abweichungen in der Umsetzung jederzeit möglich. Weiteren Informationen zum Alltagsradwegenetz sowie zu den Freizeitrouten im Kreis Herford sind unter Info-Links zu finden." ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns1:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[8.396,52.043],[8.396,52.28],[8.932,52.28],[8.932,52.043],[8.396,52.043]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:title "Kreis Herford: Alltagsradwegenetz" ;
+    ns2:identifier [ a ns2:Identifier ;
+            skos:notation "17517355-a52a-4823-add7-1d5c99536eeb" ] ;
+    dcat:contactPoint [ a ns3:Organization ;
+            ns3:fn "Stabsbereich Kreisentwicklung und Klimaschutz" ;
+            ns3:hasEmail <mailto:radverkehr@kreis-herford.de> ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcterms:description "Homepage" ;
+            dcat:accessURL <https://www.kreis-herford.de/UND-BEWEGEN/Auto-fahren-und-mobil-sein/Radfahren-Fahr-im-Kreis-und-Radverkehr> ],
+        [ a dcat:Distribution ;
+            dcterms:description "GEOViewer" ;
+            dcat:accessURL <https://geoportal.kreis-herford.de/geoviewer/?layerIds=51,1,104,930&visibility=true,true,true,true&transparency=50,0,0,0&center=962361.3,6828291.72&zoomLevel=11> ] ;
+    dcat:theme <http://publications.europa.eu/resource/authority/data-theme/TRAN>,
+        <urn:mrmap-spike:keyword:alltag>,
+        <urn:mrmap-spike:keyword:alltagsradwegenetz>,
+        <urn:mrmap-spike:keyword:b%C3%BCnde>,
+        <urn:mrmap-spike:keyword:bicycle>,
+        <urn:mrmap-spike:keyword:bike>,
+        <urn:mrmap-spike:keyword:enger>,
+        <urn:mrmap-spike:keyword:fahrrad>,
+        <urn:mrmap-spike:keyword:fahrradstra%C3%9Fe>,
+        <urn:mrmap-spike:keyword:fahrradweg>,
+        <urn:mrmap-spike:keyword:herford>,
+        <urn:mrmap-spike:keyword:hiddenhausen>,
+        <urn:mrmap-spike:keyword:kirchlengern>,
+        <urn:mrmap-spike:keyword:kreisherford>,
+        <urn:mrmap-spike:keyword:l%C3%B6hne>,
+        <urn:mrmap-spike:keyword:mobilit%C3%A4t>,
+        <urn:mrmap-spike:keyword:mobilit%C3%A4tsmanagement>,
+        <urn:mrmap-spike:keyword:pendler>,
+        <urn:mrmap-spike:keyword:r%C3%B6dinghausen>,
+        <urn:mrmap-spike:keyword:radweg>,
+        <urn:mrmap-spike:keyword:radwege>,
+        <urn:mrmap-spike:keyword:radwegenetz>,
+        <urn:mrmap-spike:keyword:spenge>,
+        <urn:mrmap-spike:keyword:startseite>,
+        <urn:mrmap-spike:keyword:vlotho> .
+
+<urn:mrmap-spike:keyword:alltag> a skos:Concept ;
+    skos:prefLabel "Alltag" .
+
+<urn:mrmap-spike:keyword:alltagsradwegenetz> a skos:Concept ;
+    skos:prefLabel "Alltagsradwegenetz" .
+
+<urn:mrmap-spike:keyword:b%C3%BCnde> a skos:Concept ;
+    skos:prefLabel "Bünde" .
+
+<urn:mrmap-spike:keyword:bicycle> a skos:Concept ;
+    skos:prefLabel "Bicycle" .
+
+<urn:mrmap-spike:keyword:bike> a skos:Concept ;
+    skos:prefLabel "Bike" .
+
+<urn:mrmap-spike:keyword:enger> a skos:Concept ;
+    skos:prefLabel "Enger" .
+
+<urn:mrmap-spike:keyword:fahrrad> a skos:Concept ;
+    skos:prefLabel "Fahrrad" .
+
+<urn:mrmap-spike:keyword:fahrradstra%C3%9Fe> a skos:Concept ;
+    skos:prefLabel "Fahrradstraße" .
+
+<urn:mrmap-spike:keyword:fahrradweg> a skos:Concept ;
+    skos:prefLabel "Fahrradweg" .
+
+<urn:mrmap-spike:keyword:herford> a skos:Concept ;
+    skos:prefLabel "Herford" .
+
+<urn:mrmap-spike:keyword:hiddenhausen> a skos:Concept ;
+    skos:prefLabel "Hiddenhausen" .
+
+<urn:mrmap-spike:keyword:kirchlengern> a skos:Concept ;
+    skos:prefLabel "Kirchlengern" .
+
+<urn:mrmap-spike:keyword:kreisherford> a skos:Concept ;
+    skos:prefLabel "KreisHerford" .
+
+<urn:mrmap-spike:keyword:l%C3%B6hne> a skos:Concept ;
+    skos:prefLabel "Löhne" .
+
+<urn:mrmap-spike:keyword:mobilit%C3%A4t> a skos:Concept ;
+    skos:prefLabel "Mobilität" .
+
+<urn:mrmap-spike:keyword:mobilit%C3%A4tsmanagement> a skos:Concept ;
+    skos:prefLabel "Mobilitätsmanagement" .
+
+<urn:mrmap-spike:keyword:pendler> a skos:Concept ;
+    skos:prefLabel "Pendler" .
+
+<urn:mrmap-spike:keyword:r%C3%B6dinghausen> a skos:Concept ;
+    skos:prefLabel "Rödinghausen" .
+
+<urn:mrmap-spike:keyword:radweg> a skos:Concept ;
+    skos:prefLabel "Radweg" .
+
+<urn:mrmap-spike:keyword:radwege> a skos:Concept ;
+    skos:prefLabel "Radwege" .
+
+<urn:mrmap-spike:keyword:radwegenetz> a skos:Concept ;
+    skos:prefLabel "Radwegenetz" .
+
+<urn:mrmap-spike:keyword:spenge> a skos:Concept ;
+    skos:prefLabel "Spenge" .
+
+<urn:mrmap-spike:keyword:startseite> a skos:Concept ;
+    skos:prefLabel "Startseite" .
+
+<urn:mrmap-spike:keyword:vlotho> a skos:Concept ;
+    skos:prefLabel "Vlotho" .

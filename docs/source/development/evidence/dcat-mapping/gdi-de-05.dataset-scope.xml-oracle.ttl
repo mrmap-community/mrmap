@@ -1,0 +1,135 @@
+@prefix cnt: <http://www.w3.org/2011/content#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix geodcatap: <http://data.europa.eu/930/> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+geodcatap: a dcterms:Standard .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/publisher> a dcat:Role .
+
+<http://publications.europa.eu/resource/authority/frequency/ANNUAL> a dcterms:Frequency .
+
+<https://unfallatlas.statistikportal.de/> a foaf:Document ;
+    dcterms:description "Link zur Anwendung \"Unfallatlas\""@de .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> a dcat:Role .
+
+<http://publications.europa.eu/resource/authority/language/GER> a dcterms:LinguisticSystem .
+
+[] a dcat:Dataset ;
+    geodcatap:resourceType <http://inspire.ec.europa.eu/metadata-codelist/ResourceType/dataset> ;
+    geodcatap:topicCategory <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/transportation> ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/ANNUAL> ;
+    dcterms:description "Im Unfallatlas werden Unfälle mit Personenschaden nach Straßenabschnitten sowie nach einzelnen Unfallstellen sichtbar gemacht. Dabei können Nutzerinnen und Nutzer selbst auswählen, ob alle Unfälle oder nur Unfälle mit bestimmten Verkehrsmitteln angezeigt werden. Eine ergänzende Tabelle enthält Zusatzinformationen – zum Beispiel, ob es sich um einen Unfall mit Verkehrstoten, Schwer- oder Leichtverletzten handelt. Der Unfallatlas enthält Angaben aus der Statistik der Straßenverkehrsunfälle ab 2016. Die Geokoordinaten der Unfallstellen werden von der Polizei bei der Unfallaufnahme erfasst. Der Zeitpunkt, ab wann die Geokoordinaten erhoben werden, unterscheidet sich zwischen den einzelnen Bundesländern. Seit Sommer 2021 sind erstmalig Unfalldaten aller Bundesländer im Atlas enthalten. Die dem Atlas zugrunde liegenden Daten sowie ausgewählte weitere Zusatzinformationen können als OpenData-Download (shp und csv) heruntergeladen werden. Dieses Angebot richtet sich zum Beispiel an die kommunale Verkehrsplanung oder den Datenjournalismus, die dadurch regional tief gegliederte Unfalldaten für eigene Anwendungen mit anderen Daten kombiniert nutzen können."@de ;
+    dcterms:issued "2018-09-25"^^xsd:date ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:modified "2021-07-13"^^xsd:date,
+        "2023-07-12"^^xsd:date ;
+    dcterms:publisher [ a prov:Agent,
+                foaf:Organization ;
+            locn:address [ a locn:Address ;
+                    locn:adminUnitL1 "Deutschland" ;
+                    locn:postCode "65189" ;
+                    locn:postName "Wiesbaden" ;
+                    locn:thoroughfare "Gustav-Stresemann-Ring 11" ] ;
+            foaf:mbox <mailto:https://www.destatis.de/DE/Service/Kontakt/Kontakt.html> ;
+            foaf:name "Statistische Ämter des Bundes und der Länder"@de ;
+            foaf:workplaceHomepage <https://www.statistikportal.de/> ] ;
+    dcterms:spatial [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[5.81,54.76],[15.77,54.76],[15.77,47.26],[5.81,47.26],[5.81,54.76]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>5.81 47.26</gml:lowerCorner><gml:upperCorner>15.77 54.76</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((5.81 54.76,15.77 54.76,15.77 47.26,5.81 47.26,5.81 54.76))"^^geo:wktLiteral ] ;
+    dcterms:temporal [ a dcterms:PeriodOfTime ;
+            dcat:startDate "2016-01-01"^^xsd:date ] ;
+    dcterms:title "Unfallatlas"@de ;
+    dcat:contactPoint [ a vcard:Organization ;
+            vcard:fn "Statistisches Bundesamt"@de ;
+            vcard:hasAddress [ a vcard:Address ;
+                    vcard:country-name "Deutschland" ;
+                    vcard:locality "Wiesbaden" ;
+                    vcard:postal-code "65189" ;
+                    vcard:street-address "Gustav-Stresemann-Ring 11" ] ;
+            vcard:hasEmail <mailto:gis@destatis.de> ;
+            vcard:hasURL <https://www.destatis.de> ] ;
+    dcat:keyword "Deutschland"@de,
+        "Statistik"@de,
+        "Straßenverkehrsunfallstatistik"@de,
+        "Straßenverkehrsunfälle"@de,
+        "Unfall"@de,
+        "Unfallatlas"@de,
+        "Unfälle"@de,
+        "Verkehr"@de ;
+    dcat:theme [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2012-12-10"^^xsd:date ;
+                    dcterms:title "OGDD-Kategorien"@de ] ;
+            skos:prefLabel "transport_verkehr"@de ] ;
+    prov:qualifiedAttribution [ a prov:Attribution ;
+            dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/publisher> ;
+            prov:agent [ a prov:Agent,
+                        foaf:Organization ;
+                    locn:address [ a locn:Address ;
+                            locn:adminUnitL1 "Deutschland" ;
+                            locn:postCode "65189" ;
+                            locn:postName "Wiesbaden" ;
+                            locn:thoroughfare "Gustav-Stresemann-Ring 11" ] ;
+                    foaf:mbox <mailto:https://www.destatis.de/DE/Service/Kontakt/Kontakt.html> ;
+                    foaf:name "Statistische Ämter des Bundes und der Länder"@de ;
+                    foaf:workplaceHomepage <https://www.statistikportal.de/> ] ],
+        [ a prov:Attribution ;
+            dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+            prov:agent [ a prov:Agent,
+                        foaf:Organization ;
+                    locn:address [ a locn:Address ;
+                            locn:adminUnitL1 "Deutschland" ;
+                            locn:postCode "65189" ;
+                            locn:postName "Wiesbaden" ;
+                            locn:thoroughfare "Gustav-Stresemann-Ring 11" ] ;
+                    foaf:mbox <mailto:gis@destatis.de> ;
+                    foaf:name "Statistisches Bundesamt"@de ;
+                    foaf:workplaceHomepage <https://www.destatis.de> ] ] ;
+    foaf:isPrimaryTopicOf [ a dcat:CatalogRecord ;
+            dcterms:conformsTo geodcatap: ;
+            dcterms:identifier "12f10205-53c7-459c-bf6e-40e67ccd0c00"^^xsd:string ;
+            dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+            dcterms:modified "2024-08-13"^^xsd:date ;
+            dcterms:source [ a dcat:CatalogRecord ;
+                    dcterms:modified "2024-08-13"^^xsd:date ;
+                    cnt:characterEncoding "UTF-8"^^xsd:string ] ;
+            dcat:contactPoint [ a vcard:Individual ;
+                    vcard:fn "IT.NRW"@de ;
+                    vcard:hasAddress [ a vcard:Address ;
+                            vcard:country-name "Deutschland" ;
+                            vcard:locality "Düsseldorf" ;
+                            vcard:postal-code "40476" ;
+                            vcard:region "Nordrhein-Westfalen" ;
+                            vcard:street-address "Mauerstraße 51" ] ;
+                    vcard:hasEmail <mailto:limgeo@it.nrw.de> ;
+                    vcard:hasTelephone <tel:+4902119449-6301> ;
+                    vcard:hasURL <https://www.it.nrw.de> ;
+                    vcard:organization-name "Information und Technik Nordrhein-Westfalen"@de ] ;
+            prov:qualifiedAttribution [ a prov:Attribution ;
+                    dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+                    prov:agent [ a prov:Agent,
+                                foaf:Person ;
+                            locn:address [ a locn:Address ;
+                                    locn:adminUnitL1 "Deutschland" ;
+                                    locn:adminUnitL2 "Nordrhein-Westfalen" ;
+                                    locn:postCode "40476" ;
+                                    locn:postName "Düsseldorf" ;
+                                    locn:thoroughfare "Mauerstraße 51" ] ;
+                            org:memberOf [ a foaf:Organization ;
+                                    foaf:name "Information und Technik Nordrhein-Westfalen"@de ] ;
+                            foaf:mbox <mailto:limgeo@it.nrw.de> ;
+                            foaf:name "IT.NRW"@de ;
+                            foaf:phone <tel:+4902119449-6301> ;
+                            foaf:workplaceHomepage <https://www.it.nrw.de> ] ] ] ;
+    foaf:page <https://unfallatlas.statistikportal.de/> .

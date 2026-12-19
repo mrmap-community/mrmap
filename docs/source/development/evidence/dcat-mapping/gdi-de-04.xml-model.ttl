@@ -1,0 +1,36 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/2006/vcard/ns#> .
+@prefix ns2: <http://www.w3.org/ns/locn#> .
+@prefix ns3: <http://www.w3.org/ns/adms#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<urn:mrmap-spike:gdi-de-04.xml> a dcat:Dataset ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/ASNEEDED> ;
+    dcterms:description "Mit Hilfe der Anwendung können nicht amtliche Auszüge aus der Liegenschaftskarte als PDF erstellt werden." ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns2:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[8.0011,51.7042],[8.0011,52.1564],[8.7325,52.1564],[8.7325,51.7042],[8.0011,51.7042]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:title "Kreis Gütersloh: Liegenschaftskarte (nicht amtlich)" ;
+    ns3:identifier [ a ns3:Identifier ;
+            skos:notation "19c44805-c445-4f4a-8420-e71797bf4088" ] ;
+    dcat:contactPoint [ a ns1:Organization ;
+            ns1:fn "Kreis Gütersloh" ;
+            ns1:hasEmail <mailto:gis@gt-net.de> ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcat:accessURL <https://kreis-guetersloh.maps.arcgis.com/apps/webappviewer/index.html?id=298a1945ed444eff9e5aa71c6caf5494> ] ;
+    dcat:theme <http://publications.europa.eu/resource/authority/data-theme/ECON>,
+        <http://publications.europa.eu/resource/authority/data-theme/REGI>,
+        <urn:mrmap-spike:keyword:kataster>,
+        <urn:mrmap-spike:keyword:kreis%20g%C3%BCtersloh>,
+        <urn:mrmap-spike:keyword:liegenschaftskarte> .
+
+<urn:mrmap-spike:keyword:kataster> a skos:Concept ;
+    skos:prefLabel "Kataster" .
+
+<urn:mrmap-spike:keyword:kreis%20g%C3%BCtersloh> a skos:Concept ;
+    skos:prefLabel "Kreis Gütersloh" .
+
+<urn:mrmap-spike:keyword:liegenschaftskarte> a skos:Concept ;
+    skos:prefLabel "Liegenschaftskarte" .

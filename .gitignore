@@ -65,6 +65,9 @@ ENV/
 
 # sphinx builded docs
 /docs/build/
+# autosummary stub pages generated beside their page (sphinx.ext.autosummary,
+# #1599) — generated output of the build, not its source
+docs/source/**/_autosummary/
 
 # Spyder project settings
 .spyderproject

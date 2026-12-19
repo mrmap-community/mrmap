@@ -7,9 +7,11 @@ page claim, and against what was that claim checked?**
 **Offline rendering.** The portal builds with no database, no GDAL and none of
 the backend's Python dependencies. Where the tree asks for an API reference,
 ``mrmap_autodoc`` decides what happens: ``"auto"`` (the default) asks whether the
-application is importable and uses ``sphinx.ext.autodoc`` when it is, and
-overrides the reference directives with a placeholder that names the module and
-states why its reference is absent when it is not. ``"on"`` and ``"off"`` force
+application is importable and uses ``sphinx.ext.autodoc`` - and with it
+``sphinx.ext.autosummary``, whose generated stubs import the same modules and so
+can only ever be available where autodoc is (#1599) - when it is, and overrides
+the reference directives with a placeholder that names the module and states why
+its reference is absent when it is not. ``"on"`` and ``"off"`` force
 either side, so the docs image can fail closed on a genuinely broken reference
 while a host that only wants prose stays green. The rule throughout is ADR-0001
 section 11: a reader must never be able to mistake a missing section for an empty
@@ -209,6 +211,12 @@ class _ReferencePlaceholder(Directive):
         "exclude-members": directives.unchanged,
         "imported-members": directives.flag,
         "annotation": directives.unchanged,
+        # autosummary options (#1599); an unknown option would be a build error
+        # in the placeholder mode that exists precisely to produce no errors.
+        "toctree": directives.unchanged,
+        "recursive": directives.flag,
+        "template": directives.unchanged,
+        "caption": directives.unchanged,
     }
 
     def run(self):
@@ -264,13 +272,21 @@ def backend_is_importable() -> bool:
 
 
 def _configure_autodoc(app) -> str:
-    """Decide the autodoc behaviour; return what was chosen, for provenance."""
+    """Decide the autodoc behaviour; return what was chosen, for provenance.
+
+    ``sphinx.ext.autosummary`` follows the same decision: its ``autosummary``
+    directive generates stub pages by importing the named objects, so it is
+    available exactly where autodoc is and is placeholdered exactly where
+    autodoc is (#1599). One decision for both keeps a summary table from
+    promising links to stubs a portal build never generated.
+    """
     mode = (app.config.mrmap_autodoc or "auto").lower()
     if mode not in AUTODOC_MODES:
         raise ValueError(
             f"mrmap_autodoc must be one of {AUTODOC_MODES}, "
             f"got {app.config.mrmap_autodoc!r}")
     placeholders = {name: _ReferencePlaceholder for name in AUTO_DIRECTIVES}
+    placeholders["autosummary"] = _ReferencePlaceholder
 
     if mode == "off":
         _override_directives(app, placeholders)
@@ -280,11 +296,13 @@ def _configure_autodoc(app) -> str:
         # cannot be imported is an error the docs image sees rather than a
         # placeholder it ships.
         app.setup_extension("sphinx.ext.autodoc")
-        return "autodoc:forced-on"
+        app.setup_extension("sphinx.ext.autosummary")
+        return "autodoc+autosummary:forced-on"
 
     if backend_is_importable():
         app.setup_extension("sphinx.ext.autodoc")
-        return "autodoc:application"
+        app.setup_extension("sphinx.ext.autosummary")
+        return "autodoc+autosummary:application"
     _override_directives(app, placeholders)
     return "placeholders:django-not-installed"
 

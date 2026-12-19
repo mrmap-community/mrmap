@@ -7,7 +7,9 @@ structural facts a build depends on - reachability, include targets,
 cross-references, the pin the build installs from - without running Sphinx, so it
 costs milliseconds and needs neither the docs environment nor network access.
 Building is the docs job's business; this is the part that fails a pull request
-instead of a documentation deployment.
+instead of a documentation deployment. The developer reference of #1599 is held to
+the same standard: its ``autosummary`` targets and its entity relationship
+diagram are claims about the code, and the code is read here to confirm them.
 
 Three of these checks earned their place while #1597 was implemented: an
 ``{include}`` one directory level off, which MyST reports as *file not found*
@@ -402,9 +404,17 @@ def test_configuration_holds_the_contracts_the_pages_depend_on() -> None:
           "VERSION" in conf and "release" in conf)
     check("autodoc failure is a decision and not a surprise",
           "MRMAP_DOCS_AUTODOC" in conf)
+    check("generated autosummary stubs can never be picked up as source",
+          '"**/_autosummary"' in conf)
     extension = read(EXTENSION)
     check("real autodoc directives are registered before being reported effective",
           'app.setup_extension("sphinx.ext.autodoc")' in extension)
+    check("autosummary follows the autodoc decision instead of deciding again",
+          'app.setup_extension("sphinx.ext.autosummary")' in extension
+          and 'placeholders["autosummary"] = _ReferencePlaceholder' in extension)
+    check("the placeholder accepts the autosummary options the pages use",
+          all(f'"{option}"' in extension
+              for option in ("toctree", "recursive", "template", "caption")))
     check("diagram blocks degrade to their source rather than to nothing",
           "MermaidSourceDiagram" in extension
           and "GraphvizSourceDiagram" in extension)
@@ -417,6 +427,71 @@ def test_configuration_holds_the_contracts_the_pages_depend_on() -> None:
           "provenance.json" in extension
           and all(key in extension for key in
                   ('"builder"', '"documented_commit"', '"autodoc"', '"diagrams"')))
+
+
+# ------------------------------------------------------- developer reference ---
+#: The backend package a dotted autosummary target or an ERD node id resolves in.
+BACKEND = ROOT / "backend"
+
+
+def _class_defined(module_file: Path, name: str) -> bool:
+    """Whether ``module_file`` defines ``name`` as a class or a top-level function."""
+    if not module_file.is_file():
+        return False
+    return bool(re.search(r"^(?:class|def)\s+" + re.escape(name) + r"\b",
+                          read(module_file), re.MULTILINE))
+
+
+def test_developer_reference_pages_tie_to_the_code() -> None:
+    """The generated-reference surfaces (#1599) name things that exist.
+
+    An ``autosummary`` entry and an ERD node are both claims about the code, and
+    both are cheap to verify offline: the entry's module has to be a file and its
+    attribute has to be defined there. Without this the reference rots silently in
+    the direction that matters most - a summary whose stub was never generated, or
+    a diagram of a model that was renamed - because a placeholder build reports
+    neither as an error.
+    """
+    targets = 0
+    for page in documents():
+        for block in blocks(read(page), "autosummary"):
+            body = block.splitlines()
+            check(f"autosummary of {page.relative_to(SOURCE)} writes its stubs "
+                  "beside itself, into an excluded directory",
+                  any(line.strip().startswith(":toctree:")
+                      and "_autosummary" in line for line in body),
+                  " ".join(line for line in body if line.strip())[:80])
+            for entry in entries_in(block):
+                module, _, attribute = entry.rpartition(".")
+                targets += 1
+                check(f"autosummary target {entry} of "
+                      f"{page.relative_to(SOURCE)} is defined",
+                      _class_defined(BACKEND / (module.replace(".", "/") + ".py"),
+                                     attribute))
+    check("the standard reference surfaces are actually used", targets >= 8,
+          f"{targets} autosummary entries across the tree")
+
+    erd = SOURCE / "models" / "erd.rst"
+    check("the entity relationship diagram is part of the model reference",
+          erd.is_file())
+    if erd.is_file():
+        text = read(erd)
+        check("the ERD is an explicit target the model index can link to",
+              ".. _erd:" in text)
+        check("the ERD is a Graphviz block, so it renders where dot exists "
+              "and shows its source where it does not",
+              any("digraph" in block for block in blocks(text, "graphviz")))
+        check("the ERD names the upstream generator rather than a bespoke one",
+              "graph_models" in text and "django_extensions" in text)
+        check("the ERD says how to regenerate it",
+              "manage.py graph_models" in text)
+        nodes = set(re.findall(
+            r"\b([a-z][a-z0-9_]*)_models_([a-z][a-z0-9_]*)_([A-Z]\w*)\b", text))
+        check("the ERD depicts models, so there is something to hold it to",
+              len(nodes) >= 5, str(sorted(nodes)))
+        for package, module, name in sorted(nodes):
+            check(f"the ERD node {name} is a model of {package}.{module}",
+                  _class_defined(BACKEND / package / "models" / f"{module}.py", name))
 
 
 def test_hosting_is_managed_and_the_force_push_publisher_stays_gone() -> None:
@@ -827,6 +902,7 @@ def main() -> int:
     test_rst_explicit_links_resolve()
     test_local_links_of_the_authored_corpus_resolve()
     test_configuration_holds_the_contracts_the_pages_depend_on()
+    test_developer_reference_pages_tie_to_the_code()
     test_hosting_is_managed_and_the_force_push_publisher_stays_gone()
     test_requirements_are_pinned_and_isolated()
     test_the_strict_build_is_the_gate()

@@ -122,6 +122,8 @@ npm run bdd:demonstrate    # the canary and the negative probes: must exit nonze
 npm run contract           # the selector contract of #1690 and the step contract of #1691 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
 npm run bdd:discovery      # the vocabulary check of #1691 — no browsers, no stack
+npm run docs:screenshots   # the documentation camera of #1602 — stack required, never a CI tier
+npm run docs:check         # the published pictures against the capture plan — no stack
 ```
 
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
@@ -130,7 +132,12 @@ Gherkin layer at all: Playwright finds no `bdd` project and reports success. It
 also excludes `@intentional-failure`: those scenarios assert something the
 application never renders or never omits, which is the proof that a red scenario
 fails the run loudly and leaves a trace. They are opt-in by name, never part of a
-green tier.
+green tier. For the same reason the documentation camera of #1602 carries
+`@docs`: `specs/docs-screenshots.spec.ts` navigates the screens the tutorials
+describe and publishes PNGs plus a provenance manifest under
+`docs/source/images/tutorials/`, so it runs by hand before a docs release, with
+the stack up — `npm run docs:check` verifies the published pictures against the
+capture plan offline, without one.
 
 Every run also writes the Cucumber-compatible reports of the Gherkin layer into
 `cucumber-report/` (gitignored): `cucumber.json` for machine consumers and

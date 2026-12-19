@@ -1,0 +1,75 @@
+# Resource caps and host-port isolation for disposable acceptance/e2e jobs
+# (#1694). Opt-in overlay: append it AFTER docker-compose.yml:docker-compose.dev.yml
+# (and any prebuilt layer) in COMPOSE_FILE. Services, commands and images are
+# inherited unchanged — this file only
+#
+#   * bounds what one acceptance job may consume (mem_limit / cpus), so a
+#     runaway worker or a leaking postgis planner never starves a CONCURRENT
+#     job's stack on the same host — redis excepted, whose memory is bounded
+#     by its own `--maxmemory` (#1618), see its service below — and
+#   * frees the fixed host ports and the pinned container name the development
+#     overlay publishes (5555, 5556, 8001, 8090, `backend-dev`), which is what
+#     lets a second job's stack start beside the first. The acceptance browser
+#     only ever needs the nginx edge on EXTERNAL_PORT; everything else is
+#     reachable on the project network — which the job's unique
+#     COMPOSE_PROJECT_NAME already isolates, named volumes included.
+#
+# Together with the project name this is the "separate project names/data and
+# resource limits" half of #1694 AC 3. The numbers are conservative caps for a
+# browser acceptance run, not a production sizing — production server and
+# process configuration is documented with the deployment, NOT here. Every cap
+# is an env knob (`E2E_MEM_*` / `E2E_CPUS_*`, which compose interpolates from the
+# environment `stack.sh` inherits) because the point is to fail one oversized
+# job, not the host. `!reset` is required for sequences: Compose merges them by
+# appending, and the published ports of the development overlay are not wanted
+# here — the same reset docker-compose.prebuilt.yml already applies for parallel
+# runs.
+
+services:
+  postgis:
+    ports: !reset []
+    mem_limit: ${E2E_MEM_POSTGIS:-1g}
+    cpus: ${E2E_CPUS_POSTGIS:-2}
+
+  redis:
+    ports: !reset []
+    # Deliberately NO mem_limit. The instance is the broker, the result backend
+    # and the cache, and it already bounds itself with `--maxmemory` from
+    # ${REDIS_MAXMEMORY:-768mb} (docker-compose.yml, #1618) under
+    # `maxmemory-policy volatile-lru`. A container cap below that number is the
+    # #1618 failure mode itself: Redis grows to its own bound, crosses the
+    # cgroup limit and the kernel kills the broker — which takes the queues of
+    # this job's worker down with it, exactly the "one job does not damage
+    # another" promise this file exists for. A cap above it is a second,
+    # independent owner of the same number, and the only way to state it here
+    # would be to restate the whole command — including the `--requirepass` of
+    # #1473 — which would silently undo a security decision whenever the base
+    # file changes. So one number, in one file: REDIS_MAXMEMORY. The CPU cap
+    # stays, it cannot conflict with anything. `scripts/test_redis_memory_bounds.py`
+    # is the guard which refuses a cap without a bound.
+    cpus: ${E2E_CPUS_REDIS:-1}
+
+  mapserver:
+    ports: !reset []
+    mem_limit: ${E2E_MEM_MAPSERVER:-256m}
+    cpus: ${E2E_CPUS_MAPSERVER:-1}
+
+  backend:
+    # same per-project name docker-compose.prebuilt.yml pins; without that
+    # layer the dev overlay's fixed `backend-dev` would block a second stack
+    container_name: ${COMPOSE_PROJECT_NAME}-backend
+    ports: !reset []
+    mem_limit: ${E2E_MEM_BACKEND:-1g}
+    cpus: ${E2E_CPUS_BACKEND:-2}
+
+  celery-worker:
+    mem_limit: ${E2E_MEM_WORKER:-1g}
+    cpus: ${E2E_CPUS_WORKER:-2}
+
+  celery-beat:
+    mem_limit: ${E2E_MEM_BEAT:-256m}
+    cpus: ${E2E_CPUS_BEAT:-0.5}
+
+  frontend:
+    mem_limit: ${E2E_MEM_FRONTEND:-256m}
+    cpus: ${E2E_CPUS_FRONTEND:-1}

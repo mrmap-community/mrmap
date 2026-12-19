@@ -31,5 +31,25 @@ MAP
         END
       END
     END
+
+    # The GetMap probe of the acceptance seed's monitoring fixture (#1694)
+    # asks for the WMS layer by its identifier -- GetMapProbe.build_request
+    # sends LAYERS=<layer.identifier>, "node1" for the seeded layer tree.
+    # Rendering that name from the same shapefile gives the probe a real image
+    # instead of a ServiceException, without touching the WFS fixtures which use
+    # the layer above. Deliberately the minimal form of that sibling: no METADATA
+    # block, so this layer is never published as a WFS feature type either.
+    LAYER
+      NAME "node1"
+      STATUS ON
+      TYPE POLYGON
+      DATA "ne_110m_admin_0_countries"
+      CLASS
+        STYLE
+          COLOR 246 241 223
+          OUTLINECOLOR 0 0 0
+        END
+      END
+    END
   
   END

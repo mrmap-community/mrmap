@@ -17,82 +17,238 @@ and runs inside the `mcr.microsoft.com/playwright` image.
 ## 1. The stack
 
 A job-local, isolated stack per `AGENTS.md` ("Docker ownership and cleanup for
-parallel agents"), built from the revision under test:
+parallel agents"), built from the revision under test, and — since #1694 —
+**with the real background workers**: `celery-worker` and `celery-beat` boot
+beside the API, so registration, update, harvesting and monitoring jobs run to
+completion by a worker of this stack instead of being described around a stack
+which has none. `frontend/e2e/stack.sh` is the executable form of every
+command in this section; the notes below explain what it does and why.
+
+### Before booting: the host capacity check
+
+The stack is postgis + redis + mapserver + gunicorn + worker + beat + nginx +
+two browsers. `capacity` refuses to start a job the host cannot carry, which is
+the failure mode of concurrent acceptance runs on one runner:
 
 ```bash
 cd <worktree-root>
-export MRMAP_AGENT_PROJECT=mrmap-agent-<issue>-<run-id>       # e.g. mrmap-agent-1034-1119
-export COMPOSE_PROJECT_NAME=$MRMAP_AGENT_PROJECT
+export MRMAP_AGENT_PROJECT=mrmap-agent-<issue>-<run-id>       # e.g. mrmap-agent-1694-1119
+frontend/e2e/stack.sh capacity
+```
+
+It checks the docker daemon's memory (>= 6 GiB, `E2E_MIN_MEM_GB`), the CPU
+count (>= 2), free disk under the docker root (>= 10 GiB, `E2E_MIN_DISK_GB`)
+and that the run's `EXTERNAL_PORT` is free — and prints why it refuses.
+
+### Cold and warm boot
+
+Cold boot (fresh host, or after `down`) is `up` followed by `seed`:
+
+```bash
 export COMPOSE_FILE="docker-compose.yml:docker-compose.dev.yml:docker-compose.prebuilt.yml"
 export MRMAP_BACKEND_DEV_FP=$(python3 scripts/dev_image_id.py --resolve --image backend --build)
 export EXTERNAL_BASE_URL=localhost EXTERNAL_PORT=18085 EXTERNAL_SCHEME=http
 export MRMAP_BUILD_REVISION=$(git rev-parse HEAD)             # stamped into the bundle (#1579)
-
-docker compose up -d postgis redis mapserver backend
-docker compose up -d frontend        # builds the nginx image: npm install + vite build
-curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
-  --retry-max-time 120 "http://localhost:${EXTERNAL_PORT}/api/auth/session" -o /dev/null
+frontend/e2e/stack.sh up         # postgis redis mapserver backend celery-worker celery-beat frontend
+frontend/e2e/stack.sh seed
+frontend/e2e/stack.sh down       # job-owned teardown, volumes included
 ```
 
+A warm boot is `up` on the existing volumes followed by `readiness` — the seed
+is idempotent, so `seed` may also rerun to return the data to the same rows.
+`stack.sh` appends `docker-compose.e2e.yml` to the `COMPOSE_FILE` layers,
+exports `COMPOSE_PROJECT_NAME=$MRMAP_AGENT_PROJECT`, and derives
+`E2E_TEST_REVISION` from `MRMAP_BUILD_REVISION`; without the prebuilt layer
+(no `MRMAP_BACKEND_DEV_FP`) it boots the locally built images, and without
+`EXTERNAL_PORT` it derives a per-project port so two stacks are addressable at
+once. Root `.env` supplies the stack credentials (`DB_USER`, `DB_PASSWORD`,
+`REDIS_PASSWORD`, `DJANGO_SECRET_KEY`, `DJANGO_ADMIN_*`): disposable per-job
+values, never personal credentials (#1694 AC 4).
+
+`up` waits by probing the three faces a green run depends on — nginx's
+healthcheck alone proves none of them:
+
+| Probe | What it rules out |
+| --- | --- |
+| `GET /api/auth/session` on the nginx edge | the API finished starting and nginx proxies to it (not just that nginx is up) |
+| `celery inspect ping` in `celery-worker` | the worker of *this* project consumes its queues — the #1694 half: a job which is never picked up is not "slow", it is dead |
+| WMS `GetCapabilities` on the compose mapserver, CSW `GetCapabilities` on the backend's own `/csw` | the local OGC endpoints answer without a `ServiceException`, from inside the project network |
+
+### Isolation
+
+Two jobs on one host share nothing. The `COMPOSE_PROJECT_NAME` prefixes the
+network, the containers and every named volume — separate data is native, not
+scheduled. `docker-compose.e2e.yml` adds the other half: `mem_limit`/`cpus`
+caps per service (all overridable, `E2E_MEM_*`/`E2E_CPUS_*`), so a runaway
+worker or a leaking postgis planner fails one oversized job instead of
+starving its neighbour's stack, and `!reset []` on the development overlay's
+published ports plus a per-project backend container name, so a second stack
+can start while the first holds 5555/5556/8001/8090. Redis is the exception:
+its memory is bounded by `--maxmemory` (`REDIS_MAXMEMORY`, #1618) and not by a
+container cap, because a cap below that bound gets the broker OOM-killed and
+takes this job's queues with it — see the comment in the file, and
+`scripts/test_redis_memory_bounds.py` for the guard. The acceptance browser
+only needs the nginx edge; everything else is reachable on the project network.
+The caps are a job bound, not a production sizing — production server and
+process configuration is documented with the deployment, not here.
+
 `EXTERNAL_*` is what the bundle is built against and what the `frontend`
-service publishes — port 18085 here, so the browser and the API share one
-origin behind nginx. Pick a free host port if 18085 is taken. The backend
-runs the dev overlay (`DJANGO_DEBUG=1`) of the standard development stack.
-Wait for the API probe after starting nginx: nginx's health check alone does
-not prove the backend has finished starting. The acceptance surface is the
-nginx edge and the built bundle, identical to production for everything this
-suite measures (compression, routing, cache, assets, SPA behaviour).
+service publishes — one origin behind nginx for browser and API. The backend
+runs the dev overlay (`DJANGO_DEBUG=1`) of the standard development stack. The
+acceptance surface is the nginx edge and the built bundle, identical to
+production for everything this suite measures (compression, routing, cache,
+assets, SPA behaviour).
+
+Tearing anything down goes through `stack.sh down`, which refuses a project
+name without the `mrmap-agent-` ownership prefix: no flush, no `down -v` can
+reach a stack this job did not create (AGENTS.md "Docker ownership and
+cleanup", no `--remove-orphans`).
+
+### The failure path
+
+Both checks are assertions, not narration: `capacity` and `readiness` exit
+nonzero and say what is missing, so a job which cannot carry the stack fails
+before the first scenario instead of producing a red suite nobody can
+attribute. The recovery of every boot failure is the same pair — `stack.sh
+down` then a cold boot — because the only state a run may rely on is the state
+the seed creates. In particular: no PONG from `celery inspect ping` means the
+worker or redis of *this project* is broken, and faking a job's completion in a
+scenario to get past it would defeat the issue the worker is here for; a
+`ServiceException` from either OGC probe means the mapfile or the `/csw`
+fixture data drifted, which is a fixture bug to fix at its source.
 
 ## 2. The fixtures
 
 ```bash
-docker compose exec -T backend \
-  python manage.py shell -c "$(cat frontend/e2e/acceptance_seed.py)"
+frontend/e2e/stack.sh seed       # = compose exec -T -e E2E_DISPOSABLE_STACK=yes
+                                 #   -e E2E_TEST_REVISION="$E2E_TEST_REVISION"
+                                 #   backend python manage.py shell -c "$(cat frontend/e2e/acceptance_seed.py)"
 ```
 
 Run the seed in the already-started backend so it does not start a second
-container running migrations against the same database. The seed flushes the
-disposable acceptance database and loads the
-repository's own behave fixtures (`test_users`, `test_keywords`, `test_crs`,
-`test_csw`, `test_wms`, `test_datasetmetadata`, `test_background`,
-`test_harvesting_states`), so the browser gate sees the same deterministic rows
-the Gherkin suite pins by PK. The last two seed the screens whose lists were
-empty in the first acceptance run — a scenario that asserts rows on a screen
-with no rows cannot fail, which is why they belong to the seed and not to a
-scenario. It then creates the
+container running migrations against the same database. **Seeding is
+destructive**: the seed flushes the database, so it refuses to run unless the
+operator names the stack disposable (`E2E_DISPOSABLE_STACK=yes`, which
+`stack.sh seed` sets only for a project prefixed `mrmap-agent-`). Never run it
+against an existing deployment (#1881). Rerunning it is safe: every step is a
+flush-and-reload or an upsert keyed by a stable identifier, and the seed prints
+one `SEED-OK` line with the revision and the row counts it produced, so a
+fixture which failed to load is visible in the boot log instead of in a later
+flaky assertion.
+
+It loads the repository's own behave fixtures (`test_users`, `test_keywords`,
+`test_crs`, `test_csw`, `test_wms`, `test_datasetmetadata`, `test_background`,
+`test_harvesting_states`, `test_monitoring`), so the browser gate sees the same
+deterministic rows the Gherkin suite pins by PK. The middle two seed the
+screens whose lists were empty in the first acceptance run — a scenario that
+asserts rows on a screen with no rows cannot fail, which is why they belong to
+the seed and not to a scenario. `test_monitoring` is the #1694 addition: the
+WMS monitoring setting with its GetCapabilities and GetMap probes and the
+periodic task which drives them, so the monitoring lifecycle runs on the real
+worker instead of being described around it. It then creates the
 login user `acceptance` (password `Acceptance-e2e` — a fixture-only local
 credential, a superuser, which sees every seeded record through the audited
-break-glass of decision Q6=A), points WMS1 at the compose mapserver (real
-GetMap answers) and gives the dataset records the three geometry shapes of
-#947: a valid polygon, an EMPTY MultiPolygon and no geometry at all. The PKs
-and titles the specs assert are in `helpers/fixtures.ts`.
+break-glass of decision Q6=A), points the seeded WMS rows at the compose
+mapserver (real GetMap answers) and gives the dataset records the three geometry
+shapes of #947: a valid polygon, an EMPTY MultiPolygon and no geometry at all.
+The PKs and titles the specs assert are in `helpers/fixtures.ts`.
+
+Two things make the fixtures *deterministic* rather than merely seeded
+(#1694 AC 2 and AC 4). Every OGC endpoint a job under test contacts lives
+inside the stack, and the decisive one is the **stored capabilities document**:
+`OgcClient` composes every request URL from that document
+(`get_operation_url_by_name_and_method`), so without it `service.client` raises
+`CapabilitiesBackupMissing` and no job runs at all, while a document taken from
+a live endpoint would send every job back out to that endpoint. The seed
+therefore attaches rewritten copies of the repository's own documents — the
+identical XML `tests/django/registry/tasks/tests_harvesting.py` and
+`tests/django/test_csw_harvest_roundtrip.py` prove the harvester parses — to
+every live WMS and every catalogue row, so that every operation `xlink:href`
+names one stack-local base: the compose mapserver for the WMS rows
+(`docker/mapserver/mapfiles/wfs_test_data.map` renders the monitored layer by
+the identifier `node1`, which is what `GetMapProbe.build_request` sends as
+`LAYERS=`) and the backend's own `/csw` for the catalogues, the same
+exception-report-speaking service the behave suite pins. So GetRecord,
+GetCapabilities and GetMap all land on a service this stack provides and which
+answers — and the seed *asserts* that no live OGC service lacks a document,
+because such a service is a broken fixture, not a degraded run. Two
+things the fixtures cannot ship at all are attached the same way: the stack's
+own `/csw` record, which the flush removed and which every deployment gets from
+a data migration, is restored by calling that migration's
+`registry.migrations.0002_data.load_initial_data` rather than by repeating its
+values; and the two RBSN metadata records get the stored documents
+`tests/behave/environment.py` attaches for the very same PKs, because
+`GetRecords` composes its response from them (#912). The URL columns are
+repointed to agree: `origin_url` of every seeded catalogue — including the
+harvesting states of `test_harvesting_states` — away from the `example.com`
+URLs of the behave fixtures, and the GetCapabilities operation URL rows both
+`Service.get_capabilities_url` and the update jobs read. `MRMAP_CSW_PK` is
+excluded from that repoint because the `/csw` endpoint answers from that row,
+and historical rows keep what was originally registered. No acceptance job of
+this suite dials a live CSW or WMS endpoint, and no fixture carries a personal
+credential. And the data is a function of the seed, not of a previous run: the
+repointing runs after the flush, the geometry copy keeps the exact PK
+`helpers/fixtures.ts` pins it by (the step deletes its own `record_name` first,
+so a rerun updates that row instead of inserting a fresh random UUID beside it),
+and the twenty synthetic identities of #1881 — `e2e-identity-01` … `-20`, PKs
+derived by `uuid5` from one fixed namespace, unusable passwords,
+`@example.invalid` addresses — get round-robin membership in the three
+deterministic groups `acceptance_readers` / `_writers` / `_admins`. Stable IDs
+for lists, owners and role memberships, with the single `acceptance` user
+remaining the only login. Reset is `stack.sh seed` again; teardown is
+`stack.sh down`.
+
+**Scale is opt-in (#1881).** These twenty identities are the shared fixture
+every scenario may rely on. The large production-like corpus — on the order of
+30 000 records — is *not* part of this seed and never runs in a tier a normal
+run executes: it belongs in a separate opt-in job against its own project name
+and the caps overlay. No second seeding framework and no second load generator
+here; anyone scaling up composes on these stable PKs and the same fixtures.
+
+Every run also stamps its own identity into the artifacts (#1694 AC 1): the
+`E2E_TEST_REVISION` the seed echoes in `SEED-OK` and the `MRMAP_BUILD_REVISION`
+the bundle carries (#1579) are written to `.output/e2e-environment.json` by the
+reporter below, and `specs/environment-contract.spec.ts` (the `contract`
+project) pins that the stamp is complete-or-`unknown`, deterministic, and
+untouched by the redaction pass. A green run which cannot name its revision is
+a contract violation, not a cosmetic gap.
 
 ## 3. The run
 
 ```bash
 docker run --rm --network host --ipc=host \
   -v "$PWD/frontend/e2e:/e2e" -w /e2e \
-  -v mrmap-e2e-node-modules:/e2e/node_modules \
+  -v ${MRMAP_AGENT_PROJECT}-e2e-node-modules:/e2e/node_modules \
   -e E2E_BASE_URL=http://localhost:18085 \
+  -e E2E_TEST_REVISION -e MRMAP_BUILD_REVISION -e MRMAP_AGENT_PROJECT \
   mcr.microsoft.com/playwright:v1.66.1-jammy \
   bash -lc 'npm ci --no-audit --no-fund && npx playwright test'
 ```
 
+The three bare `-e` flags pass the run's identity through from the boot
+environment of section 1; the report of section 2 names anything they do not
+carry as `unknown` rather than guessing it.
+
 `--network host` reaches the published `frontend` port from the agent host's
 network namespace; the browsers live in the image (`PLAYWRIGHT_BROWSERS_PATH`
 is baked in), the test package is pinned to `@playwright/test` 1.66.1 matching
-the image. `npm ci` installs the harness — including `typescript`, so
-`npm run type-check` is a gate the package itself carries, not an import from
-the application. Artifacts land in `.output/` (gitignored): `results.json`,
-traces and screenshots of failures, and `boot-metrics.json` — the measured #946
-numbers (transferred vs decoded bytes per large payload).
+the image. The npm cache volume carries the project name for the same reason
+the stack does — two concurrent jobs running `npm ci` into one shared volume is
+a race over each other's `node_modules`, not a cache (#1694 AC 3). `npm ci`
+installs the harness — including `typescript`, so `npm run type-check` is a gate
+the package itself carries, not an import from the application. Artifacts land
+in `.output/` (gitignored): `results.json`, traces and screenshots of failures,
+`boot-metrics.json` — the measured #946 numbers (transferred vs decoded bytes
+per large payload) — and `e2e-environment.json`, the revision stamp of the run
+(section 2).
 
 Before the run ends, `support/artifactReporter.ts` scrubs those artifacts
 (#1688 "Artifact redaction"): every credential-shaped value in any JSON below
 `.output/` is replaced and the login state of the setup project is deleted, so
 the `sessionid` cookie and the `authorization` entry of the `acceptance`
-superuser never leave the runner with a failure trace. A credential that
-survives the scrub turns the run red — the check is an assertion, not a log
+superuser never leave the runner with a failure trace. The environment stamp is
+written *before* that scan, so it is itself covered by the scrub. A credential
+that survives the scrub turns the run red — the check is an assertion, not a log
 line, which is why it is a reporter's `onEnd` and not a worker `AfterAll`.
 
 Environment caveats recorded at the first full green run (2026-11-19,
@@ -119,7 +275,7 @@ npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
-npm run contract           # the selector contract of #1690 and the step contract of #1691 — no stack, no login
+npm run contract           # the selector contract of #1690, the step contract of #1691 and the environment contract of #1694 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
 npm run bdd:discovery      # the vocabulary check of #1691 — no browsers, no stack
 ```

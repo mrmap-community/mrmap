@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlparse
 
 from django.test import SimpleTestCase
 from lxml import etree
-from registry.ows_lib.wms.wms import WebMapServiceClient
+from registry.ows_lib.wms.wms import CRS_84, WebMapServiceClient
 from requests import Request, Session
 
 
@@ -15,7 +15,7 @@ class WebMapServiceClientTest(SimpleTestCase):
     def tearDown(self):
         self.session.send.assert_not_called()
 
-    def make_client(self, layers, version="1.3.0", formats=("image/png", "image/jpeg"), extra="", exception_formats=None):
+    def make_client(self, layers, version="1.3.0", formats=("image/png", "image/jpeg"), extra="", exception_formats=None, request_extra=""):
         namespace = 'xmlns="http://www.opengis.net/wms"' if version == "1.3.0" else ""
         root = "WMS_Capabilities" if version == "1.3.0" else "WMT_MS_Capabilities"
         if exception_formats is None:
@@ -26,7 +26,7 @@ class WebMapServiceClientTest(SimpleTestCase):
             <{root} version="{version}" {namespace} xmlns:xlink="http://www.w3.org/1999/xlink">
                 <Service><Name>WMS</Name>{extra}</Service>
                 <Capability>
-                    <Request><GetMap>{formats_xml}<DCPType><HTTP><Get>
+                    <Request><GetMap>{formats_xml}{request_extra}<DCPType><HTTP><Get>
                         <OnlineResource xlink:href="https://example.test/wms?token=preview"/>
                     </Get></HTTP></DCPType></GetMap></Request>
                     <Exception>{exceptions_xml}</Exception>
@@ -522,3 +522,66 @@ class WebMapServiceClientTest(SimpleTestCase):
                     self.assertNotIn("TRANSPARENT", params)
                 else:
                     self.assertEqual(params["TRANSPARENT"], expected)
+
+    def test_axis_order_follows_the_crs_only_in_wms_1_3_0(self):
+        """The axis order the service answers with, per protocol version.
+
+        1.3.0 requires the axis order of the requested CRS, 1.1.1 always
+        expects x/y; the ``CRS:`` codes are excluded because GDAL does not
+        resolve them as proj codes.
+        """
+        for version, crs, expected in (
+            ("1.3.0", "EPSG:4326", True),
+            ("1.3.0", "EPSG:3044", True),
+            ("1.3.0", "EPSG:3857", False),
+            ("1.3.0", CRS_84, False),
+            ("1.3.0", "CRS:83", False),
+            ("1.1.1", "EPSG:4326", False),
+        ):
+            with self.subTest(version=version, crs=crs):
+                client = self.make_client("<Layer><Name>all</Name></Layer>", version=version)
+
+                self.assertIs(client.is_yx_order(crs), expected)
+
+    def test_axis_order_of_an_unparsable_crs_is_an_error(self):
+        """A CRS no one can name must not be answered with a guessed order."""
+        client = self.make_client("<Layer><Name>all</Name></Layer>")
+
+        for crs in ("", "4326", "EPSG:abc", "not a crs"):
+            with self.subTest(crs=crs), self.assertRaises(ValueError):
+                client.is_yx_order(crs)
+
+    def test_advertised_get_map_formats_are_the_formats_of_the_request(self):
+        client = self.make_client(
+            "<Layer><Name>all</Name></Layer>",
+            formats=("image/png", "image/gif", "application/pdf", ""))
+
+        self.assertEqual(client.advertised_get_map_formats(),
+                         {"image/png", "image/gif", "application/pdf"})
+
+    def test_advertised_crs_names_come_from_the_request_and_the_layers(self):
+        """Both places a service names its systems are read (#742).
+
+        The systems of the GetMap request section and the systems the layers
+        carry, each spelled as the protocol version requires it.
+        """
+        client_130 = self.make_client(
+            """
+            <Layer><Name>all</Name><CRS>EPSG:3857</CRS>
+                <Layer><Name>child</Name><CRS>EPSG:25832</CRS></Layer>
+            </Layer>
+            """,
+            request_extra="<CRS>CRS:84</CRS><CRS> </CRS>")
+        self.assertEqual(client_130.advertised_crs_names(),
+                         {CRS_84, "EPSG:3857", "EPSG:25832"})
+
+        client_111 = self.make_client(
+            "<Layer><Name>all</Name><SRS>EPSG:4326</SRS></Layer>",
+            version="1.1.1", request_extra="<SRS>EPSG:3857</SRS>")
+        self.assertEqual(client_111.advertised_crs_names(),
+                         {"EPSG:4326", "EPSG:3857"})
+
+    def test_advertised_crs_names_are_empty_without_any_advertisement(self):
+        client = self.make_client("<Layer><Name>all</Name></Layer>")
+
+        self.assertEqual(client.advertised_crs_names(), set())

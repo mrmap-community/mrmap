@@ -124,6 +124,7 @@ class CswPreviewTests(TestCase):
         self.service = CatalogueService.objects.create(
             title="Harbour catalogue",
             version=202,
+            is_active=True,
             service_url="https://csw.example/records",
             metadata_contact=contact,
             service_contact=contact,

@@ -45,7 +45,8 @@ and that the run's `EXTERNAL_PORT` is free — and prints why it refuses.
 Cold boot (fresh host, or after `down`) is `up` followed by `seed`:
 
 ```bash
-export COMPOSE_FILE="docker-compose.yml:docker-compose.dev.yml:docker-compose.prebuilt.yml"
+# the project name of the capacity check above stays exported; the compose
+# layers are NOT exported: stack.sh passes one --file per layer itself
 export MRMAP_BACKEND_DEV_FP=$(python3 scripts/dev_image_id.py --resolve --image backend --build)
 export EXTERNAL_BASE_URL=localhost EXTERNAL_PORT=18085 EXTERNAL_SCHEME=http
 export MRMAP_BUILD_REVISION=$(git rev-parse HEAD)             # stamped into the bundle (#1579)
@@ -56,8 +57,9 @@ frontend/e2e/stack.sh down       # job-owned teardown, volumes included
 
 A warm boot is `up` on the existing volumes followed by `readiness` — the seed
 is idempotent, so `seed` may also rerun to return the data to the same rows.
-`stack.sh` appends `docker-compose.e2e.yml` to the `COMPOSE_FILE` layers,
-exports `COMPOSE_PROJECT_NAME=$MRMAP_AGENT_PROJECT`, and derives
+`stack.sh` layers the compose files as explicit `--file` arguments — one per
+layer, in the order of `docker compose config` — exports
+`COMPOSE_PROJECT_NAME=$MRMAP_AGENT_PROJECT`, and derives
 `E2E_TEST_REVISION` from `MRMAP_BUILD_REVISION`; without the prebuilt layer
 (no `MRMAP_BACKEND_DEV_FP`) it boots the locally built images, and without
 `EXTERNAL_PORT` it derives a per-project port so two stacks are addressable at
@@ -134,7 +136,18 @@ against an existing deployment (#1881). Rerunning it is safe: every step is a
 flush-and-reload or an upsert keyed by a stable identifier, and the seed prints
 one `SEED-OK` line with the revision and the row counts it produced, so a
 fixture which failed to load is visible in the boot log instead of in a later
-flaky assertion.
+flaky assertion. Loading those fixtures does not make the rows durable, though:
+`flush` truncates with `RESTART IDENTITY`, so every sequence starts at 1 again,
+while the fixtures pin integer PKs — and `loaddata` inserts those PKs
+explicitly, which never advances a sequence. The next pk-less INSERT therefore
+gets a PK a fixture row already holds. That is not hypothetical:
+`MonitoringRun.save` creates its `BackgroundProcess` row before the run exists,
+which is exactly such an INSERT against the PKs of `test_background.json`, and
+the monitoring spec could never trigger a run. The seed therefore resets the
+sequence of every model after the loaddata loop (step 2b), the statements
+`manage.py sqlsequencereset` prints, so each sequence points just past the
+highest loaded PK — seeding is idempotent *and* what it enables (runs, jobs,
+processes) stays creatable.
 
 It loads the repository's own behave fixtures (`test_users`, `test_keywords`,
 `test_crs`, `test_csw`, `test_wms`, `test_datasetmetadata`, `test_background`,
@@ -144,8 +157,17 @@ screens whose lists were empty in the first acceptance run — a scenario that
 asserts rows on a screen with no rows cannot fail, which is why they belong to
 the seed and not to a scenario. `test_monitoring` is the #1694 addition: the
 WMS monitoring setting with its GetCapabilities and GetMap probes and the
-periodic task which drives them, so the monitoring lifecycle runs on the real
-worker instead of being described around it. It then creates the
+periodic task which drives them. A seeded setting alone proves nothing, so
+`specs/monitoring-lifecycle.spec.ts` triggers a run of that setting over the
+same JSON:API the SPA uses and asserts what only the worker can produce — both
+probe results of that run, every check true, which means the queue was
+consumed and the compose mapserver answered GetCapabilities *and* GetMap. Two
+fixture details belong here: the seed replaces the two probe check fields it
+stores as JSON lists with real comma separated search strings (they are
+CharFields whose checks split on `,`, and a list only survives as its `str()`
+repr), and the fixture's `PeriodicTask` is loaded but cannot succeed — its
+kwargs do not fit `create_wms_monitoring_run` — so beat ticks fail loudly and
+the spec asserts only on the run it created itself. The seed then creates the
 login user `acceptance` (password `Acceptance-e2e` — a fixture-only local
 credential, a superuser, which sees every seeded record through the audited
 break-glass of decision Q6=A), points the seeded WMS rows at the compose

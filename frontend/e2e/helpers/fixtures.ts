@@ -16,6 +16,11 @@ export const WMS_TITLE = 'WMS1';
 
 export const CSW_PK = '9cc4889d-0cd4-4c3b-8975-58de6d30db41';
 
+// The WMS monitoring setting of `registry/fixtures/test_monitoring.json` with
+// its two probes. Integer PK, like every row of that fixture, and the row the
+// acceptance seed's SEED-OK line counts.
+export const WMS_MONITORING_SETTING_PK = '1';
+
 // A term of `registry/fixtures/test_keywords.json`, which the acceptance seed
 // loads with the other behave fixtures. The first page of the keyword list is
 // sorted, so this one is always rendered.

@@ -75,6 +75,27 @@ for fixture in ("test_users", "test_keywords", "test_crs", "test_csw", "test_wms
     print("LOADING", fixture)
     call_command("loaddata", fixture, verbosity=0)
 
+# 2b) put the integer primary-key sequences back in sync with the loaded rows.
+# `flush` restarts every sequence at 1, but the fixtures pin integer PKs — the
+# django_celery_beat CrontabSchedule and PeriodicTask PK 1 which make the
+# reloaded `test_monitoring` pair self-contained, the notify BackgroundProcess
+# rows PK 1-4, the guardian rows — and a loaddata with explicit PKs leaves the
+# sequences untouched behind. Without this reset the next pk-less INSERT, and
+# the first one is the BackgroundProcess every live job creates through
+# `MonitoringRun.build_process` next to those fixture rows, collides on a
+# duplicate key. Django's own `sequence_reset_sql` (the sqlsequencereset
+# machinery, same as TransactionTestCase.reset_sequences) sets each sequence to
+# `max(pk)` of the rows actually present with `is_called`, so the next value is
+# one past the highest loaded row and the reload of `test_monitoring` and every
+# later INSERT of a triggered job stay durable.
+from django.core.management.color import no_style
+from django.db import connection
+
+with connection.cursor() as cursor:
+    for statement in connection.ops.sequence_reset_sql(
+            no_style(), apps.get_models(include_auto_created=True)):
+        cursor.execute(statement)
+
 # 3) dedicated login user for the acceptance run (this stack only, not a real
 #    credential): superuser sees every record through the audited break-glass
 #    of decision Q6=A
@@ -128,10 +149,30 @@ Layer.objects.filter(service__pk="cd16cc1f-3abb-4625-bb96-fbe80dbe23e3").update(
 # projects. FORMAT needs nothing: build_request falls back to image/png, the
 # only type that mapfile renders.
 GetMapProbe = apps.get_model("registry", "GetMapProbe")
+GetCapabilitiesProbe = apps.get_model("registry", "GetCapabilitiesProbe")
+# The fixture stores the two search string fields as JSON lists, but they are
+# plain CharFields whose checks iterate `.split(',')`
+# (`Probe.check_does_contain` and `.check_does_not_contain`,
+# registry/models/monitoring.py). A list only survives as its `str()` repr, so
+# the probe would search for the literal "['title>', 'abstract>']" and no run
+# could ever be successful. The behave suite never executes a probe, which is
+# why this stayed a latent fixture error; the acceptance stack DOES execute
+# them, so the rows get real comma separated search strings here -- chosen from
+# what the compose mapserver actually answers for wfs_test_data.map: its WEB
+# METADATA has an ows_title, every WMS capabilities document has a <Service>,
+# and a healthy answer contains no exception report.
+DOES_NOT_CONTAIN = "ServiceExceptionReport>,ServiceException>"
+cap_probe = GetCapabilitiesProbe.objects.get(pk=1)
+cap_probe.check_response_does_contain = "Title>,Service>"
+cap_probe.check_response_does_not_contain = DOES_NOT_CONTAIN
+cap_probe.save()
 probe = GetMapProbe.objects.get(pk=1)
 probe.reference_system_id = 1
-# Probe.save only builds the background process and dispatches a run for NEW
-# rows, so this only completes the fixture's request parameters
+probe.check_response_does_not_contain = DOES_NOT_CONTAIN
+# Saving the probes only completes the fixture's request parameters and check
+# strings: the background process and its dispatch belong to MonitoringRun.save,
+# which runs when a run is created (registry/models/monitoring.py), not to
+# Probe.save.
 probe.save()
 
 # 6) deterministic OGC (#1694 AC 2 and AC 4). Two things decide whether a job of

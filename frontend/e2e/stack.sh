@@ -42,13 +42,20 @@ cd "$(git rev-parse --show-toplevel)"
 : "${MRMAP_AGENT_PROJECT:?export MRMAP_AGENT_PROJECT=mrmap-agent-<issue>-<run-id> (unique per job)}"
 
 E2E_SERVICES=(postgis redis mapserver backend celery-worker celery-beat frontend)
-E2E_COMPOSE_FILES="docker-compose.yml:docker-compose.dev.yml"
+# The layers are passed as explicit --file arguments in compose(), never as an
+# environment variable: compose only reads COMPOSE_FILE, and the exported
+# COMPOSE_FILES of the first revision silently layered nothing — the caps
+# overlay was never applied (#1694 review, finding 1).
+E2E_COMPOSE_FILES=(docker-compose.yml docker-compose.dev.yml)
 [[ -f docker-compose.prebuilt.yml && -n "${MRMAP_BACKEND_DEV_FP:-}" ]] &&
-  E2E_COMPOSE_FILES="$E2E_COMPOSE_FILES:docker-compose.prebuilt.yml"
+  E2E_COMPOSE_FILES+=(docker-compose.prebuilt.yml)
 # #1694 caps last: it only tightens the stack the layers before it describe.
-E2E_COMPOSE_FILES="$E2E_COMPOSE_FILES:docker-compose.e2e.yml"
+E2E_COMPOSE_FILES+=(docker-compose.e2e.yml)
+E2E_COMPOSE_ARGS=()
+for layer in "${E2E_COMPOSE_FILES[@]}"; do
+  E2E_COMPOSE_ARGS+=(--file "$layer")
+done
 
-COMPOSE_FILES="$E2E_COMPOSE_FILES" export COMPOSE_FILES
 export COMPOSE_PROJECT_NAME="$MRMAP_AGENT_PROJECT"
 export MRMAP_BUILD_REVISION="${MRMAP_BUILD_REVISION:-$(git rev-parse HEAD)}"
 export E2E_TEST_REVISION="${E2E_TEST_REVISION:-$MRMAP_BUILD_REVISION}"
@@ -61,7 +68,7 @@ if [[ -z "${EXTERNAL_PORT:-}" ]]; then
   export EXTERNAL_PORT
 fi
 
-compose() { docker compose -p "$MRMAP_AGENT_PROJECT" "$@"; }
+compose() { docker compose -p "$MRMAP_AGENT_PROJECT" "${E2E_COMPOSE_ARGS[@]}" "$@"; }
 
 require_disposable_job_project() {
   # The destructive gate: flush seeding and volume teardown belong to a

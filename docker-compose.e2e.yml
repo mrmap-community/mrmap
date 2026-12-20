@@ -1,7 +1,9 @@
 # Resource caps and host-port isolation for disposable acceptance/e2e jobs
-# (#1694). Opt-in overlay: append it AFTER docker-compose.yml:docker-compose.dev.yml
-# (and any prebuilt layer) in COMPOSE_FILE. Services, commands and images are
-# inherited unchanged — this file only
+# (#1694). Opt-in overlay: layer it AFTER docker-compose.yml and
+# docker-compose.dev.yml (and any prebuilt layer) as one more `--file`, which is
+# what `frontend/e2e/stack.sh` does — compose only reads `COMPOSE_FILE` from the
+# environment, so nothing here applies unless the layer is named on the command
+# line. Services, commands and images are inherited unchanged — this file only
 #
 #   * bounds what one acceptance job may consume (mem_limit / cpus), so a
 #     runaway worker or a leaking postgis planner never starves a CONCURRENT

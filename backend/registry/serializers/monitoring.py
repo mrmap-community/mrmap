@@ -203,8 +203,10 @@ class ProbeIntegritySerializerMixin:
         the probe of the first instead of racing past the check.
         """
         setting = validated_data["setting"]
-        type(setting)._default_manager.select_for_update().filter(
-            pk=setting.pk).exists()
+        # reads the row with a real lock, unlike an existence check which
+        # postgres answers from the snapshot taken when the transaction
+        # started, without locking
+        type(setting)._default_manager.select_for_update().get(pk=setting.pk)
         self._ensure_no_duplicate(setting, validated_data)
         return super().create(validated_data)
 

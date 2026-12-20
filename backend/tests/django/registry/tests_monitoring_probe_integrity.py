@@ -27,7 +27,7 @@ from registry.models.monitoring import (
     GetCapabilitiesProbe, GetMapProbe, WebFeatureServiceGetFeatureProbe,
     WebFeatureServiceMonitoringRun, WebFeatureServiceMonitoringSetting,
     WebMapServiceMonitoringRun, WebMapServiceMonitoringSetting)
-from registry.models.service import (FeatureType, Layer, WebFeatureService,
+from registry.models.service import (WebFeatureService,
                                      WebMapService)
 from registry.serializers.monitoring import DUPLICATE_PROBE_CODE
 from rest_framework.exceptions import ValidationError
@@ -231,7 +231,8 @@ class ProbeIntegrityApiTest(TestCase):
         self.assertEqual(other_targets.status_code, 201)
         self.assertEqual(other_size.status_code, 201)
         self.assertEqual(other_crs.status_code, 201)
-        self.assertEqual(GetMapProbe.objects.count(), 3)
+        # the baseline plus the three differing variants
+        self.assertEqual(GetMapProbe.objects.count(), 4)
 
     def test_an_omitted_parameter_equals_the_default_of_the_model(self):
         """A proposal which omits what the model would default anyway

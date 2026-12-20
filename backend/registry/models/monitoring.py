@@ -881,7 +881,7 @@ class GetCapabilitiesProbe(WebMapServiceProbe, CapabilitiesProbe):
     result_model = GetCapabilitiesProbeResult
 
 
-def _valid_lat_lon_bbox(polygon) -> tuple:
+def _valid_lat_lon_bbox(polygon) -> tuple | None:
     """The (minx, miny, maxx, maxy) of a geographic polygon or ``None`` when
     the geometry does not describe a usable extent."""
     if polygon is None:

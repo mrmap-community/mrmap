@@ -17,10 +17,11 @@ ties document.
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
+from django.contrib.gis.gdal import GDALException
 from django.contrib.gis.geos import Point, Polygon
 from django.test import SimpleTestCase
 from registry.models.metadata import MimeType, ReferenceSystem
-from registry.models.monitoring import GetMapProbe
+from registry.models.monitoring import GetMapProbe, _valid_lat_lon_bbox
 from registry.ows_lib.wms.wms import WebMapServiceClient
 
 

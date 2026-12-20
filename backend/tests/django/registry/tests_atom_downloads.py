@@ -25,6 +25,7 @@ authority for a link because links are not persisted.
 """
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from xml.sax.saxutils import escape
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
@@ -66,6 +67,20 @@ LAYER_61681 = ('https://gdi.example.org/wfs?service=WFS&version=2.0.0'
 LAYER_61689 = ('https://gdi.example.org/wfs?service=WFS&version=2.0.0'
                '&request=GetFeature&typename=de_example%3A61689')
 
+#: the three urls above in the form the resolver answers them: the url of a
+#: source is its identity, which lower cases scheme and host, drops the
+#: fragment and sorts the query parameters, so it is not the linkage of the
+#: document character for character
+WFS_GET_FEATURE_IDENTITY = (
+    'https://gdi.example.org/wfs?request=GetFeature&service=WFS'
+    '&typename=de_example_fluren&version=2.0.0')
+LAYER_61681_IDENTITY = (
+    'https://gdi.example.org/wfs?request=GetFeature&service=WFS'
+    '&typename=de_example%3A61681&version=2.0.0')
+LAYER_61689_IDENTITY = (
+    'https://gdi.example.org/wfs?request=GetFeature&service=WFS'
+    '&typename=de_example%3A61689&version=2.0.0')
+
 GMD_NAMESPACES = (
     'xmlns:gmd="http://www.isotc211.org/2005/gmd"'
     ' xmlns:gco="http://www.isotc211.org/2005/gco"'
@@ -76,6 +91,17 @@ _CODE_LIST = ('http://www.isotc211.org/2005/resources/Codelist/'
               'gmxCodelists.xml')
 
 
+def _xml(value):
+    """A value as the text of an xml element of the documents below.
+
+    The builders paste urls into a document the way an import does, and a
+    query string carries ``&`` (``...?service=WFS&version=2.0.0``): unescaped
+    it is an unterminated entity reference, which makes the whole document
+    ill-formed for ``parse_untrusted`` and answers no link at all.
+    """
+    return escape(str(value), {'"': '&quot;', "'": '&apos;'})
+
+
 def online_link(url, function=None, protocol=None, profile=None, name=None,
                 description=None):
     """One ``CI_OnlineResource`` as ``ONLINE_LINKS`` of the mapper reads it.
@@ -83,19 +109,19 @@ def online_link(url, function=None, protocol=None, profile=None, name=None,
     The fields are the ones the mapping keeps - everything a document leaves
     out stays absent here, which is what the classification is tested against.
     """
-    parts = [f'<gmd:linkage><gmd:URL>{url}</gmd:URL></gmd:linkage>']
+    parts = [f'<gmd:linkage><gmd:URL>{_xml(url)}</gmd:URL></gmd:linkage>']
     for element, value in (('protocol', protocol),
                            ('applicationProfile', profile),
                            ('name', name),
                            ('description', description)):
         if value is not None:
-            parts.append(f'<gmd:{element}><gco:CharacterString>{value}'
+            parts.append(f'<gmd:{element}><gco:CharacterString>{_xml(value)}'
                          f'</gco:CharacterString></gmd:{element}>')
     if function is not None:
         parts.append(
             '<gmd:function><gmd:CI_OnLineFunctionCode'
             f' codeList="{_CODE_LIST}#CI_OnLineFunctionCode"'
-            f' codeListValue="{function}">{function}'
+            f' codeListValue="{_xml(function)}">{_xml(function)}'
             '</gmd:CI_OnLineFunctionCode></gmd:function>')
     return ('<gmd:onLine><gmd:CI_OnlineResource>' + ''.join(parts)
             + '</gmd:CI_OnlineResource></gmd:onLine>')
@@ -103,7 +129,7 @@ def online_link(url, function=None, protocol=None, profile=None, name=None,
 
 def _responsible_party(organisation):
     return ('<gmd:CI_ResponsibleParty><gmd:organisationName>'
-            f'<gco:CharacterString>{organisation}</gco:CharacterString>'
+            f'<gco:CharacterString>{_xml(organisation)}</gco:CharacterString>'
             '</gmd:organisationName></gmd:CI_ResponsibleParty>')
 
 
@@ -145,10 +171,11 @@ def dataset_document(identifier, links=(), distributor_links=(), bbox=None):
             + '</gmd:MD_DigitalTransferOptions></gmd:distributorTransferOptions>'
             '</gmd:MD_Distributor></gmd:distributor>'
             '</gmd:MD_Distribution></gmd:distributionInfo>')
+    text = _xml(identifier)
     return (
         f'<gmd:MD_Metadata {GMD_NAMESPACES}>'
         '<gmd:fileIdentifier>'
-        f'<gco:CharacterString>{identifier}</gco:CharacterString>'
+        f'<gco:CharacterString>{text}</gco:CharacterString>'
         '</gmd:fileIdentifier>'
         '<gmd:hierarchyLevel><gmd:MD_ScopeCode'
         f' codeList="{_CODE_LIST}#MD_ScopeCode" codeListValue="dataset">'
@@ -156,10 +183,10 @@ def dataset_document(identifier, links=(), distributor_links=(), bbox=None):
         f'<gmd:contact>{_responsible_party("Herausgeber")}</gmd:contact>'
         '<gmd:identificationInfo><gmd:MD_DataIdentification>'
         '<gmd:citation><gmd:CI_Citation>'
-        f'<gmd:title><gco:CharacterString>{identifier}</gco:CharacterString>'
+        f'<gmd:title><gco:CharacterString>{text}</gco:CharacterString>'
         '</gmd:title>'
         '<gmd:identifier><gmd:MD_Identifier><gmd:code>'
-        f'<gco:CharacterString>{identifier}</gco:CharacterString></gmd:code>'
+        f'<gco:CharacterString>{text}</gco:CharacterString></gmd:code>'
         '</gmd:MD_Identifier></gmd:identifier>'
         '</gmd:CI_Citation></gmd:citation>'
         f'<gmd:pointOfContact>{_responsible_party("Stelle")}'
@@ -368,7 +395,7 @@ class DatasetDownloadResolverTests(TestCase):
         self.assertEqual(len(descriptor.sources), 2)
         self.assertEqual(
             [source.url for source in descriptor.sources],
-            [LAYER_61681, LAYER_61689])
+            [LAYER_61681_IDENTITY, LAYER_61689_IDENTITY])
         self.assertEqual(
             [source.source_id for source in descriptor.sources],
             [f'{record.pk}:src:1', f'{record.pk}:src:2'])
@@ -419,7 +446,7 @@ class DatasetDownloadResolverTests(TestCase):
                               protocol='OGC:WFS-2.0.0-http-get-feature')]))
         descriptor, = self.descriptors()
         source, = descriptor.sources
-        self.assertEqual(source.url, WFS_GET_FEATURE)
+        self.assertEqual(source.url, WFS_GET_FEATURE_IDENTITY)
         self.assertEqual(descriptor.sources[0].representations[0].name, 'WFS')
         self.assertEqual(descriptor.dataset_uuid, str(record.pk))
 
@@ -517,7 +544,7 @@ class DatasetDownloadResolverTests(TestCase):
         self.visible('rr', document=dataset_document(
             'de.mrmap.rr',
             links=[download_link('https://example.org/rr/fluren.zip')]),
-            access_constraints=None, use_limitation=None, licence=None)
+            access_constraints='', use_limitation='', licence=None)
         self.assertEqual(self.descriptors(), [])
 
         record = DatasetMetadataRecord.objects.get(code='rr')
@@ -533,7 +560,7 @@ class DatasetDownloadResolverTests(TestCase):
         self.visible('rr', document=dataset_document(
             'de.mrmap.rr',
             links=[download_link('https://example.org/rr/fluren.zip')]),
-            access_constraints=None, licence=self.open_data)
+            access_constraints='', licence=self.open_data)
         descriptor, = self.descriptors()
         licence = descriptor.rights.licence
         self.assertEqual(licence.name, 'CC BY 4.0')

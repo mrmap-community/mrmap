@@ -96,6 +96,15 @@ import time
 import urllib.error
 import urllib.request
 
+# the percentile definition is the load tool's own (http_process_bench.py of
+# #1617, stdlib only and already invoked by this driver): one nearest-rank
+# definition shared by the raw phase records and the driver's aggregation, so
+# the report's tables and its rows can never disagree about what p95 means
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from http_process_bench import percentile as _percentile  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_ARMS_FILE = os.path.join(
     "docs", "source", "development", "evidence", "observability-1777-arms.json")
@@ -428,8 +437,18 @@ class Stack:
         staging = os.path.join(self.tree, "backend", "observability-bench",
                                "loader")
         os.makedirs(staging, exist_ok=True)
-        os.chmod(staging, 0o777)
-        shutil.copyfile(bench, os.path.join(staging, "http_process_bench.py"))
+        # 0o755: the loader runs as the host user (see load_argv's --user, the
+        # same convention scripts/task_perf_runner.sh uses for its workload
+        # container), so nothing here needs a group or world bit - and a
+        # world-writable directory would let any local account swap the
+        # script the next `compose exec` runs with the backend container's
+        # privileges
+        os.chmod(staging, 0o755)
+        target = os.path.join(staging, "http_process_bench.py")
+        shutil.copyfile(bench, target)
+        # the copy is read and executed by the container, never written to;
+        # an explicit mode keeps it out of the creating user's umask
+        os.chmod(target, 0o755)
         self.loader_staging = staging
         return staging
 
@@ -461,14 +480,23 @@ class Stack:
         modes therefore run the SAME script and write records the same reader
         reads; only the network path of the request differs, which is exactly
         what has to be switchable.
+
+        ``--user`` is the host's own uid and gid, the convention
+        ``scripts/task_perf_runner.sh`` already uses for its workload
+        container: the image ends as ``mrmapuser`` (1000), which on a host
+        whose developer has any other uid could not write its records into the
+        bind-mounted directory the run created, and would leave them owned by
+        someone the operator cannot delete. Running as the host user is what
+        lets the staging directory stay 0o755 instead of world-writable.
         """
         if self.loader_mode != "stack":
             return [sys.executable, bench, subcommand] + [str(a) for a in arguments]
-        return (self.compose_command("exec", "-T", "backend", "python3",
-                                     self.container_path(os.path.join(
-                                         self.loader_staging,
-                                         "http_process_bench.py")),
-                                     subcommand)
+        return (self.compose_command(
+                    "exec", "-T", "--user", "%s:%s" % (os.getuid(), os.getgid()),
+                    "backend", "python3",
+                    self.container_path(os.path.join(
+                        self.loader_staging, "http_process_bench.py")),
+                    subcommand)
                 + [str(a) for a in arguments])
 
     def websocket_token(self, bench, base, log_write, protocol, cell_name):
@@ -644,7 +672,12 @@ class Stack:
         self.compose("stop", *services, check=False)
 
     def down(self):
-        self.compose("down", "--remove-orphans", check=False)
+        # no --remove-orphans: compose matches orphans by compose-file path
+        # and not by project, and this tool runs from the same committed
+        # files as the developer's stack - the exact scenario AGENTS.md
+        # forbids ("once wiped a foreign stack despite an exact -p"). A plain
+        # down is project-scoped by -p, which is all a run of this tool owns.
+        self.compose("down", check=False)
 
     def inventory(self, service, paths):
         """Kilobytes and file counts below ``paths``, asked inside ``service``.
@@ -963,7 +996,12 @@ def run_celery_cell(args, arm, cell, stack, out, protocol):
     if os.path.isdir(checkout):
         shutil.rmtree(checkout)
     os.makedirs(checkout, exist_ok=True)
-    os.chmod(checkout, 0o777)
+    # 0o755: task_perf_runner.sh runs its workload container with
+    # ``--user $(id -u):$(id -g)`` - the host's own identity, because the
+    # image ends as mrmapuser (1000) and could not otherwise write the bind
+    # mount - so the records this directory receives are written by this very
+    # uid and need no group or world bit
+    os.chmod(checkout, 0o755)
 
     knobs = dict(arm.get("celery_env") or {})
     env = dict(os.environ)
@@ -1507,13 +1545,6 @@ def http_summary(records):
     return rows
 
 
-def _percentile(values, quantile):
-    if not values:
-        return None
-    index = min(len(values) - 1, max(0, math.ceil(quantile * len(values)) - 1))
-    return values[index]
-
-
 def _mean(values):
     return round(sum(values) / len(values), 6) if values else None
 
@@ -1863,17 +1894,30 @@ def cmd_verify(args, data):
     return 0
 
 
+def cleanup_command(compose_files, project):
+    """The exact ``docker compose`` teardown of one project of this tool.
+
+    Built as a function so the suite can inspect the command line: a plain
+    ``down`` scoped by ``-p`` and never the orphan-sweeping flag - compose
+    matches orphans by compose-file path and not by project, so that flag
+    would sweep containers of another stack started from the same committed
+    files (the incident AGENTS.md records). A run of this tool owns only its
+    project, and a plain down removes exactly that.
+    """
+    command = ["docker", "compose"]
+    for path in compose_files:
+        command += ["-f", path]
+    return command + ["-p", project, "down"]
+
+
 def cmd_cleanup(args, data):
     project = args.project
     if not project.startswith(PROJECT_PREFIX):
         raise BenchError("--project %s does not look like a project this tool"
                          " creates (expected %s*): only a project this tool created"
                          " may be removed by it" % (project, PROJECT_PREFIX))
-    command = ["docker", "compose"]
-    for path in args.compose_file or [
-            data["protocol"]["compose_files"]["production"][0]]:
-        command += ["-f", path]
-    run(command + ["-p", project, "down", "--remove-orphans"],
+    run(cleanup_command(args.compose_file or [
+            data["protocol"]["compose_files"]["production"][0]], project),
         cwd=os.path.abspath(args.stack_tree), check=False)
     say("removed the stack of %s" % project)
     return 0

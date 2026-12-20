@@ -4,7 +4,8 @@
   "parent": 1775,
   "adr": "docs/architecture/decisions/ADR-0003-low-overhead-observability.md",
   "inspected_on": "2026-11-27",
-  "baseline_develop_sha": "f9caba88063db48cb2ec4fc7ab374070c7973d13",
+  "authored_at_develop_sha": "f9caba88063db48cb2ec4fc7ab374070c7973d13",
+  "authored_at_develop_note": "The develop commit this protocol file was authored and inspected against on the date above - when the arms, cells and knobs were read out of the code. It is NOT the revision the recorded sittings stood on: that question is answered once, in the git block of observability-1777-results.json, by measured_against_develop_sha. The two answer different questions and are deliberately named apart (review of #2025): this file is consulted while authoring and verifying the protocol, the results git block while reproducing a measurement.",
   "purpose": "The arms, workload cells and repetition protocol of the legacy observability baseline. Every number in observability-1777-baseline.json was produced by `scripts/observability_bench.py run` against THIS file, and the run manifest carries its digest; `verify` refuses a run whose file differs. The two arms differ ONLY in celery_env (and, for the reference arm, in the one middleware its knob takes out of the web tier), which is what makes their difference the overhead answer rather than a difference in work.",
   "protocol": {
     "compose_project": "mrmap-issue-1777-bench",

@@ -7,7 +7,8 @@
   "status": "tooling verification, not the baseline of record",
   "purpose": "The matched-pair protocol, its arms and its budgets are recorded in observability-1777-arms.json and observability-1777-budgets.json. This file records what was actually run against them, from which commit, with which exact command, what came back, and what is still owed before a figure may be quoted as the legacy baseline. It is a record of a run, not a results table to compare against: see limitations.",
   "git": {
-    "baseline_develop_sha": "b333e15c15db5abf724ba34fd800b475ccfda403",
+    "measured_against_develop_sha": "b333e15c15db5abf724ba34fd800b475ccfda403",
+    "measured_against_develop_note": "The develop commit the measured pair stood on - the baseline of the measurement. The arms file separately records authored_at_develop_sha, the develop its protocol was authored against; the two fields ask different questions and once shared the name baseline_develop_sha across the two files, which the review of #2025 flagged as a self-contradicting record.",
     "measured_revisions": [
       "922a2f0157",
       "ea756354df"
@@ -174,26 +175,36 @@
     "The memory dimension came back empty on both arms: the sampler recorded every container of the project in lost_containers and read no cgroup at all. verify passed it, because it guarded the runtime and http tables and not the memory table - now fixed, and the same artifacts refuse today."
   ],
   "budget_verdicts": {
+    "provenance": "A hand-curated summary of the baseline.json written by `python3 scripts/observability_bench.py baseline --in <run dir>` for this sitting - the numbers were copied from its 'verdicts' list, they are not re-derived here. The pass and fail entries carry the tool's per-verdict field names (arm, cell, metric, ratio, max_ratio, detail), so the two documents are mechanically comparable; 'interpretation' is the one prose key this record adds and the only field judge() does not emit. The tool's list also carries reference and value per verdict, and one detail per skip rather than the aggregate skip_reason prose below. Refresh through the tool, do not hand-edit the numbers.",
     "reference_arm": "diagnostics-off",
     "checks": 13,
     "pass": [
       {
+        "arm": "legacy-shipped",
+        "cell": "service-list",
         "metric": "http.load.p95_ms",
         "ratio": 1.0388,
-        "max_ratio": 1.35
+        "max_ratio": 1.35,
+        "detail": "legacy-shipped/service-list.http.load.p95_ms over diagnostics-off/service-list.http.load.p95_ms = x1.0388 (limit x1.35)"
       },
       {
+        "arm": "legacy-shipped",
+        "cell": "service-list",
         "metric": "http.load.peer_p95_ms",
         "ratio": 0.9066,
-        "max_ratio": 1.5
+        "max_ratio": 1.5,
+        "detail": "legacy-shipped/service-list.http.load.peer_p95_ms over diagnostics-off/service-list.http.load.peer_p95_ms = x0.9066 (limit x1.5)"
       }
     ],
     "fail": [
       {
+        "arm": "legacy-shipped",
+        "cell": "service-list",
         "metric": "http.load.rps",
         "ratio": 1.1269,
         "max_ratio": 1.0,
-        "meaning": "Not a claim that the detector makes the web tier faster. The budgets file defines this wire the other way round on purpose: rps is inverse-cost, so an arm delivering more per second than the same work with the detector off is the signal that the two arms were not comparable. At repeats=1 and warmup_requests=8 there is no coefficient of variation to weigh it against, so this reading says the run was too small to settle anything, which is what the limitations record. It is kept rather than dropped because refuse-an-exceeded-budget is the behaviour under test."
+        "detail": "legacy-shipped/service-list.http.load.rps over diagnostics-off/service-list.http.load.rps = x1.1269 (limit x1.0)",
+        "interpretation": "Not a claim that the detector makes the web tier faster. The budgets file defines this wire the other way round on purpose: rps is inverse-cost, so an arm delivering more per second than the same work with the detector off is the signal that the two arms were not comparable. At repeats=1 and warmup_requests=8 there is no coefficient of variation to weigh it against, so this reading says the run was too small to settle anything, which is what the limitations record. It is kept rather than dropped because refuse-an-exceeded-budget is the behaviour under test."
       }
     ],
     "skipped": 10,

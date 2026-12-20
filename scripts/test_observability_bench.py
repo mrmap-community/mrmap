@@ -30,14 +30,25 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
 TOOL = SCRIPTS / "observability_bench.py"
+LOAD_TOOL = SCRIPTS / "http_process_bench.py"
 EVIDENCE = ROOT / "docs" / "source" / "development" / "evidence"
+INVENTORY = ROOT / "docs" / "source" / "development" / "observability-inventory.md"
 ARMS = EVIDENCE / "observability-1777-arms.json"
 BUDGETS = EVIDENCE / "observability-1777-budgets.json"
+RESULTS_RECORD = EVIDENCE / "observability-1777-results.json"
 
 _loader = importlib.machinery.SourceFileLoader("observability_bench", str(TOOL))
 _spec = importlib.util.spec_from_loader("observability_bench", _loader)
 OB = importlib.util.module_from_spec(_spec)
 _loader.exec_module(OB)
+
+# the load tool whose percentile definition the driver shares (#1617) - the
+# same stdlib-only promise, loaded the same way to pin the sharing
+_load_loader = importlib.machinery.SourceFileLoader("http_process_bench",
+                                                    str(LOAD_TOOL))
+_load_spec = importlib.util.spec_from_loader("http_process_bench", _load_loader)
+HPB = importlib.util.module_from_spec(_load_spec)
+_load_loader.exec_module(HPB)
 
 RESULTS = []
 SKIPS = []
@@ -237,6 +248,15 @@ def test_statistics():
     assert OB._cv([0.0, 0.0]) is None, "a mean of zero has no relative spread"
     assert abs(OB._cv([1.0, 3.0]) - 0.7071) < 1e-3, \
         "sample sd 1.4142 over a mean of 2"
+    # the driver must not own a second percentile definition: it reads the
+    # load tool's (review of #2025 - two definitions of p95 drift apart)
+    assert OB._percentile.__module__ == "http_process_bench", \
+        "the driver aggregates with its own percentile, not the load tool's"
+    for fixture in ([], [3.0], [2.0, 1.0], [1.0, 1.0, 2.0, 2.0],
+                    [5.0, 4.0, 1.0], values):
+        for q in (0.5, 0.95, 0.99):
+            assert OB._percentile(list(fixture), q) == HPB.percentile(list(fixture), q), \
+                "the two definitions disagree on %s at q=%s" % (fixture, q)
 
 
 @check("celery rows aggregate repeats, outcomes and the sql contract column")
@@ -523,7 +543,11 @@ def test_stack_loader_argv():
     joined = " ".join(stack.load_argv(bench, "load", "--requests", "10"))
     assert joined.startswith("docker compose -f "), joined
     assert "-p mrmap-issue-1777-x" in joined, joined
-    assert " exec -T backend python3 " in joined, joined
+    # the phase runs as the host's own uid - the convention of
+    # scripts/task_perf_runner.sh, and what keeps the staging directory 0o755
+    # instead of world-writable (review of #2025)
+    assert (" exec -T --user %s:%s backend python3 "
+            % (os.getuid(), os.getgid())) in joined, joined
     assert ("/opt/mrmap/observability-bench/loader/http_process_bench.py load"
             in joined), joined
     assert joined.endswith("--requests 10"), joined
@@ -1004,6 +1028,145 @@ def test_budget_ratio():
     assert verdicts[0]["verdict"] == "fail", verdicts
 
 
+# ---------------------------------------------------------------------------
+# the ownership guarantees of #1777: what a run may remove, and who may write
+# ---------------------------------------------------------------------------
+def code_tokens(path):
+    """The tool's source without comments - what the code actually says.
+
+    The ban checks below must not be defeated by (or defeat) an explanatory
+    comment which merely names the forbidden thing.
+    """
+    import tokenize
+    with open(path, "rb") as handle:
+        return " ".join(token.string for token in
+                        tokenize.tokenize(handle.readline)
+                        if token.type not in (tokenize.COMMENT, tokenize.NL))
+
+
+@check("teardown is project-scoped and never removes orphans")
+def test_teardown_scoped():
+    # AGENTS.md: never `down --remove-orphans` - compose matches orphans by
+    # compose-file path and not by project, so the flag sweeps containers of
+    # another stack (the developer's) started from the same committed files
+    stack = OB.Stack(str(ROOT), "mrmap-issue-1777-teardown",
+                     ["docker-compose.yml"], {"name": "diagnostics-off"},
+                     loader="host")
+    down = stack.compose_command("down")
+    assert "--remove-orphans" not in down, down
+    assert "-p" in down and "mrmap-issue-1777-teardown" in down, \
+        "the teardown must name its own project: %s" % down
+    cleanup = OB.cleanup_command(["docker-compose.yml"],
+                                 "mrmap-issue-1777-teardown")
+    assert "--remove-orphans" not in cleanup, cleanup
+    assert cleanup[:2] == ["docker", "compose"], cleanup
+    assert cleanup[-3:] == ["-p", "mrmap-issue-1777-teardown", "down"], cleanup
+    # and no call site may add the flag back, in either direction
+    assert "--remove-orphans" not in code_tokens(str(TOOL)), \
+        "compose matches orphans by path, not project - the flag is banned"
+
+
+@check("staging directories are never world-writable")
+def test_no_world_writable_staging():
+    # the staged loader and the celery workload files are executed inside the
+    # measured container; a world-writable directory lets any local account
+    # swap what the container then runs (review of #2025)
+    assert "0o777" not in code_tokens(str(TOOL)), \
+        "chmod 0o777 on a directory the container executes from"
+    stack = OB.Stack(str(ROOT), "mrmap-issue-1777-mode",
+                     ["docker-compose.yml"], {"name": "diagnostics-off"},
+                     loader="stack")
+    stack.loader_mode = "stack"
+    staging = stack.stage_loader(str(LOAD_TOOL))
+    try:
+        mode = os.stat(staging).st_mode
+        assert not mode & 0o002, \
+            "the staging dir is world-writable: %o" % (mode & 0o777)
+        script_mode = os.stat(os.path.join(staging, "http_process_bench.py")
+                              ).st_mode
+        assert not script_mode & 0o002, \
+            "the staged script is world-writable: %o" % (script_mode & 0o777)
+        # the reason no bit is needed: the phase runs as the host's own uid,
+        # the convention scripts/task_perf_runner.sh uses for its workload
+        # container - which is what makes a 0o755 staging dir enough
+        argv = stack.load_argv(str(LOAD_TOOL), "probe", "--base", "x")
+        assert "--user" in argv, \
+            "the staged loader runs as the image user and cannot write 0o755: %s" % argv
+        assert argv[argv.index("--user") + 1] == "%s:%s" % (os.getuid(), os.getgid())
+    finally:
+        shutil.rmtree(os.path.join(str(ROOT), "backend", "observability-bench"),
+                      ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# the committed evidence record of #1777
+# ---------------------------------------------------------------------------
+@check("the evidence files answer the baseline SHA question once each")
+def test_evidence_sha_fields():
+    # one ambiguous field name across two files is a self-contradicting
+    # record (review of #2025): each question gets its own named field
+    arms = json.loads(ARMS.read_text())
+    record = json.loads(RESULTS_RECORD.read_text())
+    assert "baseline_develop_sha" not in arms, \
+        "the ambiguous name is back in the arms file"
+    assert "baseline_develop_sha" not in record.get("git", {}), \
+        "the ambiguous name is back in the results record"
+    authored = arms.get("authored_at_develop_sha", "")
+    measured = record.get("git", {}).get("measured_against_develop_sha", "")
+    for sha in (authored, measured):
+        assert len(sha) == 40 and all(c in "0123456789abcdef" for c in sha), \
+            "not a develop sha: %r" % sha
+    # and the inventory says what each one means
+    inventory = INVENTORY.read_text()
+    assert "authored_at_develop_sha" in inventory, \
+        "the arms file's SHA question is undocumented"
+    assert "measured_against_develop_sha" in inventory, \
+        "the results record's SHA question is undocumented"
+
+
+@check("the committed results record is comparable with what judge emits")
+def test_results_record_shape():
+    # the record is a hand-curated summary of the tool's baseline.json (it
+    # carries prose the tool cannot emit); what must hold is that it says so,
+    # counts itself against the budgets file, and uses the field names of the
+    # tool's per-verdict objects so the two are mechanically comparable
+    record = json.loads(RESULTS_RECORD.read_text())
+    verdicts = record["budget_verdicts"]
+    budgets = OB.load_json(str(BUDGETS), "budget file")
+    assert verdicts["checks"] == len(budgets["budgets"]), \
+        "the record counts checks against something other than the budgets file"
+    assert verdicts["checks"] == (len(verdicts["pass"]) + len(verdicts["fail"])
+                                  + verdicts["skipped"]), verdicts
+    assert "hand-curated" in verdicts.get("provenance", "") \
+        and "baseline.json" in verdicts.get("provenance", ""), \
+        "the record must declare itself a summary of the tool's baseline.json"
+    inventory = INVENTORY.read_text()
+    assert "hand-curated" in inventory and "baseline.json" in inventory, \
+        "the inventory must mark the record as the tool's hand-curated summary"
+    # the shape the tool really emits, from judge() over a fixture cell
+    payload = {"reference_arm": "diagnostics-off",
+               "cells": {"service-list": {
+                   "diagnostics-off": {"http": {"load": {"p95_ms": 100.0}}},
+                   "legacy-shipped": {"http": {"load": {"p95_ms": 103.9}}}}},
+               "budgets": [{"cell": "service-list", "metric": "http.load.p95_ms",
+                            "max_ratio": 1.35}]}
+    emitted = OB.judge(payload, {})[0]
+    comparable = {"arm", "cell", "metric", "ratio", "max_ratio", "detail"}
+    assert comparable <= set(emitted), emitted
+    for entry in verdicts["pass"] + verdicts["fail"]:
+        # the record's own prose key is the only thing judge() does not emit
+        assert set(entry) <= set(emitted) | {"interpretation"}, \
+            "a committed verdict carries keys judge() never emits: %s" % entry
+        assert comparable <= set(entry), \
+            "a committed verdict is missing judge()'s comparable fields: %s" % entry
+        if entry in verdicts["pass"]:
+            assert entry["ratio"] <= entry["max_ratio"], \
+                "a pass disagrees with its own ceiling: %s" % entry
+        else:
+            assert entry["ratio"] > entry["max_ratio"], \
+                "a fail is under its own ceiling: %s" % entry
+
+
 @check("the tool stays host-side: stdlib only, no backend imports")
 def test_no_application_imports():
     text = TOOL.read_text()
@@ -1015,6 +1178,12 @@ def test_no_application_imports():
         assert "django" not in stripped.lower(), stripped
     allowed = {"argparse", "hashlib", "json", "math", "os", "re", "shutil",
                "subprocess", "sys", "time", "urllib"}
+    # the one sibling in scripts/ the driver reads a definition from (the
+    # shared nearest-rank percentile): stdlib-only itself, checked below
+    allowed.add("http_process_bench")
+    sibling_allowed = {"argparse", "base64", "datetime", "hashlib", "http",
+                       "json", "os", "socket", "struct", "sys", "threading",
+                       "time", "urllib"}
     import ast
     tree = ast.parse(text)
     for node in ast.walk(tree):
@@ -1022,7 +1191,20 @@ def test_no_application_imports():
             for alias in node.names:
                 assert alias.name.split(".")[0] in allowed, alias.name
         elif isinstance(node, ast.ImportFrom):
-            assert (node.module or "").split(".")[0] in allowed, node.module
+            root = (node.module or "").split(".")[0]
+            assert root in allowed, node.module
+            if root == "http_process_bench":
+                # importing the load tool must not smuggle imports into the
+                # driver, so the sibling is held to the same stdlib rule
+                sibling = ast.parse(LOAD_TOOL.read_text())
+                for sub in ast.walk(sibling):
+                    if isinstance(sub, ast.Import):
+                        for alias in sub.names:
+                            assert alias.name.split(".")[0] \
+                                in sibling_allowed, alias.name
+                    elif isinstance(sub, ast.ImportFrom):
+                        assert (sub.module or "").split(".")[0] \
+                            in sibling_allowed, sub.module
 
 
 # ---------------------------------------------------------------------------
@@ -1164,6 +1346,10 @@ def main():
     test_verify_happy_and_budget()
     test_budget_skip_not_pass()
     test_budget_ratio()
+    test_teardown_scoped()
+    test_no_world_writable_staging()
+    test_evidence_sha_fields()
+    test_results_record_shape()
     test_no_application_imports()
 
     failed = [row for row in RESULTS if not row[1]]

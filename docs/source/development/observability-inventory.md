@@ -233,6 +233,17 @@ The protocol is data, and a run is named by its digest rather than by remembered
 shell history: [arms and cells](evidence/observability-1777-arms.json),
 [budget ceilings](evidence/observability-1777-budgets.json),
 [what was measured, from which SHA, and what is still owed](evidence/observability-1777-results.json).
+The two SHA fields answer two questions and are named apart on purpose:
+`authored_at_develop_sha` in the arms file is the develop commit the protocol
+was authored and inspected against, and `git.measured_against_develop_sha` in
+the results file is the develop commit the measured pair stood on. The results
+record is a hand-curated summary of the `baseline.json` emitted by
+`observability_bench.py baseline` for that sitting - its `budget_verdicts`
+entries carry the same field names (`arm`, `cell`, `metric`, `ratio`,
+`max_ratio`, `detail`) as the per-verdict objects of the tool's `verdicts`
+list, so the committed numbers are mechanically comparable with what the
+committed `judge()` computes; refresh it through the tool, never by editing
+numbers by hand.
 
 ```bash
 python3 scripts/observability_bench.py run --arm diagnostics-off --profile dev

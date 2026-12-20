@@ -7,6 +7,19 @@ Green CI and the component tests of this PR are explicitly insufficient
 evidence per the issue itself ("mocks alone are insufficient", "green CI
 alone is insufficient").
 
+## PR closure (pre-merge requirement)
+
+The pull request body must **not** carry a closing keyword (`Closes`/`Fixes`/
+`Resolves` + `#2000`): merging would auto-close the open acceptance task
+while items 1–7 below still have no evidence, bypassing the mandated
+maintainer evidence review and misleading the #1813 closure chain. The body
+references the issue non-closing instead:
+
+> Refs #2000 — acceptance stays open per frontend/e2e/dashboard-acceptance-2000.md
+
+#2000 is closed only by the maintainer, after the real-browser evidence for
+items 1–6 has been produced and reviewed.
+
 ## What this PR delivers
 
 The code deliverable of the issue: the integration-level spec

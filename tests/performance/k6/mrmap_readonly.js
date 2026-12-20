@@ -109,9 +109,15 @@ export const options = {
 export function setup() {
   for (const endpoint of PLAN) preflightJourney(endpoint);
   if (!needsIdentities) return { tokens: [] };
-  // the fixed scenario is the one the issue promises 20 distinct
-  // non-superuser identities to; the duration run shares what is seeded
-  const required = wanted('fixed') ? FIXED_VUS : 1;
+  // every concurrent VU reads as an identity of its own: `fixed` is the
+  // scenario the issue promises 20 distinct seeded non-superuser identities
+  // to, and `load` puts LOAD_VUS of them on the wire at once. Asking for one
+  // token only would let a single credential masquerade as the whole width
+  // of the run, which is the client the scenario does not measure.
+  const required = Math.max(
+    wanted('fixed') ? FIXED_VUS : 0,
+    wanted('load') ? LOAD_VUS : 0
+  );
   return loginAll(configuredIdentities(), required, SCENARIO === 'all' ? 'fixed+load' : SCENARIO);
 }
 

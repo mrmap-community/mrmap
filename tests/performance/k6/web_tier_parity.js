@@ -15,14 +15,16 @@
  *                  keywords*3,wms*2,harvesting-jobs*1) over keep-alive
  *                  VUs, the request count verifiable via the executor
  *                  (per-vu-iterations, `--requests`/`--concurrency` of
- *                  the legacy generator translated to VUs x iterations).
+ *                  the legacy generator translated to VUs x
+ *                  `ceil(requests / VUs)` whole rounds).
  * * `peer`       - #1032's neighbour probe: one VU asking the unrouted
  *                  `/__cheap_peer__` every `MRMAP_PEER_INTERVAL` seconds
  *                  for the phase (constant-vus): a request that does no
  *                  work must stay a fast 404 next to the load.
  * * `websockets` - `MRMAP_WS_COUNT` sockets on `/ws/default/`, each
  *                  authenticated with a fresh single-use ticket (#1472)
- *                  minted from one of the run's knox tokens and held for
+ *                  minted from one of the run's knox tokens, opened with
+ *                  the Origin header a browser would send and held for
  *                  `MRMAP_WS_HOLD`, pinged, then closed - the RFC 6455
  *                  client is k6/ws, not a re-implementation.
  *
@@ -44,11 +46,15 @@ import {
   wsSocketUrl,
   wsLegacySocketUrl,
 } from './lib/auth.js';
+import { WS_ORIGIN } from './lib/target.js';
 
 // ---- the knobs of the phase (README owns the commands) ----
 const PARITY_PLAN = __ENV.MRMAP_PARITY_PLAN || 'keywords:3,wms:2,harvesting-jobs:1';
 const PARITY_VUS = Number(__ENV.MRMAP_PARITY_VUS || 16);
-const PARITY_REQUESTS = Number(__ENV.MRMAP_PARITY_REQUESTS || 3000);
+// the "api-load-ws" phase of http-process-profiles.rst runs
+// --requests 1500 --concurrency 16; the executor rounds that up to whole
+// rounds (16 x ceil(1500/16) = 1504), which the iterations threshold judges
+const PARITY_REQUESTS = Number(__ENV.MRMAP_PARITY_REQUESTS || 1500);
 const PARITY_ITERATIONS = Math.ceil(PARITY_REQUESTS / PARITY_VUS);
 const PEER_ENDPOINT = __ENV.MRMAP_PEER_ENDPOINT || 'peer';
 const PEER_INTERVAL = Number(__ENV.MRMAP_PEER_INTERVAL || 0.25);
@@ -152,7 +158,13 @@ export function websocketsRound(data) {
   const url = WS_AUTH === 'ticket' ? wsSocketUrl(mintWsTicket(token)) : wsLegacySocketUrl(token);
   const res = ws.connect(
     url,
-    { tags: { route: 'ws', journey: 'websockets' } },
+    {
+      tags: { route: 'ws', journey: 'websockets' },
+      // the header every browser handshake carries and the one
+      // AllowedHostsOriginValidator of asgi.py judges; without it the run
+      // measures a request shape no browser makes
+      headers: { Origin: WS_ORIGIN },
+    },
     (socket) => {
       socket.on('message', () => {
         /* the server side may push background-process messages; reading

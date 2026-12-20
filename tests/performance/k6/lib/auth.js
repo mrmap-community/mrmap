@@ -11,14 +11,17 @@
  *   a production stack, so the ticket is the default and `?token=` only
  *   exists as the documented development fallback (`MRMAP_WS_AUTH=token`).
  *
- * Two live constraints shape the helpers:
+ * Two live constraints of #1450 shape the helpers, one per design decision:
  *
  * * the login endpoints answer at most 30 attempts a minute per client
- *   (`accounts/throttling.py`, #1450), so a run which logs in N identities
- *   paces its logins by `MRMAP_LOGIN_SPACING` seconds;
- * * knox keeps at most 5 live tokens per user (#1450), so exactly one
- *   token is minted per identity, in the single global `setup()`, and is
- *   then shared by every scenario of the run - never logged in per VU.
+ *   (`accounts/throttling.py`), so a run which logs in N identities paces
+ *   its logins by `MRMAP_LOGIN_SPACING` seconds;
+ * * `REST_KNOX["TOKEN_LIMIT_PER_USER"]` is 5 (`MrMap/settings.py`): at that
+ *   many unexpired tokens for one user knox's login endpoint answers its own
+ *   403 and issues nothing - it refuses, it does not evict. Exactly one
+ *   token is therefore minted per identity, in the single global `setup()`,
+ *   and is then shared by every scenario of the run; a login per VU would
+ *   spend both budgets for no measured benefit.
  *
  * A token is a secret: it travels in headers only, never in a URL, and it
  * is never a tag value, so no metric, summary or error string can echo it.

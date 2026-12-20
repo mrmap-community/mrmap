@@ -17,6 +17,7 @@ passes, 1 with the failed ones listed.
 """
 
 import base64
+import http.client
 import json
 import os
 import re
@@ -173,6 +174,143 @@ def test_ticket_first_ws_flow():
     )
 
 
+def _raw_handshake(port, path, headers):
+    """Bare HTTP/1.1 upgrade request with exactly these headers, bypassing
+    any ws client so a handshake missing its Origin can be tested at all."""
+    key = base64.b64encode(os.urandom(16)).decode()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.putrequest("GET", path)
+        conn.putheader("Upgrade", "websocket")
+        conn.putheader("Connection", "Upgrade")
+        conn.putheader("Sec-WebSocket-Key", key)
+        conn.putheader("Sec-WebSocket-Version", "13")
+        for name, value in headers.items():
+            conn.putheader(name, value)
+        conn.endheaders()
+        response = conn.getresponse()
+        status = response.status
+        if status != 101:  # a 101 keeps the socket, there is no body to drain
+            response.read()
+        return status
+    except OSError as exc:
+        return "error: %s" % exc
+    finally:
+        conn.close()
+
+
+def _stub_login(port, user, password):
+    """One knox style token of the stub, the same call the workload makes."""
+    basic = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(
+            "POST", "/api/auth/login", headers={"Authorization": "Basic " + basic}
+        )
+        response = conn.getresponse()
+        return json.loads(response.read().decode() or "{}").get("token", "")
+    except OSError:
+        return ""
+    finally:
+        conn.close()
+
+
+def test_stub_refuses_foreign_ws_origin():
+    """The harness decision of #1881: the stub judges the handshake like the
+    AllowedHostsOriginValidator of MrMap/asgi.py does, so a workload that
+    stopped sending Origin cannot go green against it. The credential is a
+    valid token here - only the Origin may decide the outcome."""
+    stub = Stub("bench1:pw1", ws_mode="token")
+    try:
+        token = _stub_login(stub.port, "bench1", "pw1")
+        check("stub mints a token for the handshake probe", bool(token))
+        if not token:  # without a credential no handshake verdict means anything
+            return
+        path = "/ws/default/?token=%s" % token
+        same_host = {"Origin": "http://127.0.0.1:%d" % stub.port}
+        check(
+            "stub accepts the matching ws Origin",
+            _raw_handshake(stub.port, path, same_host) == 101,
+        )
+        check(
+            "stub refuses a ws handshake without Origin",
+            _raw_handshake(stub.port, path, {}) == 403,
+        )
+        check(
+            "stub refuses a foreign ws Origin",
+            _raw_handshake(stub.port, path, {"Origin": "http://evil.example"}) == 403,
+        )
+    finally:
+        stub.close()
+
+
+def test_k6_sends_the_ws_origin_header():
+    """The AllowedHostsOriginValidator of MrMap/asgi.py judges the Origin
+    header of the handshake - the legacy generator sends it, k6 must too."""
+    parity = read(K6_DIR / "web_tier_parity.js")
+    check(
+        "k6 parity sends Origin on the ws handshake",
+        re.search(r"ws\.connect\([\s\S]{0,600}Origin:\s*WS_ORIGIN", parity)
+        is not None,
+    )
+    target = read(K6_DIR / "lib" / "target.js")
+    check(
+        "k6 ws origin comes from one validated source",
+        "export const WS_ORIGIN" in target and "MRMAP_WS_ORIGIN" in target,
+    )
+    stub = Stub("bench1:pw1")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp) / "foreign-origin.json"
+            rc, _, err = run_k6(
+                K6_DIR / "web_tier_parity.js",
+                base_env(
+                    stub.base_url,
+                    MRMAP_IDENTITIES="bench1:pw1",
+                    **MINI_PARITY_ENV,
+                    MRMAP_WS_ORIGIN="http://evil.example",
+                ),
+                export=export,
+            )
+            # the same run is green with the default origin, so the refusal
+            # can only come from the header - and it has to show up where the
+            # sockets are judged, not just in some unrelated red
+            check(
+                "k6 parity is red when the origin is foreign",
+                rc not in (0, None),
+                "rc=%s" % rc,
+            )
+            thresholds, summary = thresholds_of(export)
+            check(
+                "k6 parity fails the handshake check of every socket on a "
+                "foreign origin",
+                thresholds.get("checks", {}).get("rate==1.0") is True
+                and summary["metrics"]["checks"].get("fails", 0)
+                >= int(MINI_PARITY_ENV["MRMAP_WS_COUNT"]),
+                json.dumps(summary["metrics"].get("checks", {})),
+            )
+    finally:
+        stub.close()
+    stub = Stub("bench1:pw1")
+    try:
+        rc, _, err = run_k6(
+            K6_DIR / "web_tier_parity.js",
+            base_env(
+                stub.base_url,
+                MRMAP_IDENTITIES="bench1:pw1",
+                **MINI_PARITY_ENV,
+                MRMAP_WS_ORIGIN="evil.example",
+            ),
+        )
+        check(
+            "k6 refuses a malformed MRMAP_WS_ORIGIN",
+            rc not in (0, None) and "MRMAP_WS_ORIGIN" in err,
+            "rc=%s" % rc,
+        )
+    finally:
+        stub.close()
+
+
 def test_readme_pins_and_documents():
     text = read(README)
     check("k6 readme pins exact version", "v%s" % PINNED_K6_VERSION in text)
@@ -192,6 +330,60 @@ def test_readme_pins_and_documents():
         check("k6 readme documents %s" % command_env, command_env in text)
 
 
+LEGACY_GENERATOR = "scripts/http_process_bench.py"
+# everything whose removal would break the #1617 baseline before the parity
+# measurement of #1881 is documented as done
+PARITY_PROTECTED = (
+    LEGACY_GENERATOR,
+    "scripts/test_http_process_bench.py",
+    "scripts/task_perf_bench.py",
+    "scripts/stack_memory_profile",
+    "docs/source/development/http-process-profiles.rst",
+    "docs/source/administration/low-memory-operator-runbook.rst",
+    "backend/notify/",
+    ".github/",
+)
+
+
+def _git(repo, *argv):
+    return subprocess.run(  # nosec B603 - fixed argv, repo history only
+        ["git"] + list(argv),
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def legacy_generator_changed_since_base(repo=ROOT):
+    """Paths of parity protected files changed against the merge base, plus a
+    description of the base that was used.
+
+    The answer is only meaningful with a base: `git status` alone cannot give
+    it, because a fresh CI checkout has the whole branch committed and is
+    therefore always clean (issue #1881 review). Without any revision to
+    compare against the report says so instead of claiming "unchanged".
+    """
+    for base in ("origin/develop", "develop"):
+        try:
+            _git(repo, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+        except subprocess.CalledProcessError:
+            continue
+        listing = _git(repo, "diff", "--name-only", "%s...HEAD" % base)
+        return _protected(listing), base
+    try:
+        listing = _git(repo, "diff", "--name-only", "HEAD~1", "HEAD")
+    except subprocess.CalledProcessError:
+        return [], "unknown (neither develop nor a parent commit is available)"
+    return _protected(listing), "HEAD~1"
+
+
+def _protected(listing):
+    return [
+        path for path in listing.splitlines() if path.startswith(PARITY_PROTECTED)
+    ]
+
+
 def test_legacy_generator_untouched_until_parity():
     # removal is only allowed after the documented parity measurement, so
     # every legacy artifact and consumer must still be in place
@@ -206,6 +398,17 @@ def test_legacy_generator_untouched_until_parity():
         "k6 keeps the low-memory web_bench consumer",
         "http_process_bench" in low_memory,
     )
+    changed, base_desc = legacy_generator_changed_since_base()
+    check(
+        "k6 touched no protected file since %s" % base_desc,
+        not changed,
+        str(changed),
+    )
+    if base_desc.startswith("unknown"):
+        skip(
+            "k6 protected files against a base revision",
+            "%s - only the working tree check could run" % base_desc,
+        )
     modified = subprocess.run(  # nosec B603 - fixed argv, repo status only
         ["git", "status", "--porcelain"],
         cwd=ROOT,
@@ -218,18 +421,8 @@ def test_legacy_generator_untouched_until_parity():
         for line in modified.splitlines()
         if line[:2].strip() and not line.startswith("??")
     ]
-    protected = (
-        "scripts/http_process_bench.py",
-        "scripts/test_http_process_bench.py",
-        "scripts/task_perf_bench.py",
-        "scripts/stack_memory_profile",
-        "docs/source/development/http-process-profiles.rst",
-        "docs/source/administration/low-memory-operator-runbook.rst",
-        "backend/notify/",
-        ".github/",
-    )
-    broken = [path for path in touched if path.startswith(protected)]
-    check("k6 touched no protected file", not broken, str(broken))
+    broken = [path for path in touched if path.startswith(PARITY_PROTECTED)]
+    check("k6 touched no protected file in the working tree", not broken, str(broken))
 
 
 # ------------------------------------------------------------------ live k6
@@ -755,6 +948,242 @@ def test_parity_phase_red_on_token_url_in_production_mode():
         stub.close()
 
 
+def _legacy_flag_claims(text):
+    """Every `--flag` the README presents as the legacy shape: the first
+    column of the parity mapping table plus any table cell that says legacy."""
+    claims = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not (stripped.startswith("|") and stripped.endswith("|")):
+            continue
+        for index, cell in enumerate(
+            [c.strip() for c in stripped.strip("|").split("|")]
+        ):
+            if (index == 0 and cell.startswith("`--")) or "legacy" in cell.lower():
+                claims.update(re.findall(r"(?<![\w-])--\w[\w-]*", cell))
+    return claims
+
+
+def test_readme_legacy_column_names_real_flags():
+    """The legacy column is the migration contract: a flag that the generator
+    does not have (`--plan`, `--peer-path`, `--websockets`) makes the
+    documented comparison impossible to run."""
+    proc = subprocess.run(  # nosec B603 - fixed argv, our own script
+        [sys.executable, str(SCRIPTS / "http_process_bench.py"), "load", "--help"],
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+    )
+    answered = proc.returncode == 0
+    check("legacy generator answers load --help", answered, proc.stderr[-300:])
+    if not answered:
+        return
+    real = set(re.findall(r"(?<!\w)--[\w-]+", proc.stdout))
+    claims = _legacy_flag_claims(read(README))
+    check("README names a legacy parity shape", bool(claims), str(sorted(claims)))
+    unknown = sorted(claims - real)
+    check(
+        "README legacy flags all exist",
+        not unknown,
+        "%s are not flags of `load --help`" % ", ".join(unknown),
+    )
+
+
+def test_readme_token_cap_matches_settings():
+    """Doc truth (#1881 review): the README's login pacing rationale must name
+    the limits the deployment actually configures, not invented ones."""
+    settings = read(ROOT / "backend" / "MrMap" / "settings.py")
+    readme = read(README)
+    cap = re.search(r'"TOKEN_LIMIT_PER_USER":\s*(\d+)', settings)
+    check(
+        "settings configure a knox token cap",
+        cap is not None,
+        "REST_KNOX has no TOKEN_LIMIT_PER_USER",
+    )
+    if cap:
+        check(
+            "README names the knox cap by setting and value",
+            'REST_KNOX["TOKEN_LIMIT_PER_USER"]' in readme
+            and "`%s`" % cap.group(1) in readme,
+            "cap=%s" % (cap and cap.group(1)),
+        )
+    rate = re.search(r'"login":\s*"(\d+)/min"', settings)
+    check(
+        "README names the real login throttle rate",
+        rate is not None and "%s/min" % rate.group(1) in readme,
+        "rates=%s" % (rate and rate.group(1)),
+    )
+
+
+def test_load_phase_sized_for_its_identities():
+    """The load phase replays the seeded seed with one VU per identity, so it
+    needs as many identities as VUs - not just the fixed phase's 20."""
+    stub = Stub("bench1:pw1")
+    try:
+        rc, _, err = run_k6(
+            K6_DIR / "mrmap_readonly.js",
+            base_env(
+                stub.base_url,
+                MRMAP_SCENARIO="load",
+                MRMAP_IDENTITIES="bench1:pw1",
+                MRMAP_LOAD_VUS="4",
+                MRMAP_LOAD_DURATION="1s",
+                MRMAP_LOAD_ITERATIONS="2",
+            ),
+        )
+        check(
+            "k6 load fails closed below one identity per VU",
+            rc == 107 and "needs 4 distinct seeded" in err and "load" in err,
+            "rc=%s %s" % (rc, err[-400:]),
+        )
+    finally:
+        stub.close()
+    stub = Stub("bench1:pw1,bench2:pw2,bench3:pw3,bench4:pw4")
+    try:
+        rc, _, err = run_k6(
+            K6_DIR / "mrmap_readonly.js",
+            base_env(
+                stub.base_url,
+                MRMAP_SCENARIO="load",
+                MRMAP_IDENTITIES="bench1:pw1,bench2:pw2,bench3:pw3,bench4:pw4",
+                MRMAP_LOAD_VUS="4",
+                MRMAP_LOAD_DURATION="1s",
+                MRMAP_LOAD_ITERATIONS="2",
+            ),
+        )
+        check(
+            "k6 load runs with one identity per VU",
+            rc == 0,
+            "rc=%s %s" % (rc, err[-500:]),
+        )
+    finally:
+        stub.close()
+
+
+def test_parity_volume_matches_documented_phase():
+    """#1617's one documented phase is `api-load-ws`: `--requests 1500
+    --concurrency 16`. The default shape and the README must both name that
+    volume; the 3000 of the earlier draft was the size of #1450's five-phase
+    run. Whole weighted rounds only, so ceil(1500/16) per VU = 1504 reads."""
+    parity = read(K6_DIR / "web_tier_parity.js")
+    requests = re.search(r"__ENV\.MRMAP_PARITY_REQUESTS\s*\|\|\s*(\d+)", parity)
+    vus = re.search(r"__ENV\.MRMAP_PARITY_VUS\s*\|\|\s*(\d+)", parity)
+    check(
+        "k6 parity defaults to the documented request volume",
+        requests and requests.group(1) == "1500",
+        "MRMAP_PARITY_REQUESTS=%s" % (requests and requests.group(1)),
+    )
+    check(
+        "k6 parity defaults to the documented concurrency",
+        vus and vus.group(1) == "16",
+        "MRMAP_PARITY_VUS=%s" % (vus and vus.group(1)),
+    )
+    readme = read(README)
+    check(
+        "README pins the documented phase volume",
+        "--requests 1500 --concurrency 16" in readme and "`16` / `1500`" in readme,
+    )
+    check("README is free of the wrong 3000 volume", "3000" not in readme)
+    if not (K6 and requests and vus and requests.group(1) == "1500"):
+        skip(
+            "k6 parity volume shape",
+            "k6 binary or the documented default is missing",
+        )
+        return
+    stub = Stub("bench1:pw1")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp) / "shape.json"
+            env = {
+                key: value
+                for key, value in MINI_PARITY_ENV.items()
+                if not key.startswith("MRMAP_PARITY_")
+            }
+            rc, _, err = run_k6(
+                K6_DIR / "web_tier_parity.js",
+                base_env(
+                    stub.base_url, MRMAP_IDENTITIES="bench1:pw1", **env
+                ),
+                export=export,
+            )
+            check(
+                "k6 default parity shape is green",
+                rc == 0,
+                "rc=%s %s" % (rc, err[-500:]),
+            )
+            if rc == 0:
+                _, summary = thresholds_of(export)
+                iterations = metric_value(summary, "iterations{scenario:weighted}")
+                expected = int(vus.group(1)) * -(-int(requests.group(1)) // int(vus.group(1)))
+                check(
+                    "k6 default parity answers the documented volume",
+                    iterations["count"] == expected,
+                    "%s != %s VUs x ceil(requests/VUs)"
+                    % (iterations["count"], vus.group(1)),
+                )
+    finally:
+        stub.close()
+
+
+def test_legacy_generator_guard_uses_a_real_base():
+    """The parity guard compares against a base revision: a fresh checkout
+    with an untouched tree must not make it vacuously pass, and a modified
+    generator must be named."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+
+        def git(*argv):
+            proc = subprocess.run(  # nosec B603 - fixed argv, throwaway repo
+                ["git"] + list(argv),
+                cwd=str(repo),
+                capture_output=True,
+                text=True,
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "HOME": tmp,
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": str(repo / "no-gitconfig"),
+                },
+            )
+            check(
+                "throwaway repo: git %s" % argv[0],
+                proc.returncode == 0,
+                proc.stderr[-200:],
+            )
+            return proc
+
+        repo.mkdir(parents=True, exist_ok=True)
+        git("init", "-q", "-b", "develop", ".")
+        legacy = repo / LEGACY_GENERATOR
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text("# legacy\n", encoding="utf-8")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+            "commit", "-q", "-m", "base")
+        git("checkout", "-q", "-b", "feature")
+        (repo / "unrelated.js").write_text("// new\n", encoding="utf-8")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+            "commit", "-q", "-m", "work")
+
+        changed, base_desc = legacy_generator_changed_since_base(repo)
+        check(
+            "guard sees a real base in a fresh checkout",
+            changed == [] and "develop" in base_desc and "unknown" not in base_desc,
+            "%s / %s" % (changed, base_desc),
+        )
+        legacy.write_text("# legacy\n# touched\n", encoding="utf-8")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+            "commit", "-q", "-m", "oops")
+        changed, _ = legacy_generator_changed_since_base(repo)
+        check(
+            "guard names a modified legacy generator",
+            changed == [LEGACY_GENERATOR],
+            str(changed),
+        )
+
+
 def main():
     test_files_exist()
     test_stock_k6_imports_only()
@@ -762,7 +1191,10 @@ def main():
     test_thresholds_are_behavioral_not_latency()
     test_ticket_first_ws_flow()
     test_readme_pins_and_documents()
+    test_readme_legacy_column_names_real_flags()
+    test_readme_token_cap_matches_settings()
     test_legacy_generator_untouched_until_parity()
+    test_legacy_generator_guard_uses_a_real_base()
     if K6 and k6_available():
         probe = subprocess.run(  # nosec B603 - version probe of the k6 CLI
             [K6, "version"], capture_output=True, text=True, timeout=30, check=False
@@ -778,15 +1210,29 @@ def main():
             test_smoke_green_and_counters,
             test_fixed_green_verifiable_count,
             test_fixed_demands_the_seeded_identity_seed,
+            test_load_phase_sized_for_its_identities,
             test_missing_fixture_fails_closed,
             test_bad_assertion_turns_the_run_red,
             test_empty_run_is_never_green,
+            test_stub_refuses_foreign_ws_origin,
+            test_k6_sends_the_ws_origin_header,
             test_parity_phase_green_with_ticket_flow,
             test_parity_phase_red_on_refused_websocket,
             test_parity_phase_red_on_token_url_in_production_mode,
+            test_parity_volume_matches_documented_phase,
         ):
             print("running %s ..." % test.__name__, flush=True)
             test()
+    elif os.environ.get("CI"):
+        # in CI the live runs are the point of this script: a missing k6
+        # binary makes them red, never a silent skip that still exits 0
+        check(
+            "k6 live suite ran in CI",
+            False,
+            "the k6 binary of the pin grafana/k6:%s is absent - install it in "
+            "the job (see tests/performance/README.md) so the harness really runs"
+            % PINNED_K6_VERSION,
+        )
     else:
         skip(
             "k6 live suite",

@@ -68,8 +68,10 @@ export MRMAP_IDENTITIES='bench1:pw1,bench2:pw2'
 or as a JSON file (`MRMAP_IDENTITIES_FILE=/path/identities.json`) of
 `{"username": "...", "password": "..."}` objects. Logins happen exactly
 once per identity in `setup()`, paced ~2.1 s apart to stay under the
-30/min login throttle (#1450); tokens are reused for the whole run (Knox
-caps 5 live tokens per user). **Known fixture blocker:** the performance
+30/min login throttle of #1450, and each token is then reused for the whole
+run: `REST_KNOX["TOKEN_LIMIT_PER_USER"]` is `5`, so a sixth login of one
+user answers knox's own 403 instead of issuing a token - the cap refuses, it
+never evicts. **Known fixture blocker:** the performance
 stack's seed ships only `User1`/`User2`
 (`backend/accounts/fixtures/test_users.json`); the 20 mixed read-role
 identities are issue **#1694**. Until it lands, a `fixed`/`load`/parity run
@@ -104,7 +106,7 @@ MRMAP_IDENTITIES_FILE=$PWD/identities.json \
 k6 run --quiet --summary-export=load.json \
   tests/performance/k6/mrmap_readonly.js
 
-# 4) web-tier parity - the #1617 "api-load-ws" shape: 3000 weighted reads
+# 4) web-tier parity - the #1617 "api-load-ws" shape: 1500 weighted reads
 #    (keywords*3,wms*2,harvesting-jobs*1) from 16 VUs, the unrouted
 #    /__cheap_peer__ probed every 0.25 s across the phase, 25 authenticated
 #    /ws/default/ sockets held for 80 s with 5 s pings:
@@ -135,7 +137,8 @@ docker run --rm --network mrmap_dev_default \
 | --- | --- | --- |
 | `MRMAP_TEST_DEPLOYMENT` | unset (**required** `true`) | test-deployment affirmation of the target guard |
 | `MRMAP_BASE_URL` | unset (**required**) | deployment base URL, e.g. `https://mrmap.test.example` |
-| `MRMAP_WS_BASE_URL` | `MRMAP_BASE_URL` with `http->ws` | websocket origin, when WS is served elsewhere |
+| `MRMAP_WS_BASE_URL` | `MRMAP_BASE_URL` with `http->ws` | websocket URL, when WS is served elsewhere |
+| `MRMAP_WS_ORIGIN` | `MRMAP_BASE_URL` | `Origin` header of the socket handshake, when the page was served from another host than the socket |
 | `MRMAP_ALLOW_REMOTE_TARGET` | unset | second affirmation for non-loopback/private/compose hosts |
 | `MRMAP_IDENTITIES` / `MRMAP_IDENTITIES_FILE` | unset | `user:pw` pairs / JSON file of identities |
 | `MRMAP_LOGIN_SPACING` | `2.1` | seconds between logins (30/min throttle, #1450) |
@@ -144,7 +147,7 @@ docker run --rm --network mrmap_dev_default \
 | `MRMAP_FIXED_VUS` / `MRMAP_FIXED_ITERATIONS` | `20` / `15` | fixed-scenario shape |
 | `MRMAP_LOAD_VUS` / `MRMAP_LOAD_DURATION` | `20` / `5m` | load-scenario shape |
 | `MRMAP_PARITY_PLAN` | `keywords:3,wms:2,harvesting-jobs:1` | parity weighted plan (legacy `PATH*WEIGHT`) |
-| `MRMAP_PARITY_VUS` / `MRMAP_PARITY_REQUESTS` | `16` / `3000` | legacy `--concurrency 16 --requests 3000` |
+| `MRMAP_PARITY_VUS` / `MRMAP_PARITY_REQUESTS` | `16` / `1500` | legacy `--concurrency 16 --requests 1500` of `api-load-ws` |
 | `MRMAP_PEER_ENDPOINT` | `peer` (`/__cheap_peer__`) | unrouted cheap-probe path label |
 | `MRMAP_PEER_INTERVAL` / `MRMAP_PEER_DURATION` | `0.25` / `5m` | peer probe cadence and phase length |
 | `MRMAP_WS_COUNT` / `MRMAP_WS_HOLD` / `MRMAP_WS_PING_EVERY` | `25` / `80s` / `5` | held authenticated sockets |
@@ -173,16 +176,18 @@ gates** - `http_req_duration` is reported, never judged.
 
 ## Parity with the legacy generator (#1617 baseline)
 
-`web_tier_parity.js` reproduces the one phase documented in
+`web_tier_parity.js` reproduces the `api-load-ws` phase documented in
 `docs/source/development/http-process-profiles.rst`:
 
 | Legacy (`http_process_bench.py`) | k6 |
 | --- | --- |
-| `--requests 3000 --concurrency 16` weighted GETs | `weighted` scenario, `per-vu-iterations` 16 VUs x 188 iters |
-| `--plan registry/keywords*3,registry/wms*2,registry/harvesting/harvesting-jobs*1` | `MRMAP_PARITY_PLAN=keywords:3,wms:2,harvesting-jobs:1` |
-| `--peer-path /__cheap_peer__ --peer-interval 0.25` | `peer` scenario, `constant-vus` 1 VU, 0.25 s think time |
-| `--websockets 25 --websocket-hold 75s` (+5 s pings, hold > interval on purpose) | `websockets` scenario, `k6/ws`, 25 sockets held `80s`, ping every 5 s |
-| percentiles `p50,p90,p95,p99` | k6 trend summary `avg,min,med,max,p(90),p(95)` (`--summary-trend-stats` for p(99)) |
+| `--requests 1500 --concurrency 16` weighted GETs | `weighted` scenario, `per-vu-iterations` 16 VUs x 94 iters = 1504 reads (`ceil(1500/16)` whole rounds, judged by the `iterations` threshold) |
+| `--endpoint /api/registry/keywords*3 --endpoint /api/registry/wms*2 --endpoint /api/registry/harvesting/harvesting-jobs*1` | `MRMAP_PARITY_PLAN=keywords:3,wms:2,harvesting-jobs:1` |
+| `--peer-endpoint /__cheap_peer__ --peer-interval 0.25` | `peer` scenario, `constant-vus` 1 VU, 0.25 s think time |
+| `--ws-base-url http://127.0.0.1:18002 --ws-count 25 --ws-hold 75` (+5 s pings, hold > interval on purpose) | `MRMAP_WS_BASE_URL` + `websockets` scenario, `k6/ws`, 25 sockets held `80s`, ping every 5 s |
+| `--ws-origin <http origin>` (defaults to the ws base url) | `MRMAP_WS_ORIGIN`, defaults to `MRMAP_BASE_URL` - both send the `Origin` header the `AllowedHostsOriginValidator` of `MrMap/asgi.py` judges |
+| `--token <one reused knox token>` in the socket query | one authenticated identity minting a single-use ticket per socket (#1472) |
+| percentiles `p50/p95/p99` | k6 trend summary `avg,min,med,max,p(90),p(95)` (`--summary-trend-stats` for p(99)) |
 | `scripts/stack_memory_profile` pairing | unchanged - keep running it beside k6 |
 
 Parity procedure (to be executed by the maintainer against the
@@ -211,6 +216,24 @@ neither.
 `python3 scripts/test_k6_workload.py` (also run by
 `scripts/check_repo_tooling.sh`) validates the workload without a stack:
 JS parse/forbidden-module checks, plan and identity parsing, the tag
-allowlist, the fail-closed target guard, and - against the loopback stub -
-live k6 runs that must go green on the happy path and red (non-zero exit)
-on a bad assertion, a missing fixture and an empty run.
+allowlist, the fail-closed target guard, the websocket `Origin` handshake
+(a foreign `Origin` is refused like the validator of `MrMap/asgi.py` refuses
+it, and a missing one is refused too - a browser always sends it), and -
+against the loopback stub - live k6 runs that must go green on the happy
+path and red (non-zero exit) on a bad assertion, a missing fixture and an
+empty run.
+
+Two of its answers need a real environment, and say so instead of passing
+vacuously:
+
+* the parity guard for the legacy generator diffs the parity-protected
+  files against `origin/develop`, falling back to `develop` and then to
+  `HEAD~1`, because a fresh CI checkout has the whole branch committed and
+  is therefore always clean for `git status`; with no revision to compare
+  against it names the missing base as a skip, and a job that wants that
+  guard to answer needs a checkout with history (`fetch-depth`),
+* the live k6 cases need the binary of the pin. Locally they skip out loud;
+  under `CI` a missing binary is a **failed check**, so the Script tests job
+  that runs `scripts/check_repo_tooling.sh` has to put k6 of the pinned
+  version (`v2.4.0`, the version of the `grafana/k6:2.4.0` image used by the
+  container command above) on `PATH` next to the checkout.

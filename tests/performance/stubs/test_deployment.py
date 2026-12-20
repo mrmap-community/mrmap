@@ -12,7 +12,9 @@ of the real backend, so the workload can be validated without a stack:
 * ``GET /ws/default/?ticket=`` - a real RFC 6455 handshake that answers
   pings with pongs. ``?token=`` is refused, mirroring a production
   deployment (``notify/auth.py``); ``--ws-mode token`` enables the
-  development fallback.
+  development fallback. A handshake from a foreign Origin, or without the
+  Origin header a browser always sends, answers 403 - the judgement the
+  ``AllowedHostsOriginValidator`` of ``MrMap/asgi.py`` makes.
 * the registry list paths answer ``200`` with a JSON:API body, the
   unrouted ``/__cheap_peer__`` answers a fast ``404`` (#1032).
 * ``--missing PATH`` makes a list path answer 404 instead - the missing
@@ -100,6 +102,15 @@ def _read_exact(sock, count):
     return bytes(chunks)
 
 
+def _host_of(value):
+    """The host of an Origin or Host header value, scheme and port removed."""
+    without_scheme = value.split("://")[-1] if "://" in value else value
+    host = without_scheme.split("/")[0]
+    if host.startswith("["):  # IPv6 literal
+        return host.split("]")[0] + "]"
+    return host.split(":")[0]
+
+
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         data = b""
@@ -164,10 +175,29 @@ class Handler(socketserver.BaseRequestHandler):
         body = json.dumps({"ticket": ticket, "expires_in": 10}).encode()
         self._respond(200, "application/json", body)
 
+    def _origin_allowed(self, headers):
+        """Whether the handshake carries a same-host Origin, as a browser does.
+
+        ``MrMap/asgi.py`` wraps every socket in channels'
+        ``AllowedHostsOriginValidator``, which judges the Origin header
+        against ``ALLOWED_HOSTS`` and denies a foreign one. A browser always
+        sends that header, so the stub refuses a handshake without it too: a
+        workload that forgot it goes red instead of measuring a request shape
+        no client makes.
+        """
+        origin = headers.get("origin", "")
+        if not origin or "://" not in origin:
+            return False
+        expected = _host_of(headers.get("host", "")) or "127.0.0.1"
+        return _host_of(origin) == expected
+
     def _websocket(self, headers, params):
         deployment = self.server.deployment
         key = headers.get("sec-websocket-key")
         if deployment.ws_mode == "refuse" or not key:
+            self._respond(403, "text/plain", b"")
+            return
+        if not self._origin_allowed(headers):
             self._respond(403, "text/plain", b"")
             return
         if deployment.ws_mode == "ticket":
@@ -232,6 +262,11 @@ def _query_params(query):
 class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # the socketserver default of 5 is smaller than one parity phase: the
+    # held websockets keep their handler threads busy while the weighted
+    # VUs and the peer probe keep connecting, and a full accept backlog
+    # would drop a connection of the run that is supposed to be green
+    request_queue_size = 128
 
 
 def serve(port, users, missing=(), ws_mode="ticket"):

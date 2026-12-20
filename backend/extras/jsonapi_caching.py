@@ -126,7 +126,7 @@ def _cache_included_resource_types() -> None:
         parent = self.get_parent_serializer()
         if parent is None:
             return None
-        includes = getattr(parent, "included_serializers", dict())
+        includes = getattr(parent, "included_serializers", {})
         if includes is not getattr(type(parent), "included_serializers", None):
             # instance level override — not static, do not memoize
             return _resolve(field_name, includes)

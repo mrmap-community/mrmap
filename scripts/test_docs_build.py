@@ -404,9 +404,17 @@ def test_configuration_holds_the_contracts_the_pages_depend_on() -> None:
           "VERSION" in conf and "release" in conf)
     check("autodoc failure is a decision and not a surprise",
           "MRMAP_DOCS_AUTODOC" in conf)
-    check("generated autosummary stubs can never be picked up as source",
-          '"**/_autosummary"' in conf)
+    # The stub pages an autosummary block generates are the reference itself in the
+    # generated mode, so their exclusion cannot be a constant of the configuration:
+    # conf.py excluding them made the documented opt-in fail its own strict build,
+    # which the placeholder-only builds of CI could not see (#1599 review).
+    check("the stub directory is not excluded from the sources unconditionally",
+          '"**/_autosummary"' not in conf)
     extension = read(EXTENSION)
+    check("only the placeholder branches exclude the stub directory",
+          extension.count("_exclude_stale_stubs(app)\n") == 2
+          and 'AUTOSUMMARY_DIR_PATTERN = "**/_autosummary"' in extension
+          and "app.config.exclude_patterns" in extension)
     check("real autodoc directives are registered before being reported effective",
           'app.setup_extension("sphinx.ext.autodoc")' in extension)
     check("autosummary follows the autodoc decision instead of deciding again",
@@ -442,22 +450,133 @@ def _class_defined(module_file: Path, name: str) -> bool:
                           read(module_file), re.MULTILINE))
 
 
+#: Every module the backend declares models in, plus the shared mixins of
+#: ``extras/models.py``. A column the ERD attributes to a model is often declared
+#: on one of its abstract bases, and those live here.
+MODEL_MODULES = sorted(set(BACKEND.glob("*/models/*.py"))
+                       | set(BACKEND.glob("*/models.py")))
+
+#: One row of a ``graph_models`` table: the name in the ported cell and the field
+#: type next to it. ``_attr`` rows are a model's columns; the rows of an edge label
+#: are the relation the edge is drawn for.
+_ATTR_ROW = re.compile(r'port="_attr">([^<]+)</td>\s*<td[^>]*>([^<]+)</td>')
+_RELATION_ROW = re.compile(
+    r"<tr><td align=\"left\">([a-z_][a-z0-9_]*)</td>"
+    r"\s*<td[^>]*>([A-Za-z][A-Za-z0-9_]*)</td></tr>")
+_NODE_TABLE = re.compile(
+    r"\b([a-z][a-z0-9_]*)_models_([a-z][a-z0-9_]*)_([A-Z]\w*)\s*\[label=<\s*"
+    r"(.*?)>\s*[,\]]",
+    re.DOTALL)
+_EDGE_TABLE = re.compile(
+    r"\b([a-z][a-z0-9_]*)_models_([a-z][a-z0-9_]*)_([A-Z]\w*)\s*->\s*"
+    r"([a-z][a-z0-9_]*)_models_([a-z][a-z0-9_]*)_([A-Z]\w*)"
+    r"\s*\[label=<\s*(.*?)>\s*[,\]]",
+    re.DOTALL)
+
+_texts: dict[Path, str] = {}
+
+
+def _module_text(module: Path) -> str:
+    if module not in _texts:
+        _texts[module] = read(module) if module.is_file() else ""
+    return _texts[module]
+
+
+def _class_block(text: str, name: str) -> str:
+    """The body of the top-level class ``name``, up to the next top-level statement."""
+    header = re.search(r"^class " + re.escape(name) + r"\([^\n]*\):\s*\n",
+                       text, re.MULTILINE)
+    if not header:
+        return ""
+    body = []
+    for line in text[header.end():].splitlines():
+        if line.strip() and not line[:1].isspace():
+            break
+        body.append(line)
+    return "\n".join(body)
+
+
+def _class_bases(text: str, name: str) -> list[str]:
+    """The names in the base list of the top-level class ``name``.
+
+    Qualified bases (``models.Model``) and keyword arguments are left out: they name
+    something outside the model modules, so there is nothing to follow here.
+    """
+    header = re.search(r"^class " + re.escape(name) + r"\(([^)]*)\)",
+                       text, re.MULTILINE)
+    if not header:
+        return []
+    return [part.strip() for part in header.group(1).split(",")
+            if part.strip() and "=" not in part and "." not in part]
+
+
+def _class_chain(module: Path, name: str,
+                 seen: set[tuple[str, str]] | None = None) -> tuple[list[str], list[str]]:
+    """The class bodies a model's columns come from, and the bases it could not follow.
+
+    The ERD claims a column belongs to a model; ``graph_models`` gets it from the
+    whole inheritance, abstract bases and mixins included. Following it here is what
+    makes the claim verifiable instead of merely plausible: the metadata columns are
+    declared once, in ``registry/models/metadata.py``, and a check that looked only
+    in ``registry/models/service.py`` would reject them.
+    """
+    seen = seen if seen is not None else set()
+    if (str(module), name) in seen:
+        return [], []
+    seen.add((str(module), name))
+    text = _module_text(module)
+    block = _class_block(text, name)
+    if not block:
+        return [], [name]
+    blocks, unresolved = [block], []
+    for base in _class_bases(text, name):
+        bases = [m for m in MODEL_MODULES
+                 if re.search(r"^class " + re.escape(base) + r"\b",
+                              _module_text(m), re.MULTILINE)]
+        if not bases:
+            unresolved.append(base)
+            continue
+        base_blocks, base_unresolved = _class_chain(bases[0], base, seen)
+        blocks.extend(base_blocks)
+        unresolved.extend(base_unresolved)
+    return blocks, unresolved
+
+
+def _model_has_column(package: str, module: str, name: str,
+                      column: str, field_type: str) -> bool:
+    """Whether the model declares ``column`` as ``models.<field_type>`` on itself.
+
+    A column the backend does not declare anywhere in the model modules is not on
+    the model either, so the third-party bases this cannot follow (treebeard's
+    ``Node``, Django's ``Group``) are not a reason to let an invented column
+    through: a diagram that depicts one has to pick a column it can show.
+    """
+    blocks, _unresolved = _class_chain(
+        BACKEND / package / "models" / f"{module}.py", name)
+    declared = re.compile(
+        r"^\s+" + re.escape(column) + r"\s*(?::[^=\n]+)?=\s*models\."
+        + re.escape(field_type) + r"\b", re.MULTILINE)
+    return any(declared.search(block) for block in blocks)
+
+
 def test_developer_reference_pages_tie_to_the_code() -> None:
     """The generated-reference surfaces (#1599) name things that exist.
 
-    An ``autosummary`` entry and an ERD node are both claims about the code, and
-    both are cheap to verify offline: the entry's module has to be a file and its
-    attribute has to be defined there. Without this the reference rots silently in
-    the direction that matters most - a summary whose stub was never generated, or
-    a diagram of a model that was renamed - because a placeholder build reports
-    neither as an error.
+    An ``autosummary`` entry, an ERD node and an ERD column are all claims about the
+    code, and all are cheap to verify offline: the entry's module has to be a file
+    and its attribute has to be defined there, and a depicted column has to be a
+    field of that model. Without this the reference rots silently in the direction
+    that matters most - a summary whose stub was never generated, or a diagram of a
+    renamed model or column - because a placeholder build reports none of them as an
+    error, and the page sends the reader to the model reference as the authority for
+    every column it draws.
     """
     targets = 0
     for page in documents():
         for block in blocks(read(page), "autosummary"):
             body = block.splitlines()
             check(f"autosummary of {page.relative_to(SOURCE)} writes its stubs "
-                  "beside itself, into an excluded directory",
+                  "beside itself, which the placeholder mode then excludes",
                   any(line.strip().startswith(":toctree:")
                       and "_autosummary" in line for line in body),
                   " ".join(line for line in body if line.strip())[:80])
@@ -485,13 +604,42 @@ def test_developer_reference_pages_tie_to_the_code() -> None:
               "graph_models" in text and "django_extensions" in text)
         check("the ERD says how to regenerate it",
               "manage.py graph_models" in text)
-        nodes = set(re.findall(
-            r"\b([a-z][a-z0-9_]*)_models_([a-z][a-z0-9_]*)_([A-Z]\w*)\b", text))
+        # A node table is the one with the model's own rows in it; the table of an
+        # edge label has relation rows only, and its node id is the edge's target.
+        nodes = [(package, module, name)
+                 for package, module, name, table in _NODE_TABLE.findall(text)
+                 if "port=\"_attr\"" in table or "port=\"_base\"" in table]
         check("the ERD depicts models, so there is something to hold it to",
-              len(nodes) >= 5, str(sorted(nodes)))
-        for package, module, name in sorted(nodes):
+              len(set(nodes)) >= 5, str(sorted(set(nodes))))
+        for package, module, name in sorted(set(nodes)):
             check(f"the ERD node {name} is a model of {package}.{module}",
                   _class_defined(BACKEND / package / "models" / f"{module}.py", name))
+
+        # The rows are the part a rename moves: a column that is no longer a field
+        # of the model is a picture of software that does not exist, and the page
+        # itself points at the model reference as the authority for every one of
+        # them. Inherited columns count as the model's - that is what graph_models
+        # draws - so the inheritance is followed into the abstract bases.
+        columns = 0
+        for package, module, name, table in _NODE_TABLE.findall(text):
+            for column, field_type in _ATTR_ROW.findall(table):
+                columns += 1
+                check(f"the ERD column {name}.{column} ({field_type}) is a field "
+                      f"of {package}.{module}.{name}",
+                      _model_has_column(package, module, name, column, field_type))
+        check("the ERD draws columns, so there are columns to hold to",
+              columns >= 15, str(columns))
+
+        relations = 0
+        for edge in _EDGE_TABLE.findall(text):
+            package, module, name = edge[:3]
+            for field, kind in _RELATION_ROW.findall(edge[6]):
+                relations += 1
+                check(f"the ERD relation {name}.{field} ({kind}) is a field of "
+                      f"{package}.{module}.{name}",
+                      _model_has_column(package, module, name, field, kind))
+        check("the ERD draws relations, so there are relations to hold to",
+              relations >= 5, str(relations))
 
 
 def test_hosting_is_managed_and_the_force_push_publisher_stays_gone() -> None:
@@ -752,6 +900,102 @@ def test_the_strict_build_is_the_gate() -> None:
           f"exit {lenient_code}, {len(lenient_pages)} page(s) written")
 
 
+def test_the_stub_directory_follows_the_autodoc_decision() -> None:
+    """The generated mode builds its stubs; the placeholder mode excludes them.
+
+    The #1599 review found that ``conf.py`` excluded ``**/_autosummary`` from the
+    sources unconditionally, and no CI build could see it: every gated build is a
+    placeholder one, where nothing generates stubs to exclude. In the documented
+    generated mode Sphinx reads the stubs back through the toctree the autosummary
+    directive itself emits, and an excluded reference is a warning - fatal under
+    the ``-W`` of the very gate the opt-in is advertised to survive. The exclusion
+    is therefore decided with the directives, in ``mrmap_docs``, and only where a
+    build cannot consume the stubs.
+
+    Three builds of one small tree with the portal's own extension, each one the
+    failure mode its check rules out:
+
+    1. ``on`` builds the stub page and the strict build is clean - the opt-in
+       satisfies the same gate a placeholder build is gated by;
+    2. the same tree with the old unconditional exclusion is refused, which is the
+       bug and its mechanism demonstrated rather than asserted;
+    3. ``off`` with a stub left beside the page by an earlier generated build is
+       clean and publishes nothing from it - the leftover of the *other* mode is
+       excluded by the decision that had to be made anyway.
+    """
+    interpreter, why_unavailable, is_defect = _sphinx_interpreter()
+    if interpreter is None:
+        check("the autodoc decision runs where it was asked to run", not is_defect,
+              why_unavailable)
+        if not is_defect:
+            print("SKIP  the stub directory follows the autodoc decision "
+                  f"({why_unavailable})")
+        return
+
+    def write_tree(name: str, mode: str, *, old_exclusion: bool = False,
+                   leftover: bool = False) -> Path:
+        tree = base / name
+        tree.mkdir(parents=True)
+        excluded = "['_build', '**/_autosummary']" if old_exclusion else "['_build']"
+        (tree / "conf.py").write_text(
+            "import os, sys\n"
+            "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"
+            f"sys.path.insert(0, {str(SOURCE / '_ext')!r})\n"
+            "extensions = ['mrmap_docs']\n"
+            f"exclude_patterns = {excluded}\n"
+            f"mrmap_autodoc = {mode!r}\n",
+            encoding="utf-8")
+        (tree / "samplemod.py").write_text(
+            "def sample():\n    \"\"\"A documented function to summarize.\"\"\"\n",
+            encoding="utf-8")
+        (tree / "index.rst").write_text(
+            "Stub\n====\n\n.. toctree::\n   :maxdepth: 2\n\n   page\n",
+            encoding="utf-8")
+        (tree / "page.rst").write_text(
+            "Page\n====\n\n.. autosummary::\n   :toctree: _autosummary\n\n"
+            "   samplemod.sample\n",
+            encoding="utf-8")
+        if leftover:
+            stubs = tree / "_autosummary"
+            stubs.mkdir()
+            (stubs / "samplemod.sample.rst").write_text(
+                "samplemod.sample\n==================\n\n"
+                "The leftover stub of an earlier generated build.\n",
+                encoding="utf-8")
+        return tree
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        generated = write_tree("generated", "on")
+        old_conf = write_tree("old-conf", "on", old_exclusion=True)
+        placeholder = write_tree("placeholder", "off", leftover=True)
+
+        clean_code, clean_out = _build(interpreter, generated,
+                                       base / "out-generated", STRICT_FLAGS)
+        stubs_built = list((base / "out-generated").glob(
+            "_autosummary/samplemod.sample*.html"))
+        old_code, old_out = _build(interpreter, old_conf,
+                                   base / "out-old-conf", STRICT_FLAGS)
+        placeholder_code, placeholder_out = _build(
+            interpreter, placeholder, base / "out-placeholder", STRICT_FLAGS)
+        leftover_published = list((base / "out-placeholder").rglob("leftover*.html")) \
+            + list((base / "out-placeholder").glob("_autosummary/**"))
+
+    check("the generated mode builds its stubs under the strict flags",
+          clean_code == 0 and bool(stubs_built),
+          f"exit {clean_code}, {len(stubs_built)} stub page(s): "
+          f"{clean_out[-200:]}")
+    check("excluding the stubs from the sources fails the generated build it is "
+          "advertised to survive - the #1599 review finding, kept fixed",
+          old_code != 0 and "_autosummary" in old_out,
+          f"exit {old_code}: {old_out[-200:]}")
+    check("the placeholder mode excludes a leftover stub instead of publishing it",
+          placeholder_code == 0 and not leftover_published,
+          f"exit {placeholder_code}, "
+          f"{len(leftover_published)} leftover artifact(s): "
+          f"{placeholder_out[-200:]}")
+
+
 def test_ordinary_checks_stay_targeted_and_publish_nothing() -> None:
     """An ordinary pull request checks the documentation; it does not ship it.
 
@@ -906,6 +1150,7 @@ def main() -> int:
     test_hosting_is_managed_and_the_force_push_publisher_stays_gone()
     test_requirements_are_pinned_and_isolated()
     test_the_strict_build_is_the_gate()
+    test_the_stub_directory_follows_the_autodoc_decision()
     test_ordinary_checks_stay_targeted_and_publish_nothing()
     test_the_release_build_names_the_revision_it_builds()
     print(f"\n{len(failures)} failed of the checks above" if failures

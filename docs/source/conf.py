@@ -130,11 +130,12 @@ templates_path = ["_templates"]
 # tree can never be picked up as source. That keeps authored content and
 # generated output separate even when someone builds in place, which is what the
 # docs Makefile and the docs image of ``docker/docs`` both do.
-# ``**/_autosummary`` is the same rule for the stub pages #1599's autosummary
-# blocks write beside their page when the application is importable: they are
-# generated output of the build, never its input.
+# The ``_autosummary`` stub pages of #1599 deliberately are *not* listed here: in
+# the generated mode they are the reference itself and Sphinx has to build them,
+# so their exclusion belongs to the placeholder decision of ``mrmap_docs``, which
+# is the only build that cannot consume them.
 exclude_patterns = ["build", "_build", ".doctrees", "locale",
-                    "**/_autosummary", "**/.ipynb_checkpoints"]
+                    "**/.ipynb_checkpoints"]
 
 # -- MyST configuration ------------------------------------------------------
 

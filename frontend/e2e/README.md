@@ -231,14 +231,23 @@ without a stack or a browser:
   ids), the missing case says the job never produced a process at all;
 * **no sleeps, no framework** — native retrying assertions only; there is no
   polling loop, custom DSL or scheduler to maintain, and no step takes a
-  timeout parameter.
+  timeout parameter;
+* **honest waits only** — `WAITABLE_STATES` restricts the wait to `queued` and
+  the terminal states. A poll answers one state; observing `running` can never
+  prove the process was ever in `retrying`, so a scenario asking for a
+  transient state is refused by the waiter rather than satisfied by a state
+  which says nothing about the one asked.
 
-"reaches" is monotonic for a transient expectation — a process observed past
-`queued` has passed it, so waiting for `queued` cannot race a fast worker — while
-a terminal expectation is matched exactly, which is what keeps a failed job from
+`queued` is monotonic — any later state of the vocabulary means the process was
+queued and has moved on, so waiting for it cannot race a fast worker — while a
+terminal expectation is matched exactly, which is what keeps a failed job from
 ever satisfying `completed`. On `completed` the Then additionally reads back the
 job record itself (a different row, via `filter[service]`) for its completion
 stamp: the business outcome is verified independently of the process state.
+The collection route both polls share is the one constant
+`BACKGROUND_PROCESSES` of `support/waiters.ts`, mirrored from `notify/urls.py`
+and pinned by value in the contract spec — a drift is red there, not a 404 on a
+healthy stack.
 
 The deterministic stack (`postgis redis mapserver backend frontend`) starts no
 Celery worker, so it can only ever answer the states the API itself derives —

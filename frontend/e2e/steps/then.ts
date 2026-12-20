@@ -236,10 +236,13 @@ Then("the write is refused", async ({ world }) => {
   expect(rejected.map((entry) => `${entry.method} ${entry.url} -> ${entry.status}`), "no request was refused").not.toHaveLength(0);
 });
 
-// The observable states a scenario may wait for, as a cucumber parameter type
-// built from the same vocabulary the waiter reads (`notify/enums.py`). Longest
-// first so `running_indeterminate` is not swallowed by `running` — `{word}`
-// cannot serve here, it matches neither of the underscored states.
+// The observable states a scenario may name, as a cucumber parameter type built
+// from the same vocabulary the waiter reads (`notify/enums.py`). Longest first so
+// `running_indeterminate` is not swallowed by `running` — `{word}` cannot serve
+// here, it matches neither of the underscored states. The whole vocabulary is
+// accepted so a mistake reaches the waiter's message about what it can honestly
+// observe rather than an undefined-step error; `WAITABLE_STATES` is what the
+// wait itself is restricted to (#1693 review, P3).
 defineParameterType({
   name: "state",
   regexp: new RegExp(`(?:${[...OPERATION_STATES].sort((a, b) => b.length - a.length).join("|")})`),

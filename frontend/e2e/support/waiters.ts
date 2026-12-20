@@ -20,8 +20,26 @@ import type { E2EWorld } from "./world";
 //   - `notify/filters.py` — the collection answers `filter[processType]`,
 //     `filter[relatedId.in]` and `sort=-dateCreated`, which is exactly the
 //     query `CollectionActivityCard.tsx` issues in the production UI.
+//   - `notify/urls.py` — the collection route itself, which is the one
+//     constant below: Django resolves urls exactly, so there is exactly one
+//     spelling of it in this harness, and it is pinned against the backend by
+//     `specs/worker-waiter-contract.spec.ts`.
 //   - The terminal states are `completed`, `failed` and `aborted`; `pending`
 //     is a *status*, not a state, and never settles anything.
+
+/**
+ * The BackgroundProcess collection as the backend serves it: `notify/urls.py`
+ * registers the viewset as `background-processes`, which `MrMap/urls.py` mounts
+ * at `api/notify/`. The single authoritative spelling of the route — the
+ * collection query and the detail poll of every read below derive from it, and
+ * the contract spec pins its value against `notify/urls.py` so a drift on
+ * either side is red instead of a 404 on a healthy stack (#1693 review, P1).
+ */
+export const BACKGROUND_PROCESSES = "/api/notify/background-processes";
+
+/** The detail route of one background process, derived from the collection. */
+export const backgroundProcessUrl = (processId: string | number) =>
+  `${BACKGROUND_PROCESSES}/${processId}`;
 
 /** The `states` vocabulary of `notify/enums.py`. */
 export const OPERATION_STATES = [
@@ -36,29 +54,31 @@ export const OPERATION_STATES = [
 ] as const;
 export type OperationState = (typeof OPERATION_STATES)[number];
 
-const TERMINAL_STATES: readonly OperationState[] = ["completed", "failed", "aborted"];
+/** The states which settle a process: matched exactly, never by progression. */
+const TERMINAL_STATES = ["completed", "failed", "aborted"] as const;
 const STATES = new Set<string>(OPERATION_STATES);
 export const isOperationState = (value: unknown): value is OperationState => STATES.has(String(value));
 export const isTerminalState = (state: string): state is OperationState =>
-  TERMINAL_STATES.includes(state as OperationState);
+  (TERMINAL_STATES as readonly string[]).includes(state);
 
 /**
- * The progression "reaches" orders. A process observed further along the line
- * has passed every state before it, which is what lets "reaches queued" pass
- * without racing a fast worker; terminal states share the last rank because
- * they are matched exactly, never by progression — that is what keeps a failed
- * job from ever satisfying "completed".
+ * The states a scenario may honestly wait for with "reaches": `queued` plus the
+ * terminal states (#1693 review, P3).
+ *
+ * A waiting observer only ever sees the state a poll happens to answer. The
+ * states between `queued` and a terminal one — `running`,
+ * `running_indeterminate`, `retrying`, `action_required` — are the progression
+ * a job walks through, so an observation of any of them says nothing about
+ * whether the process was ever in the particular one asked: "reaches retrying"
+ * would be satisfied by a process which only ever answered `running`. A wait
+ * which cannot be answered honestly is refused rather than approximated; the
+ * scenarios wait for `queued` (a monotonic at-least) and the terminal states
+ * (matched exactly), which is everything the API can settle.
  */
-const REACH_ORDER: Record<OperationState, number> = {
-  queued: 0,
-  running: 1,
-  running_indeterminate: 1,
-  retrying: 1,
-  action_required: 1,
-  completed: 2,
-  failed: 2,
-  aborted: 2,
-};
+export const WAITABLE_STATES = ["queued", ...TERMINAL_STATES] as const;
+export type WaitableState = (typeof WAITABLE_STATES)[number];
+const WAITABLE = new Set<string>(WAITABLE_STATES);
+export const isWaitableState = (state: string): state is WaitableState => WAITABLE.has(state);
 
 /** The `process_types` vocabulary of `notify/enums.py`. */
 export const PROCESS_TYPES = [
@@ -190,7 +210,7 @@ export function listBackgroundProcesses(
   processType: ProcessType,
   relatedId: string,
 ): Promise<BackgroundProcessRecord[]> {
-  return collection<BackgroundProcessRecord>(world, "/api/notify/backgroundprocess", {
+  return collection<BackgroundProcessRecord>(world, BACKGROUND_PROCESSES, {
     "filter[processType]": processType,
     "filter[relatedId.in]": relatedId,
     sort: "-dateCreated",
@@ -220,17 +240,20 @@ export async function fetchBackgroundProcess(
   world: E2EWorld,
   processId: string,
 ): Promise<BackgroundProcessRecord | undefined> {
-  const response = await world.request.get(`/api/notify/backgroundprocess/${processId}`, {
+  const response = await world.request.get(backgroundProcessUrl(processId), {
     headers: JSONAPI_HEADERS,
   });
   if (response.status() === 404) return undefined;
   if (!response.ok()) throw new Error(`background process ${processId} answered ${await apiError(response)}`);
   const [record] = resources((await response.json()) as JsonApiDoc);
   if (!record) return undefined;
-  if (typeof record.state !== "string")
-    // the serializer always answers `state`; a record without it cannot be
-    // waited on, and saying so beats polling an undefined state to the deadline
-    throw new Error(`background process ${processId} answered without an observable state`);
+  if (!isOperationState(record.state))
+    // the serializer always answers `state` as a value of the vocabulary; a
+    // record which cannot be waited on is said so rather than polled to the
+    // deadline, and nothing below has to re-check the vocabulary
+    throw new Error(
+      `background process ${processId} answered the state ${JSON.stringify(record.state)} which is not one of ${OPERATION_STATES.join(", ")}`,
+    );
   return record as unknown as BackgroundProcessRecord;
 }
 
@@ -275,6 +298,10 @@ export function asyncFailureMessage(correlation: AsyncCorrelation, detail: strin
  * Wait, bounded, for the background process of a triggered job to reach an
  * expected observable state (#1693).
  *
+ * Only `queued` and the terminal states can be waited for; the transient states
+ * between them are refused (`WAITABLE_STATES`), because a poll which answers
+ * `running` cannot tell whether the process was ever in `retrying`.
+ *
  * The wait is the composition of two native retrying assertions, which is what
  * makes the two failure classes distinguishable:
  *
@@ -284,17 +311,16 @@ export function asyncFailureMessage(correlation: AsyncCorrelation, detail: strin
  *     resolution deadline answers "the job produced no background process at
  *     all"; more than one answers "the correlation is ambiguous" — the waiter
  *     refuses to guess which process a Then would be asserting on.
- *  2. *settle* — the row is polled by id on `attributes.state`. "reaches" is
- *     monotonic: a process observed past a transient expectation counts as
- *     having passed it, while a terminal expectation is matched exactly. A
- *     terminal state that is not the expected one throws inside the poll
- *     callback, which stops `expect.poll` immediately: a failed job is
- *     reported as failed without burning the remaining deadline. States which
- *     have not progressed yet are tolerated until the deadline, which is the
- *     bounded way of surviving a slow worker. (An observer of a state machine
- *     can only wait for states which persist long enough to be answered —
- *     scenarios wait on `queued` and the terminal states, not on a state a
- *     fast worker may answer between two polls.)
+ *  2. *settle* — the row is polled by id on `attributes.state`. A terminal
+ *     expectation is matched exactly, so a failed job never satisfies
+ *     "completed". "reaches queued" is monotonic: any other state of the
+ *     vocabulary means the process was queued and has moved on, which is what
+ *     keeps the deterministic scenario from racing a fast worker. A terminal
+ *     state which is not the expected one throws inside the poll callback,
+ *     which stops `expect.poll` immediately: a failed job is reported as failed
+ *     without burning the remaining deadline. A process which stays pending is
+ *     tolerated until the deadline, which is the bounded way of surviving a
+ *     slow worker, and the failure reports the last observed state.
  *
  * Sleeps, unbounded retries and a general polling framework are deliberately
  * absent: each phase is one `expect.poll` with a deadline, and all reads are
@@ -313,6 +339,12 @@ export async function expectBackgroundProcessState(
     resolutionTimeout = RESOLUTION_TIMEOUT_MS,
     knownJobIds = [],
   } = options;
+  if (!isWaitableState(expected))
+    throw new Error(
+      `the waiter cannot wait for "${expected}" — it observes ${WAITABLE_STATES.join(", ")}. ` +
+        "The transient states share the progression between queued and its end, so no later " +
+        "observation proves the process was ever in the asked one",
+    );
   const known = new Set(knownJobIds.map(String));
   const correlation: AsyncCorrelation = { processType, relatedId };
 
@@ -347,8 +379,8 @@ export async function expectBackgroundProcessState(
   }
 
   // Phase 2 — the observable state must reach the expectation: exactly for a
-  // terminal expectation, at-least for a transient one; fail fast on a
-  // different terminal state; tolerate bounded absence of progress.
+  // terminal expectation, at-least for `queued`; fail fast on a different
+  // terminal state; tolerate bounded absence of progress.
   let last: BackgroundProcessRecord | undefined;
   try {
     await expect
@@ -359,8 +391,7 @@ export async function expectBackgroundProcessState(
           last = record;
           correlation.lastObservation = describeObservation(record);
           if (record.state === expected) return true;
-          const observed = REACH_ORDER[record.state];
-          if (!isTerminalState(expected)) return observed > REACH_ORDER[expected];
+          if (!isTerminalState(expected)) return record.state !== "queued";
           if (isTerminalState(record.state))
             // A terminal mismatch throws: expect.poll stops on a callback throw,
             // so a failed job is reported as failed without waiting the deadline.

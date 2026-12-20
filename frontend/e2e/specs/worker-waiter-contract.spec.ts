@@ -2,6 +2,9 @@ import { test, expect } from "../support/fixtures";
 import { WMS_PK } from "../helpers/fixtures";
 import type { E2EWorld } from "../support/world";
 import {
+  BACKGROUND_PROCESSES,
+  JOB_TRIGGERS,
+  backgroundProcessUrl,
   expectBackgroundProcessState,
   expectJobRecordCompleted,
   queueJob,
@@ -28,8 +31,13 @@ import {
 // Nothing here boots a browser, needs the stack or waits on a queue; the waits
 // are the waiter's own, bounded by the options.
 
-const COLLECTION = "/api/notify/backgroundprocess";
-const JOBS = "/api/registry/update/webmapservice-update-jobs";
+// The routes the waiter addresses come from `support/waiters.ts` itself, never
+// from a literal here: a mock keyed on its own copy of a route would pin the
+// waiter against the spec instead of against the backend, which is exactly how
+// a 404 route ships with green contract tests (#1693 review, P2).
+
+const COLLECTION = BACKGROUND_PROCESSES;
+const JOBS = JOB_TRIGGERS.update.jobCollection;
 
 /** Small explicit deadlines: the contract is about behaviour, not patience. */
 const FAST = { timeout: 1_000, interval: 40, resolutionTimeout: 400 };
@@ -85,6 +93,22 @@ const processWorld = (
 
 const wait = (world: E2EWorld, expected: OperationState = "completed", options: WaitOptions = FAST) =>
   expectBackgroundProcessState(world, "update", WMS_PK, expected, options);
+
+test.describe("the routes the waiter addresses (#1693 review, P1)", () => {
+  test("are the routes the backend registers", () => {
+    // The values mirror the backend's own routing: `notify/urls.py` registers the
+    // collection as `background-processes` and `MrMap/urls.py` mounts that app at
+    // `api/notify/`; `registry/urls.py` registers the update jobs under
+    // `update/webmapservice-update-jobs` and the services under `wms`. Django
+    // resolves urls exactly, so a drifted route answers 404 on a healthy stack —
+    // and a mocked poll cannot notice, because the mock only ever sees the route
+    // the waiter asks for. The pin is therefore on the string itself.
+    expect(BACKGROUND_PROCESSES).toBe("/api/notify/background-processes");
+    expect(backgroundProcessUrl("7")).toBe("/api/notify/background-processes/7");
+    expect(JOB_TRIGGERS.update.jobCollection).toBe("/api/registry/update/webmapservice-update-jobs");
+    expect(JOB_TRIGGERS.update.resourceCollection).toBe("/api/registry/wms");
+  });
+});
 
 test.describe("the background process waiter (#1693)", () => {
   test("resolves the job by the pinned collection query and polls it by id", async () => {
@@ -223,6 +247,21 @@ test.describe("the background process waiter (#1693)", () => {
     const same = processWorld([resource("7", { state: "completed" })], [{ state: "completed" }]);
     const failure = await expectBackgroundProcessState(same, "update", WMS_PK, "failed", FAST).catch((e: Error) => e);
     expect(String(failure)).toContain('terminated as "completed"');
+  });
+
+  test("a wait for a transient state is refused before any request", async () => {
+    // #1693 review, P3: a poll answering `running` cannot prove the process was
+    // ever in `retrying`, so the waiter refuses the transient middle states
+    // outright instead of approximating them — and refuses without touching the
+    // API, because no answer could settle the question.
+    for (const state of ["running", "running_indeterminate", "retrying", "action_required"] as const) {
+      const world = worldWith((url) => {
+        throw new Error(`the refused wait must not read ${url}`);
+      });
+      const failure = await wait(world, state).catch((error: Error) => error);
+      expect(String(failure)).toContain(`cannot wait for "${state}"`);
+      expect(String(failure)).toContain("queued, completed, failed, aborted");
+    }
   });
 });
 

@@ -251,7 +251,12 @@ def _extent(record, values: dict) -> tuple[dict | None, str]:
     wkt = getattr(geometry, "wkt", None)
     if not wkt or getattr(geometry, "empty", False):
         return None, ExtentProvenance.NONE
-    return {"srid": geometry.srid, "wkt": wkt}, provenance
+    srid = getattr(geometry, "srid", -1)
+    if srid is None or srid < 0:
+        # the mapper parses the ISO bounding box without an SRID; the box is
+        # WGS84 longitude/latitude by definition, so that is what it carries
+        srid = 4326
+    return {"srid": srid, "wkt": wkt}, provenance
 
 
 class DatasetDownloadResolver:

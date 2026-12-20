@@ -170,6 +170,48 @@ def _source_identity(url: str) -> str:
                           query=query).geturl()
 
 
+#: the distribution branches of the dataset specification which carry links
+_LINK_SPECS = (("online_link", "online_links"),
+               ("distributor_online_link", "distributor_online_links"))
+
+
+def _add_link(groups: dict[str, dict], link: dict, origin: str) -> None:
+    """Add one eligible link to the group of its source identity, in place.
+
+    A link which does not answer a download is left out; origins and
+    representations are added only once, so nothing but exact duplicates
+    collapses.
+    """
+    representation = classify_online_link(link)
+    if representation is None:
+        return
+    group = groups.setdefault(_source_identity(representation.url),
+                              {"origins": [], "reps": []})
+    if origin not in group["origins"]:
+        group["origins"].append(origin)
+    if representation not in group["reps"]:
+        group["reps"].append(representation)
+
+
+def _grouped_links(values: dict) -> dict[str, dict]:
+    """The record's eligible links grouped by source identity, in document
+    order: the first url of an identity keeps its place."""
+    groups: dict[str, dict] = {}
+    for origin, spec_key in _LINK_SPECS:
+        for link in values.get(spec_key) or ():
+            _add_link(groups, link, origin)
+    return groups
+
+
+def _enumeration(representations: list[DownloadRepresentation]) -> Enumeration:
+    """How the parts of a source are enumerated: a source which carries one
+    deferred representation defers its parts, all others answer directly."""
+    if any(rep.enumeration == Enumeration.DEFERRED
+           for rep in representations):
+        return Enumeration.DEFERRED
+    return Enumeration.DIRECT
+
+
 def _sources(record, values: dict) -> tuple[DownloadSource, ...]:
     """The record's eligible links as sources, in document order.
 
@@ -177,36 +219,17 @@ def _sources(record, values: dict) -> tuple[DownloadSource, ...]:
     identity; every link keeps a full representation within it, so nothing
     but exact duplicates collapses.
     """
-    groups: dict[str, dict] = {}
-    for origin, spec_key in (("online_link", "online_links"),
-                             ("distributor_online_link",
-                              "distributor_online_links")):
-        for link in values.get(spec_key) or ():
-            representation = classify_online_link(link)
-            if representation is None:
-                continue
-            identity = _source_identity(representation.url)
-            group = groups.get(identity)
-            if group is None:
-                group = groups[identity] = {"origins": [], "reps": []}
-            if origin not in group["origins"]:
-                group["origins"].append(origin)
-            if representation not in group["reps"]:
-                group["reps"].append(representation)
-    sources = []
-    for ordinal, (identity, group) in enumerate(groups.items(), start=1):
-        enumeration = (Enumeration.DEFERRED
-                       if any(rep.enumeration == Enumeration.DEFERRED
-                              for rep in group["reps"])
-                       else Enumeration.DIRECT)
-        sources.append(DownloadSource(
+    return tuple(
+        DownloadSource(
             source_id=f"{record.pk}:src:{ordinal}",
             url=identity,
             origin="+".join(group["origins"]),
-            enumeration=enumeration,
+            enumeration=_enumeration(group["reps"]),
             representations=tuple(group["reps"]),
-        ))
-    return tuple(sources)
+        )
+        for ordinal, (identity, group) in enumerate(
+            _grouped_links(values).items(), start=1)
+    )
 
 
 def _rights(record) -> RightsDescriptor | None:

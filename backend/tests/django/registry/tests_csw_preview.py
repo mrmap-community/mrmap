@@ -235,7 +235,9 @@ class CswPreviewTests(TestCase):
     # -- paging and the upstream request
 
     def test_start_is_forwarded_to_the_upstream_request(self):
-        with send(document([md_metadata("id-1")], next_record=5, matched=10)) as request:
+        # nextRecord has to be ahead of the requested page, as any answering
+        # catalogue reports it: the cursor of the next page, not this one's
+        with send(document([md_metadata("id-1")], next_record=6, matched=10)) as request:
             response = self.get(start=5)
         self.assertEqual(response.status_code, 200)
         sent = request.call_args[0][0]
@@ -243,7 +245,7 @@ class CswPreviewTests(TestCase):
         self.assertEqual(params["startposition"], ["5"])
         payload = json.loads(response.content)
         self.assertEqual(payload["start"], 5)
-        self.assertEqual(payload["next"], 5)
+        self.assertEqual(payload["next"], 6)
 
     def test_unparsable_start_falls_back_to_first_page(self):
         with send(document([])) as request:
@@ -304,7 +306,11 @@ class CswPreviewTests(TestCase):
         self._state(Http423("blocked"), "disabled", 423)
 
     def test_broken_xml_is_malformed(self):
-        self._state(etree.XMLSyntaxError("broken"), "malformed", 422)
+        # the upstream answers bytes lxml cannot read at all
+        with send(b'<?xml version="1.0" encoding="UTF-8"?>\n<csw:GetRecordsResponse'):
+            response = self.get()
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(json.loads(response.content), {"error": "malformed"})
 
     def test_unexpected_python_value_is_malformed(self):
         self._state(ValueError("unexpected"), "malformed", 422)

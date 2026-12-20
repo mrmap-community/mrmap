@@ -279,6 +279,20 @@ def backend_is_importable() -> bool:
     return True
 
 
+def _stub_exclude_patterns() -> list[str]:
+    """The ``exclude_patterns`` entries that drop the stub pages at either depth.
+
+    Sphinx matches these patterns against source-relative document names, so a
+    directory is excluded by the pages *under* it: the bare directory pattern of
+    the original finding is anchored on the directory itself and matches no
+    document name at all. An autosummary writes its stubs beside the page that
+    carries the directive, so both the source root and a subdirectory of it have
+    to be covered.
+    """
+    stub_dir = Path(AUTOSUMMARY_DIR_PATTERN).name
+    return [f"{stub_dir}/**", f"**/{stub_dir}/**"]
+
+
 def _exclude_stale_stubs(app) -> None:
     """Keep ``_autosummary`` out of the sources of a placeholder build.
 
@@ -292,8 +306,10 @@ def _exclude_stale_stubs(app) -> None:
     same single decision as the directives, not of the configuration (#1599).
     """
     excluded = list(app.config.exclude_patterns or [])
-    if AUTOSUMMARY_DIR_PATTERN not in excluded:
-        app.config.exclude_patterns = excluded + [AUTOSUMMARY_DIR_PATTERN]
+    for pattern in _stub_exclude_patterns():
+        if pattern not in excluded:
+            excluded.append(pattern)
+    app.config.exclude_patterns = excluded
 
 
 def _configure_autodoc(app) -> str:

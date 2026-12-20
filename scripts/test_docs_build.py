@@ -936,7 +936,12 @@ def test_the_stub_directory_follows_the_autodoc_decision() -> None:
                    leftover: bool = False) -> Path:
         tree = base / name
         tree.mkdir(parents=True)
-        excluded = "['_build', '**/_autosummary']" if old_exclusion else "['_build']"
+        # The review finding reproduced: conf.py excluded the stubs
+        # *unconditionally*. Sphinx matches exclude patterns against source-relative
+        # document names, so an exclusion that really excludes them names the pages
+        # *under* the directory - the patterns _stub_exclude_patterns derives.
+        excluded = ("['_build', '_autosummary/**', '**/_autosummary/**']"
+                    if old_exclusion else "['_build']")
         (tree / "conf.py").write_text(
             "import os, sys\n"
             "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"
@@ -987,7 +992,7 @@ def test_the_stub_directory_follows_the_autodoc_decision() -> None:
           f"{clean_out[-200:]}")
     check("excluding the stubs from the sources fails the generated build it is "
           "advertised to survive - the #1599 review finding, kept fixed",
-          old_code != 0 and "_autosummary" in old_out,
+          old_code != 0 and "excluded document 'samplemod.sample'" in old_out,
           f"exit {old_code}: {old_out[-200:]}")
     check("the placeholder mode excludes a leftover stub instead of publishing it",
           placeholder_code == 0 and not leftover_published,

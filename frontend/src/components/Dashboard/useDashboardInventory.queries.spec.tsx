@@ -2,8 +2,13 @@ import type { ReactNode } from "react";
 import {
   type AuthProvider,
   type I18nProvider,
-  CoreAdminContext, ListBase, ResourceDefinitionContextProvider,
-  testDataProvider, useListContext,
+  CoreAdminContext,
+  ListBase,
+  ResourceDefinitionContextProvider,
+  testDataProvider,
+  useDelete,
+  useListContext,
+  useUpdate,
 } from "react-admin";
 
 import { QueryClient } from "@tanstack/react-query";
@@ -22,7 +27,10 @@ import {
 import { useDashboardPeriod } from "./useDashboardPeriod";
 
 vi.mock("../../context/HttpClientContext", () => ({
-  useHttpClientContext: () => ({ api: { getOperation: () => ({}) }, isPending: false }),
+  useHttpClientContext: () => ({
+    api: { getOperation: () => ({}) },
+    isPending: false,
+  }),
 }));
 // the tile answers its number in the subtitle of its card; the card itself is the
 // subject of its own spec, here it is only where the read of the tile surfaces
@@ -47,7 +55,11 @@ describe("the inventory reads of the screen", () => {
   };
   const Donut = ({ resource }: { resource: string }) => {
     const sources = useDashboardCounts([resource]);
-    return <div data-testid="donut">{sources.map(source => source.status).join(",")}</div>;
+    return (
+      <div data-testid="donut">
+        {sources.map((source) => source.status).join(",")}
+      </div>
+    );
   };
   const Tile = () => {
     const count = useListContext();
@@ -56,34 +68,76 @@ describe("the inventory reads of the screen", () => {
 
   const answer = (resource: string) =>
     resource.startsWith("Statistical")
-      ? { data: [{ id: dashboardToday(), day: dashboardToday(), new: 3, updated: 2, deleted: 1 }], total: 1 }
+      ? {
+          data: [
+            {
+              id: dashboardToday(),
+              day: dashboardToday(),
+              new: 3,
+              updated: 2,
+              deleted: 1,
+            },
+          ],
+          total: 1,
+        }
       : { data: [{ id: "layer" }], total: 41 };
 
   it("asks each read once for the tile, the line and the circle", async () => {
-    const dataProvider = { getList: vi.fn().mockImplementation(async (resource: string) => answer(resource)) };
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<CoreAdminContext dataProvider={testDataProvider(dataProvider)} queryClient={queryClient}>
-      <ListBase resource="CatalogueService" perPage={1} queryOptions={{ meta: { jsonApiParams: { "fields[CatalogueService]": "id" } } }} disableSyncWithLocation>
-        <Tile />
-      </ListBase>
-      <Chart resource="CatalogueService" />
-      <Donut resource="CatalogueService" />
-      <Donut resource="Layer" />
-    </CoreAdminContext>);
-    await waitFor(() => expect(screen.getByTestId("chart")).toHaveTextContent("ready"));
-    await waitFor(() => expect(screen.getAllByTestId("donut")[0]).toHaveTextContent("ready"));
+    const dataProvider = {
+      getList: vi
+        .fn()
+        .mockImplementation(async (resource: string) => answer(resource)),
+    };
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <CoreAdminContext
+        dataProvider={testDataProvider(dataProvider)}
+        queryClient={queryClient}
+      >
+        <ListBase
+          resource="CatalogueService"
+          perPage={1}
+          queryOptions={{
+            meta: { jsonApiParams: { "fields[CatalogueService]": "id" } },
+          }}
+          disableSyncWithLocation
+        >
+          <Tile />
+        </ListBase>
+        <Chart resource="CatalogueService" />
+        <Donut resource="CatalogueService" />
+        <Donut resource="Layer" />
+      </CoreAdminContext>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("chart")).toHaveTextContent("ready"),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("donut")[0]).toHaveTextContent("ready"),
+    );
     expect(screen.getByTestId("tile")).toHaveTextContent("41");
-    const asked = dataProvider.getList.mock.calls.map(call => call[0]).sort();
+    const asked = dataProvider.getList.mock.calls.map((call) => call[0]).sort();
     // the tile of the KPI row, the line of the inventory chart and the arc of
     // the donut answer one read of the count of CatalogueService, and nothing on
     // the screen asks the api the same thing twice (#1814)
-    expect(asked).toEqual(["CatalogueService", "Layer", "StatisticalCatalogueService"]);
+    expect(asked).toEqual([
+      "CatalogueService",
+      "Layer",
+      "StatisticalCatalogueService",
+    ]);
   });
 });
 
 /** the kinds whose list screens keep the update candidates of a service hidden,
  *  which the resource definition of #1091 decides and nothing else */
-const CANDIDATE_KINDS = ["WebMapService", "Layer", "WebFeatureService", "FeatureType"];
+const CANDIDATE_KINDS = [
+  "WebMapService",
+  "Layer",
+  "WebFeatureService",
+  "FeatureType",
+];
 
 /** the kinds whose stock the screen verifies with a Statistical read, as
  *  dashboardStatistics decides — the spec never hardcodes the same rule twice */
@@ -92,10 +146,13 @@ const VERIFIED_KINDS = inventoryKpiResources.filter(hasDashboardHistory);
 /** the seven kinds as the application declares them, so the screen is verified
  *  against the filters its list screens really apply */
 const definitions = Object.fromEntries(
-  inventoryKpiResources.map(kind => [kind, {
-    name: kind,
-    options: RESOURCES.find(resource => resource.name === kind)?.options,
-  }])
+  inventoryKpiResources.map((kind) => [
+    kind,
+    {
+      name: kind,
+      options: RESOURCES.find((resource) => resource.name === kind)?.options,
+    },
+  ]),
 );
 
 const TOTALS: Record<string, number> = {
@@ -128,7 +185,11 @@ describe("the count of a kind is one read of the whole screen", () => {
     const sources = useDashboardCounts(resources);
     return (
       <div data-testid="donut">
-        {sources.map(source => `${source.resource}:${source.count ?? source.status}`).join(" ")}
+        {sources
+          .map(
+            (source) => `${source.resource}:${source.count ?? source.status}`,
+          )
+          .join(" ")}
       </div>
     );
   };
@@ -136,7 +197,11 @@ describe("the count of a kind is one read of the whole screen", () => {
     const sources = useDashboardInventory(resources, PERIOD);
     return (
       <div data-testid="line">
-        {sources.map(source => `${source.resource}:${source.count ?? source.status}`).join(" ")}
+        {sources
+          .map(
+            (source) => `${source.resource}:${source.count ?? source.status}`,
+          )
+          .join(" ")}
       </div>
     );
   };
@@ -145,45 +210,63 @@ describe("the count of a kind is one read of the whole screen", () => {
     // one day of the window verifies the whole stock, so the provable stock of a
     // kind is its count and the line answers the number of the tile
     const dataProvider = {
-      getList: vi.fn().mockImplementation(async (resource: string) => (
+      getList: vi.fn().mockImplementation(async (resource: string) =>
         resource.startsWith("Statistical")
           ? {
-            data: [{
-              id: dashboardToday(),
-              day: dashboardToday(),
-              new: TOTALS[resource.replace("Statistical", "")],
-              updated: 0,
-              deleted: 0,
-            }],
-            total: 1,
-          }
-          : { data: [{ id: "one" }], total: TOTALS[resource] }
-      )),
+              data: [
+                {
+                  id: dashboardToday(),
+                  day: dashboardToday(),
+                  new: TOTALS[resource.replace("Statistical", "")],
+                  updated: 0,
+                  deleted: 0,
+                },
+              ],
+              total: 1,
+            }
+          : { data: [{ id: "one" }], total: TOTALS[resource] },
+      ),
       subscribe: async () => undefined,
       unsubscribe: async () => undefined,
     };
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<CoreAdminContext
-      dataProvider={testDataProvider(dataProvider)}
-      queryClient={queryClient}
-      authProvider={authProvider}
-    >
-      <ResourceDefinitionContextProvider definitions={definitions}>
-        {inventoryKpiResources.map(resource => (
-          <ResourceListCard key={resource} resource={resource} withList={false} compact />
-        ))}
-        <Donut resources={[...inventoryKpiResources]} />
-        <Line resources={[...inventoryKpiResources]} />
-      </ResourceDefinitionContextProvider>
-    </CoreAdminContext>);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <CoreAdminContext
+        dataProvider={testDataProvider(dataProvider)}
+        queryClient={queryClient}
+        authProvider={authProvider}
+      >
+        <ResourceDefinitionContextProvider definitions={definitions}>
+          {inventoryKpiResources.map((resource) => (
+            <ResourceListCard
+              key={resource}
+              resource={resource}
+              withList={false}
+              compact
+            />
+          ))}
+          <Donut resources={[...inventoryKpiResources]} />
+          <Line resources={[...inventoryKpiResources]} />
+        </ResourceDefinitionContextProvider>
+      </CoreAdminContext>,
+    );
     // every card of the screen has answered before the reads are counted: while a
     // card is still pending its read is not asked at all, so counting earlier
     // would answer the harness and not the screen
-    await waitFor(() => expect(screen.getByTestId("donut"))
-      .toHaveTextContent(inventoryKpiResources.map(kind => `${kind}:${TOTALS[kind]}`).join(" ")));
+    await waitFor(() =>
+      expect(screen.getByTestId("donut")).toHaveTextContent(
+        inventoryKpiResources
+          .map((kind) => `${kind}:${TOTALS[kind]}`)
+          .join(" "),
+      ),
+    );
     await waitFor(() => {
       for (const kind of inventoryKpiResources) {
-        expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(TOTALS[kind]));
+        expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+          String(TOTALS[kind]),
+        );
       }
     });
     return dataProvider.getList;
@@ -193,25 +276,32 @@ describe("the count of a kind is one read of the whole screen", () => {
     const getList = await mount();
     for (const kind of inventoryKpiResources) {
       // the tile, the arc and the chart of the kind all ask the very same read
-      expect(getList.mock.calls.filter(call => call[0] === kind), `the count read of ${kind}`)
-        .toHaveLength(1);
+      expect(
+        getList.mock.calls.filter((call) => call[0] === kind),
+        `the count read of ${kind}`,
+      ).toHaveLength(1);
     }
     // and nothing beyond the seven counts and the three verified series
-    const asked = getList.mock.calls.map(call => call[0]);
-    expect(asked.filter(resource => !resource.startsWith("Statistical")).sort())
-      .toEqual([...inventoryKpiResources].sort());
-    expect(asked.filter(resource => resource.startsWith("Statistical")).sort())
-      .toEqual(VERIFIED_KINDS.map(kind => `Statistical${kind}`).sort());
+    const asked = getList.mock.calls.map((call) => call[0]);
+    expect(
+      asked.filter((resource) => !resource.startsWith("Statistical")).sort(),
+    ).toEqual([...inventoryKpiResources].sort());
+    expect(
+      asked.filter((resource) => resource.startsWith("Statistical")).sort(),
+    ).toEqual(VERIFIED_KINDS.map((kind) => `Statistical${kind}`).sort());
   });
 
   it("asks the count of a kind the way the list screens of that kind ask it", async () => {
     const getList = await mount();
     for (const kind of inventoryKpiResources) {
-      const [, params] = getList.mock.calls.find(call => call[0] === kind) ?? [];
+      const [, params] =
+        getList.mock.calls.find((call) => call[0] === kind) ?? [];
       expect(params, `the count read of ${kind}`).toEqual({
         pagination: { page: 1, perPage: 1 },
         sort: { field: "id", order: "ASC" },
-        filter: CANDIDATE_KINDS.includes(kind) ? { is_update_candidate: false } : {},
+        filter: CANDIDATE_KINDS.includes(kind)
+          ? { is_update_candidate: false }
+          : {},
         meta: { jsonApiParams: { [`fields[${kind}]`]: "id" } },
       });
     }
@@ -220,17 +310,23 @@ describe("the count of a kind is one read of the whole screen", () => {
   it("names the same number in the tile and in the circle of one kind", async () => {
     await mount();
     for (const kind of inventoryKpiResources) {
-      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(TOTALS[kind]));
-      expect(screen.getByTestId("donut")).toHaveTextContent(`${kind}:${TOTALS[kind]}`);
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+        String(TOTALS[kind]),
+      );
+      expect(screen.getByTestId("donut")).toHaveTextContent(
+        `${kind}:${TOTALS[kind]}`,
+      );
     }
     // the stock of the window is the same read: what is provable answers the
     // number of the kind, and a kind without verified statistics answers that
     // nothing is verified, never a number of its own (#1817)
     expect(screen.getByTestId("line")).toHaveTextContent(
-      VERIFIED_KINDS.map(kind => `${kind}:${TOTALS[kind]}`).join(" ")
+      VERIFIED_KINDS.map((kind) => `${kind}:${TOTALS[kind]}`).join(" "),
     );
     for (const kind of CANDIDATE_KINDS) {
-      expect(screen.getByTestId("line")).toHaveTextContent(`${kind}:unsupported`);
+      expect(screen.getByTestId("line")).toHaveTextContent(
+        `${kind}:unsupported`,
+      );
     }
   });
 });
@@ -249,19 +345,22 @@ const REFRESHED_TOTALS: Record<string, number> = {
 };
 
 /** the answer of the api for one read of the screen, with the totals a caller chooses */
-const answerWith = (totals: Record<string, number>) =>
-  async (resource: string) => (resource.startsWith("Statistical")
-    ? {
-      data: [{
-        id: dashboardToday(),
-        day: dashboardToday(),
-        new: totals[resource.replace("Statistical", "")],
-        updated: 0,
-        deleted: 0,
-      }],
-      total: 1,
-    }
-    : { data: [{ id: "one" }], total: totals[resource] });
+const answerWith =
+  (totals: Record<string, number>) => async (resource: string) =>
+    resource.startsWith("Statistical")
+      ? {
+          data: [
+            {
+              id: dashboardToday(),
+              day: dashboardToday(),
+              new: totals[resource.replace("Statistical", "")],
+              updated: 0,
+              deleted: 0,
+            },
+          ],
+          total: 1,
+        }
+      : { data: [{ id: "one" }], total: totals[resource] };
 
 /** the dashboard of the screen without its layout: the header of #1820 drives the
  *  real period state, the cards, the circle and the line read the shared reads */
@@ -278,55 +377,92 @@ const Screen = () => {
         onRefresh={refresh}
         refreshedAt={refreshedAt}
       />
-      {resources.map(kind => (
-        <ResourceListCard key={kind} resource={kind} withList={false} compact period={period} />
+      {/* the window the header chose: observable, so a spec can prove a key on
+          the selector really moved the state of the screen */}
+      <div data-testid="period">{period}</div>
+      {resources.map((kind) => (
+        <ResourceListCard
+          key={kind}
+          resource={kind}
+          withList={false}
+          compact
+          period={period}
+        />
       ))}
       <div data-testid="donut">
-        {counts.map(source => `${source.resource}:${source.count ?? source.status}`).join(" ")}
+        {counts
+          .map(
+            (source) => `${source.resource}:${source.count ?? source.status}`,
+          )
+          .join(" ")}
       </div>
       <div data-testid="line">
-        {sources.map(source => `${source.resource}:${source.count ?? source.status}`).join(" ")}
+        {sources
+          .map(
+            (source) => `${source.resource}:${source.count ?? source.status}`,
+          )
+          .join(" ")}
       </div>
     </>
   );
 };
 
 const i18nProvider: I18nProvider = {
-  translate: key => key,
+  translate: (key) => key,
   changeLocale: async () => undefined,
   getLocale: () => "en",
 };
 
-const askEveryKind = async (totals: Record<string, number>) => {
+/** what a caller adds to the screen of the harness: mounted triggers and the
+ *  api answers of the interactions those triggers perform */
+interface ScreenExtras {
+  children?: ReactNode;
+  dataProvider?: Parameters<typeof testDataProvider>[0];
+}
+
+const askEveryKind = async (
+  totals: Record<string, number>,
+  extras?: ScreenExtras,
+) => {
   const getList = vi.fn().mockImplementation(answerWith(totals));
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
     <CoreAdminContext
-      dataProvider={testDataProvider({ getList })}
+      dataProvider={testDataProvider({ getList, ...extras?.dataProvider })}
       authProvider={authProvider}
       i18nProvider={i18nProvider}
       queryClient={queryClient}
     >
       <ResourceDefinitionContextProvider definitions={definitions}>
         <Screen />
+        {extras?.children}
       </ResourceDefinitionContextProvider>
-    </CoreAdminContext>
+    </CoreAdminContext>,
   );
-  await waitFor(() => expect(screen.getByTestId("donut"))
-    .toHaveTextContent(inventoryKpiResources.map(kind => `${kind}:${totals[kind]}`).join(" ")));
+  await waitFor(() =>
+    expect(screen.getByTestId("donut")).toHaveTextContent(
+      inventoryKpiResources.map((kind) => `${kind}:${totals[kind]}`).join(" "),
+    ),
+  );
   await waitFor(() => {
     for (const kind of inventoryKpiResources) {
-      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(totals[kind]));
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+        String(totals[kind]),
+      );
     }
   });
   return getList;
 };
 
 const askedOf = (getList: ReturnType<typeof vi.fn>, resource: string) =>
-  getList.mock.calls.filter(call => call[0] === resource).length;
+  getList.mock.calls.filter((call) => call[0] === resource).length;
 
 const clickRefresh = async () => {
-  fireEvent.click(screen.getByRole("button", { name: "dashboard.header.refresh" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "dashboard.header.refresh" }),
+  );
 };
 
 /**
@@ -346,7 +482,9 @@ describe("the one refresh re-asks the shared reads of the screen", () => {
     for (const kind of VERIFIED_KINDS) {
       expect(askedOf(getList, `Statistical${kind}`)).toBe(1);
     }
-    expect(getList).toHaveBeenCalledTimes(inventoryKpiResources.length + VERIFIED_KINDS.length);
+    expect(getList).toHaveBeenCalledTimes(
+      inventoryKpiResources.length + VERIFIED_KINDS.length,
+    );
   });
 
   it("asks the api again for every kind whose answer the header claims to have refreshed", async () => {
@@ -361,7 +499,9 @@ describe("the one refresh re-asks the shared reads of the screen", () => {
         expect(askedOf(getList, `Statistical${kind}`)).toBe(2);
       }
     });
-    expect(getList).toHaveBeenCalledTimes(2 * (inventoryKpiResources.length + VERIFIED_KINDS.length));
+    expect(getList).toHaveBeenCalledTimes(
+      2 * (inventoryKpiResources.length + VERIFIED_KINDS.length),
+    );
   });
 
   it("answers the new number in the tile, the circle and the line of a kind", async () => {
@@ -371,21 +511,29 @@ describe("the one refresh re-asks the shared reads of the screen", () => {
     for (const kind of inventoryKpiResources) {
       const refreshed = REFRESHED_TOTALS[kind];
       await waitFor(() => {
-        expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(refreshed));
-        expect(screen.getByTestId("donut")).toHaveTextContent(`${kind}:${refreshed}`);
+        expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+          String(refreshed),
+        );
+        expect(screen.getByTestId("donut")).toHaveTextContent(
+          `${kind}:${refreshed}`,
+        );
       });
     }
     // the verified stock answers the number of the refresh too, or the line of
     // the window would draw the stock of the click before it
     expect(screen.getByTestId("line")).toHaveTextContent(
-      VERIFIED_KINDS.map(kind => `${kind}:${REFRESHED_TOTALS[kind]}`).join(" ")
+      VERIFIED_KINDS.map((kind) => `${kind}:${REFRESHED_TOTALS[kind]}`).join(
+        " ",
+      ),
     );
   });
 
   it("names the window of the header without paying for it and answers every window of it", async () => {
     const getList = await askEveryKind(TOTALS);
     const askedBefore = getList.mock.calls.length;
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "dashboard.header.period" }));
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "dashboard.header.period" }),
+    );
     fireEvent.click(screen.getAllByRole("option")[0]);
     // the shortest window of the screen: the widest read of the daily statistics
     // already holds its days, so a new window asks nothing of its own
@@ -393,14 +541,234 @@ describe("the one refresh re-asks the shared reads of the screen", () => {
     // and the whole screen still answers one number per kind — no card keeps an
     // answer of another window beside it
     for (const kind of inventoryKpiResources) {
-      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(TOTALS[kind]));
-      expect(screen.getByTestId("donut")).toHaveTextContent(`${kind}:${TOTALS[kind]}`);
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+        String(TOTALS[kind]),
+      );
+      expect(screen.getByTestId("donut")).toHaveTextContent(
+        `${kind}:${TOTALS[kind]}`,
+      );
     }
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "dashboard.header.period" }));
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "dashboard.header.period" }),
+    );
     fireEvent.click(screen.getAllByRole("option")[2]);
     expect(getList.mock.calls).toHaveLength(askedBefore);
     for (const kind of inventoryKpiResources) {
-      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(String(TOTALS[kind]));
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+        String(TOTALS[kind]),
+      );
+    }
+  });
+});
+
+/**
+ * The acceptance of #2000 holds for keyboard users too: the header controls
+ * must drive the very same shared reads with focus and keys alone which the
+ * pointer drives. The tests focus the real controls and press the real keys.
+ * Only where the platform owes the activation does the test answer the
+ * browser: jsdom activates no native <button> with Enter, and MUI leaves that
+ * activation to the browser instead of synthesizing one. The options of the
+ * period selector are list items which MUI activates from the key itself, so
+ * they need no such stand-in.
+ */
+describe("the header answers the keyboard like the pointer", () => {
+  const pressEnter = (element: Element) => {
+    fireEvent.keyDown(element, { key: "Enter" });
+    fireEvent.keyUp(element, { key: "Enter" });
+  };
+
+  it("re-asks every shared read when the refresh answers the keyboard", async () => {
+    const getList = await askEveryKind(TOTALS);
+    const button = screen.getByRole("button", {
+      name: "dashboard.header.refresh",
+    });
+    button.focus();
+    // a keyboard user reaches this control with the tab key alone
+    expect(document.activeElement).toBe(button);
+    pressEnter(button);
+    button.click();
+    await waitFor(() => {
+      for (const kind of inventoryKpiResources) {
+        expect(askedOf(getList, kind), `the count read of ${kind}`).toBe(2);
+      }
+      for (const kind of VERIFIED_KINDS) {
+        expect(askedOf(getList, `Statistical${kind}`)).toBe(2);
+      }
+    });
+    expect(getList).toHaveBeenCalledTimes(
+      2 * (inventoryKpiResources.length + VERIFIED_KINDS.length),
+    );
+    // the header names the moment of the key as honestly as the moment of the click
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "dashboard.header.refreshed",
+      ),
+    );
+  });
+
+  it("chooses every window of the selector with focus and keys alone", async () => {
+    const getList = await askEveryKind(TOTALS);
+    const askedBefore = getList.mock.calls.length;
+    const chooseByKeyboard = async (index: number) => {
+      const combobox = screen.getByRole("combobox", {
+        name: "dashboard.header.period",
+      });
+      combobox.focus();
+      fireEvent.keyDown(combobox, { key: "ArrowDown" });
+      const option = (await screen.findAllByRole("option"))[index];
+      option.focus();
+      pressEnter(option);
+    };
+    // the shortest and the widest window of the screen, as the pointer test
+    // above chooses them — the state must follow the keys, not the mouse
+    await chooseByKeyboard(0);
+    await waitFor(() =>
+      expect(screen.getByTestId("period")).toHaveTextContent("7"),
+    );
+    await chooseByKeyboard(2);
+    await waitFor(() =>
+      expect(screen.getByTestId("period")).toHaveTextContent("90"),
+    );
+    // and both windows answer from the shared reads: keys pay nothing more than
+    // the pointer paid for the same two windows (#1814)
+    expect(getList.mock.calls).toHaveLength(askedBefore);
+    for (const kind of inventoryKpiResources) {
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+        String(TOTALS[kind]),
+      );
+      expect(screen.getByTestId("donut")).toHaveTextContent(
+        `${kind}:${TOTALS[kind]}`,
+      );
+    }
+  });
+});
+
+/** the trigger of one mutation: the hooks of react-admin, which the record
+ *  screens of #1091 use, decide the invalidation — the screen only mounts them */
+const Mutate = ({
+  kind,
+  action,
+}: {
+  kind: string;
+  action: "update" | "delete";
+}) => {
+  const [update, updateResult] = useUpdate();
+  const [remove, deleteResult] = useDelete();
+  const { status } = action === "update" ? updateResult : deleteResult;
+  return (
+    <>
+      <button
+        onClick={() =>
+          action === "update"
+            ? update(kind, {
+                id: "one",
+                data: { id: "one" },
+                previousData: { id: "one" },
+              })
+            : remove(kind, { id: "one" })
+        }
+      >
+        {`mutate ${action} of ${kind}`}
+      </button>
+      {/* the settled state of the mutation, observable: a spec may only count
+          the reads of the screen once the side effects of the mutation ran */}
+      <div data-testid={`mutation:${kind}:${action}`}>{status}</div>
+    </>
+  );
+};
+
+/**
+ * #1814 shares the count read of a kind between its tile, its circle and its
+ * line, so the invalidation which react-admin applies after a mutation decides
+ * how much of the screen one record screen makes the api answer again. The
+ * installed ra-core answers for both hooks: a delete always invalidates the
+ * list reads of its kind ("For deletion, we always refetch after error or
+ * success"), while an update in the only mutation mode of this app,
+ * pessimistic, patches the caches and asks nothing again — which is right for
+ * the screen, since the save of one record changes no count. Either way a
+ * mutation must reach its kind alone: seven re-reads for one form would pay
+ * the whole screen for a single record.
+ */
+describe("a mutation reaches the shared reads of its kind alone", () => {
+  const removeKind = async (kind: string) => {
+    const getList = await askEveryKind(TOTALS, {
+      children: <Mutate kind={kind} action="delete" />,
+      dataProvider: {
+        update: (async () => ({ data: { id: "one" } })) as never,
+        delete: (async () => ({ data: { id: "one" } })) as never,
+      },
+    });
+    const askedBefore = getList.mock.calls.length;
+    // the api answers another number for every kind afterwards, so only a read
+    // which really asked again can show the new number of its kind
+    getList.mockImplementation(answerWith(REFRESHED_TOTALS));
+    fireEvent.click(
+      screen.getByRole("button", { name: `mutate delete of ${kind}` }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+        String(REFRESHED_TOTALS[kind]),
+      );
+      expect(screen.getByTestId("donut")).toHaveTextContent(
+        `${kind}:${REFRESHED_TOTALS[kind]}`,
+      );
+    });
+    expect(askedOf(getList, kind)).toBe(2);
+    for (const other of inventoryKpiResources) {
+      if (other === kind) continue;
+      expect(askedOf(getList, other), `the count read of ${other} stays`).toBe(
+        1,
+      );
+    }
+    // the daily statistics verify the stock of the window, not the record of the
+    // mutation: a kind keeps its answer, also the mutated one
+    for (const verified of VERIFIED_KINDS) {
+      expect(
+        askedOf(getList, `Statistical${verified}`),
+        `the statistics of ${verified}`,
+      ).toBe(1);
+    }
+    expect(getList).toHaveBeenCalledTimes(askedBefore + 1);
+  };
+
+  it("re-reads the count of the kind which a delete removed", async () => {
+    await removeKind("Layer");
+  });
+
+  it("re-reads the count of a deleted kind without disturbing its statistics", async () => {
+    await removeKind("DatasetMetadataRecord");
+  });
+
+  it("leaves every read of the screen alone when a record of a kind is saved", async () => {
+    const getList = await askEveryKind(TOTALS, {
+      children: <Mutate kind="CatalogueService" action="update" />,
+      dataProvider: {
+        update: (async () => ({ data: { id: "one" } })) as never,
+        delete: (async () => ({ data: { id: "one" } })) as never,
+      },
+    });
+    const askedBefore = getList.mock.calls.length;
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "mutate update of CatalogueService",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("mutation:CatalogueService:update"),
+      ).toHaveTextContent("success"),
+    );
+    // the pessimistic update patches the caches of its kind and settles: no
+    // read of the screen, not even the patched one, asks the api again — the
+    // count of a kind answers a removed record, never a saved one
+    expect(getList.mock.calls).toHaveLength(askedBefore);
+    for (const kind of inventoryKpiResources) {
+      expect(screen.getByTestId(`tile:${kind}`)).toHaveTextContent(
+        String(TOTALS[kind]),
+      );
+      expect(screen.getByTestId("donut")).toHaveTextContent(
+        `${kind}:${TOTALS[kind]}`,
+      );
     }
   });
 });

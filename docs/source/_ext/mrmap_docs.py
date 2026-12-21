@@ -7,9 +7,14 @@ page claim, and against what was that claim checked?**
 **Offline rendering.** The portal builds with no database, no GDAL and none of
 the backend's Python dependencies. Where the tree asks for an API reference,
 ``mrmap_autodoc`` decides what happens: ``"auto"`` (the default) asks whether the
-application is importable and uses ``sphinx.ext.autodoc`` when it is, and
-overrides the reference directives with a placeholder that names the module and
-states why its reference is absent when it is not. ``"on"`` and ``"off"`` force
+application is importable and uses ``sphinx.ext.autodoc`` - and with it
+``sphinx.ext.autosummary``, whose generated stubs import the same modules and so
+can only ever be available where autodoc is (#1599) - when it is, and overrides
+the reference directives with a placeholder that names the module and states why
+its reference is absent when it is not. The stub directory is excluded from the
+sources in the placeholder branch only: in the generated mode those stubs are the
+reference and Sphinx reads them back through the directive's own toctree.
+``"on"`` and ``"off"`` force
 either side, so the docs image can fail closed on a genuinely broken reference
 while a host that only wants prose stays green. The rule throughout is ADR-0001
 section 11: a reader must never be able to mistake a missing section for an empty
@@ -84,6 +89,11 @@ TOOLCHAIN = (
     "sphinxcontrib-httpdomain",
     "docutils",
 )
+
+#: What ``sphinx.ext.autosummary`` names the directory of stub pages it generates
+#: beside the page that carries the directive. It is excluded from the sources in
+#: the placeholder mode only - see ``_exclude_stale_stubs``.
+AUTOSUMMARY_DIR_PATTERN = "**/_autosummary"
 
 AUTODOC_MODES = ("auto", "on", "off")
 DIAGRAM_MODES = ("static", "render")
@@ -228,6 +238,12 @@ class _ReferencePlaceholder(Directive):
         "exclude-members": directives.unchanged,
         "imported-members": directives.flag,
         "annotation": directives.unchanged,
+        # autosummary options (#1599); an unknown option would be a build error
+        # in the placeholder mode that exists precisely to produce no errors.
+        "toctree": directives.unchanged,
+        "recursive": directives.flag,
+        "template": directives.unchanged,
+        "caption": directives.unchanged,
     }
 
     def run(self):
@@ -470,29 +486,76 @@ def backend_is_importable() -> bool:
     return True
 
 
+def _stub_exclude_patterns() -> list[str]:
+    """The ``exclude_patterns`` entries that drop the stub pages at either depth.
+
+    Sphinx matches these patterns against source-relative document names, so a
+    directory is excluded by the pages *under* it: the bare directory pattern of
+    the original finding is anchored on the directory itself and matches no
+    document name at all. An autosummary writes its stubs beside the page that
+    carries the directive, so both the source root and a subdirectory of it have
+    to be covered.
+    """
+    stub_dir = Path(AUTOSUMMARY_DIR_PATTERN).name
+    return [f"{stub_dir}/**", f"**/{stub_dir}/**"]
+
+
+def _exclude_stale_stubs(app) -> None:
+    """Keep ``_autosummary`` out of the sources of a placeholder build.
+
+    The stub pages an autosummary directive generates are the reference in the
+    generated mode, so ``conf.py`` must not exclude them: Sphinx reads them back
+    through the toctree the directive itself emits, and an excluded reference is a
+    warning - fatal under the ``-W`` every gate of #1589 runs with. In the
+    placeholder mode they are the output of a *different* build, left beside the
+    page by an earlier generated one in the same tree, and publishing those would
+    publish links whose stubs no longer exist. So the exclusion is part of the
+    same single decision as the directives, not of the configuration (#1599).
+    """
+    excluded = list(app.config.exclude_patterns or [])
+    for pattern in _stub_exclude_patterns():
+        if pattern not in excluded:
+            excluded.append(pattern)
+    app.config.exclude_patterns = excluded
+
+
 def _configure_autodoc(app) -> str:
-    """Decide the autodoc behaviour; return what was chosen, for provenance."""
+    """Decide the autodoc behaviour; return what was chosen, for provenance.
+
+    ``sphinx.ext.autosummary`` follows the same decision: its ``autosummary``
+    directive generates stub pages by importing the named objects, so it is
+    available exactly where autodoc is and is placeholdered exactly where
+    autodoc is (#1599). One decision for both keeps a summary table from
+    promising links to stubs a portal build never generated, and it is the reason
+    the stub directory is excluded where it is a leftover rather than where it is
+    the product.
+    """
     mode = (app.config.mrmap_autodoc or "auto").lower()
     if mode not in AUTODOC_MODES:
         raise ValueError(
             f"mrmap_autodoc must be one of {AUTODOC_MODES}, "
             f"got {app.config.mrmap_autodoc!r}")
     placeholders = {name: _ReferencePlaceholder for name in AUTO_DIRECTIVES}
+    placeholders["autosummary"] = _ReferencePlaceholder
 
     if mode == "off":
         _override_directives(app, placeholders)
+        _exclude_stale_stubs(app)
         return "placeholders:forced-off"
     if mode == "on":
         # Fail closed: leave the real directives in place, so a module that
         # cannot be imported is an error the docs image sees rather than a
         # placeholder it ships.
         app.setup_extension("sphinx.ext.autodoc")
-        return "autodoc:forced-on"
+        app.setup_extension("sphinx.ext.autosummary")
+        return "autodoc+autosummary:forced-on"
 
     if backend_is_importable():
         app.setup_extension("sphinx.ext.autodoc")
-        return "autodoc:application"
+        app.setup_extension("sphinx.ext.autosummary")
+        return "autodoc+autosummary:application"
     _override_directives(app, placeholders)
+    _exclude_stale_stubs(app)
     return "placeholders:django-not-installed"
 
 

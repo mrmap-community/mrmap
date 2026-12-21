@@ -13,6 +13,7 @@ Run from the repository root:
 Exit 0 when every check passes, 1 with the failed ones listed.
 """
 
+import argparse
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -23,6 +24,7 @@ import socket
 import struct
 import subprocess  # nosec B404 - the checks call the docker CLI and `sh`
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -232,6 +234,92 @@ def test_held_socket():
           server.saw_client_close is True)
 
 
+# ------------------------------------------------------- readiness probe
+
+
+class MiniHttpServer(threading.Thread):
+    """Answers one request with a fixed status, so a probe has a real socket."""
+
+    def __init__(self, status):
+        super().__init__(daemon=True)
+        self.status = status
+        self.port = None
+        self.ready = threading.Event()
+
+    def run(self):
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.sock.listen(4)
+        self.ready.set()
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(2)
+                try:
+                    while b"\r\n\r\n" not in conn.recv(4096):
+                        pass
+                except OSError:
+                    pass
+                body = b"{}"
+                conn.sendall(b"HTTP/1.1 %d X\r\nContent-Type: application/json"
+                             b"\r\nContent-Length: %d\r\nConnection: close"
+                             b"\r\n\r\n" % (self.status, len(body)) + body)
+
+    def stop(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def probe_args(server, out, extra):
+    return argparse.Namespace(
+        base_url="http://127.0.0.1:%d" % server.port, out=str(out), arm="a",
+        phase="boot", notes="", ready_path="/api/auth/session", timeout=5.0,
+        interval=0.1, once="--once" in extra,
+        boot_seconds=float(extra["--boot-seconds"]) if "--boot-seconds" in extra
+        else None)
+
+
+def test_probe_once():
+    out = Path(tempfile.mkdtemp()) / "boot.jsonl"
+
+    server = MiniHttpServer(200)
+    server.start()
+    server.ready.wait(3)
+    rc = B.cmd_wait_ready(probe_args(server, out, {"--once": None}))
+    record = json.loads(out.read_text().strip())
+    check("--once returns 0 on an answer", rc == 0)
+    check("--once records the status it saw", record["ready_status"] == 200,
+          record)
+    check("--once records the caller's boot clock, not its own request",
+          record["first_response_s"] == 0.0, record)
+
+    refused = socket.socket()
+    refused.bind(("127.0.0.1", 0))
+    dead_port = refused.getsockname()[1]
+    refused.close()
+    missing = probe_args(server, out, {"--once": None})
+    missing.base_url = "http://127.0.0.1:%d" % dead_port
+    rc = B.cmd_wait_ready(missing)
+    check("a probe against a closed port is not ready", rc == 1)
+    # the driver defaults must not be the wait any more: one attempt per call
+    parsed = B.build_parser().parse_args(
+        ["wait-ready", "--arm", "a", "--base-url", "http://x:1", "--out", "o"])
+    check("a probe without --once still waits, for a caller which wants that",
+          parsed.once is False)
+    check("--once is a flag, not a value",
+          B.build_parser().parse_args(
+              ["wait-ready", "--arm", "a", "--base-url", "http://x:1",
+               "--out", "o", "--once"]).once is True)
+    server.stop()
+
+
 # --------------------------------------------------------- profile resolver
 
 
@@ -397,6 +485,7 @@ def main():
     test_summarize()
     test_codec()
     test_held_socket()
+    test_probe_once()
     test_process_defaults()
     test_startup_scripts_wiring()
     test_compose_passthrough()

@@ -1,10 +1,15 @@
+import hashlib
 import math
+import threading
+from collections import OrderedDict
 
 from django.contrib.gis.gdal import GDALException
 from epsg_cache.models import SpatialReference
 from epsg_cache.utils import get_epsg_srid
+from lxml.etree import XMLSyntaxError
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
 from registry.ows_lib.client.core import OgcClient
+from registry.ows_lib.client.exceptions import InitialError
 from registry.ows_lib.request.utils import update_queryparams
 from requests import Request
 
@@ -403,3 +408,68 @@ class WebMapServiceClient(OgcClient):
             params=params)
 
         return Request(method="GET", url=url)
+
+
+_NO_PREVIEW = object()
+
+#: how many built preview urls one process keeps before the least recently
+#: used one is dropped; the value is a short url string per entry, so the
+#: bound is about distinct documents, not about memory
+PREVIEW_CACHE_SIZE = 512
+
+#: the built urls of stored capabilities documents, keyed by the hash of the
+#: document and the pixel limits it was built with; a document which can not
+#: describe a preview is remembered as ``_NO_PREVIEW``, so a list of such
+#: services asks once per process too
+_preview_urls = OrderedDict()
+_preview_urls_lock = threading.Lock()
+
+
+def _answer(built):
+    """What a built entry answers: None for a document without a preview."""
+    return None if built is _NO_PREVIEW else built
+
+
+def build_preview_url(capabilities: bytes, width: int = 512, height: int = 256) -> str | None:
+    """The whole-service preview url of a stored capabilities document.
+
+    The url follows from the document's bytes alone, so one distinct document
+    is built once per process: building it per row - parse the stored document,
+    walk its tree - was the dominant cost of the list of services (#2296). The
+    content hash is the key and the invalidation at once, because the update
+    path adopts a new document under the old file's name.
+
+    Answers None for a document which can not describe a preview, the answer
+    the serializers of #1044 give for it.
+
+    :param capabilities: the stored capabilities document
+    :type capabilities: bytes
+    :param width: the pixel width limit of the preview, defaults to 512
+    :type width: int, optional
+    :param height: the pixel height limit of the preview, defaults to 256
+    :type height: int, optional
+    :return: the url of the whole-service GetMap preview, or None
+    :rtype: str | None
+    """
+    key = (hashlib.sha256(capabilities).hexdigest(), width, height)
+    with _preview_urls_lock:
+        if key in _preview_urls:
+            _preview_urls.move_to_end(key)
+            return _answer(_preview_urls[key])
+    try:
+        client = WebMapServiceClient(capabilities=capabilities)
+        built = client.get_preview_request(width=width, height=height).url
+    except (XMLSyntaxError, InitialError, ValueError):
+        built = _NO_PREVIEW
+    with _preview_urls_lock:
+        _preview_urls[key] = built
+        _preview_urls.move_to_end(key)
+        while len(_preview_urls) > PREVIEW_CACHE_SIZE:
+            _preview_urls.popitem(last=False)
+    return _answer(built)
+
+
+def clear_preview_url_cache():
+    """Forget every built preview url, so tests of the builder start clean."""
+    with _preview_urls_lock:
+        _preview_urls.clear()

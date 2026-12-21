@@ -15,7 +15,6 @@ cluded - and the numbers stay the ones the unbounded aggregation answered, with
 the whole table read exactly once per request (#885) and the detail of a run
 untouched (#1037).
 """
-import re
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -70,11 +69,7 @@ class HarvestingStatsPageScopeTest(TestCase):
             origin=1, service_url='https://other.example.com/csw',
             metadata_contact=contact, service_contact=contact)
         CatalogueService.objects.bulk_create([cls.other])
-        cls.datasets = DatasetMetadataRecord.objects.bulk_create([
-            DatasetMetadataRecord(
-                metadata_contact=contact, dataset_contact=contact,
-                title=f'Scoped dataset {number}')
-            for number in range(4)])
+        cls.contact = contact
 
     def setUp(self):
         self.client = APIClient()
@@ -99,10 +94,18 @@ class HarvestingStatsPageScopeTest(TestCase):
             service=service, total_records=records, phase=Phase.COMPLETED,
             done_at=now())
         HarvestingJob.objects.bulk_create([job])
+        # a record of its own per relation: the state guard of the relations
+        # allows one collecting state per run and record, so records shared
+        # between the relations of a run would collide
+        stored = DatasetMetadataRecord.objects.bulk_create([
+            DatasetMetadataRecord(
+                metadata_contact=self.contact, dataset_contact=self.contact,
+                title=f'{job.pk}-{number}')
+            for number in range(records)])
         HarvestedMetadataRelation.objects.bulk_create([
             HarvestedMetadataRelation(
                 harvesting_job=job,
-                dataset_metadata_record=self.datasets[number % len(self.datasets)],
+                dataset_metadata_record=stored[number],
                 collecting_state=State.NEW,
                 download_duration=timedelta(seconds=download),
                 processing_duration=timedelta(seconds=processing))

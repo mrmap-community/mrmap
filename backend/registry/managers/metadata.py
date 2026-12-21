@@ -33,47 +33,18 @@ class ServiceMetadataRecordManager(UniqueConstraintDefaultValueManager):
     pass
 
 
-class DcatRecordManager(UniqueConstraintDefaultValueManager):
+class DcatRecordManager(UniqueConstraintDefaultValueManager.from_queryset(
+        DcatRecordQuerySet, class_name="DcatRecordManager")):
     """Manager which exposes the selection policy of the DCAT catalogue, see
         :class:`registry.querys.dcat.DcatRecordQuerySet`.
 
     It is the second, named manager of ``DatasetMetadataRecord`` (``dcat_records``):
     the default manager stays untouched, every DCAT serialisation reaches the
-    policy through this one.
+    policy through this one. The policy methods are generated over the
+    queryset by ``from_queryset``, so the manager never lags behind a method
+    the policy queryset gains; the default filling of the base stays in
+    charge of what POST writes.
     """
-
-    def get_queryset(self):
-        return DcatRecordQuerySet(self.model, using=self._db)
-
-    def with_dcat_evidence(self):
-        return self.get_queryset().with_dcat_evidence()
-
-    def with_dcat_identity(self):
-        return self.get_queryset().with_dcat_identity()
-
-    def publication_evidenced(self):
-        return self.get_queryset().publication_evidenced()
-
-    def viewable_by(self, user):
-        return self.get_queryset().viewable_by(user)
-
-    def from_organization(self, organization):
-        return self.get_queryset().from_organization(organization)
-
-    def open_data(self):
-        return self.get_queryset().open_data()
-
-    def complete(self):
-        return self.get_queryset().complete()
-
-    def canonical(self):
-        return self.get_queryset().canonical()
-
-    def exportable(self, user=None):
-        return self.get_queryset().exportable(user=user)
-
-    def excluded(self, user=None):
-        return self.get_queryset().excluded(user=user)
 
 
 class ApplicationMetadataRecordManager(UniqueConstraintDefaultValueManager):

@@ -292,6 +292,11 @@ class DcatRecordQuerySet(QuerySet):
         relation; a record coupled under two organizations is part of both
         organizations' catalogues.
 
+        For an organization's catalogue ask :meth:`exportable` with its
+        ``organization`` parameter instead of filtering an answered page:
+        the winner of an identity must be decided within the organization,
+        not before it.
+
         Raises:
             ValueError: when no organization is named. The ownerless half of
                 the registry is never a catalogue somebody asks for -- it is
@@ -313,6 +318,12 @@ class DcatRecordQuerySet(QuerySet):
         ``Licence.is_open_data`` is the one statement of it: a record
         without a licence and a record under a closed licence both stay
         out. A falsy ``licence_id`` never means open.
+
+        For the open-data catalogue ask :meth:`exportable` with its
+        ``open_data`` parameter instead of filtering an answered page: an
+        identity whose winner is closed-licensed stays in the catalogue
+        through its open copy, which a filter applied after the
+        deduplication would drop.
         """
         return self.filter(licence__is_open_data=True)
 
@@ -354,16 +365,27 @@ class DcatRecordQuerySet(QuerySet):
             ),
         ).filter(_dcat_row=1)
 
-    def exportable(self, user=None):
+    def exportable(self, user=None, organization=None, open_data=False):
         """The public catalogue as ``user`` sees it, one row per dataset.
 
         The full policy in one statement: publication evidence, a
         resolvable organization, title and identity present, visible to
         ``user``, deduplicated to one record per identity, ordered
-        deterministically. Compose :meth:`from_organization` and
-        :meth:`open_data` on top for the operator's views -- every step
-        narrows the same rows, the order of composition does not change the
-        answer.
+        deterministically.
+
+        The operator's views name their scope as parameters, never on top
+        of the answered rows: ``organization`` narrows to the records the
+        given organization publishes and ``open_data`` to those under an
+        open licence, and both are decided before :meth:`canonical` picks
+        the winner of an identity. Filtering an answered page afterwards
+        would drop a dataset whenever the global winner of its identity
+        falls out of the scope while a copy of the same dataset would not:
+        a record coupled under two organizations must answer both
+        organizations' catalogues, and an identity whose delivered winner
+        is closed-licensed must stay in the open-data catalogue through its
+        open copy. The answer is the same as composing the filters onto an
+        un-deduplicated selection, which is why the order of a correctly
+        composed call does not matter while filtering a finished page does.
         """
         queryset = self._with_diagnostics().filter(
             dcat_publication_evidenced=True,
@@ -371,6 +393,10 @@ class DcatRecordQuerySet(QuerySet):
             dcat_missing_title=False,
             dcat_missing_identity=False,
         )
+        if organization is not None:
+            queryset = queryset.from_organization(organization)
+        if open_data:
+            queryset = queryset.open_data()
         queryset = queryset.viewable_by(user)
         return queryset.canonical().order_by(
             "dcat_identity", "pk").select_related(
@@ -380,12 +406,17 @@ class DcatRecordQuerySet(QuerySet):
     def excluded(self, user=None):
         """The records :meth:`exportable` answers not, with their reasons.
 
-        The complement over the same policy: every record an export would
-        miss, annotated by :meth:`with_dcat_identity` so the caller reads
-        which rule refused it. A record shadowed by the winner of its
-        identity is excluded without a diagnostic of its own -- the winner's
-        row carries the identity and ``dcat_identity_copies`` counts the
-        shadowed copies.
+        The complement over the same policy, taken over the rows ``user``
+        may see: every record the caller may read and an export would miss,
+        annotated by :meth:`with_dcat_identity` so the caller reads which
+        rule refused it. Records the permission facade hides are never
+        named here either -- the diagnostics answer for the visible half of
+        the registry and nothing beyond it, so list, detail and diagnostics
+        answer one and the same question (#734). A record shadowed by the
+        winner of its identity is excluded without a diagnostic of its own
+        -- the winner's row carries the identity and
+        ``dcat_identity_copies`` counts the shadowed copies.
         """
         kept = self.exportable(user=user).values("pk")
-        return self._with_diagnostics().exclude(pk__in=kept).order_by("pk")
+        return self._with_diagnostics().exclude(pk__in=kept)\
+            .viewable_by(user).order_by("pk")

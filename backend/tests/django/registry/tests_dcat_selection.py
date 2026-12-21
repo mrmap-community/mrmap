@@ -271,11 +271,13 @@ class OrganizationTests(DcatFixtures, TestCase):
 
         dcat = DatasetMetadataRecord.dcat_records
         self.assertEqual(
-            self.ids(dcat.exportable(user=self.superuser).from_organization(
-                self.organization)), [record.pk])
+            self.ids(dcat.exportable(user=self.superuser,
+                                     organization=self.organization)),
+            [record.pk])
         self.assertEqual(
-            self.ids(dcat.exportable(user=self.superuser).from_organization(
-                self.other_organization)), [record.pk])
+            self.ids(dcat.exportable(user=self.superuser,
+                                     organization=self.other_organization)),
+            [record.pk])
 
     def test_from_organization_of_the_other_organization_narrows_the_page(self):
         own = self.record(code="own")
@@ -285,11 +287,85 @@ class OrganizationTests(DcatFixtures, TestCase):
 
         dcat = DatasetMetadataRecord.dcat_records
         self.assertEqual(
-            self.ids(dcat.exportable(user=self.superuser).from_organization(
-                self.organization)), [own.pk])
+            self.ids(dcat.exportable(user=self.superuser,
+                                     organization=self.organization)),
+            [own.pk])
         self.assertEqual(
-            self.ids(dcat.exportable(user=self.superuser).from_organization(
-                self.other_organization)), [foreign.pk])
+            self.ids(dcat.exportable(user=self.superuser,
+                                     organization=self.other_organization)),
+            [foreign.pk])
+
+    def test_a_duplicate_identity_spanning_organizations_answers_both_catalogues(self):
+        """The scope is decided within the organization, not after the dedup.
+
+        The fixture of the cross-organization duplicate: one identity, one
+        record of each organization, equal evidence and equal date stamps --
+        so the winner of the global answer is this organization's row. The
+        other organization's catalogue must still answer the dataset through
+        its own row of that organization: filtering an already deduplicated
+        page would drop it, which is why the scope is a parameter of
+        :meth:`exportable` decided before ``canonical``.
+        """
+        same_date = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        own = self.record(code="cross", code_space="de.mrmap.",
+                          file_identifier="de.mrmap.cross.first",
+                          date_stamp=same_date)
+        self.published(own, organization=self.organization, curated=False)
+        foreign = self.record(code="cross", code_space="de.mrmap.",
+                              file_identifier="de.mrmap.cross.second",
+                              date_stamp=same_date)
+        self.published(foreign, organization=self.other_organization,
+                       curated=False)
+
+        dcat = DatasetMetadataRecord.dcat_records
+        # globally the identity is represented by this organization's row
+        self.assertEqual(
+            self.ids(dcat.exportable(user=self.superuser)), [own.pk])
+        # and both organization catalogues answer the dataset
+        self.assertEqual(
+            self.ids(dcat.exportable(user=self.superuser,
+                                     organization=self.organization)),
+            [own.pk])
+        self.assertEqual(
+            self.ids(dcat.exportable(user=self.superuser,
+                                     organization=self.other_organization)),
+            [foreign.pk])
+        # the same answer as deciding the scope onto an un-deduplicated
+        # selection before the deduplication
+        self.assertEqual(
+            self.ids(dcat.from_organization(
+                self.other_organization).exportable(user=self.superuser)),
+            [foreign.pk])
+
+    def test_the_open_data_catalogue_keeps_the_open_copy_of_an_identity(self):
+        """A closed-licensed winner does not drop the dataset from open data.
+
+        The delivered winner of the identity carries a closed licence while
+        the copy of the other organization is open data: the registry does
+        hold an open dataset of that identity, so the open-data catalogue
+        must answer it through its open copy.
+        """
+        same_date = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        closed = self.record(code="licence-duel", code_space="de.mrmap.",
+                             file_identifier="de.mrmap.licence-duel.a",
+                             date_stamp=same_date,
+                             licence=self.closed_licence)
+        self.published(closed, curated=False)
+        open_copy = self.record(code="licence-duel", code_space="de.mrmap.",
+                                file_identifier="de.mrmap.licence-duel.b",
+                                date_stamp=same_date,
+                                licence=self.open_licence)
+        self.published(open_copy, organization=self.other_organization,
+                       curated=False)
+
+        dcat = DatasetMetadataRecord.dcat_records
+        # globally the closed-licensed copy represents the identity ...
+        self.assertEqual(
+            self.ids(dcat.exportable(user=self.superuser)), [closed.pk])
+        # ... the open copy keeps the dataset in the open-data catalogue
+        self.assertEqual(
+            self.ids(dcat.exportable(user=self.superuser, open_data=True)),
+            [open_copy.pk])
 
     def test_asking_for_no_organization_is_refused(self):
         with self.assertRaises(ValueError):
@@ -428,7 +504,7 @@ class OpenDataTests(DcatFixtures, TestCase):
 
         dcat = DatasetMetadataRecord.dcat_records
         self.assertEqual(
-            self.ids(dcat.exportable(user=self.superuser).open_data()),
+            self.ids(dcat.exportable(user=self.superuser, open_data=True)),
             [open_data.pk])
         self.assertEqual(
             self.ids(dcat.open_data().filter(
@@ -453,6 +529,12 @@ class VisibilityTests(DcatFixtures, TestCase):
             self.ids(dcat.exportable()), [self.public.pk])
         self.assertEqual(
             self.ids(dcat.exportable(user=self.user)), [self.public.pk])
+        # the granted user reaches this row only through the public-axis
+        # union of viewable_by(); the policy annotations the serialiser
+        # reads off exportable() rows must survive that path
+        exported = list(dcat.exportable(user=self.user))
+        self.assertEqual(exported[0].dcat_identity, "de.mrmap.public")
+        self.assertEqual(exported[0].dcat_identity_copies, 1)
 
     def test_unpublishing_takes_the_record_back_of_the_public_catalogue(self):
         set_public(self.public, True)
@@ -476,15 +558,50 @@ class VisibilityTests(DcatFixtures, TestCase):
             {self.public.pk, self.internal.pk})
 
     def test_excluded_is_the_complement_of_exportable(self):
+        """For a caller allowed everything the answer is the whole table."""
+        set_public(self.public, True)
+
+        dcat = DatasetMetadataRecord.dcat_records
+        kept = set(self.ids(dcat.exportable(user=self.superuser)))
+        missed = set(self.ids(dcat.excluded(user=self.superuser)))
+        all_records = set(DatasetMetadataRecord.objects.values_list(
+            "pk", flat=True))
+        self.assertEqual(kept | missed, all_records)
+        self.assertFalse(kept & missed)
+
+    def test_excluded_answers_only_records_the_caller_may_read(self):
+        """The diagnostics never name a row the facade hides (#734).
+
+        The complement of :meth:`exportable` is taken over the rows the
+        caller may see: a record the permission facade keeps from this user
+        is absent from the diagnostics too, so a diagnostics endpoint can
+        never answer the private inventory of the registry.
+        """
         set_public(self.public, True)
 
         dcat = DatasetMetadataRecord.dcat_records
         kept = set(self.ids(dcat.exportable(user=self.user)))
         missed = set(self.ids(dcat.excluded(user=self.user)))
-        all_records = set(DatasetMetadataRecord.objects.values_list(
-            "pk", flat=True))
-        self.assertEqual(kept | missed, all_records)
+        viewable = set(self.ids(dcat.viewable_by(self.user)))
+
+        self.assertEqual(kept | missed, viewable)
         self.assertFalse(kept & missed)
+        self.assertEqual(kept, {self.public.pk})
+        self.assertNotIn(self.internal.pk, missed)
+        self.assertNotIn(self.internal.pk, viewable)
+
+    def test_the_anonymous_excluded_answers_the_public_rows_only(self):
+        set_public(self.public, True)
+
+        dcat = DatasetMetadataRecord.dcat_records
+        # a published public record without any evidence is the only
+        # diagnostic the anonymous caller is told about
+        silent_public = self.record(code="silent-public")
+        self.assertTrue(set(self.ids(dcat.excluded())).issubset(
+            set(self.ids(dcat.viewable_by(None)))))
+        self.assertEqual(set(self.ids(dcat.excluded())), {silent_public.pk})
+        row = dcat.excluded().get(pk=silent_public.pk)
+        self.assertTrue(row.dcat_no_publication_evidence)
 
 
 class BoundedQueryTests(DcatFixtures, TestCase):
@@ -508,3 +625,21 @@ class BoundedQueryTests(DcatFixtures, TestCase):
             "the selection needed one statement per catalogue, not per row")
         for sql in record_queries:
             self.assertNotIn('"search_vector"', sql)
+
+    def test_a_scoped_catalogue_stays_one_statement(self):
+        """The scope joins the dedup statement, it is no second pass."""
+        record = self.record(code="scoped", licence=self.open_licence)
+        self.published(record)
+
+        with CaptureQueriesContext(connection) as queries:
+            exported = list(DatasetMetadataRecord.dcat_records.exportable(
+                user=self.superuser, organization=self.organization,
+                open_data=True))
+
+        self.assertEqual([record.pk], [item.pk for item in exported])
+        record_queries = [query["sql"] for query in queries.captured_queries
+                          if '"registry_datasetmetadatarecord"'
+                          in query["sql"]]
+        self.assertEqual(
+            len(record_queries), 1,
+            "the scoped selection needed one statement per catalogue too")

@@ -1,0 +1,67 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/2006/vcard/ns#> .
+@prefix ns2: <http://www.w3.org/ns/locn#> .
+@prefix ns3: <http://www.w3.org/ns/adms#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:mrmap-spike:gdi-de-05.xml> a dcat:Dataset ;
+    dcterms:accessRights "Dieses Werk ist lizensiert unter der Datenlizenz Deutschland - Namensnennung - Version 2.0 (www.govdata.de/dl-de/by-2-0)" ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/ANNUALLY> ;
+    dcterms:description "Im Unfallatlas werden Unfälle mit Personenschaden nach Straßenabschnitten sowie nach einzelnen Unfallstellen sichtbar gemacht. Dabei können Nutzerinnen und Nutzer selbst auswählen, ob alle Unfälle oder nur Unfälle mit bestimmten Verkehrsmitteln angezeigt werden. Eine ergänzende Tabelle enthält Zusatzinformationen – zum Beispiel, ob es sich um einen Unfall mit Verkehrstoten, Schwer- oder Leichtverletzten handelt. Der Unfallatlas enthält Angaben aus der Statistik der Straßenverkehrsunfälle ab 2016. Die Geokoordinaten der Unfallstellen werden von der Polizei bei der Unfallaufnahme erfasst. Der Zeitpunkt, ab wann die Geokoordinaten erhoben werden, unterscheidet sich zwischen den einzelnen Bundesländern. Seit Sommer 2021 sind erstmalig Unfalldaten aller Bundesländer im Atlas enthalten. Die dem Atlas zugrunde liegenden Daten sowie ausgewählte weitere Zusatzinformationen können als OpenData-Download (shp und csv) heruntergeladen werden. Dieses Angebot richtet sich zum Beispiel an die kommunale Verkehrsplanung oder den Datenjournalismus, die dadurch regional tief gegliederte Unfalldaten für eigene Anwendungen mit anderen Daten kombiniert nutzen können." ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns2:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[5.81,47.26],[5.81,54.76],[15.77,54.76],[15.77,47.26],[5.81,47.26]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:temporal [ a dcterms:PeriodOfTime ;
+            dcat:startDate "2016-01-01"^^xsd:date ] ;
+    dcterms:title "Unfallatlas" ;
+    ns3:identifier [ a ns3:Identifier ;
+            skos:notation "12f10205-53c7-459c-bf6e-40e67ccd0c00" ] ;
+    dcat:contactPoint [ a ns1:Organization ;
+            ns1:fn "Statistisches Bundesamt" ;
+            ns1:hasEmail <mailto:gis@destatis.de> ],
+        [ a ns1:Organization ;
+            ns1:fn "Statistische Ämter des Bundes und der Länder" ;
+            ns1:hasEmail <mailto:https://www.destatis.de/DE/Service/Kontakt/Kontakt.html> ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcterms:description "Link zur Anwendung \"Unfallatlas\"" ;
+            dcat:accessURL <https://unfallatlas.statistikportal.de/> ] ;
+    dcat:theme <http://publications.europa.eu/resource/authority/data-theme/TRAN>,
+        <urn:mrmap-spike:keyword:deutschland>,
+        <urn:mrmap-spike:keyword:statistik>,
+        <urn:mrmap-spike:keyword:stra%C3%9Fenverkehrsunf%C3%A4lle>,
+        <urn:mrmap-spike:keyword:stra%C3%9Fenverkehrsunfallstatistik>,
+        <urn:mrmap-spike:keyword:transport_verkehr>,
+        <urn:mrmap-spike:keyword:unf%C3%A4lle>,
+        <urn:mrmap-spike:keyword:unfall>,
+        <urn:mrmap-spike:keyword:unfallatlas>,
+        <urn:mrmap-spike:keyword:verkehr> .
+
+<urn:mrmap-spike:keyword:deutschland> a skos:Concept ;
+    skos:prefLabel "Deutschland" .
+
+<urn:mrmap-spike:keyword:statistik> a skos:Concept ;
+    skos:prefLabel "Statistik" .
+
+<urn:mrmap-spike:keyword:stra%C3%9Fenverkehrsunf%C3%A4lle> a skos:Concept ;
+    skos:prefLabel "Straßenverkehrsunfälle" .
+
+<urn:mrmap-spike:keyword:stra%C3%9Fenverkehrsunfallstatistik> a skos:Concept ;
+    skos:prefLabel "Straßenverkehrsunfallstatistik" .
+
+<urn:mrmap-spike:keyword:transport_verkehr> a skos:Concept ;
+    skos:prefLabel "transport_verkehr" .
+
+<urn:mrmap-spike:keyword:unf%C3%A4lle> a skos:Concept ;
+    skos:prefLabel "Unfälle" .
+
+<urn:mrmap-spike:keyword:unfall> a skos:Concept ;
+    skos:prefLabel "Unfall" .
+
+<urn:mrmap-spike:keyword:unfallatlas> a skos:Concept ;
+    skos:prefLabel "Unfallatlas" .
+
+<urn:mrmap-spike:keyword:verkehr> a skos:Concept ;
+    skos:prefLabel "Verkehr" .

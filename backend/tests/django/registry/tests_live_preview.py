@@ -14,8 +14,10 @@ from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, override_settings
 from registry.helper.preview import (FEATURE_LIMIT, PreviewError, PreviewSession,
                                      checked_bbox, validate_features)
+from registry.helper.xml import parse_untrusted
 from registry.models.service import WebMapService
 from registry.ows_lib.request.ogc_request import OGCRequest
+from registry.ows_lib.wms.wms import WebMapServiceClient, clear_preview_url_cache
 from registry.proxy.mixins import OgcServiceProxyView
 from requests import Request, Response
 
@@ -119,11 +121,20 @@ class ServicePreviewUrlTests(SimpleTestCase):
         override = override_settings(MEDIA_ROOT=self.media.name)
         override.enable()
         self.addCleanup(override.disable)
+        # the built previews of #2296 live in the process, so a test must not answer
+        # the preview a test before it built for the same document
+        clear_preview_url_cache()
+        self.addCleanup(clear_preview_url_cache)
 
     def wms(self, get_map):
         return f'''<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"
             xmlns:xlink="http://www.w3.org/1999/xlink"><Capability><Request><GetMap>{get_map}</GetMap></Request>
             <Exception><Format>XML</Format></Exception>{self.LAYER}</Capability></WMS_Capabilities>'''.encode()
+
+    def stored(self, href):
+        """ a document which serves its preview from the given endpoint """
+        return self.wms('<Format>image/png</Format><DCPType><HTTP><Get>'
+                        f'<OnlineResource xlink:href="{href}"/></Get></HTTP></DCPType>')
 
     def preview_url(self, capabilities):
         from registry.serializers.service import WebMapServiceListSerializer
@@ -131,6 +142,10 @@ class ServicePreviewUrlTests(SimpleTestCase):
         if capabilities is not None:
             service.xml_backup_file.save('preview.xml', ContentFile(capabilities), save=False)
         return WebMapServiceListSerializer().get_preview_url(service)
+
+    def uncached_url(self, capabilities):
+        """ the preview a client of the document builds, with no cache involved """
+        return WebMapServiceClient(capabilities).get_preview_request().url
 
     def preview_fields(self, *requested):
         """ the attributes a web map service list answers for a request which names
@@ -169,3 +184,32 @@ class ServicePreviewUrlTests(SimpleTestCase):
         params = {key: values[0] for key, values in parse_qs(parts.query).items()}
         self.assertEqual(params['REQUEST'], 'GetMap')
         self.assertEqual(params['LAYERS'], 'roads')
+
+    def test_one_stored_document_costs_one_build_whatever_the_number_of_rows(self):
+        # the list of the services shows the preview of the selected service and the
+        # details panel asks the same document again; reading, parsing and walking it
+        # per row was the cost of #2296, so one distinct document is built once
+        stored = self.stored('https://registered.example/map')
+
+        with patch('registry.ows_lib.client.core.parse_untrusted', wraps=parse_untrusted) as parse:
+            urls = [self.preview_url(stored) for _ in range(3)]
+
+        self.assertEqual(urls, [self.uncached_url(stored)] * 3)
+        self.assertEqual(parse.call_count, 1)
+
+    def test_a_service_answers_the_preview_of_the_document_it_stores_now(self):
+        # the update job adopts a new document under the name of the old one, so an
+        # answer which remembered the name instead of the content of the file would
+        # keep showing the preview of the document which is gone
+        from registry.serializers.service import WebMapServiceSerializer
+        service = WebMapService()
+        serializer = WebMapServiceSerializer()
+        old = self.stored('https://old.example/map')
+        new = self.stored('https://new.example/map')
+
+        service.xml_backup_file.save('preview.xml', ContentFile(old), save=False)
+        self.assertEqual(serializer.get_preview_url(service), self.uncached_url(old))
+
+        service.xml_backup_file.delete(save=False)
+        service.xml_backup_file.save('preview.xml', ContentFile(new), save=False)
+        self.assertEqual(serializer.get_preview_url(service), self.uncached_url(new))

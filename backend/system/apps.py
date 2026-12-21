@@ -85,20 +85,23 @@ def create_capacity_snapshot_refresh_task(sender, **kwargs):
     """Creates the periodic task which keeps the #1326 snapshot materialized.
 
     The endpoint is a cache read by contract; the walk of the schedules it
-    serves is beat's work, not an administrator's request. Twice an hour
-    bounds the age of what a deployment can be told, and the row is cheap
-    to skip: ``refresh`` answers "unchanged" when the TTL has not expired
-    and the schedule fingerprint has not moved. Like every other beat
-    schedule of this deployment the row lives in the database, keyed by its
-    name - a deployment which re-scheduled it over the api keeps its choice.
+    serves is beat's work, not an administrator's request, and no read
+    past the TTL rebuilds what it reads (#2288). This row is what keeps
+    the answer fresh: every fire rebuilds unconditionally, and the
+    quarter-hour cadence below bounds the age a deployment can be served.
+    Like every other beat schedule of this deployment the row lives in the
+    database, keyed by its name - a deployment which re-scheduled it over
+    the api keeps its choice.
     """
     from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
     # every quarter of an hour, offset from the :00 import beat and the
     # other housekeeping rows (dump at :05, probe artifacts at :20, job
     # history at :30, incidents at :40, attempt bounding at :50): the
-    # cadence must stay below ``CAPACITY_SNAPSHOT_TTL_SECONDS`` or the
-    # snapshot would age past its own freshness promise between refreshes
+    # cadence must stay at or below ``CAPACITY_SNAPSHOT_TTL_SECONDS`` so a
+    # fire replaces the answer before it ages past its freshness promise
+    # (#2288 - at equality a freshness check at dispatch time would decide
+    # by the build's own duration, which is why the row does not ask first)
     schedule, _ = CrontabSchedule.objects.get_or_create(
         minute="13,28,43,58", hour="*", day_of_week="*",
         day_of_month="*", month_of_year="*")

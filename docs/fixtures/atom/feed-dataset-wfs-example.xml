@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:georss="http://www.georss.org/georss" xmlns:lang="de">
+  <title>INSPIRE Datensatz Feed für Inspire protected sites</title>
+  <subtitle>INSPIRE Download Service von: Struktur- und Genehmigungsdirektion Nord - LANIS-Zentrale zur Bereitstellung des Datensatzes: Inspire protected sites</subtitle>
+  <link href="https://inspire.naturschutz.rlp.de/cgi-bin/wfs/ps_wfs?language=eng&amp;SERVICE=WFS&amp;VERSION=2.0.0&amp;REQUEST=DescribeFeatureType&amp;typeNames=ps:ProtectedSite" rel="describedby" type="application/xml"/>
+  <link href="https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=14bd842d-c9d4-64e1-68c8-f3007d004ae3&amp;type=DATASET&amp;generateFrom=wfs&amp;wfsid=344&amp;featuretypeid=1412" rel="self" type="application/atom+xml" hreflang="de" title="Selbstreferenz"/>
+  <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=14bd842d-c9d4-64e1-68c8-f3007d004ae3&amp;type=DATASET&amp;generateFrom=wfs&amp;wfsid=344&amp;featuretypeid=1412</id>
+  <rights>license odbl Version 3.0</rights>
+  <updated>2026-12-17T01:33:23+01:00</updated>
+  <author>
+    <name>Struktur- und Genehmigungsdirektion Nord - LANIS-Zentrale</name>
+    <email>contact@example.invalid</email>
+  </author>
+  <entry>
+    <title>Inspire protected sites - Objektart: ProtectedSite (ps:ProtectedSite) - generiert über WFS GetFeature Aufrufe im CRS EPSG:3035 und Format text/xml; subtype=gml/2.1.2</title>
+    <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=14bd842d-c9d4-64e1-68c8-f3007d004ae3&amp;type=DATASET&amp;generateFrom=wfs&amp;wfsid=344&amp;featuretypeid=1412</id>
+    <rights>license odbl Version 3.0</rights>
+    <updated>2026-12-17T01:33:23+01:00</updated>
+    <georss:polygon>48.9344 6.05975 50.9475 6.05975 50.9475 8.51291 48.9344 8.51291 48.9344 6.05975</georss:polygon>
+    <category term="http://www.opengis.net/def/crs/EPSG/3035" label="EPSG/0/3035"/>
+  </entry>
+  <entry>
+  <title>Inspire protected sites - Objektart: ProtectedSite (ps:ProtectedSite) - generiert über WFS GetFeature Aufrufe im CRS EPSG:3035 und Format application/gml+xml; version=3.2; version=3.2</title>
+  <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=14bd842d-c9d4-64e1-68c8-f3007d004ae3&amp;type=DATASET&amp;generateFrom=wfs&amp;wfsid=344&amp;featuretypeid=1412</id>
+  <rights>license odbl Version 3.0</rights>
+  <updated>2026-12-17T01:33:23+01:00</updated>
+  <georss:polygon>48.9344 6.05975 50.9475 6.05975 50.9475 8.51291 48.9344 8.51291 48.9344 6.05975</georss:polygon>
+  <category term="http://www.opengis.net/def/crs/EPSG/3035" label="EPSG/0/3035"/>
+</entry>
+  <entry>
+  <title>Inspire protected sites - Objektart: ProtectedSite (ps:ProtectedSite) - generiert über WFS GetFeature Aufrufe im CRS EPSG:3035 und Format text/xml; subtype=gml/3.1.1</title>
+  <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=14bd842d-c9d4-64e1-68c8-f3007d004ae3&amp;type=DATASET&amp;generateFrom=wfs&amp;wfsid=344&amp;featuretypeid=1412</id>
+  <rights>license odbl Version 3.0</rights>
+  <updated>2026-12-17T01:33:23+01:00</updated>
+  <georss:polygon>48.9344 6.05975 50.9475 6.05975 50.9475 8.51291 48.9344 8.51291 48.9344 6.05975</georss:polygon>
+  <category term="http://www.opengis.net/def/crs/EPSG/3035" label="EPSG/0/3035"/>
+</entry>
+  <entry>
+  <title>Inspire protected sites - Objektart: ProtectedSite (ps:ProtectedSite) - generiert über WFS GetFeature Aufrufe im CRS EPSG:3035 und Format text/xml; subtype=gml/3.2.1</title>
+  <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=14bd842d-c9d4-64e1-68c8-f3007d004ae3&amp;type=DATASET&amp;generateFrom=wfs&amp;wfsid=344&amp;featuretypeid=1412</id>
+  <rights>license odbl Version 3.0</rights>
+  <updated>2026-12-17T01:33:23+01:00</updated>
+  <georss:polygon>48.9344 6.05975 50.9475 6.05975 50.9475 8.51291 48.9344 8.51291 48.9344 6.05975</georss:polygon>
+  <category term="http://www.opengis.net/def/crs/EPSG/3035" label="EPSG/0/3035"/>
+</entry>
+</feed>

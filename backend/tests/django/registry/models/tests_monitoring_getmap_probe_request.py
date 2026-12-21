@@ -212,6 +212,24 @@ class GetMapProbeRequestTest(SimpleTestCase):
         self.assertEqual(params["FORMAT"], "image/gif")
         self.assertEqual(params["CRS"], "EPSG:4326")
 
+    def test_a_service_without_any_preferred_crs_uses_an_advertised_one(self):
+        """None of the preferred systems advertised: still a real advertised CRS."""
+        probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+        params = _params(probe.build_request(_client(
+            crs_names=("EPSG:25832", "EPSG:31467"))))
+
+        self.assertEqual(params["CRS"], "EPSG:25832")
+
+    def test_a_service_without_any_preferred_format_uses_an_advertised_one(self):
+        """None of the preferred formats advertised: any other image is used."""
+        probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+        params = _params(probe.build_request(_client(
+            formats=("application/pdf", "image/webp"))))
+
+        self.assertEqual(params["FORMAT"], "image/webp")
+
     def test_the_extent_falls_back_on_the_inherited_extent_of_the_layers(self):
         """The first scoped layer may inherit nothing; a later one supplies it."""
         probe = self._probe(layers=(

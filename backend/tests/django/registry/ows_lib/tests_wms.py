@@ -2,6 +2,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
 
+from django.contrib.gis.gdal import GDALException
 from django.test import SimpleTestCase
 from lxml import etree
 from registry.helper.xml import parse_untrusted
@@ -564,6 +565,24 @@ class WebMapServiceClientTest(SimpleTestCase):
         for crs in ("", "4326", "EPSG:abc", "not a crs"):
             with self.subTest(crs=crs), self.assertRaises(ValueError):
                 client.is_yx_order(crs)
+
+    def test_axis_order_of_a_crs_gdal_cannot_construct_is_an_error(self):
+        """A CRS GDAL refuses to construct becomes an error, not a raw GDAL error.
+
+        The name lookup gives a usable authority and code; GDAL still rejects
+        building the system from them. As for any other CRS the client cannot
+        name, the caller gets a ValueError and never a guessed axis order.
+        """
+        client = self.make_client("<Layer><Name>all</Name></Layer>")
+
+        with patch("registry.ows_lib.wms.wms.get_epsg_srid",
+                   return_value=("EPSG", 4326)), \
+                patch("registry.ows_lib.wms.wms.SpatialReference",
+                      side_effect=GDALException):
+            with self.assertRaises(ValueError) as caught:
+                client.is_yx_order("EPSG:4326")
+
+        self.assertNotIsInstance(caught.exception, GDALException)
 
     def test_advertised_get_map_formats_are_the_formats_of_the_request(self):
         client = self.make_client(

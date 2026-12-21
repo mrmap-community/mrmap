@@ -10,13 +10,11 @@ import { resolveNamedValue } from "../support/namedValues";
 import {
   OPERATION_STATES,
   PROCESS_TYPES,
-  RESOLUTION_TIMEOUT_MS,
-  TIMEOUT_MS,
   expectBackgroundProcessState,
   expectJobRecordCompleted,
   isOperationState,
   isProcessType,
-  isTerminalState,
+  reserveWaitTimeout,
 } from "../support/waiters";
 
 // The Then category of the step grammar (#1688). A Then either observes the UI
@@ -260,13 +258,13 @@ Then("the {word} background process reaches {state}", async ({ world, $testInfo 
     // unreachable through the {state} parameter type — the loud message is for
     // a vocabulary drift between this file and the waiter.
     throw new Error(`"${state}" is not an observable state — known: ${OPERATION_STATES.join(", ")}`);
-  if (isTerminalState(state))
-    // A terminal wait may legitimately consume the waiter's full patience,
-    // which exceeds Playwright's default test timeout — without this, the
-    // harness timeout would preempt the bounded wait and report a timeout
-    // instead of the waiter's diagnosis. The additive form keeps whatever
-    // patience the project configured, plus the waiter's worst case.
-    $testInfo.setTimeout($testInfo.timeout + RESOLUTION_TIMEOUT_MS + TIMEOUT_MS + RESOLUTION_TIMEOUT_MS + 30_000);
+  // Reserve the wait's harness deadline before waiting, for *any* named wait
+  // (#1693 review, P3): a bounded wait can legitimately consume more than
+  // Playwright's default test timeout — a "reaches queued" whose rows never
+  // appear would otherwise die with the generic harness timeout instead of the
+  // waiter's diagnosis, exactly like a terminal one. Additive, and the budget
+  // is owned by `support/waiters.ts`: no hard-coded millisecond budget here.
+  reserveWaitTimeout($testInfo);
   const queued = world.queuedJob(processType);
   await expectBackgroundProcessState(world, processType, queued.relatedId, state, {
     knownJobIds: queued.knownJobIds,

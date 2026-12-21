@@ -25,6 +25,14 @@ const sanitizeHeaders = (headers: Record<string, string>) => {
 
 export class E2EWorld {
   readonly responses: RecordedResponse[] = [];
+  /**
+   * A read of the background-process API which answered 4xx/5xx and was retried
+   * away by the bounded waiter (#1693 review, P3). A poll is an observation and
+   * so never joins `responses`, whose read exclusion is deliberate — but an
+   * error the retry hid is still an answer the scenario saw, so the waiter
+   * feeds it here and `expectNoRejectedApiCalls` reads both logs.
+   */
+  readonly pollRejections: RecordedResponse[] = [];
   readonly created: { resource: string; ids: string[] }[] = [];
   lastAsyncObservation?: unknown;
   lastExport?: string;
@@ -50,6 +58,7 @@ export class E2EWorld {
 
   resetResponses() {
     this.responses.length = 0;
+    this.pollRejections.length = 0;
   }
 
   /**
@@ -161,8 +170,24 @@ export class E2EWorld {
     return this.responses.filter((entry) => pattern.test(entry.url));
   }
 
+  /**
+   * A read the bounded waiter retried away after it was refused (#1693 review,
+   * P3). Only the waiter's read path calls this, and only for an answer which
+   * is not the tolerated absence of a row.
+   */
+  recordPollRejection(method: string, url: string, status: number) {
+    this.pollRejections.push({ url, method, status, headers: {} });
+  }
+
+  /**
+   * The Then "every API call of the scenario is answered below 400". Both logs
+   * count: the page's traffic and the scenario's own mutations (`responses`),
+   * and the polls the waiter retried away (`pollRejections`) — a 500 which the
+   * retry hid is still an answer the scenario saw, and a green run must not
+   * claim more of the wire than it actually observed.
+   */
   expectNoRejectedApiCalls() {
-    const rejected = this.responses.filter((entry) => entry.status >= 400);
+    const rejected = [...this.responses, ...this.pollRejections].filter((entry) => entry.status >= 400);
     expect(
       rejected.map((entry) => `${entry.method} ${entry.url} -> ${entry.status}`),
       "no API call of the scenario answered 4xx/5xx"

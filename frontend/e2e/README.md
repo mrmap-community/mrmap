@@ -236,7 +236,15 @@ without a stack or a browser:
   the terminal states. A poll answers one state; observing `running` can never
   prove the process was ever in `retrying`, so a scenario asking for a
   transient state is refused by the waiter rather than satisfied by a state
-  which says nothing about the one asked.
+  which says nothing about the one asked;
+* **nothing retried away is invisible** — a read the API refused is recorded on
+  the world (`recordPollRejection`) even though the poll simply retries it, so
+  the Then "every API call of the scenario is answered below 400" sees the 500
+  the retry hid; only the tolerated absence of a row (a plain JSON:API 404 on
+  a collection or the detail row) stays unrecorded, because that is what the
+  resolution phase exists to wait out. A deadline which ran out while every
+  read of the final poll window was refused reports those wire answers itself
+  instead of a bare "Timed out".
 
 `queued` is monotonic — any later state of the vocabulary means the process was
 queued and has moved on, so waiting for it cannot race a fast worker — while a
@@ -261,9 +269,10 @@ reports the job as missing at its deadline.
 The bounded patience is configurable for slow runners: `E2E_WAIT_TIMEOUT`
 (default 180 s per settle), `E2E_WAIT_INTERVAL` (1 s) and
 `E2E_WAIT_RESOLUTION_TIMEOUT` (30 s for the answers the server itself makes —
-the row appearing, the completion stamp landing). The terminal Then raises the
-test's own timeout accordingly, so a slow worker produces the waiter's
-diagnosis, never a bare harness timeout.
+the row appearing, the completion stamp landing). The wait step reserves the
+matching harness deadline through `reserveWaitTimeout($testInfo)` for *every*
+named state — additive, and the budget belongs to `support/waiters.ts` — so a
+slow worker produces the waiter's diagnosis, never a bare harness timeout.
 
 ## 5. The generic screen layer (issue #1690)
 

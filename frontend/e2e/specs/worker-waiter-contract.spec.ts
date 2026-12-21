@@ -1,13 +1,20 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { test, expect } from "../support/fixtures";
 import { WMS_PK } from "../helpers/fixtures";
-import type { E2EWorld } from "../support/world";
+import { E2EWorld } from "../support/world";
 import {
   BACKGROUND_PROCESSES,
   JOB_TRIGGERS,
+  RESOLUTION_TIMEOUT_MS,
+  TIMEOUT_MS,
   backgroundProcessUrl,
   expectBackgroundProcessState,
   expectJobRecordCompleted,
+  expectedWaitBudgetMs,
   queueJob,
+  reserveWaitTimeout,
   type OperationState,
   type WaitOptions,
 } from "../support/waiters";
@@ -283,8 +290,13 @@ test.describe("queueing a job (#1693)", () => {
             return answer(200, { data: [resource("9", { state: "completed" })] });
           throw new Error(`unexpected GET ${url}`);
         },
-        delete: async (url: string) => {
-          calls.push({ method: "DELETE", url });
+        delete: async (url: string, options?: { headers?: Record<string, string> }) => {
+          // not header-blind: a DELETE the session middleware would refuse has
+          // to fail the mock too, or the sweep could ship without its token and
+          // only discover that on a real stack (#1693 review, P1)
+          calls.push({ method: "DELETE", url, headers: options?.headers });
+          if (!options?.headers?.["X-CSRFToken"])
+            return answer(403, { errors: [{ detail: "CSRF Failed: CSRF cookie not set." }] });
           return answer(204, {});
         },
         post: async (url: string, options?: { headers?: Record<string, string> }) => {
@@ -313,6 +325,11 @@ test.describe("queueing a job (#1693)", () => {
     // sent, so the middleware checks the token alone (the pinned #1910 contract)
     expect(post?.headers?.["X-CSRFToken"]).toBe("token-1");
     expect(post?.headers?.Origin).toBeUndefined();
+    // the sweep DELETE is a session write exactly like the POST — the same
+    // token, still no Origin (a header-blind sweep can only 403 on the stack)
+    const deleted = calls.find((c) => c.method === "DELETE");
+    expect(deleted?.headers?.["X-CSRFToken"]).toBe("token-1");
+    expect(deleted?.headers?.Origin).toBeUndefined();
   });
 
   test("a refused queueing is reported with the answer and expected 201", async () => {
@@ -324,9 +341,142 @@ test.describe("queueing a job (#1693)", () => {
     expect(actions).toEqual([{ method: "POST", url: JOBS, status: 400 }]);
   });
 
-  test("queueing without a session names the missing Given", async () => {
-    const { world } = queueWorld(201, undefined);
+  test("queueing without a session names the missing Given — before any row is deleted", async () => {
+    const { world, calls } = queueWorld(201, undefined);
     const failure = await queueJob(world, "update", "WMS1").catch((error: Error) => error);
     expect(String(failure)).toContain("no csrftoken cookie");
+    // all-or-nothing (#1693 review, P1): the token requirement fires before
+    // the sweep, so a run without a session deletes nothing rather than
+    // leaving the record with its unfinished jobs deleted and none queued
+    expect(calls.filter((c) => c.method === "DELETE")).toEqual([]);
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+});
+
+test.describe("the harness deadline of a bounded wait (#1693 review, P3)", () => {
+  test("the budget covers the waiter's own deadlines and is reserved additively", () => {
+    // the single budget: both waiter deadlines plus the two server-answer
+    // deadlines, so no wait can die at the harness before the waiter's
+    // diagnostics are produced
+    expect(expectedWaitBudgetMs()).toBe(TIMEOUT_MS + 2 * RESOLUTION_TIMEOUT_MS + 30_000);
+    for (const configured of [10_000, expectedWaitBudgetMs() + 120_000]) {
+      let deadline = configured;
+      const testInfo = { timeout: configured, setTimeout: (ms: number) => (deadline = ms) };
+      reserveWaitTimeout(testInfo);
+      expect(deadline).toBe(Math.max(configured, expectedWaitBudgetMs()));
+      // idempotent: a second wait of the same scenario never lowers it
+      reserveWaitTimeout(testInfo);
+      reserveWaitTimeout(testInfo);
+      expect(deadline).toBe(Math.max(configured, expectedWaitBudgetMs()));
+    }
+  });
+
+  test("the generic Then reserves it for every named wait, not only a terminal one", () => {
+    // the regression this pins: only terminal waits used to raise the deadline,
+    // so a "reaches queued" dying at the default test timeout lost the
+    // waiter's diagnosis. The reservation is the step's first act, and the
+    // step itself carries no millisecond budget — that belongs to the waiter.
+    const source = readFileSync(path.join(process.cwd(), "steps", "then.ts"), "utf8");
+    const start = source.indexOf('Then("the {word} background process reaches {state}"');
+    const step = source.slice(start, source.indexOf("\nThen(", start));
+    expect(step.slice(0, step.indexOf("});"))).toContain("reserveWaitTimeout($testInfo)");
+    expect(step).not.toContain("setTimeout(");
+  });
+});
+
+test.describe("the reads a bounded wait retries away (#1693 review, P3)", () => {
+  /**
+   * A world scripting the process collection and one detail answer per call.
+   * `answers` is consumed per detail read (the last entry repeats); the
+   * collection answers `collection` per call — a function to let a scenario
+   * turn unhealthy only after phase 1 resolved the row.
+   */
+  const retryWorld = (
+    detail: Array<{ status: number; body: unknown }>,
+    collection: () => { status: number; body: unknown } = () => ({
+      status: 200,
+      body: { data: [resource("7", { state: "queued" })] },
+    }),
+  ) => {
+    const pollRejections: Array<{ method: string; url: string; status: number }> = [];
+    let detailCall = 0;
+    const at = (url: string, answer: { status: number; body: unknown }) => ({
+      status: () => answer.status,
+      ok: () => answer.status >= 200 && answer.status < 300,
+      url: () => url,
+      json: async () => answer.body,
+      _timestamp: Date.now(),
+    });
+    const world = {
+      recordPollRejection: (method: string, url: string, status: number) => pollRejections.push({ method, url, status }),
+      request: {
+        get: async (url: string) => {
+          const decoded = decodeURIComponent(url);
+          if (decoded.startsWith(`${COLLECTION}?`)) return at(url, collection());
+          if (decoded.startsWith(`${COLLECTION}/`))
+            return at(url, detail[Math.min(detailCall++, detail.length - 1)]);
+          throw new Error(`unexpected GET ${url}`);
+        },
+      },
+    };
+    return { world: world as unknown as E2EWorld, pollRejections };
+  };
+
+  test("a refused read the poll retries away is still an observation of the scenario", async () => {
+    const { world, pollRejections } = retryWorld([
+      { status: 500, body: { errors: [{ detail: "worker busy" }] } },
+      { status: 200, body: { data: resource("7", { state: "completed" }) } },
+    ]);
+    const record = await wait(world, "completed", { ...FAST, interval: 20 });
+    expect(record.state).toBe("completed");
+    // the retry hid the 500 from the result — it must not hide it from the
+    // scenario-wide "every API call is answered below 400"
+    expect(pollRejections).toEqual([{ method: "GET", url: `${COLLECTION}/7`, status: 500 }]);
+  });
+
+  test("the tolerated absence of a row is not a rejected call", async () => {
+    const { world, pollRejections } = retryWorld([
+      { status: 404, body: { errors: [{ detail: "Not found." }] } },
+      { status: 200, body: { data: resource("7", { state: "completed" }) } },
+    ]);
+    const record = await wait(world, "completed", { ...FAST, interval: 20 });
+    expect(record.state).toBe("completed");
+    expect(pollRejections).toEqual([]);
+  });
+
+  test("a deadline outlived by a refusing API reports the refused reads", async () => {
+    let first = true;
+    const { world } = retryWorld(
+      [{ status: 503, body: { errors: [{ detail: "database unavailable" }] } }],
+      () => {
+        if (first) {
+          first = false;
+          return { status: 200, body: { data: [resource("7", { state: "queued" })] } };
+        }
+        return { status: 503, body: { errors: [{ detail: "database unavailable" }] } };
+      },
+    );
+    const failure = await wait(world, "completed", { ...FAST, interval: 20 }).catch((error: Error) => error);
+    // the timeout is not reported as the problem while the wire answers stay
+    // invisible: every read of the final poll window was refused, and the
+    // diagnosis says so with the answers themselves
+    expect(String(failure)).toContain('never reached "completed"');
+    expect(String(failure)).toContain("every read of the final poll window was refused");
+    expect(String(failure)).toContain(`${COLLECTION}/7 -> 503`);
+  });
+
+  test("the below-400 Then reads the poll log alongside the page log", () => {
+    // the world needs no browser for its logs — only the two of them are under
+    // test here, exactly as the Then step consults them
+    const bare = Object.assign(Object.create(E2EWorld.prototype), {
+      responses: [],
+      pollRejections: [],
+    }) as unknown as {
+      responses: unknown[];
+      recordPollRejection(method: string, url: string, status: number): void;
+      expectNoRejectedApiCalls(): void;
+    };
+    bare.recordPollRejection("GET", `${COLLECTION}/7`, 500);
+    expect(() => bare.expectNoRejectedApiCalls()).toThrow(/GET .*\/7 -> 500/);
   });
 });

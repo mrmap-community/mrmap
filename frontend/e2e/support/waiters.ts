@@ -144,6 +144,33 @@ export const INTERVAL_MS = Number(process.env.E2E_WAIT_INTERVAL ?? 1_000);
  * a worker: the job's process row to appear at all (missing vs. pending), and
  * the job record's completion stamp after the process said `completed`. */
 export const RESOLUTION_TIMEOUT_MS = Number(process.env.E2E_WAIT_RESOLUTION_TIMEOUT ?? 30_000);
+/** Bound of the stale-job sweep a queueing step performs before POSTing. */
+const MAX_STALE_JOBS = 100;
+
+/**
+ * The harness deadline a single bounded wait may cost, as a step-level test
+ * timeout (#1693 review, P3): the phases add up to the settle deadline plus
+ * two server-answer deadlines, and the margin covers the surrounding page
+ * work of the step. The step layer reserves it through
+ * `reserveWaitTimeout($testInfo)` — one authority for the phases, one for the
+ * budget, both in this module.
+ */
+export function expectedWaitBudgetMs(): number {
+  return TIMEOUT_MS + 2 * RESOLUTION_TIMEOUT_MS + 30_000;
+}
+
+/**
+ * Raise the test deadline so a bounded wait fails with the waiter's own
+ * diagnostics — last state, progress, phase, correlation — rather than with
+ * Playwright's generic test timeout. Additive: the first wait of a scenario
+ * raises once, further waits only top the reservation up, so a scenario which
+ * waits repeatedly never loses an earlier budget (its deadline is the maximum
+ * ever reserved, which covers all of them).
+ */
+export function reserveWaitTimeout(testInfo: { timeout: number; setTimeout(timeout: number): void }) {
+  const wanted = expectedWaitBudgetMs();
+  if (testInfo.timeout < wanted) testInfo.setTimeout(wanted);
+}
 
 export interface BackgroundProcessRecord {
   readonly id: string;
@@ -169,7 +196,24 @@ interface JsonApiDoc {
 
 interface ApiAnswer {
   status(): number;
+  url(): string;
   json(): Promise<unknown>;
+}
+
+/**
+ * A poll read the API refused (#1693 review, P3). The waiter keeps polling
+ * through refusals, but the error carries the wire facts — the answered url,
+ * status and the moment it was answered — so a deadline which ran out while
+ * the API kept refusing can report which reads of the final poll window were
+ * refused, instead of a bare "Timed out" that hides the API's answers.
+ */
+class RecordedResponse extends Error {
+  readonly response: { url: string; status: number; _timestamp: number };
+
+  constructor(response: ApiAnswer, message: string) {
+    super(message);
+    this.response = { url: response.url(), status: response.status(), _timestamp: Date.now() };
+  }
 }
 
 /** The plain exception-report message the backend answers for a rejected request. */
@@ -191,6 +235,35 @@ function resources(doc: JsonApiDoc): Array<{ id: string } & Record<string, unkno
 
 const JSONAPI_HEADERS = { Accept: "application/vnd.api+json" };
 
+/** The shape of a rejected poll read, kept out of the message's compact body. */
+type PollObservation = { method: "GET" | "POST" | "DELETE"; url: string; status?: number };
+
+/**
+ * Whether a refused read of the bounded waiter must be recorded as an answer
+ * the scenario saw (#1693 review, P3). A GET answering 404 with the JSON:API
+ * error document — the documented absence of the row a poll is waiting for,
+ * on the collection or on the detail route — is the tolerated absence the
+ * resolution phase exists to wait out, not a refused call; anything else the
+ * poll retried away is an observation the scenario must be able to see.
+ */
+function isRecordablePollRejection(
+  method: PollObservation["method"],
+  status: number,
+  payload: Record<string, unknown>,
+): boolean {
+  if (method !== "GET" || status !== 404) return true;
+  return !Array.isArray(payload.errors) || payload.errors.length === 0;
+}
+
+/** The compact body of a poll rejection message — the wire facts, one per line. */
+function pollObservations(observations: PollObservation[]): string {
+  return observations
+    .map((o) =>
+      o.status === undefined ? `${o.method} ${o.url} -> no answer` : `${o.method} ${o.url} -> ${o.status}`,
+    )
+    .join("\n");
+}
+
 async function collection<T>(
   world: E2EWorld,
   path: string,
@@ -204,18 +277,30 @@ async function collection<T>(
   return resources((await response.json()) as JsonApiDoc) as T[];
 }
 
-/** The BackgroundProcess rows of one job, newest first. */
-export function listBackgroundProcesses(
+/**
+ * The BackgroundProcess rows of one job, newest first. A refused answer is
+ * recorded on the world as an observation — a rejected read the poll retries
+ * away must still reach "every API call of the scenario is answered below 400"
+ * (#1693 review, P3) — but it does not stop the poll: one failed read among
+ * many is what a bounded wait exists to survive.
+ */
+export async function listBackgroundProcesses(
   world: E2EWorld,
   processType: ProcessType,
   relatedId: string,
 ): Promise<BackgroundProcessRecord[]> {
-  return collection<BackgroundProcessRecord>(world, BACKGROUND_PROCESSES, {
+  const path = `${BACKGROUND_PROCESSES}?${new URLSearchParams({
     "filter[processType]": processType,
     "filter[relatedId.in]": relatedId,
     sort: "-dateCreated",
     "page[size]": "25",
-  });
+  }).toString()}`;
+  const response = await world.request.get(path, { headers: JSONAPI_HEADERS });
+  if (response.ok()) return resources((await response.json()) as JsonApiDoc) as unknown as BackgroundProcessRecord[];
+  const doc = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (isRecordablePollRejection("GET", response.status(), doc))
+    world.recordPollRejection("GET", response.url(), response.status());
+  throw new RecordedResponse(response, `${path} answered ${await apiError(response)}`);
 }
 
 /**
@@ -235,26 +320,35 @@ export function listJobsForService(
   });
 }
 
-/** The observable state of one background process, read from the API. */
+/**
+ * The observable state of one background process, read from the API. Absence —
+ * a plain JSON:API 404 — is the tolerated state the phases wait out; any other
+ * refused answer is recorded on the world as an observation the poll retried
+ * away (#1693 review, P3) and thrown as a `RecordedResponse`, which fails the
+ * poll fast only when it persists to the deadline.
+ */
 export async function fetchBackgroundProcess(
   world: E2EWorld,
   processId: string,
 ): Promise<BackgroundProcessRecord | undefined> {
-  const response = await world.request.get(backgroundProcessUrl(processId), {
-    headers: JSONAPI_HEADERS,
-  });
-  if (response.status() === 404) return undefined;
-  if (!response.ok()) throw new Error(`background process ${processId} answered ${await apiError(response)}`);
-  const [record] = resources((await response.json()) as JsonApiDoc);
-  if (!record) return undefined;
-  if (!isOperationState(record.state))
-    // the serializer always answers `state` as a value of the vocabulary; a
-    // record which cannot be waited on is said so rather than polled to the
-    // deadline, and nothing below has to re-check the vocabulary
-    throw new Error(
-      `background process ${processId} answered the state ${JSON.stringify(record.state)} which is not one of ${OPERATION_STATES.join(", ")}`,
-    );
-  return record as unknown as BackgroundProcessRecord;
+  const url = backgroundProcessUrl(processId);
+  const response = await world.request.get(url, { headers: JSONAPI_HEADERS });
+  if (response.ok()) {
+    const [record] = resources((await response.json()) as JsonApiDoc);
+    if (!record) return undefined;
+    if (!isOperationState(record.state))
+      // the serializer always answers `state` as a value of the vocabulary; a
+      // record which cannot be waited on is said so rather than polled to the
+      // deadline, and nothing below has to re-check the vocabulary
+      throw new Error(
+        `background process ${processId} answered the state ${JSON.stringify(record.state)} which is not one of ${OPERATION_STATES.join(", ")}`,
+      );
+    return record as unknown as BackgroundProcessRecord;
+  }
+  const doc = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (isRecordablePollRejection("GET", response.status(), doc))
+    world.recordPollRejection("GET", response.url(), response.status());
+  throw new RecordedResponse(response, `background process ${processId} answered ${await apiError(response)}`);
 }
 
 export interface WaitOptions {
@@ -354,17 +448,27 @@ export async function expectBackgroundProcessState(
     await expect
       .poll(
         async () => {
-          const rows = (await listBackgroundProcesses(world, processType, relatedId)).filter(
-            (row) => !known.has(row.id),
-          );
-          if (rows.length > 1)
+          let rows: BackgroundProcessRecord[];
+          try {
+            rows = await listBackgroundProcesses(world, processType, relatedId);
+          } catch (readError) {
+            // A refused read is not a decided outcome: expect.poll stops on a
+            // callback throw, so the refusal must be swallowed here for the
+            // poll to keep its bounded tolerance — one failed read among many
+            // is exactly what a bounded wait exists to survive. It stays
+            // recorded on the world and visible to the final diagnosis.
+            if (readError instanceof RecordedResponse) return 0;
+            throw readError;
+          }
+          const fresh = rows.filter((row) => !known.has(row.id));
+          if (fresh.length > 1)
             // Throwing stops the poll: an ambiguous correlation can never settle.
             throw new Error(
-              `${rows.length} new background processes match (${rows.map((row) => row.id).join(", ")}) — ` +
+              `${fresh.length} new background processes match (${fresh.map((row) => row.id).join(", ")}) — ` +
                 "the scenario must trigger one job at a time",
             );
-          correlation.jobIds = rows.map((row) => row.id);
-          return rows.length;
+          correlation.jobIds = fresh.map((row) => row.id);
+          return fresh.length;
         },
         {
           timeout: resolutionTimeout,
@@ -386,7 +490,17 @@ export async function expectBackgroundProcessState(
     await expect
       .poll(
         async () => {
-          const record = await fetchBackgroundProcess(world, processId);
+          let record: BackgroundProcessRecord | undefined;
+          try {
+            record = await fetchBackgroundProcess(world, processId);
+          } catch (readError) {
+            // Like phase 1: a refused read must not stop the poll — it is not a
+            // decided outcome, and the bounded wait exists to survive exactly
+            // this. The refusal is recorded on the world and reaches the final
+            // diagnosis; only a decided mismatch may throw.
+            if (readError instanceof RecordedResponse) return false;
+            throw readError;
+          }
           if (!record) return false;
           last = record;
           correlation.lastObservation = describeObservation(record);
@@ -409,7 +523,42 @@ export async function expectBackgroundProcessState(
       )
       .toBe(true);
   } catch (error) {
-    throw new Error(asyncFailureMessage(correlation, String(error)), { cause: error });
+    const observations: PollObservation[] = [];
+    if (error instanceof RecordedResponse)
+      observations.push({ method: "GET", url: error.response.url, status: error.response.status });
+    let detail = String(error);
+    // A deadline which ran out while the API kept refusing the reads must say
+    // so (#1693 review, P3): a bare "Timed out" would describe the timeout as
+    // the problem while the actual wire answers stay invisible. The reads of
+    // the final poll window — one cadence beyond the deadline, so a bounded
+    // sample — are replayed when every one of them was refused; a read which
+    // answered in that window means the API was reachable and the plain
+    // last-observation report is the honest one.
+    if (!/RecordedResponse/.test(detail)) {
+      try {
+        const records = await Promise.allSettled(
+          [
+            listBackgroundProcesses(world, processType, relatedId),
+            ...(processId ? [fetchBackgroundProcess(world, processId)] : []),
+          ].map((read) => read.catch((readError) => readError)),
+        );
+        const rejected = records
+          .filter((settled) => settled.status === "fulfilled")
+          .map((settled) => settled.value)
+          .filter(
+            (value): value is RecordedResponse =>
+              value instanceof RecordedResponse && Date.now() - value.response._timestamp <= interval * 2,
+          );
+        if (rejected.length > 0 && rejected.length === records.length) {
+          for (const rejection of rejected)
+            observations.push({ method: "GET", url: rejection.response.url, status: rejection.response.status });
+          detail += ` — every read of the final poll window was refused:\n${pollObservations(observations)}`;
+        }
+      } catch {
+        /* the plain report stands when the probe itself cannot run */
+      }
+    }
+    throw new Error(asyncFailureMessage(correlation, detail), { cause: error });
   }
   return last as BackgroundProcessRecord;
 }
@@ -493,24 +642,16 @@ export async function queueJob(
   const trigger = triggerFor(processType);
   const relatedId = await resolveResourceId(world, processType, title);
 
-  // The backend keeps at most one unfinished job per service, so a row a
-  // previous scenario left behind would answer 400; take exactly those back —
-  // jobs of other services are none of this scenario's business.
-  const stale = (await listJobsForService(world, processType, relatedId)).filter(
-    (record) => record.doneAt === undefined || record.doneAt === null,
-  );
-  for (const job of stale) {
-    const deleted = await world.request.delete(`${trigger.jobCollection}/${job.id}`, { headers: JSONAPI_HEADERS });
-    if (!deleted.ok() && deleted.status() !== 404)
-      throw new Error(`the leftover ${processType} job ${job.id} could not be taken back: ${await apiError(deleted)}`);
-  }
-
-  const knownJobIds = (await listBackgroundProcesses(world, processType, relatedId)).map((record) => record.id);
-  // The session's CSRF pair (#1910): the token has to be the one in the jar
-  // this request context sends along with the POST — the browser context's jar
-  // is a different one. No `Origin` header is sent: the middleware only
-  // compares an origin which is present, and `write-path-csrf.spec.ts` pins
-  // both sides of that contract.
+  // Read the session's CSRF pair *before* the sweep and require it up front
+  // (#1910, #1693 review P1): the DELETEs below are writes of the
+  // session-authenticated request context exactly like the POST, so a context
+  // without a csrftoken cookie fails before any row is deleted — deleting
+  // without a token can only yield a 403 per row, and failing only at the POST
+  // would leave the record with its unfinished jobs deleted but no new one
+  // queued (half-applied cleanup). The token has to be the one in the jar this
+  // request context sends along — the browser context's jar is a different one.
+  // No `Origin` header is sent: the middleware only compares an origin which is
+  // present, and `write-path-csrf.spec.ts` pins both sides of that contract.
   const csrf = (await world.request.cookies(trigger.jobCollection)).find(
     (cookie) => cookie.name === "csrftoken",
   );
@@ -519,13 +660,36 @@ export async function queueJob(
       `the request context carries no csrftoken cookie for ${trigger.jobCollection} — ` +
         "the scenario must authenticate through the API before queueing a job",
     );
+  const writeHeaders = {
+    ...JSONAPI_HEADERS,
+    "Content-Type": "application/vnd.api+json",
+    "X-CSRFToken": csrf.value,
+  };
+
+  // The backend keeps at most one unfinished job per service, so a row a
+  // previous scenario left behind would answer 400; take exactly those back —
+  // jobs of other services are none of this scenario's business. The row count
+  // is bounded so a scenario can never sweep unbounded rows of a shared stack.
+  const stale = (await listJobsForService(world, processType, relatedId)).filter(
+    (record) => record.doneAt === undefined || record.doneAt === null,
+  );
+  if (stale.length > MAX_STALE_JOBS)
+    throw new Error(
+      `the ${processType} jobs of "${title}" number ${stale.length} unfinished — ` +
+        `more than the sweep of ${MAX_STALE_JOBS} can take back; the stack needs its seed re-run`,
+    );
+  for (const job of stale) {
+    const deleted = await world.request.delete(`${trigger.jobCollection}/${job.id}`, {
+      headers: writeHeaders,
+    });
+    if (!deleted.ok() && deleted.status() !== 404)
+      throw new Error(`the leftover ${processType} job ${job.id} could not be taken back: ${await apiError(deleted)}`);
+  }
+
+  const knownJobIds = (await listBackgroundProcesses(world, processType, relatedId)).map((record) => record.id);
   const response = await world.request.post(trigger.jobCollection, {
     data: trigger.trigger(relatedId),
-    headers: {
-      ...JSONAPI_HEADERS,
-      "Content-Type": "application/vnd.api+json",
-      "X-CSRFToken": csrf.value,
-    },
+    headers: writeHeaders,
   });
   // The trigger is an action of the scenario, so it belongs to the response log
   // even though the page's network never saw it (world.recordAction).

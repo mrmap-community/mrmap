@@ -10,6 +10,7 @@ from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.renderers import JSONRenderer
+from rest_framework.response import Response
 from extras.permissions import (DjangoObjectPermissionsOrAnonReadOnly, allowed)
 from extras.viewsets import (AsyncCreateMixin, ExtendedPreloadIncludesMixin,
                              HistoryInformationViewSetMixin,
@@ -453,6 +454,16 @@ class ServiceElementHistoryInformationViewSetMixin(HistoryInformationViewSetMixi
         ))
 
 
+class ParentServiceCountRenderer(JSONRenderer):
+    """Answer JSON:API clients with the plain ``{"count": n}`` body.
+
+    The endpoint is requested with the JSON:API media type, so the plain
+    ``application/json`` renderer would be rejected by content negotiation;
+    the body itself stays a plain JSON object, not a JSON:API document.
+    """
+    media_type = "application/vnd.api+json"
+
+
 class ParentServiceCountViewSetMixin:
     @extend_schema(
         responses={
@@ -471,11 +482,12 @@ class ParentServiceCountViewSetMixin:
         methods=["get"],
         url_path="parent-services-count",
         pagination_class=None,
+        renderer_classes=[ParentServiceCountRenderer, JSONRenderer],
     )
     def parent_services_count(self, request, *args, **kwargs):
         elements = self.filter_queryset(self.get_queryset())
         count = elements.order_by().values("service_id").distinct().count()
-        return JsonResponse({"count": count})
+        return Response({"count": count})
 
 
 OPERATION_URLS = "service.operation_urls"

@@ -112,9 +112,9 @@
   },
   "inventory": [
     {
-      "id": "db-data-18",
+      "id": "db-data-19",
       "kind": "named-volume",
-      "owner": "postgresql (postgis/postgis:19-3.7-alpine), mounted at /var/lib/postgresql",
+      "owner": "postgresql (mrmap-postgis:19-3.7-w1), mounted at /var/lib/postgresql",
       "decision": "include",
       "cold_backup": true,
       "note": "the whole PostgreSQL volume, PGDATA included, backed up only while the container is stopped; tablespaces are not configured by this stack (no TABLESPACE clause anywhere in the checkout) - a deployment that adds one extends the include set with its location and this row's cold rule applies unchanged"
@@ -202,6 +202,13 @@
       "owner": "none - declared, never mounted",
       "decision": "legacy-unmounted",
       "reason": "same as db-data"
+    },
+    {
+      "id": "db-data-18",
+      "kind": "named-volume",
+      "owner": "none - PostgreSQL 18 data volume retained, currently unmounted",
+      "decision": "legacy-unmounted",
+      "reason": "the PostgreSQL 19 service mounts db-data-19. This old volume is left untouched for explicit migration or restore; this recovery profile does not mount, back up, or migrate its data"
     },
     {
       "id": "compose-env",

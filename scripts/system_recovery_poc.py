@@ -208,7 +208,7 @@ def check_cold_policy(inv):
                 problems.append(f"{row['id']}: marked cold_backup but owned by neither postgis nor redis")
     # the cold rows must cover the database and the broker volume
     cold = {r["id"] for r in inv["inventory"] if r.get("cold_backup")}
-    for must_be_cold in ("db-data-18", "mem-db-data"):
+    for must_be_cold in ("db-data-19", "mem-db-data"):
         if must_be_cold not in cold:
             problems.append(f"{must_be_cold}: not marked cold_backup - a live copy is unsupported")
     if re.search(r"recreate", profile):

@@ -1,0 +1,241 @@
+{
+  "issue": 1777,
+  "parent_issue": 1775,
+  "recorded_on": "2026-12-18",
+  "baseline_develop_sha": "bfe42990ed4a48d08b5e3e1123cab483e6c510c7",
+  "status": "protocol recorded, measurements NOT run",
+  "closed_without_merge": [
+    "https://github.com/mrmap-community/mrmap/pull/1844"
+  ],
+  "why_this_file_exists": "The issue asks for the existing command sequence and concise results only, and for SHA, commands, results and limitations to be recorded. The commands and their provenance are recordable offline and are recorded here as the single authoritative sequence. The results are NOT: an uncontended measurement host has not been admitted. No number is recorded, so no incomplete run can be mistaken for the accepted baseline again.",
+  "measurements_present": false,
+  "results": {
+    "diagnostics_off": null,
+    "legacy_detector_on": null,
+    "note": "Deliberately empty. Fill both arms from the SAME host, image and revision in one session, then set measurements_present to true. A single filled arm is not a baseline: every budget in this epic is a ratio against the diagnostics-off arm of the same cell on the same host."
+  },
+  "workload_source": {
+    "http": "docs/source/development/http-process-profiles.rst, section 'The workload in one sentence' - the request mix, weights, concurrency and peer probe are reused verbatim from that committed runbook rather than re-invented here.",
+    "celery": "scripts/task_perf_runner.sh (#1396) with scripts/task_perf_bench.py; workload definitions are the committed families of scripts/task_perf_baseline.json.",
+    "resources": "scripts/stack_memory_profile (#1613) for cgroup CPU, committed peak and PSS.",
+    "generator_decision": "The committed generator is kept. #1881 (k6) is still open on 2026-12-18, so per the issue the current documented generator is used and its tool, algorithm and workload are recorded below. If #1881 lands first, switch to it only together with a fresh matched diagnostics-off baseline, and preserve this file's readings as historical evidence."
+  },
+  "tool_and_algorithm": {
+    "generator": "scripts/http_process_bench.py",
+    "generator_algorithm": "Weighted deterministic request plan over client threads; one reused Knox token; per-request timings and statuses; p50/p95/p99 and throughput; a concurrent cheap peer request as a contention witness; manually framed RFC6455 websockets for the ws phase.",
+    "resource_sampler": "scripts/stack_memory_profile sample",
+    "resource_algorithm": "Reads cgroup memory.current, memory.peak, memory.stat, memory.events, cpu.stat and cgroup.procs, plus /proc/<pid>/status and, with --pss, /proc/<pid>/smaps_rollup. Requires the host PID namespace: the sampler resolves containers through the docker CLI and then reads their /proc entries, so a driver which cannot see the daemon's container processes records lost_containers and no PSS.",
+    "celery_bench": "scripts/task_perf_bench.py driven by scripts/task_perf_runner.sh",
+    "k6_status": "not available on this revision (#1881 open)"
+  },
+  "pinned_versions": {
+    "python_container": "3.15 with Django 6.0.10 (verified in the backend image used for the offline check)",
+    "generator": "scripts/http_process_bench.py at baseline_develop_sha",
+    "sampler": "scripts/stack_memory_profile at baseline_develop_sha",
+    "celery_bench": "scripts/task_perf_bench.py and scripts/task_perf_runner.sh at baseline_develop_sha",
+    "record_at_fill_time": [
+      "compose image digests of every service (docker image inspect --format '{{.Id}} {{index .RepoDigests 0}}')",
+      "backend image digest, since it carries the Django and detector code",
+      "PostGIS, Redis and nginx image tags",
+      "the driver host's kernel and cgroup version (stat -fc %T /sys/fs/cgroup)"
+    ]
+  },
+  "arms": [
+    {
+      "arm": "diagnostics-off",
+      "definition": "The shipped application with system.logging.middleware.LogSlowRequestsMiddleware absent from MIDDLEWARE.",
+      "exclusion_mechanism": "A throwaway settings module used only by the measurement session and never committed. It star-imports MrMap.settings and rebuilds MIDDLEWARE without the detector. No setting, environment variable or code path is added to the shipped application for this purpose - #1844's permanent knob was closed without merge and is not reintroduced.",
+      "settings_module": "bench_diagnostics_off",
+      "content": "from MrMap.settings import *  # noqa: F401,F403\n\nMIDDLEWARE = [\n    m for m in MIDDLEWARE  # noqa: F405\n    if m != \"system.logging.middleware.LogSlowRequestsMiddleware\"\n]",
+      "placement": "On the driver's PYTHONPATH, outside the repository. It is deleted with the session.",
+      "how_to_run_both_arms": "Run the HTTP arm with gunicorn's --env (DJANGO_SETTINGS_MODULE is inherited by the workers) and the Celery arm with the same variable in the worker container's environment; recreate the backend between arms so no process carries the other arm's chain. Verify the chain from inside the running container before every phase (see the check in verification_offline) and put that line in the notes of the run, because an arm which silently kept the detector is not diagnostics-off.",
+      "verified": "The import of MrMap.settings and the filter expression were checked against backend/MrMap/settings.py at baseline_develop_sha: the entry is the literal string at the end of the committed MIDDLEWARE list, and settings.py defines no __all__, so the star import carries MIDDLEWARE. The chain was not printed from inside a live container here, because no stack was admitted on this host; that print is the first step of the admitted session.",
+      "not_used": "MRMAP_SLOW_REQUEST_THRESHOLD_MS only raises the threshold and keeps the middleware and its per-request execute_wrapper in the chain, so it is not diagnostics-off and must not be recorded as the off arm."
+    },
+    {
+      "arm": "legacy-shipped",
+      "definition": "The shipped application exactly as it is on baseline_develop_sha, with LogSlowRequestsMiddleware in the chain. This is the legacy HTTP slow detector arm the issue asks for.",
+      "exclusion_mechanism": "none - default DJANGO_SETTINGS_MODULE=MrMap.settings"
+    }
+  ],
+  "protocol": {
+    "note": "Every figure below is the committed convention of scripts/task_perf_baseline.json stability or scripts/task_perf_runner.sh, reused rather than invented. None of them is a new threshold and none gates anything.",
+    "repetitions": 7,
+    "seed": 20261121,
+    "warmup": "one wait-ready plus one discarded load round per arm before the first measured repetition; the warmup round is recorded in the JSONL with --phase <arm>.warmup and excluded from the verdict",
+    "repeats_source": "scripts/task_perf_baseline.json stability.default_repeats and scripts/task_perf_runner.sh REPEATS default",
+    "seed_source": "scripts/task_perf_runner.sh SEED default",
+    "variability_floor": "coefficient of variation of an arm's repeat medians at most 0.03, the committed stability.max_cv; an arm outside it reports and never gates",
+    "p95_ratio": "1.25, the committed stability.p95_ratio, reused as the comparison budget per #1775",
+    "min_samples": 20,
+    "review": "no measurement recorded here is a gate. Per #1775 and the review_policy of scripts/task_perf_baseline.json a human has to approve any ratio before it blocks, and this file approves nothing."
+  },
+  "representative_cells": [
+    {
+      "cell": "http-list",
+      "kind": "http",
+      "command": "python3 scripts/http_process_bench.py load --arm <arm> --phase api-load --endpoint /api/registry/keywords*3 --endpoint /api/registry/wms*2 --endpoint /api/registry/harvesting/harvesting-jobs*1 --requests 3000 --concurrency 16 --peer-endpoint /__cheap_peer__ --peer-interval 0.25 --out bench-<arm>.jsonl",
+      "measures": [
+        "mean",
+        "p50",
+        "p95",
+        "p99",
+        "requests per second",
+        "wall time",
+        "peer p95"
+      ],
+      "fixture_counts_to_record": [
+        "ServiceCount",
+        "LayerCount",
+        "KeywordCount",
+        "HarvestingJobCount",
+        "answer status of every request, which must be the expected status with errors=0"
+      ]
+    },
+    {
+      "cell": "http-proxy",
+      "kind": "http",
+      "command": "python3 scripts/http_process_bench.py load --arm <arm> --phase proxy-load --endpoint /mrmap-proxy/wms/<uuid-of-a-registered-wms-service>*1 --requests 3000 --concurrency 16 --peer-endpoint /__cheap_peer__ --peer-interval 0.25 --token <one reused knox token> --out bench-<arm>.jsonl",
+      "measures": [
+        "mean",
+        "p50",
+        "p95",
+        "p99",
+        "requests per second",
+        "wall time"
+      ],
+      "fixture_counts_to_record": [
+        "the proxied service uuid, its url and its authentication type",
+        "the proxied source's own median latency measured separately",
+        "the token identity and the service's permission settings",
+        "whether the request was answered by the source or by a cached response"
+      ],
+      "note": "The detector times the whole request, so it also reads the upstream latency of the proxied service; report this cell beside an unproxied control of the same service, or not at all. The proxy is also the cell where the answer can vary with a third party's availability, so record the source's own median latency measured separately in the same session.",
+      "route_source": "backend/MrMap/urls.py registers the ows proxy at mrmap-proxy/wms/<uuid:pk> (name wms-operation, WebMapServiceProxy) with no SCRIPT_PREFIX in front of it; the sibling routes are mrmap-proxy/wfs/<uuid:pk>, mrmap-proxy/wms/layer/<uuid:layer_pk> and mrmap-proxy/ows/<int:pk>. The path is not under /api/."
+    },
+    {
+      "cell": "http-list-ws",
+      "kind": "http",
+      "command": "python3 scripts/http_process_bench.py load --arm <arm> --phase api-load-ws --endpoint /api/registry/keywords*3 --endpoint /api/registry/wms*2 --endpoint /api/registry/harvesting/harvesting-jobs*1 --requests 1500 --concurrency 16 --peer-endpoint /__cheap_peer__ --peer-interval 0.25 --ws-base-url http://127.0.0.1:18002 --ws-count 25 --ws-hold 75 --token <one reused knox token> --out bench-<arm>.jsonl",
+      "measures": [
+        "mean",
+        "p50",
+        "p95",
+        "p99",
+        "requests per second",
+        "websocket hold time"
+      ],
+      "fixture_counts_to_record": [
+        "subscribed notification count",
+        "websocket count and early-close count"
+      ]
+    },
+    {
+      "cell": "celery-harvest",
+      "kind": "celery",
+      "command": "scripts/task_perf_runner.sh --family harvesting.import_chunk --repeats 7 --seed 20261121 --mode warn",
+      "measures": [
+        "task p50",
+        "task p95",
+        "active time",
+        "slot seconds",
+        "queue time"
+      ],
+      "fixture_counts_to_record": [
+        "fixture scale used (typical, large or backlog)",
+        "record and chunk counts of the backlog",
+        "the task names the runner reported selecting",
+        "queue depth before and after"
+      ],
+      "note": "Read the runner's own summary of which families and repeats it performed: a family it never selected and repeats it never performed did not happen, and the analyzer refuses an incomplete run rather than reporting an empty one.",
+      "family": "harvesting.import_chunk (queue harvest-import, tasks registry.tasks.harvest.call_md_metadata_files_to_db, contract statements_per_unit 4)"
+    },
+    {
+      "cell": "celery-monitoring",
+      "kind": "celery",
+      "command": "scripts/task_perf_runner.sh --family monitoring.wms --repeats 7 --seed 20261121 --mode warn",
+      "measures": [
+        "task p50",
+        "task p95",
+        "active time",
+        "slot seconds"
+      ],
+      "fixture_counts_to_record": [
+        "probe target and artifact counts",
+        "the task names the runner reported selecting"
+      ],
+      "note": "monitoring.wms is chosen because it is one of the four committed families which are actually runnable: scripts/task_perf_bench.py families reports twelve of the sixteen as no bench class, where --family would skip everything. There is no bare monitoring family, and monitoring.csw, monitoring.wfs and monitoring.artifact_purge would each run no workload while still exiting clean. Ask scripts/task_perf_bench.py families for the current list before choosing.",
+      "family": "monitoring.wms"
+    }
+  ],
+  "resource_measurement": {
+    "note": "Wrap each cell's load command in the sampler with --during so CPU, committed peak and PSS belong to the same window as the latency numbers, exactly as http-process-profiles.rst does.",
+    "command_shape": "python3 scripts/stack_memory_profile sample --project <compose-project> --phase <arm>.<cell> --proc-interval 15 --pss --out mem-<arm>.jsonl --during \"<the cell command above>\"",
+    "idle_command_shape": "python3 scripts/stack_memory_profile sample --project <compose-project> --phase <arm>.idle --duration 90 --proc-interval 15 --pss --out mem-<arm>.jsonl",
+    "report": "python3 scripts/stack_memory_profile report --in mem-<arm>.jsonl",
+    "total_stack_resources": "committed peak and cpu.stat per container and summed across the project; an empty containers map with everything in lost_containers means nothing was sampled and the cell must be re-run, not reported as zero"
+  },
+  "host_requirements": {
+    "admission": "Required before running. The issue and #1776 both make exclusive measurement admission a precondition; the previously contended agent environment is explicitly not re-approved.",
+    "why_not_this_host": "This recording host was shared and memory-bound when this file was written: other jobs' stacks held published ports and the container init PIDs of a stack were not resolvable from the driver, which is exactly the condition that leaves the sampler with lost_containers and no PSS. A latency figure taken there is not evidence.",
+    "conditions": [
+      "no other container stack, build or test run on the host for the whole session",
+      "the driver can read /proc/<pid>/cgroup of every stack container as the sampler's user, verified before the first measured repetition",
+      "CPU pinned or otherwise uncontended, and the host's load recorded before and after each repetition",
+      "one host, one image set, one revision for both arms; a cross-host comparison is void",
+      "the fixture seeded identically for both arms, with its counts recorded"
+    ]
+  },
+  "session_sequence": [
+    "git rev-parse HEAD and confirm the tree is clean; record the SHA",
+    "export COMPOSE_PROJECT_NAME=mrmap-agent-1777-<run-id>; confirm the project is yours before every operation, including teardown",
+    "write the throwaway settings module from arms[0].content outside the repository, on the driver's PYTHONPATH",
+    "docker compose up -d, then recreate the backend per arm so the settings module change takes effect",
+    "print the middleware chain from inside the running backend for this arm and put the answer in the run notes; the diagnostics-off arm must not contain LogSlowRequestsMiddleware and the legacy arm must",
+    "for each cell: idle sample, then one warmup, then 7 measured repetitions wrapped in the sampler with --during, then report",
+    "repeat the whole session for the other arm on the same host, then compare with scripts/http_process_bench.py report and scripts/stack_memory_profile report",
+    "record the results, host facts and image digests into this file in a pull request that shows the run",
+    "docker compose -p <the same project> down -v and remove the throwaway settings module"
+  ],
+  "commands_recorded": [
+    "python3 scripts/http_process_bench.py wait-ready --arm <arm> --out bench-<arm>.jsonl",
+    "python3 scripts/http_process_bench.py token --base-url <base-url> --credentials <admin:password>",
+    "python3 scripts/http_process_bench.py report --in bench-<arm>.jsonl",
+    "python3 scripts/stack_memory_profile sample --project <compose-project> --phase <phase> --proc-interval 15 --pss --out mem-<arm>.jsonl --during \"<load command>\"",
+    "python3 scripts/stack_memory_profile report --in mem-<arm>.jsonl",
+    "scripts/task_perf_runner.sh --family <family> --repeats 7 --seed 20261121"
+  ],
+  "limitations": [
+    "No measurements. This file records the protocol and its provenance only, because no uncontended measurement host has been admitted. It is not a baseline and must not be cited as one.",
+    "The middleware chain of the throwaway settings module was not printed from inside a live container: starting a stack was not admitted on this recording host. The filter is checked against the committed settings list only, so the first step of the admitted session must confirm it.",
+    "Only the HTTP list/proxy/websocket cells and the Celery harvest and monitoring cells are named here. The issue asks for representative cells, not a census; a cell outside these does not inherit these numbers.",
+    "The proxy cell is the weakest: the detector times the whole request, so upstream latency enters it. It needs an unproxied control to be attributable.",
+    "Every protocol figure is inherited from scripts/task_perf_baseline.json and scripts/task_perf_runner.sh so the two runbooks mean the same thing. That is a reuse decision, not a reviewed judgement about these cells, and no figure here gates anything.",
+    "The PSS requirement depends on a host capability, not on the tool: if the driver cannot resolve container PIDs the sampler records lost_containers and no PSS. That must be verified before the session, not discovered afterwards.",
+    "The fixture counts are listed as things to record rather than as values, because seeding a representative dataset is a host-side step of the admitted session and inventing counts here would be worse than leaving them open.",
+    "#1881 was still open when this was written. If k6 lands before the session, the generator changes and a fresh matched diagnostics-off baseline is required; the readings of this protocol stay as historical evidence and the two sets must not be compared as if they were one.",
+    "Representative is bounded by what the committed workload can run: twelve of the sixteen families in scripts/task_perf_baseline.json report no bench class, so the Celery cells can only be chosen from the four which are runnable. A family which would run no workload is not a missing cell, it is an empty one.",
+    "housekeeping.system is deliberately not used as a Celery cell although it is runnable: it runs system.tasks.delete_old_slow_request_dumps, which mutates the legacy subsystem's own dump retention, so its two arms would not share a data state."
+  ],
+  "verification_offline": {
+    "what_was_run": [
+      "python3 scripts/test_http_process_bench.py - offline suite of the generator this protocol reuses",
+      "python3 scripts/test_stack_memory_profile.py - offline suite of the sampler this protocol reuses",
+      "python3 scripts/test_task_perf_bench.py - offline suite of the Celery benchmark this protocol reuses",
+      "python3 scripts/check_repo_tooling.sh - repository tooling gate, includes the offline suites of the scripts above",
+      "flake8 on the changed files",
+      "imported the throwaway settings module inside the backend image and asserted the committed MIDDLEWARE literal it filters is present in backend/MrMap/settings.py"
+    ],
+    "what_was_not_run": [
+      "no Compose stack was started: the host is shared and measurement admission is a precondition of the issue",
+      "no load, sample or benchmark command was executed - that is the unadmitted part of the work",
+      "no Behave or frontend suite: the pull request's CI run is the acceptance instance for those"
+    ]
+  },
+  "follow_ups": [
+    "Run the session on an admitted uncontended host and fill results; that is the acceptance of this issue and needs the operator's admission, not a re-approval of the agent host.",
+    "#1780 owns the enabled and outage comparison and must reuse this file's arms, host and workload; it stays blocked on the filled results.",
+    "When #1881 lands, record the k6 switch as a new protocol with its own fresh matched baseline rather than editing these commands."
+  ],
+  "runner_flags": "scripts/task_perf_runner.sh accepts --family, --repeats, --seed, --eager, --heavy, --mode warn|block, --out (must sit under backend/) and --no-up. There is no --scale flag; the fixture scale comes from the workload definitions."
+}

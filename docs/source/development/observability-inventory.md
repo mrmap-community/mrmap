@@ -220,3 +220,24 @@ consumer tests, operator settings/schedule snapshot, historical retention/backup
 decision, rollout owner and rollback evidence. Preserve #1104 resource visibility
 and #1497 data protection; native observability retention is not domain deletion
 authority.
+
+## The #1777 matched baseline protocol
+
+The [baseline record](evidence/observability-1777-baseline.json) carries the command
+sequence for the matched diagnostics-off and legacy-detector comparison, its revision
+and its limitations. It records **no measurements** and is not a baseline: the
+uncontended measurement host the issue makes a precondition has not been admitted, so
+its `results` are null and `measurements_present` is `false`. Read its limitations
+before quoting anything from it, and fill it only from one admitted session which
+measured both arms on one host, one image set and one revision.
+
+Two of its decisions are worth knowing before that session rather than during it. The
+legacy detector is excluded for the off arm by a throwaway settings module which that
+session uses and never commits — no setting or code path is added to the shipped
+application for it. `MRMAP_SLOW_REQUEST_THRESHOLD_MS` is not a substitute: raising the
+threshold keeps the middleware and its per-request `execute_wrapper` in the chain, so
+such a run is a legacy-on run and must not be labelled diagnostics-off. And each
+protocol figure (7 repeats, seed `20261121`, cv `0.03`, p95 ratio `1.25`) is reused
+from `scripts/task_perf_baseline.json` and `scripts/task_perf_runner.sh`, so this
+runbook and that one mean the same thing; none of them is a new threshold and none of
+them gates anything.

@@ -83,7 +83,7 @@ services:
     # Built FROM the upstream image: postgis/postgis:19-3.7-alpine.
     build:
       context: ./docker/postgis
-    image: mrmap-postgis:19-3.7-w1
+    image: mrmap-postgis:19-3.7-alpine
     # Every service in this file declares the same restart policy (#901): after
     # a host reboot the docker engine brings the whole stack back and the
     # backend's readiness wait plus the healthcheck-gated depends_on converge

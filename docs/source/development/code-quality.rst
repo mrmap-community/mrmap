@@ -295,6 +295,9 @@ without ``--apply``. The monitoring prefixes every scan result's location with i
 which keeps each Code Scanning alert owned by exactly one scanned target (GitHub identifies
 alerts by tool, rule and location rather than by category, so without the prefix identical
 rules in different images shared one alert whose reported lane flipped with the scan order).
+When a lane retires, the plan also uploads an empty SARIF under the retired category (a
+tombstone): GitHub closes alerts per tool and upload category only when that category uploads
+again, and a category that simply disappears would otherwise leave its alerts open forever.
 
 Dependency Graph, Dependabot alerts and automated security fixes are repository settings which
 a maintainer owns. Renovate remains the update bot; monitoring does not change that strategy.

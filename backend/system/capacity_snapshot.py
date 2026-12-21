@@ -4,10 +4,11 @@ This module combines the supply side (the worker/queue topology of #1330 and
 the broker observations added here) with the demand side
 (:mod:`system.capacity_demand`) into one answer per deployment, and serves
 it from the cache. The endpoint of ``system.views`` never scans schedules,
-never broadcasts to the broker and never touches the attempt table: it reads
-the materialized snapshot and may trigger **at most one** rebuild - under a
-build lock, at a distance of ``CAPACITY_SNAPSHOT_MIN_REBUILD_SECONDS`` from
-the last build.
+never broadcasts to the broker and never touches the attempt table: it
+reads the materialized answer, and only the **first** reader of a cold
+cache builds one - under the build lock. Past the TTL or after a
+fingerprint move the snapshot is served with ``stale: true``; refreshing
+it is the beat row's work, not a request's (#2288).
 
 What the snapshot may and may not claim (the acceptance criteria of #1326,
 implemented as code):
@@ -56,9 +57,9 @@ logger: Logger = settings.ROOT_LOGGER
 #: still be served an answer which is honestly marked stale
 SNAPSHOT_CACHE_KEY = "mrmap-capacity-snapshot"
 
-#: a short-lived marker so concurrent readers trigger one rebuild, not one
-#: per reader (a crashed builder expires it with this TTL, like the
-#: topology verdict of #1330)
+#: the shared marker of "a build is running": the one cold-cache build of
+#: a reader and beat's refresh never run in parallel (a crashed builder
+#: expires it with this TTL, like the topology verdict of #1330)
 BUILD_LOCK_KEY = SNAPSHOT_CACHE_KEY + ":build"
 
 #: the cache key of the in-flight/reserved observation (#1326's own broker
@@ -128,10 +129,6 @@ def _ttl():
     return max(1, int(_setting("CAPACITY_SNAPSHOT_TTL_SECONDS", 900)))
 
 
-def _min_rebuild():
-    return max(1, int(_setting("CAPACITY_SNAPSHOT_MIN_REBUILD_SECONDS", 60)))
-
-
 def _jsonable(value):
     """The value with every datetime turned into its ISO text.
 
@@ -148,18 +145,20 @@ def _jsonable(value):
     return value
 
 
-def _inspect_broadcast(timeout):
+def _inspect_broadcast(timeout, expected=None):
     """``active`` and ``reserved`` as the fleet answered them.
 
     A side whose read raised (console unreachable, worker mid-start) is
-    ``None`` — an unknown, not an empty answer.
+    ``None`` — an unknown, not an empty answer. ``expected`` names the
+    fleet the build just saw in the topology verdict: the collect then
+    ends with the first reply from every one of them instead of paying
+    the timeout per silent node (#2288).
     """
-    inspect = app.control.inspect(timeout=timeout)
     answers = {}
-    for name, read in (("active", inspect.active),
-                       ("reserved", inspect.reserved)):
+    for name in ("active", "reserved"):
         try:
-            answers[name] = read()
+            answers[name] = capacity_topology.broadcast_command(
+                app, timeout, name, expected=expected)
         except Exception as error:
             logger.debug("capacity messages: inspect %s failed: %s",
                          name, error)
@@ -193,7 +192,7 @@ def _messages_totals(answers):
     return totals
 
 
-def observe_message_backlog(force=False):
+def observe_message_backlog(force=False, expected_workers=None):
     """What the fleet holds in hand right now: active and reserved messages.
 
     ``inspect active`` is what the workers are executing, ``inspect
@@ -202,6 +201,9 @@ def observe_message_backlog(force=False):
     criterion names. Both are broadcast round trips, so the answer is
     shared for ``CAPACITY_TOPOLOGY_CACHE_SECONDS`` and every fail-closed
     answer names its reason instead of pretending an empty fleet.
+    ``expected_workers`` names the fleet the caller already observed; the
+    two broadcasts then stop collecting once every one of them answered
+    (#2288).
     """
     ttl = max(1, int(_setting("CAPACITY_TOPOLOGY_CACHE_SECONDS", 60)))
     if not force:
@@ -210,7 +212,7 @@ def observe_message_backlog(force=False):
             return cached
     observed_at = timezone.now()
     timeout = float(_setting("CAPACITY_TOPOLOGY_TIMEOUT_SECONDS", 1.0))
-    answers = _inspect_broadcast(timeout)
+    answers = _inspect_broadcast(timeout, expected=expected_workers)
     if answers["active"] is None and answers["reserved"] is None:
         verdict = {
             "available": False,
@@ -356,7 +358,12 @@ def build_capacity_snapshot(at=None, horizon_days=None):
         until=at)
 
     topology = capacity_topology.observe_topology()
-    messages = observe_message_backlog()
+    # the backlog broadcast waits for exactly the fleet the topology
+    # answered for - every other node would cost a full broadcast timeout
+    # of its own on the way (#2288)
+    messages = observe_message_backlog(
+        expected_workers=sorted(topology["workers"])
+        if topology.get("available") else None)
     declared = _declared_queues()
     depths = observe_queue_depths(declared)
 
@@ -383,12 +390,7 @@ def build_capacity_snapshot(at=None, horizon_days=None):
     queues = _queue_answers(declared, demand, topology, depths, messages,
                             observed, pools, horizon_seconds, gaps)
     rho = _fleet_rho(demand, fleet_slots, topology, gaps)
-    if demand["walk"]["budget_exhausted"]:
-        gaps.add(GAP_WALK_BUDGET_EXHAUSTED)
-    if demand["walk"]["truncated_settings"]:
-        gaps.add(GAP_SCHEDULES_TRUNCATED)
-    if demand["schedules"]["excluded"]["unreadable"]:
-        gaps.add(GAP_SCHEDULE_UNREADABLE)
+    _demand_gaps(demand, gaps)
 
     snapshot = {
         "id": "deployment",
@@ -403,23 +405,7 @@ def build_capacity_snapshot(at=None, horizon_days=None):
         "schedules": demand["schedules"],
         "gaps": sorted(gaps),
         "pools": pools,
-        "fleet": {
-            # a partial sum over the workers which did answer would state a
-            # fleet size the snapshot did not observe: the number is answered
-            # only when every pool's concurrency was, and
-            # ``workers_with_unknown_slots`` says how many were not
-            "unique_worker_slots": (
-                None if not pools or any(
-                    p["slots"] is None for p in pools)
-                else sum(p["slots"] for p in pools)),
-            "workers_observed": len(pools),
-            "workers_with_unknown_slots": sum(
-                1 for p in pools if p["slots"] is None),
-            "declared_queues": declared,
-            "zero_consumer_queues": (
-                topology.get("zero_consumer_queues")
-                if topology.get("available") else None),
-        },
+        "fleet": _fleet_answer(pools, declared, topology),
         "queues": queues,
         "messages": messages,
         "rho": rho,
@@ -520,6 +506,42 @@ def _fleet_slot_seconds(pools, horizon_seconds):
         return None
     total = sum(p["slots"] for p in pools)
     return total * horizon_seconds
+
+
+def _fleet_answer(pools, declared, topology):
+    """The fleet section of the snapshot, as observed.
+
+    A partial sum over the workers which did answer would state a fleet
+    size the snapshot did not observe: ``unique_worker_slots`` is answered
+    only when every pool's concurrency was, and
+    ``workers_with_unknown_slots`` says how many were not.
+    """
+    unknown_slots = sum(1 for pool in pools if pool["slots"] is None)
+    return {
+        "unique_worker_slots": (
+            None if not pools or unknown_slots
+            else sum(pool["slots"] for pool in pools)),
+        "workers_observed": len(pools),
+        "workers_with_unknown_slots": unknown_slots,
+        "declared_queues": declared,
+        "zero_consumer_queues": (
+            topology.get("zero_consumer_queues")
+            if topology.get("available") else None),
+    }
+
+
+def _demand_gaps(demand, gaps):
+    """What the schedule walk could not answer whole, as named gaps.
+
+    Added after ``_fleet_rho`` has answered: a gap is a statement about
+    this snapshot, never an input to the ratio beside it.
+    """
+    if demand["walk"]["budget_exhausted"]:
+        gaps.add(GAP_WALK_BUDGET_EXHAUSTED)
+    if demand["walk"]["truncated_settings"]:
+        gaps.add(GAP_SCHEDULES_TRUNCATED)
+    if demand["schedules"]["excluded"]["unreadable"]:
+        gaps.add(GAP_SCHEDULE_UNREADABLE)
 
 
 def _queue_entry(name, declared, zero_consumers, topology_ok, consumers,
@@ -850,7 +872,7 @@ def _store(snapshot):
 
 
 def _acquire_build_lock():
-    """Whether this reader is the one allowed to build right now."""
+    """Whether this caller is the one allowed to build right now."""
     return cache.add(BUILD_LOCK_KEY, True, _setting(
         "CAPACITY_SNAPSHOT_BUILD_LOCK_SECONDS", 300))
 
@@ -873,45 +895,33 @@ def _build_cold_or_verdict():
 
 
 def _serve_or_refresh(snapshot):
-    """The cached answer: fresh, served stale, or rebuilt under the lock."""
+    """The cached answer as it is: fresh, or honestly served stale.
+
+    A reader never builds (#2288): the walk of the schedules this answers
+    is beat's work, and its row replaces the answer on its own cadence.
+    Past the TTL or after a fingerprint move the snapshot is served with
+    ``stale: true`` - the visible-staleness contract of #1326 - never
+    rebuilt inline at the cost of the request that found it stale.
+    """
     fingerprint = capacity_demand.schedule_fingerprint()
     age = (timezone.now() - snapshot["built_at"]).total_seconds()
-    changed = snapshot["schedule_fingerprint"] != fingerprint
-    if not changed and age <= _ttl():
+    if snapshot["schedule_fingerprint"] == fingerprint and age <= _ttl():
         return dict(snapshot, stale=False)
-    if not _acquire_build_lock():
-        return dict(snapshot, stale=True)
-    try:
-        if not changed and age < _min_rebuild():
-            # the definitions did not move; the horizon start ages
-            # by less than a rebuild is worth - beat's refresh and
-            # the next read past the distance will fix it
-            return dict(snapshot, stale=True)
-        try:
-            fresh = build_capacity_snapshot()
-            _store(fresh)
-        except Exception as error:
-            logger.warning(
-                "capacity snapshot rebuild failed, serving the stale "
-                "answer: %s", error)
-            return dict(snapshot, stale=True)
-        return dict(fresh, stale=False)
-    finally:
-        cache.delete(BUILD_LOCK_KEY)
+    return dict(snapshot, stale=True)
 
 
 def get_capacity_snapshot():
     """The reader's entry point: serve the materialized answer, honestly.
 
-    A fresh snapshot comes straight from the cache - no schedule scan, no
+    A snapshot comes straight from the cache - no schedule scan, no
     broker round trip, no attempt-table read, and one bounded fingerprint
-    read at most once per its own interval. A stale or missing one may
-    trigger **one** rebuild: the lock makes it one per interval no matter
-    how many readers arrive, and the min-rebuild distance keeps a busy
-    fleet from walking 43k schedules for a second time over the same
-    definitions. A reader which arrives while another builds is served the
-    stale answer with ``stale: true``; with nothing to serve yet the answer
-    is a fail-closed verdict instead of a half-built number.
+    read at most once per its own interval. Past its TTL or after a
+    fingerprint move it is served with ``stale: true``: refreshing is the
+    beat row's work, and no request pays for the walk of the schedules it
+    serves (#2288). Only a deployment whose cache holds nothing yet
+    builds inline - one build under the lock no matter how many readers
+    arrive, and a reader which arrives while that build runs is answered
+    with the fail-closed verdict instead of a half-built number.
     """
     snapshot = cache.get(SNAPSHOT_CACHE_KEY)
     if snapshot is None:

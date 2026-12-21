@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:georss="http://www.georss.org/georss" xmlns:lang="de">
+  <title>INSPIRE Datensatz Feed für Title of dataset cannot be found!</title>
+  <subtitle>INSPIRE Download Service von: UNKNOWN ORGANIZATION zur Bereitstellung des Datensatzes: Title of dataset cannot be found!</subtitle>
+  <link href="https://www.google.com/search?q=+spatial" rel="describedby" type="text/html"/>
+  <link href="https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;type=DATASET&amp;generateFrom=dataurl" rel="self" type="application/atom+xml" hreflang="de" title="Selbstreferenz"/>
+  <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;type=DATASET&amp;generateFrom=dataurl</id>
+  <rights></rights>
+  <updated>2026-12-17T01:07:08+01:00</updated>
+  <author>
+    <name>No responsible department found!</name>
+    <email>No email for responsible department found!</email>
+  </author>
+  <entry>
+    <title> im CRS  und Format </title>
+    <link rel="alternate" href="" type="" hreflang="de" title="Title of dataset cannot be found! im CRS ()"/>
+    <id>https://www.geoportal.rlp.de/mapbender/php/mod_inspireDownloadFeed.php?id=07e8a679-31b4-ae8c-eaee-6ac56ecb7439&amp;type=DATASET&amp;generateFrom=</id>
+    <rights></rights>
+    <updated>2026-12-17T01:07:08+01:00</updated>
+    <georss:polygon>         </georss:polygon>
+    <category term="http://www.opengis.net/def/crs/EPSG/" label="EPSG/0/"/>
+  </entry>
+</feed>

@@ -118,6 +118,18 @@ mrmap_provenance = os.environ.get("MRMAP_DOCS_PROVENANCE", "1") != "0"
 mrmap_version_source = version_source
 mrmap_locales = ["en"]
 
+# The optional generated OpenAPI reference (#1600, epic #1589). The artifact
+# under ``api/openapi.yaml`` is produced by scripts/gen_openapi_reference.py
+# reusing drf-spectacular's own management command inside the backend
+# container - the portal build consumes it and never derives it, because
+# deriving needs the application this build runs without. ``auto`` (the
+# default) renders the committed artifact when it is there and states its
+# absence when it is not, like the autodoc placeholders; ``on`` makes a
+# missing artifact a build failure for hosts that always ship one; ``off``
+# hides the section behind an explicit statement.
+mrmap_openapi = os.environ.get("MRMAP_DOCS_OPENAPI", "auto")
+mrmap_openapi_file = os.environ.get("MRMAP_DOCS_OPENAPI_FILE", "api/openapi.yaml")
+
 # Markdown joined reStructuredText as a source suffix. The prose under
 # ``docs/source/administration/``, the architecture decision records and the
 # design notes under ``docs/`` were authored in Markdown from the start; MyST is

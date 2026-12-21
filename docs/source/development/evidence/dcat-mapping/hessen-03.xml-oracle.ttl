@@ -1,0 +1,276 @@
+@prefix cnt: <http://www.w3.org/2011/content#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix dqv: <http://www.w3.org/ns/dqv#> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix geodcatap: <http://data.europa.eu/930/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+geodcatap: a dcterms:Standard .
+
+geodcatap:spatialResolutionAsScale a dqv:Metric .
+
+<http://publications.europa.eu/resource/authority/frequency/CONT> a dcterms:Frequency .
+
+<http://publications.europa.eu/resource/authority/language/GER> a dcterms:LinguisticSystem .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> a dcat:Role .
+
+<https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> a prov:Entity ;
+    geodcatap:referenceSystem [ a dcterms:Standard ;
+            dcterms:identifier "urn:ogc:def:crs:EPSG:4326"^^xsd:anyURI ;
+            dcterms:type <http://inspire.ec.europa.eu/glossary/SpatialReferenceSystem> ;
+            owl:versionInfo "6.18.3"@de ] ;
+    geodcatap:topicCategory <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/no%20category%20defined%20till%20now%21> ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/CONT> ;
+    dcterms:conformsTo [ a dcterms:Standard ;
+            dcterms:issued "2008-12-04"^^xsd:date ;
+            dcterms:title "VERORDNUNG (EG) Nr. 1205/2008 DER KOMMISSION vom 3. Dezember 2008 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich Metadaten"@de ] ;
+    dcterms:description "Über das Geoportal Südhessen erhalten Sie Zugang zur Kartenanwendung und zu weiteren Informationen zu den bearbeiteten Fachthemen, sowie sämtliche veröffentlichten Geodienste der GDI-Südhessen im harmonisierten und im INSPIRE-konformen Datenmodell.  Ein wesentliches Ziel der GDI-Südhessen ist die gemeinsame, übergreifende Bereitstellung und Harmonisierung von Fachdaten der Region. "@de ;
+    dcterms:identifier "https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35"^^xsd:anyURI ;
+    dcterms:modified "2026-11-02"^^xsd:date ;
+    dcterms:spatial [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[7.7724673,50.5996859],[9.7488228,50.5996859],[9.7488228,49.3952723],[7.7724673,49.3952723],[7.7724673,50.5996859]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>7.7724673 49.3952723</gml:lowerCorner><gml:upperCorner>9.7488228 50.5996859</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((7.7724673 50.5996859,9.7488228 50.5996859,9.7488228 49.3952723,7.7724673 49.3952723,7.7724673 50.5996859))"^^geo:wktLiteral ] ;
+    dcterms:temporal [ a dcterms:PeriodOfTime ;
+            dcat:endDate "2026-11-02"^^xsd:date ;
+            dcat:startDate "2022-07-24"^^xsd:date ] ;
+    dcterms:title "Geoportal Südhessen"@de ;
+    dcat:contactPoint [ a vcard:Organization ;
+            vcard:fn "GDI-SÜDHESSEN"@de ;
+            vcard:hasEmail <mailto:info@gdi-suedhessen.de> ] ;
+    dcat:keyword "Bauleitplan"@de,
+        "Bauleitplanung"@de,
+        "Bebauunsplan"@de,
+        "Bergstraße"@de,
+        "Biotop- und Nutzungskartierung"@de,
+        "Darmstadt-Dieburg"@de,
+        "Feuerwehr"@de,
+        "Feuerwehrstandorte und Einsatzbereiche"@de,
+        "FrankfurtRheinMain"@de,
+        "GDI-Südhessen"@de,
+        "Geodaten"@de,
+        "Geodateninfrastruktur"@de,
+        "Geoportal"@de,
+        "Geoportal Südhessen"@de,
+        "Groß-Gerau"@de,
+        "Hochtaunuskreis"@de,
+        "Industrieflächen"@de,
+        "KBRP"@de,
+        "Kita"@de,
+        "Kommunale Boden- und Raumplanung"@de,
+        "Limburg-Weilburg"@de,
+        "Main-Kinzig-Kreis"@de,
+        "Main-Taunus-Kreis"@de,
+        "Odenwaldkreis"@de,
+        "Open-Data"@de,
+        "RegFNP"@de,
+        "Regionaler Flächennutzungsplan"@de,
+        "Regionalverband"@de,
+        "Rettungswachen"@de,
+        "Rettungswachen und -bezirke"@de,
+        "Rheingau-Taunus-Kreis"@de,
+        "Schulstandorte und -bezirke"@de,
+        "Wetteraukreis"@de,
+        "XPlanung"@de ;
+    dcat:theme [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2019-10-30"^^xsd:date ;
+                    dcterms:title "mapbender.2.registryId"@de ] ;
+            skos:prefLabel "1c349fea-924b-488f-b6a2-e896f40ac897"@de ] ;
+    dqv:hasQualityMeasurement [ a dqv:QualityMeasurement ;
+            dqv:isMeasurementOf geodcatap:spatialResolutionAsScale ;
+            dqv:value "INF"^^xsd:decimal ] ;
+    prov:qualifiedAttribution [ a prov:Attribution ;
+            dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+            prov:agent [ a prov:Agent,
+                        foaf:Organization ;
+                    foaf:mbox <mailto:info@gdi-suedhessen.de> ;
+                    foaf:name "GDI-SÜDHESSEN"@de ] ] ;
+    prov:wasUsedBy [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/conformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2008-12-04"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1205/2008 DER KOMMISSION vom 3. Dezember 2008 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich Metadaten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2011-02-05"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EU) Nr. 102/2011 DER KOMMISSION vom 4. Februar 2011 zur Änderung der Verordnung (EU) Nr. 1089/2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2010-12-08"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1089/2010 DER KOMMISSION vom 23. November 2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2013-12-10"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EU) Nr. 1253/2013 DER KOMMISSION vom 21. Oktober 2013 zur Änderung der Verordnung (EU) Nr. 1089/2010 zur Durchführung der Richtlinie 2007/2/EG hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2010-12-08"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1089/2010 DER KOMMISSION vom 23. November 2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/conformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2008-12-04"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1205/2008 DER KOMMISSION vom 3. Dezember 2008 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich Metadaten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2010-12-08"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1089/2010 DER KOMMISSION vom 23. November 2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/conformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2008-12-04"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1205/2008 DER KOMMISSION vom 3. Dezember 2008 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich Metadaten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2010-12-08"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1089/2010 DER KOMMISSION vom 23. November 2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/conformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2008-12-04"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1205/2008 DER KOMMISSION vom 3. Dezember 2008 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich Metadaten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2013-12-10"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EU) Nr. 1253/2013 DER KOMMISSION vom 21. Oktober 2013 zur Änderung der Verordnung (EU) Nr. 1089/2010 zur Durchführung der Richtlinie 2007/2/EG hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2011-02-05"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EU) Nr. 102/2011 DER KOMMISSION vom 4. Februar 2011 zur Änderung der Verordnung (EU) Nr. 1089/2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2011-02-05"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EU) Nr. 102/2011 DER KOMMISSION vom 4. Februar 2011 zur Änderung der Verordnung (EU) Nr. 1089/2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2013-12-10"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EU) Nr. 1253/2013 DER KOMMISSION vom 21. Oktober 2013 zur Änderung der Verordnung (EU) Nr. 1089/2010 zur Durchführung der Richtlinie 2007/2/EG hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2011-02-05"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EU) Nr. 102/2011 DER KOMMISSION vom 4. Februar 2011 zur Änderung der Verordnung (EU) Nr. 1089/2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ],
+        [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "No explanation available"@de ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/notConformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2013-12-10"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EU) Nr. 1253/2013 DER KOMMISSION vom 21. Oktober 2013 zur Änderung der Verordnung (EU) Nr. 1089/2010 zur Durchführung der Richtlinie 2007/2/EG hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de ] ] ] ;
+            prov:used <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ] ;
+    foaf:isPrimaryTopicOf [ a dcat:CatalogRecord ;
+            dcterms:conformsTo geodcatap: ;
+            dcterms:identifier "1a83899e-8bad-5be4-1ec3-7486a9ec3d35"^^xsd:string ;
+            dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+            dcterms:modified "2026-11-02"^^xsd:date ;
+            dcterms:source [ a dcat:CatalogRecord ;
+                    dcterms:conformsTo [ a dcterms:Standard ;
+                            dcterms:title "ISO19115"@de ;
+                            owl:versionInfo "2003/Cor.1:2006"@de ] ;
+                    dcterms:modified "2026-11-02"^^xsd:date ;
+                    cnt:characterEncoding "UTF-8"^^xsd:string ] ;
+            dcat:contactPoint [ a vcard:Organization ;
+                    vcard:fn "GDI-SÜDHESSEN"@de ;
+                    vcard:hasEmail <mailto:info@gdi-suedhessen.de> ] ;
+            prov:qualifiedAttribution [ a prov:Attribution ;
+                    dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+                    prov:agent [ a prov:Agent,
+                                foaf:Organization ;
+                            foaf:mbox <mailto:info@gdi-suedhessen.de> ;
+                            foaf:name "GDI-SÜDHESSEN"@de ] ] ;
+            foaf:primaryTopic <https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35> ] .

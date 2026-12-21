@@ -1,0 +1,180 @@
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix cnt: <http://www.w3.org/2011/content#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix geodcatap: <http://data.europa.eu/930/> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+geodcatap: a dcterms:Standard .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/originator> a dcat:Role .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> a dcat:Role .
+
+<http://publications.europa.eu/resource/authority/frequency/CONT> a dcterms:Frequency .
+
+<http://www.opengeospatial.org/standards/wms> a dcterms:Standard .
+
+<http://www.opengis.net/def/crs/EPSG/0/4258> a dcterms:Standard ;
+    dcterms:type <http://inspire.ec.europa.eu/glossary/SpatialReferenceSystem> .
+
+<http://www.opengis.net/def/crs/EPSG/0/4326> a dcterms:Standard ;
+    dcterms:type <http://inspire.ec.europa.eu/glossary/SpatialReferenceSystem> .
+
+<http://publications.europa.eu/resource/authority/language/GER> a dcterms:LinguisticSystem .
+
+<https://registry.gdi-de.org/id/de.bund.dwd/de.dwd.geoserver.fach.RBSN_FF> a dcat:Dataset,
+        prov:Entity ;
+    geodcatap:originator [ a prov:Agent,
+                foaf:Organization ;
+            locn:address [ a locn:Address ;
+                    locn:adminUnitL1 "Deutschland" ;
+                    locn:postCode "63067" ;
+                    locn:postName "Offenbach" ;
+                    locn:thoroughfare "Frankfurter Strasse 135" ] ;
+            foaf:mbox <mailto:datenservice@dwd.de> ;
+            foaf:name "Deutscher Wetterdienst"@de ;
+            foaf:phone <tel:+490698062-0> ;
+            foaf:workplaceHomepage <https://www.dwd.de> ] ;
+    geodcatap:referenceSystem <http://www.opengis.net/def/crs/EPSG/0/4258>,
+        <http://www.opengis.net/def/crs/EPSG/0/4326> ;
+    geodcatap:resourceType <http://inspire.ec.europa.eu/metadata-codelist/ResourceType/dataset> ;
+    geodcatap:topicCategory <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/climatologyMeteorologyAtmosphere> ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/CONT> ;
+    dcterms:conformsTo [ a dcterms:Standard ;
+            dcterms:issued "2010-12-08"^^xsd:date ;
+            dcterms:title "VERORDNUNG (EG) Nr. 1089/2010 DER KOMMISSION vom 23. November 2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de,
+                "COMMISSION REGULATION (EU) No 1089/2010 of 23 November 2010 implementing Directive 2007/2/EC of the European Parliament and of the Council as regards interoperability of spatial data sets and services"@en ] ;
+    dcterms:description """Messwerte der Windgeschwindigkeit an den DWD Stationen im Regional Basic Synoptic
+                    Network der WMO. Erweitert um weitere Stationen der Grundversorgung."""@de,
+        "wind speed measurements at DWD stations in the Regional Basic Synoptic Network of the WMO, plus additional stations from the so called \"Global Dataset\" of DWD"@en ;
+    dcterms:identifier "https://registry.gdi-de.org/id/de.bund.dwd/de.dwd.geoserver.fach.RBSN_FF"^^xsd:anyURI ;
+    dcterms:issued "2016-02-25"^^xsd:date ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:modified "2019-01-09"^^xsd:date ;
+    dcterms:provenance [ a dcterms:ProvenanceStatement ;
+            dcterms:description """Die Daten sind entsprechend den Vorschriften des Deutschen Wetterdienstes
+                            qualitätsgeprüft"""@de,
+                "High data quality controlled according to the procedures of Deutscher Wetterdienst"@en ] ;
+    dcterms:spatial [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[5.87,55.06],[15.04,55.06],[15.04,47.27],[5.87,47.27],[5.87,55.06]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>5.87 47.27</gml:lowerCorner><gml:upperCorner>15.04 55.06</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((5.87 55.06,15.04 55.06,15.04 47.27,5.87 47.27,5.87 55.06))"^^geo:wktLiteral ] ;
+    dcterms:temporal [ a dcterms:PeriodOfTime ;
+            dcat:startDate "2016-02-25"^^xsd:date ] ;
+    dcterms:title "Windgeschwindigkeit an RBSN Stationen"@de,
+        "Wind speed at RBSN stations"@en ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcterms:description """Liefert die ersten 100 Datensätze des Layers nach Datum sortiert
+                                    als CSV-Datei"""@de ;
+            dcterms:format [ a dcterms:MediaType ;
+                    rdfs:label "null, Datenbank" ] ;
+            dcterms:rights [ a dcterms:RightsStatement ;
+                    dcterms:description "Zugriffseinschränkungen: Es gelten keine Bedingungen."@de,
+                        "Access constraints: No conditions apply."@en ],
+                [ a dcterms:RightsStatement ;
+                    dcterms:description "Nutzungsbedingungen: Es gilt die Verordnung zur Festlegung der Nutzungsbestimmungen für die Bereitstellung von Geodaten des Bundes (GeoNutzV), Einzelheiten unter \"http://www.geodatenzentrum.de/docpdf/geonutzv.pdf\" und \"http://www.dwd.de/DE/service/copyright/copyright_artikel.html\"."@de,
+                        "Use constraints: The Ordinance to Determine the Conditions for Use for the Provision of Spatial Data of the Federation (\"Verordnung zur Festlegung der Nutzungsbestimmungen für die Bereitstellung von Geodaten des Bundes\" - GeoNutzV) shall apply, for details turn to \"http://www.geodatenzentrum.de/docpdf/geonutzv_eng.pdf\" and \"http://www.dwd.de/EN/service/copyright/copyright_artikel.html\"."@en ] ;
+            dcterms:title "WFS Abfrage für RBSN_FF"@de ;
+            adms:representationTechnique <http://inspire.ec.europa.eu/metadata-codelist/SpatialRepresentationType/vector> ;
+            dcat:accessURL <https://maps.dwd.de/geoserver/dwd/RBSN_FF/ows?service=wfs&version=2.0.0&request=GetFeature&typeNames=RBSN_FF&outputFormat=csv&count=100&sortBy=M_DATE%20D> ],
+        [ a dcat:Distribution ;
+            dcterms:description "Liefert das WMS Capablities Dokument."@de ;
+            dcterms:format [ a dcterms:MediaType ;
+                    rdfs:label "null, Datenbank" ] ;
+            dcterms:rights [ a dcterms:RightsStatement ;
+                    dcterms:description "Nutzungsbedingungen: Es gilt die Verordnung zur Festlegung der Nutzungsbestimmungen für die Bereitstellung von Geodaten des Bundes (GeoNutzV), Einzelheiten unter \"http://www.geodatenzentrum.de/docpdf/geonutzv.pdf\" und \"http://www.dwd.de/DE/service/copyright/copyright_artikel.html\"."@de,
+                        "Use constraints: The Ordinance to Determine the Conditions for Use for the Provision of Spatial Data of the Federation (\"Verordnung zur Festlegung der Nutzungsbestimmungen für die Bereitstellung von Geodaten des Bundes\" - GeoNutzV) shall apply, for details turn to \"http://www.geodatenzentrum.de/docpdf/geonutzv_eng.pdf\" and \"http://www.dwd.de/EN/service/copyright/copyright_artikel.html\"."@en ],
+                [ a dcterms:RightsStatement ;
+                    dcterms:description "Zugriffseinschränkungen: Es gelten keine Bedingungen."@de,
+                        "Access constraints: No conditions apply."@en ] ;
+            dcterms:title "WMS Capabilities für RBSN_FF"@de ;
+            adms:representationTechnique <http://inspire.ec.europa.eu/metadata-codelist/SpatialRepresentationType/vector> ;
+            dcat:accessService [ a dcat:DataService ;
+                    geodcatap:serviceProtocol <http://www.opengeospatial.org/standards/wms> ;
+                    dcterms:title "WMS Capabilities für RBSN_FF"@de ;
+                    dcat:endpointDescription <https://maps.dwd.de/geoserver/dwd/RBSN_FF/ows?service=wms&version=1.3.0&request=GetCapabilities> ;
+                    dcat:endpointURL <https://maps.dwd.de/geoserver/dwd/RBSN_FF/ows> ] ;
+            dcat:accessURL <https://maps.dwd.de/geoserver/dwd/RBSN_FF/ows?service=wms&version=1.3.0&request=GetCapabilities> ] ;
+    dcat:keyword "Deutschland"@de,
+        "Wind"@de,
+        "inspireidentifiziert"@de,
+        "meteorological"@de ;
+    dcat:theme [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2012-06-27"^^xsd:date ;
+                    dcterms:title "WMO_CategoryCode"@de ] ;
+            skos:prefLabel "meteorology"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2008-06-01"^^xsd:date ;
+                    dcterms:title "GEMET - INSPIRE themes, version 1.0"@de ] ;
+            skos:prefLabel "Meteorologisch-geografische Kennwerte"@de,
+                "Meteorological geographical features"@en ],
+        <http://inspire.ec.europa.eu/metadata-codelist/SpatialScope/national> ;
+    prov:qualifiedAttribution [ a prov:Attribution ;
+            dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/originator> ;
+            prov:agent [ a prov:Agent,
+                        foaf:Organization ;
+                    locn:address [ a locn:Address ;
+                            locn:adminUnitL1 "Deutschland" ;
+                            locn:postCode "63067" ;
+                            locn:postName "Offenbach" ;
+                            locn:thoroughfare "Frankfurter Strasse 135" ] ;
+                    foaf:mbox <mailto:datenservice@dwd.de> ;
+                    foaf:name "Deutscher Wetterdienst"@de ;
+                    foaf:phone <tel:+490698062-0> ;
+                    foaf:workplaceHomepage <https://www.dwd.de> ] ] ;
+    prov:wasUsedBy [ a prov:Activity ;
+            prov:generated [ a prov:Entity ;
+                    dcterms:description "Angaben entsprechend Spezifikation"@de,
+                        "See the referenced specification"@en ;
+                    dcterms:type <http://inspire.ec.europa.eu/metadata-codelist/DegreeOfConformity/conformant> ] ;
+            prov:qualifiedAssociation [ a prov:Association ;
+                    prov:hadPlan [ a prov:Plan ;
+                            prov:wasDerivedFrom [ a prov:Entity ;
+                                    dcterms:issued "2010-12-08"^^xsd:date ;
+                                    dcterms:title "VERORDNUNG (EG) Nr. 1089/2010 DER KOMMISSION vom 23. November 2010 zur Durchführung der Richtlinie 2007/2/EG des Europäischen Parlaments und des Rates hinsichtlich der Interoperabilität von Geodatensätzen und -diensten"@de,
+                                        "COMMISSION REGULATION (EU) No 1089/2010 of 23 November 2010 implementing Directive 2007/2/EC of the European Parliament and of the Council as regards interoperability of spatial data sets and services"@en ] ] ] ;
+            prov:used <https://registry.gdi-de.org/id/de.bund.dwd/de.dwd.geoserver.fach.RBSN_FF> ] ;
+    foaf:isPrimaryTopicOf [ a dcat:CatalogRecord ;
+            dcterms:conformsTo geodcatap: ;
+            dcterms:identifier "de.dwd.geoserver.fach.RBSN_FF"^^xsd:string ;
+            dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+            dcterms:modified "2019-05-16T12:55:18"^^xsd:dateTime ;
+            dcterms:source [ a dcat:CatalogRecord ;
+                    dcterms:conformsTo [ a dcterms:Standard ;
+                            dcterms:title "ISO 19115-2 Geographic information — Metadata — Part 2: Extensions for imagery and gridded data"@de ;
+                            owl:versionInfo "ISO 19115-2:2009-02-15"@de ] ;
+                    dcterms:modified "2019-05-16"^^xsd:date ;
+                    cnt:characterEncoding "UTF-8"^^xsd:string ] ;
+            dcat:contactPoint [ a vcard:Organization ;
+                    vcard:fn "Deutscher Wetterdienst"@de ;
+                    vcard:hasAddress [ a vcard:Address ;
+                            vcard:country-name "Deutschland" ;
+                            vcard:locality "Offenbach" ;
+                            vcard:postal-code "63067" ;
+                            vcard:street-address "Frankfurter Strasse 135" ] ;
+                    vcard:hasEmail <mailto:info@dwd.de> ;
+                    vcard:hasTelephone <tel:+490698062-0> ] ;
+            prov:qualifiedAttribution [ a prov:Attribution ;
+                    dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+                    prov:agent [ a prov:Agent,
+                                foaf:Organization ;
+                            locn:address [ a locn:Address ;
+                                    locn:adminUnitL1 "Deutschland" ;
+                                    locn:postCode "63067" ;
+                                    locn:postName "Offenbach" ;
+                                    locn:thoroughfare "Frankfurter Strasse 135" ] ;
+                            foaf:mbox <mailto:info@dwd.de> ;
+                            foaf:name "Deutscher Wetterdienst"@de ;
+                            foaf:phone <tel:+490698062-0> ] ] ;
+            foaf:primaryTopic <https://registry.gdi-de.org/id/de.bund.dwd/de.dwd.geoserver.fach.RBSN_FF> ] .

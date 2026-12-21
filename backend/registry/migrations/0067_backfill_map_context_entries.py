@@ -125,7 +125,7 @@ def forget_backfilled_entries(apps, schema_editor):
     # created by this migration alone and may go again
     MapContextEntry.objects.all().delete()
     Tree.objects.filter(
-        registry_mapcontextentry_nodes__isnull=True).delete()
+        registry_mapcontextentry_node__isnull=True).delete()
 
 
 class Migration(migrations.Migration):

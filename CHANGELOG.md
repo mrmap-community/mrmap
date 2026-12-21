@@ -170,6 +170,10 @@ look like one.
 - Removed pycharm run configurations, cause there are outdated and the common development environment is vscode.
 - migrate to docker compose cli plugin v2.x.x
 
+### Migration notes
+- `registry.0066_mapcontextentry_historicalmapcontextentry_and_more` (#1283) creates the tables of the generic map context model - the entry with its audit table and its offering and operation tables - beside the legacy ones. Nothing to do beyond the regular `migrate`: both migrations are purely additive, no legacy row is touched by them, and the new tables answer only themselves until the new code reads them.
+- `registry.0067_backfill_map_context_entries` (#1283) fills those tables once per existing deployment: one entry per `registry_mapcontextlayer` row mirroring its mptt tree, registered record, scale bounds and style - with the historical rows of the legacy row copied to the entries audit chain - and, per row that carried a rendering or a selection layer, one WMS offering with its `GetMap` and `GetFeatureInfo` operations carrying the persisted `active` flags. No manual step is owed: the migration copies, it never deletes or rewrites a legacy row, and its reverse removes exactly what it created - the history rows, the entries with their offerings and operations cascading, and the mptt tree rows it created itself - so a rollback below the revision loses the new tables' content and not the legacy data. An operator who wants to verify the backfill before trusting it can compare the row counts of `registry_mapcontextentry` and `registry_mapcontextlayer`; they are equal by construction.
+
 ## [0.3.0](https://github.com/mrmap-community/mrmap/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 

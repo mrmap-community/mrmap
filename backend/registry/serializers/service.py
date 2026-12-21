@@ -12,7 +12,6 @@ from extras.serializers import (HistoryInformationSerializer,
                                 StringRepresentationSerializer,
                                 SystemInfoSerializerMixin)
 from extras.validators import validate_get_capablities_uri
-from lxml.etree import XMLSyntaxError
 from registry.helper.resource_capabilities import (
     feature_type_capabilities_url, layer_capabilities_url)
 from registry.models.harvest import HarvestingJob, PeriodicHarvestingJob
@@ -32,8 +31,7 @@ from registry.models.service import (CatalogueService,
                                      WebFeatureServiceOperationUrl,
                                      WebMapService, WebMapServiceOperationUrl)
 from registry.models.update import WebMapServiceUpdateSetting
-from registry.ows_lib.client.exceptions import InitialError
-from registry.ows_lib.wms.wms import WebMapServiceClient
+from registry.ows_lib.wms.wms import build_preview_url
 from registry.querys.alerts import SERVICE_KIND_OF
 from registry.querys.explorer import (HARVEST_COUNT_ATTRIBUTES,
                                       harvest_counts_requested)
@@ -743,18 +741,16 @@ class WebMapServiceListSerializer(
         # answers that stored document or raises - a service whose file is gone from
         # the storage simply has no preview here. A json:api request which doesn't name
         # the attribute in its sparse fieldset never constructs it, so a list which
-        # doesn't show a preview doesn't pay for it. A service without capabilities
-        # that can describe a preview simply has none.
+        # doesn't show a preview doesn't pay for it. Which documents describe no
+        # preview is the decision of build_preview_url, which builds each stored
+        # document once per process (#2296).
         if not instance.xml_backup_file:
             return None
         try:
             capabilities = instance.xml_backup
         except FileNotFoundError:
             return None
-        try:
-            return WebMapServiceClient(capabilities=capabilities).get_preview_request().url
-        except (XMLSyntaxError, InitialError, ValueError):
-            return None
+        return build_preview_url(capabilities)
 
 
 class WebMapServiceSerializer(

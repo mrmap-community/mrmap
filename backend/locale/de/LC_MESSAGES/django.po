@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-19 15:29+0100\n"
+"POT-Creation-Date: 2026-12-21 18:38+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,99 +18,122 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: MrMap/settings.py:298
+#: MrMap/settings.py:675
 msgid "English"
 msgstr "Englisch"
 
-#: MrMap/settings.py:299
+
+#: MrMap/settings.py:676
 msgid "German"
 msgstr "Deutsch"
+
 
 #: accounts/apps.py:49
 msgid "Accounts"
 msgstr "Account"
 
+
 #: accounts/models/groups.py:26 registry/models/metadata.py:398
 msgid "Contact person"
 msgstr "Ansprechpartner"
+
 
 #: accounts/models/groups.py:29 registry/models/metadata.py:404
 msgid "E-Mail"
 msgstr "E-Mail"
 
+
 #: accounts/models/groups.py:32 registry/models/metadata.py:407
 msgid "Phone"
 msgstr "Telefon"
+
 
 #: accounts/models/groups.py:35 registry/models/metadata.py:410
 msgid "Facsimile"
 msgstr "Fax"
 
+
 #: accounts/models/groups.py:38 registry/models/metadata.py:413
 msgid "City"
 msgstr "Stadt"
+
 
 #: accounts/models/groups.py:41 registry/models/metadata.py:416
 msgid "Postal code"
 msgstr "Postleitzahl"
 
+
 #: accounts/models/groups.py:47 registry/models/metadata.py:419
 msgid "Address type"
 msgstr "Adresse"
+
 
 #: accounts/models/groups.py:50 registry/models/metadata.py:422
 msgid "Address"
 msgstr "Adresse"
 
+
 #: accounts/models/groups.py:56 registry/models/metadata.py:425
 msgid "State or province"
 msgstr "Bundesland"
+
 
 #: accounts/models/groups.py:59 registry/models/metadata.py:428
 msgid "Country"
 msgstr "Land"
 
+
 #: accounts/models/groups.py:110 accounts/models/roles.py:194
-#: notify/models.py:100 registry/models/mapcontext.py:324
-#: registry/models/security.py:249
+#: notify/models.py:100 registry/models/mapcontext.py:346
+#: registry/models/mapcontext.py:509 registry/models/security.py:249
 msgid "description"
 msgstr "Beschreibung"
+
 
 #: accounts/models/groups.py:111
 msgid "Describe what this organization representing"
 msgstr "Die angefragte Organisation"
 
+
 #: accounts/models/groups.py:119 accounts/models/roles.py:143
 msgid "Organization"
 msgstr "Organisation"
+
 
 #: accounts/models/groups.py:120
 msgid "Organizations"
 msgstr "Organisationen"
 
+
 #: accounts/models/groups.py:292
 msgid "requesting organization"
 msgstr "Neue Organisation"
+
 
 #: accounts/models/groups.py:298
 msgid "requested organization"
 msgstr "Organisation entfernen"
 
+
 #: accounts/models/groups.py:303
 msgid "accepted"
 msgstr "Akzeptieren"
+
 
 #: accounts/models/groups.py:308
 msgid "Pending publish request"
 msgstr "Ausstehende Anfragen"
 
+
 #: accounts/models/groups.py:309
 msgid "Pending publish requests"
 msgstr "Ausstehende Anfragen"
 
+
 #: accounts/models/groups.py:328
 msgid " can already publish for "
 msgstr "Eine Gruppe möchte für Ihre Organisation veröffentlichen!"
+
 
 #: accounts/models/groups.py:395
 #, python-format
@@ -122,18 +145,22 @@ msgstr ""
 "Rolle, mit der sie die Veröffentlichungsanfrage von %(to_organization)s "
 "annehmen könnte."
 
+
 #: accounts/models/roles.py:56 accounts/serializers/roles.py:187
 #: accounts/serializers/roles.py:248
 msgid "role definition"
 msgstr "Rollendefinition"
 
+
 #: accounts/models/roles.py:142
 msgid "Platform"
 msgstr "Plattform"
 
+
 #: accounts/models/roles.py:181
 msgid "slug"
 msgstr "Kurzname"
+
 
 #: accounts/models/roles.py:183
 msgid ""
@@ -143,22 +170,27 @@ msgstr ""
 "der maschinenlesbare Name der Rolle, zum Beispiel 'resource_editor'; Code "
 "und spätere Ausgaben beziehen die Rolle über diesen Namen"
 
-#: accounts/models/roles.py:188 registry/models/metadata.py:881
+
+#: accounts/models/roles.py:188 registry/models/metadata.py:887
 msgid "label"
 msgstr "Anzeigename"
+
 
 #: accounts/models/roles.py:189
 msgid "the display name of the role"
 msgstr "der Anzeigename der Rolle"
+
 
 #: accounts/models/roles.py:196
 msgid "what the role is for, for the operator reading the role list"
 msgstr ""
 "wofür die Rolle da ist, für die Betreiber, welche die Rollenliste lesen"
 
-#: accounts/models/roles.py:202 notify/serializers.py:239
+
+#: accounts/models/roles.py:202 notify/serializers.py:234
 msgid "scope"
 msgstr "Geltungsbereich"
+
 
 #: accounts/models/roles.py:204
 msgid ""
@@ -168,9 +200,11 @@ msgstr ""
 "PLATFORM für Rollen, die über alle Organisationen hinweg gelten, "
 "ORGANIZATION für die Rollen, die ein Mitglied einer Organisation erhält"
 
+
 #: accounts/models/roles.py:210
 msgid "is builtin"
 msgstr "Eingebaut"
+
 
 #: accounts/models/roles.py:212
 msgid ""
@@ -180,9 +214,11 @@ msgstr ""
 "wird mit MrMap ausgeliefert: die Zeile wird durch eine Migration angelegt, "
 "von manage.py sync_role_definitions gepflegt und kann nicht gelöscht werden"
 
+
 #: accounts/models/roles.py:217
 msgid "is default"
 msgstr "Voreingestellt"
+
 
 #: accounts/models/roles.py:219
 msgid ""
@@ -192,9 +228,11 @@ msgstr ""
 "die Mitgliedschaft gewährt diese Rolle automatisch, sobald #732 Rollen auf "
 "Mitgliedschaften anwendet"
 
+
 #: accounts/models/roles.py:224
 msgid "is assignable"
 msgstr "Zuweisbar"
+
 
 #: accounts/models/roles.py:226
 msgid ""
@@ -204,9 +242,11 @@ msgstr ""
 "die Rolle wird in der Mitglieder-Auswahl angeboten; platform_admin nicht, "
 "denn sie zu halten ist keine gewöhnliche Mitgliedschaft"
 
+
 #: accounts/models/roles.py:233 accounts/serializers/roles.py:140
 msgid "permissions"
 msgstr "Berechtigungen"
+
 
 #: accounts/models/roles.py:235 accounts/serializers/roles.py:142
 msgid ""
@@ -216,19 +256,23 @@ msgstr ""
 "die globalen Berechtigungen, aus denen die Rolle besteht; Objekt-Gewährungen "
 "bleiben Sache von django-guardian"
 
+
 #: accounts/models/roles.py:256
 msgid "role definitions"
 msgstr "Rollendefinitionen"
+
 
 #: accounts/models/roles.py:320 accounts/serializers/roles.py:188
 #: accounts/serializers/roles.py:249
 msgid "what this role means, from the catalogue of #731"
 msgstr "was diese Rolle bedeutet, aus dem Katalog von #731"
 
+
 #: accounts/models/roles.py:328 accounts/models/roles.py:661
 #: accounts/serializers/roles.py:193 accounts/serializers/roles.py:253
 msgid "organization"
 msgstr "Organisation"
+
 
 #: accounts/models/roles.py:330
 msgid ""
@@ -238,9 +282,11 @@ msgstr ""
 "die Organisation, zu der diese Rolle gehört; nur für eine Rolle "
 "mitGeltungsbereich PLATFORM leer, die alle Organisationen übergreift"
 
+
 #: accounts/models/roles.py:337 accounts/serializers/roles.py:201
 msgid "group"
 msgstr "Gruppe"
+
 
 #: accounts/models/roles.py:339
 msgid ""
@@ -250,9 +296,11 @@ msgstr ""
 "die Gruppe, deren Mitglieder diese Rolle innehaben; django-guardian "
 "undDjango setzen ihre Berechtigungen durch, nichts anderes erzwingt eineRolle"
 
+
 #: accounts/models/roles.py:344
 msgid "is active"
 msgstr "Aktiv"
+
 
 #: accounts/models/roles.py:346
 msgid ""
@@ -263,9 +311,11 @@ msgstr ""
 "einepensionierte Rolle gewährt über ihre Gruppe weiter, bis diese "
 "entferntist, nimmt aber keine neue Mitgliedschaft auf"
 
+
 #: accounts/models/roles.py:356 accounts/serializers/roles.py:209
 msgid "created by"
 msgstr "Erstellt von"
+
 
 #: accounts/models/roles.py:358
 msgid ""
@@ -275,18 +325,22 @@ msgstr ""
 "wer diese Rolle erstellt hat; leer, wenn eine Migration oder derBootstrap "
 "einer neuen Organisation sie erstellt hat"
 
+
 #: accounts/models/roles.py:364 extras/models.py:188
 msgid "created at"
 msgstr "Erstellt am"
+
 
 #: accounts/models/roles.py:377 accounts/models/roles.py:507
 #: accounts/serializers/roles.py:344
 msgid "role"
 msgstr "Rolle"
 
-#: accounts/models/roles.py:378 accounts/serializers/users.py:39
+
+#: accounts/models/roles.py:378 accounts/serializers/users.py:49
 msgid "roles"
 msgstr "Rollen"
+
 
 #: accounts/models/roles.py:415
 msgid ""
@@ -296,21 +350,25 @@ msgstr ""
 "Eine Rolle mit Geltungsbereich PLATFORM gehört zu keiner Organisation;sie "
 "übergreift alle Organisationen."
 
+
 #: accounts/models/roles.py:420
 msgid "A role of ORGANIZATION scope needs the organization it belongs to."
 msgstr ""
 "Eine Rolle mit Geltungsbereich ORGANIZATION braucht die Organisation, zuder "
 "sie gehört."
 
+
 #: accounts/models/roles.py:513 accounts/serializers/roles.py:349
-#: accounts/serializers/users.py:76
+#: accounts/serializers/users.py:170
 msgid "user"
 msgstr "Nutzer"
+
 
 #: accounts/models/roles.py:521 accounts/serializers/roles.py:354
 #: extras/models.py:180
 msgid "granted by"
 msgstr "Erteilt von"
+
 
 #: accounts/models/roles.py:523
 msgid ""
@@ -321,13 +379,16 @@ msgstr ""
 "eine Migration oder ein Bootstrap übernommen hat, wo keineEntscheidung "
 "bekannt ist"
 
+
 #: accounts/models/roles.py:529
 msgid "granted at"
 msgstr "Erteilt am"
 
+
 #: accounts/models/roles.py:535
 msgid "valid until"
 msgstr "Gültig bis"
+
 
 #: accounts/models/roles.py:537
 msgid ""
@@ -336,22 +397,27 @@ msgstr ""
 "wann die Mitgliedschaft ihre Gültigkeit verliert; widerrufen durch "
 "dieperiodische Aufgabe von #741"
 
+
 #: accounts/models/roles.py:551
 msgid "role membership"
 msgstr "Rollenmitgliedschaft"
 
+
 #: accounts/models/roles.py:552
 msgid "role memberships"
 msgstr "Rollenmitgliedschaften"
+
 
 #: accounts/models/roles.py:573
 #, python-format
 msgid "The role %(role)s is retired and cannot be granted to anybody."
 msgstr "Die Rolle %(role)s ist pensioniert und kann niemandem erteilt werden."
 
+
 #: accounts/models/roles.py:636
 msgid "group pk"
 msgstr "Gruppen-ID"
+
 
 #: accounts/models/roles.py:638
 msgid ""
@@ -361,27 +427,33 @@ msgstr ""
 "die ID, die der gelöschte auth.Group-Datensatz hatte; der Datensatz ist weg, "
 "dies nennt ihn"
 
+
 #: accounts/models/roles.py:643
 msgid "group name"
 msgstr "Gruppenname"
+
 
 #: accounts/models/roles.py:644
 msgid "the name the retired group carried, for reading"
 msgstr ""
 "der Name, den die außer Dienst gestellte Gruppe trug, damit sie lesbar bleibt"
 
+
 #: accounts/models/roles.py:653
 msgid "what the retired role meant, from the catalogue"
 msgstr ""
 "was die außer Dienst gestellte Rolle bedeutete, aus dem Katalog der Rollen"
 
+
 #: accounts/models/roles.py:662
 msgid "the organization the retired role belonged to"
 msgstr "die Organisation, zu der die außer Dienst gestellte Rolle gehörte"
 
+
 #: accounts/models/roles.py:670
 msgid "successor role"
 msgstr "Rollenachfolger"
+
 
 #: accounts/models/roles.py:672
 msgid ""
@@ -391,9 +463,11 @@ msgstr ""
 "die aktive Rolle, deren Mitglieder die Mitglieder der außer Dienst "
 "gestellten Gruppe und die abgeglichenen Berechtigungen übernahmen"
 
+
 #: accounts/models/roles.py:677
 msgid "members"
 msgstr "Mitglieder"
+
 
 #: accounts/models/roles.py:679
 msgid ""
@@ -404,9 +478,11 @@ msgstr ""
 "wohin jeder von ihnen ging: in die Nachfolgerolle übernommen oder bereits "
 "darin"
 
+
 #: accounts/models/roles.py:684
 msgid "grants"
 msgstr "Berechtigungen"
+
 
 #: accounts/models/roles.py:686
 msgid ""
@@ -416,9 +492,11 @@ msgstr ""
 "die Sicherung jedes mit der Gruppe gelöschten guardian-Berechtigungs-satzes: "
 "Modell, Objekt, Berechtigung und die Weise, in der er abgeglichen wurde"
 
+
 #: accounts/models/roles.py:693
 msgid "grants covered"
 msgstr "Abgedeckte Berechtigungen"
+
 
 #: accounts/models/roles.py:695
 msgid ""
@@ -428,9 +506,11 @@ msgstr ""
 "wie viele dieser Sätze die Nachfolgerolle über die Fassade von #734 bereits "
 "gewährte"
 
+
 #: accounts/models/roles.py:701
 msgid "grants preserved"
 msgstr "Erhaltene Berechtigungen"
+
 
 #: accounts/models/roles.py:703
 msgid ""
@@ -440,25 +520,31 @@ msgstr ""
 "wie viele dieser Sätze den Mitgliedern geschrieben wurden, die sie bereits "
 "innehatten, weil keine Rolle sie gewährt"
 
+
 #: accounts/models/roles.py:709
 msgid "retired at"
 msgstr "Außer Dienst gestellt am"
+
 
 #: accounts/models/roles.py:714
 msgid "legacy group retirement"
 msgstr "Außer Dienststellung einer Alt-Gruppe"
 
+
 #: accounts/models/roles.py:715
 msgid "legacy group retirements"
 msgstr "Außer Dienststellungen von Alt-Gruppen"
+
 
 #: accounts/models/users.py:26
 msgid "I want to sign up for the newsletter"
 msgstr "Ich möchte den Newsletter abonnieren"
 
+
 #: accounts/models/users.py:29
 msgid "I want to participate in surveys"
 msgstr "Ich möchte an Umfragen teilnehmen"
+
 
 #: accounts/models/users.py:33
 msgid ""
@@ -469,9 +555,11 @@ msgstr ""
 "Ich verstehe und akzeptiere, dass meine Daten automatisch verarbeitet und "
 "sichergespeichert werden. Es gilt die Datenschutzbestimmung."
 
+
 #: accounts/models/users.py:37
 msgid "settings"
 msgstr "Allgemeine Einstellungen"
+
 
 #: accounts/models/users.py:39
 msgid "json storage on backend to provide configurations for frontends."
@@ -479,21 +567,26 @@ msgstr ""
 "Feld um ein JSON object zu speicher, welches das frontend für "
 "Konfigurationen verwenden kann."
 
+
 #: accounts/models/users.py:45
 msgid "User"
 msgstr "Nutzer"
+
 
 #: accounts/models/users.py:46
 msgid "Users"
 msgstr "Nutzer"
 
-#: accounts/serializers/groups.py:29
+
+#: accounts/serializers/groups.py:36
 msgid "users"
 msgstr "Nutzer"
 
-#: accounts/serializers/groups.py:30
+
+#: accounts/serializers/groups.py:37
 msgid "users who are members of this group"
 msgstr "Nutzer, die Mitglieder dieser Gruppe sind"
+
 
 #: accounts/serializers/roles.py:195 accounts/serializers/roles.py:255
 #, fuzzy
@@ -507,23 +600,28 @@ msgstr ""
 "die Organisation, zu der diese Rolle gehört; nur für eine Rolle "
 "mitGeltungsbereich PLATFORM leer, die alle Organisationen übergreift"
 
+
 #: accounts/serializers/roles.py:203
 msgid ""
 "the group whose members hold this role; written by the API, never taken from "
 "the request"
 msgstr ""
 
+
 #: accounts/serializers/roles.py:210
 msgid "who created this role"
 msgstr "wer diese Rolle erstellt hat"
+
 
 #: accounts/serializers/roles.py:215
 msgid "member count"
 msgstr "Anzahl der Mitglieder"
 
+
 #: accounts/serializers/roles.py:216
 msgid "how many users currently hold this role"
 msgstr "wie viele Nutzer die Rolle derzeit innehaben"
+
 
 #: accounts/serializers/roles.py:291
 msgid ""
@@ -531,28 +629,34 @@ msgid ""
 "permission to grant platform roles."
 msgstr ""
 
+
 #: accounts/serializers/roles.py:298
 msgid ""
 "Only an administrator of the organization can create the role of a "
 "definition for it."
 msgstr ""
 
+
 #: accounts/serializers/roles.py:345
 msgid "the role which is held"
 msgstr "die innegehabte Rolle"
+
 
 #: accounts/serializers/roles.py:350
 msgid "the user who holds the role"
 msgstr "der Nutzer, der die Rolle innehat"
 
+
 #: accounts/serializers/roles.py:355
 msgid "who added the user to the role"
 msgstr "wer den Nutzer zur Rolle hinzugefügt hat"
+
 
 #: accounts/serializers/roles.py:387
 msgid ""
 "The role of the membership is fixed by the role collection it is posted to."
 msgstr ""
+
 
 #: accounts/serializers/roles.py:396
 #, python-format
@@ -560,11 +664,13 @@ msgid ""
 "%(role)s can only be assigned with the permission to grant platform roles."
 msgstr ""
 
+
 #: accounts/serializers/roles.py:400
 #, python-format
 msgid "Only an administrator of %(organization)s can assign its roles."
 msgstr ""
 "Nur eine Administration von %(organization)s kann dessen Rollen zuweisen."
+
 
 #: accounts/serializers/roles.py:414
 #, python-format
@@ -573,25 +679,40 @@ msgid ""
 "be assigned to a member of its own organization."
 msgstr ""
 
-#: accounts/serializers/users.py:26 accounts/serializers/users.py:115
+
+#: accounts/serializers/users.py:34 accounts/serializers/users.py:209
 msgid "groups"
 msgstr "Gruppen"
 
-#: accounts/serializers/users.py:27
+
+#: accounts/serializers/users.py:35
 msgid "groups where this user is member of"
 msgstr "Gruppe in denen dieser Nutzer Mitglied ist."
 
-#: accounts/serializers/users.py:40
+
+#: accounts/serializers/users.py:50
 msgid "the roles this user holds"
 msgstr "die Rollen, die dieser Nutzer innehat"
 
-#: accounts/serializers/users.py:77
+
+#: accounts/serializers/users.py:171
 msgid "the id of the user to add to the organization"
 msgstr "die ID des Nutzers, der der Organisation hinzugefügt werden soll"
 
-#: accounts/serializers/users.py:116
+
+#: accounts/serializers/users.py:210
 msgid "groups where this user shall be member of"
 msgstr "Gruppen in denen dieser Nutzer Mitglied sein soll."
+
+
+#: accounts/views/groups.py:42 accounts/views/groups.py:46
+msgid ""
+"The groups of another user are only visible to a colleague of an "
+"organization they belong to."
+msgstr ""
+"Die Gruppen eines anderen Nutzers sind nur für Kollegen einer Organisation "
+"sichtbar, der sie angehören."
+
 
 #: accounts/views/roles.py:175
 msgid ""
@@ -599,19 +720,23 @@ msgid ""
 "they share with you."
 msgstr ""
 
+
 #: accounts/views/roles.py:284
 msgid "The members of an organization are only visible to its administrators."
 msgstr ""
 "Die Mitglieder einer Organisation sind nur für deren Administrationen "
 "sichtbar."
 
+
 #: csw/apps.py:9
 msgid "csw"
 msgstr "CSW"
 
+
 #: extras/models.py:114
 msgid "delta size"
 msgstr "Delta-Größe"
+
 
 #: extras/models.py:115
 msgid ""
@@ -621,13 +746,16 @@ msgstr ""
 "Anzahl der Felder, in denen sich dieser Datensatz vom vorangehenden "
 "Datensatz unterscheidet, ohne Vorgänger leer"
 
+
 #: extras/models.py:128
 msgid "value"
 msgstr "Wert"
 
+
 #: extras/models.py:140
 msgid "Unknown"
 msgstr "Unbekannt"
+
 
 #: extras/models.py:182
 msgid ""
@@ -638,119 +766,138 @@ msgstr ""
 "der Anlage oder eine Migration geschrieben hat, wo keine Person entschieden "
 "hat"
 
+
 #: extras/models.py:189
 msgid "when this grant row was written"
 msgstr "wann diese Grant-Zeile geschrieben wurde"
+
 
 #: extras/schema.py:18
 msgid "is exactly"
 msgstr "ist genau"
 
+
 #: extras/schema.py:19
 msgid "is exactly (case-insensitive)"
 msgstr "ist genau (Groß-/Kleinschreibung egal)"
+
 
 #: extras/schema.py:20
 msgid "contains"
 msgstr "beinhaltet"
 
+
 #: extras/schema.py:21
 msgid "contains (case-insensitive)"
 msgstr "beinhaltet (Groß-/Kleinschreibung egal)"
+
 
 #: extras/schema.py:22
 msgid "starts with"
 msgstr "beginnt mit"
 
+
 #: extras/schema.py:23
 msgid "starts with (case-insensitive)"
 msgstr "beginnt mit (Groß-/Kleinschreibung egal)"
+
 
 #: extras/schema.py:24
 msgid "ends with"
 msgstr "endet mit"
 
+
 #: extras/schema.py:25
 msgid "ends with (case-insensitive)"
 msgstr "endet mit (Groß-/Kleinschreibung egal)"
+
 
 #: extras/schema.py:26
 msgid "greater than"
 msgstr "größer als"
 
+
 #: extras/schema.py:27
 msgid "greater than or equal to"
 msgstr "größer oder gleich"
+
 
 #: extras/schema.py:28
 msgid "less than"
 msgstr "kleiner als"
 
+
 #: extras/schema.py:29
 msgid "less than or equal to"
 msgstr "kleiner oder gleich"
+
 
 #: extras/schema.py:30
 msgid "is one of"
 msgstr "ist eines von"
 
+
 #: extras/schema.py:31
 msgid "is empty"
 msgstr "ist leer"
+
 
 #: extras/schema.py:32
 msgid "is between"
 msgstr "liegt zwischen"
 
+
 #: extras/schema.py:33
 msgid "matches regex"
 msgstr "entspricht regulärem Ausdruck"
+
 
 #: extras/schema.py:34
 msgid "matches regex (case-insensitive)"
 msgstr "entspricht regulärem Ausdruck (Groß-/Kleinschreibung egal)"
 
-#: extras/serializers.py:197 registry/serializers/harvesting.py:53
+
+#: extras/serializers.py:199 registry/serializers/harvesting.py:53
 #: system/serializers.py:50
 msgid "time until next run"
 msgstr "Zeit bis zum nächsten Lauf"
+
 
 #: extras/validators.py:17
 msgid "The given requested method is not GetCapabilities."
 msgstr "Die angegebene Anfragemethode ist nicht GetCapabilities."
 
+
 #: extras/validators.py:21
 msgid "The given uri is not valid cause there is no request parameter."
 msgstr "Die URI ist ungültig, da kein 'request' Parameter enthalten ist."
+
 
 #: extras/validators.py:57
 msgid "The given uri is not valid cause there is no version parameter."
 msgstr "Die URI ist ungültig, da kein 'version' Parameter enthalten ist."
 
+
 #: extras/validators.py:65
 msgid "The given service typ is not supported from Mr. Map."
 msgstr "Dieser Servicetyp wird von Mr. Map nicht unterstützt."
+
 
 #: extras/validators.py:73
 #, python-brace-format
 msgid "The given {} version {} is not supported from Mr. Map."
 msgstr "Die {} Version {} wird von Mr. Map nicht unterstützt."
 
-#: accounts/views/groups.py:42 accounts/views/groups.py:46
-msgid ""
-"The groups of another user are only visible to a colleague of an "
-"organization they belong to."
-msgstr ""
-"Die Gruppen eines anderen Nutzers sind nur für Kollegen einer Organisation "
-"sichtbar, der sie angehören."
 
 #: extras/validators.py:86
 msgid "The given uri is not valid cause there is no service parameter."
 msgstr "Die URI ist ungültig, da kein 'service' Parameter enthalten ist."
 
+
 #: extras/validators.py:118
 msgid "Empty geometry collections are not allowed."
 msgstr "Leere Geometriesammlungen sind nicht erlaubt."
+
 
 #: extras/validators.py:135
 #, python-format
@@ -758,103 +905,126 @@ msgid "The geometry must be of type %(expected)s, but is of type %(actual)s."
 msgstr ""
 "Die Geometrie muss vom Typ %(expected)s sein, ist aber vom Typ %(actual)s."
 
+
 #: mapbender_compatibility/apps.py:9
 msgid "MapBender Compatibility"
 msgstr "MapBender-Kompatibilität"
+
 
 #: notify/apps.py:111
 msgid "Notify"
 msgstr "Benachrichtigung"
 
+
 #: notify/filters.py:11
 msgid "Multiple values may be separated by commas."
 msgstr "Mehrere Werte können durch Kommas getrennt werden."
+
 
 #: notify/filters.py:18
 msgid "Select a valid status of a background process."
 msgstr "Wählen Sie einen gültigen Status eines Hintergrundprozesses."
 
+
 #: notify/filters.py:52
 msgid "Select a valid state of a background operation."
 msgstr "Wählen Sie einen zulässigen Zustand einer Hintergrund-Operation."
 
+
 #: notify/filters.py:79 notify/models.py:796 notify/serializers.py:66
-#: notify/serializers.py:234
+#: notify/serializers.py:229
 msgid "status"
 msgstr "Status"
+
 
 #: notify/filters.py:85 notify/filters.py:92 notify/serializers.py:73
 msgid "state"
 msgstr "Zustand"
 
-#: notify/filters.py:138 registry/models/harvest.py:322
+
+#: notify/filters.py:138 registry/models/harvest.py:323
 #: registry/models/security.py:446 registry/models/security.py:457
-#: registry/models/service.py:832 registry/models/service.py:1089
-#: registry/models/update.py:130 registry/models/update.py:173
-#: registry/models/update.py:216 registry/models/update.py:736
-#: registry/models/update.py:1051 registry/models/update.py:1295
+#: registry/models/service.py:836 registry/models/service.py:1093
+#: registry/models/update.py:134 registry/models/update.py:180
+#: registry/models/update.py:226 registry/models/update.py:753
+#: registry/models/update.py:1068 registry/models/update.py:1312
 msgid "service"
 msgstr "Dienst"
 
-#: notify/models.py:26 registry/models/harvest.py:121
-#: registry/models/monitoring.py:154 registry/models/monitoring.py:402
+
+#: notify/models.py:26 registry/models/harvest.py:122
+#: registry/models/monitoring.py:158 registry/models/monitoring.py:406
 msgid "Created DateTime"
 msgstr "Erstellt am"
 
-#: notify/models.py:72 registry/models/harvest.py:143
+
+#: notify/models.py:72 registry/models/harvest.py:144
 msgid "Datetime field when the process was created in UTC"
 msgstr "Zeitpunkt der zuerst erstellten Teilaufgabe"
 
-#: notify/models.py:76 registry/models/harvest.py:147
-#: registry/models/monitoring.py:407
+
+#: notify/models.py:76 registry/models/harvest.py:148
+#: registry/models/monitoring.py:411
 msgid "Completed DateTime"
 msgstr "Abgeschlossen am"
 
-#: notify/models.py:77 registry/models/harvest.py:148
+
+#: notify/models.py:77 registry/models/harvest.py:149
 msgid "Datetime field when the process was completed in UTC"
 msgstr "Der Zeitpunkt des Abschlusses des Prozesses in UTC"
 
-#: notify/models.py:82 registry/models/harvest.py:127
-#: registry/models/harvest.py:368
+
+#: notify/models.py:82 registry/models/harvest.py:128
+#: registry/models/harvest.py:369
 msgid "phase"
 msgstr "Phase"
 
-#: notify/models.py:83 registry/models/harvest.py:128
-#: registry/models/harvest.py:369
+
+#: notify/models.py:83 registry/models/harvest.py:129
+#: registry/models/harvest.py:370
 msgid "Current phase of the process"
 msgstr "Aktueller Status der Teilaufgabe."
+
 
 #: notify/models.py:85
 msgid "total"
 msgstr "Gesamt"
 
+
 #: notify/models.py:86
 msgid "total steps of processing"
 msgstr "Gesamtzahl der Verarbeitungsschritte"
+
 
 #: notify/models.py:90
 msgid "done"
 msgstr "Erledigt"
 
+
 #: notify/models.py:91
 msgid "done steps of processing"
 msgstr "Erledigte Verarbeitungsschritte"
+
 
 #: notify/models.py:96
 msgid "process type"
 msgstr "Adresse"
 
+
 #: notify/models.py:97
 msgid "tells you what kind of process this is"
 msgstr "beschreibt, welche Art von Prozess dies ist"
+
 
 #: notify/models.py:101
 msgid "Human readable description of what this process does"
 msgstr "Eine Kurzbeschreibung für was diese Gruppe genutzt wird."
 
+
 #: notify/models.py:122 notify/serializers.py:83
 msgid "revision"
 msgstr "Revision"
+
 
 #: notify/models.py:124
 msgid ""
@@ -866,9 +1036,11 @@ msgstr ""
 "die Revision, die sie gemeldet hat, damit ein Client eine ältere, die ihn "
 "verspätet erreicht, verwerfen kann"
 
+
 #: notify/models.py:130
 msgid "action required"
 msgstr "Handlung erforderlich"
+
 
 #: notify/models.py:132
 msgid ""
@@ -881,10 +1053,12 @@ msgstr ""
 "von einer Aktualisierung, die auf ihre Prüfung wartet, und gelöscht, wenn "
 "die Arbeit weitergeht"
 
+
 #: notify/models.py:139 notify/models.py:835 notify/serializers.py:95
-#: notify/serializers.py:279
+#: notify/serializers.py:274
 msgid "retry count"
 msgstr "Anzahl der Wiederholungen"
+
 
 #: notify/models.py:141
 msgid ""
@@ -893,9 +1067,11 @@ msgstr ""
 "wie viele Wiederholungen seiner Aufgaben der Prozess seit seiner Anlage "
 "gemeldet hat"
 
+
 #: notify/models.py:148 notify/serializers.py:101
 msgid "retry reason"
 msgstr "Grund der Wiederholung"
+
 
 #: notify/models.py:150
 msgid "what the last reported retry of a task of this process failed on"
@@ -903,10 +1079,12 @@ msgstr ""
 "woran die zuletzt gemeldete Wiederholung einer Aufgabe dieses Prozesses "
 "gescheitert ist"
 
+
 #: notify/models.py:156 notify/models.py:843 notify/serializers.py:106
-#: notify/serializers.py:286
+#: notify/serializers.py:281
 msgid "retry scheduled until"
 msgstr "Wiederholung geplant bis"
+
 
 #: notify/models.py:158
 msgid ""
@@ -916,9 +1094,11 @@ msgstr ""
 "bis wann der nächste Versuch der wiederholten Aufgabe fällig ist; solange "
 "dieses Fenster offen ist, meldet sich der Prozess als wiederholend"
 
+
 #: notify/models.py:188 notify/serializers.py:122
 msgid "references total"
 msgstr "Metadatenreferenzen gesamt"
+
 
 #: notify/models.py:190 notify/serializers.py:124
 msgid ""
@@ -928,9 +1108,11 @@ msgstr ""
 "wie viele Metadatenreferenzen die Sammlung dieses Prozesses geplant hat; "
 "leer, wenn der Prozess keine Metadatenreferenzen gesammelt hat"
 
+
 #: notify/models.py:196 notify/serializers.py:129
 msgid "references stored"
 msgstr "Metadatenreferenzen gespeichert"
+
 
 #: notify/models.py:198 notify/serializers.py:131
 msgid "how many references of the collection produced a stored metadata record"
@@ -938,9 +1120,11 @@ msgstr ""
 "wie viele Metadatenreferenzen der Sammlung einen gespeicherten Metadatensatz "
 "hervorgebracht haben"
 
+
 #: notify/models.py:204 notify/serializers.py:136
 msgid "references failed"
 msgstr "Metadatenreferenzen fehlgeschlagen"
+
 
 #: notify/models.py:206 notify/serializers.py:138
 msgid ""
@@ -950,9 +1134,11 @@ msgstr ""
 "wie viele Metadatenreferenzen der Sammlung nicht gesammelt werden konnten, "
 "einschließlich der Dokumente ohne identifizierbaren Metadatensatz"
 
+
 #: notify/models.py:212 notify/serializers.py:143
 msgid "references skipped"
 msgstr "Metadatenreferenzen übersprungen"
+
 
 #: notify/models.py:214 notify/serializers.py:145
 msgid ""
@@ -961,9 +1147,11 @@ msgstr ""
 "wie viele Metadatenreferenzen die Sammlung geplant hat, ohne dass dafür ein "
 "Ergebnis gemeldet wurde"
 
+
 #: notify/models.py:227
 msgid "references plan sealed"
 msgstr "Referenzplan verschlossen"
+
 
 #: notify/models.py:229
 msgid ""
@@ -973,30 +1161,37 @@ msgstr ""
 "die Sammlung dieses Prozesses hat ihre Metadatenreferenzen genau einmal "
 "geplant; eine doppelte Zustellung der Planung öffnet sie nie wieder"
 
+
 #: notify/models.py:233
 msgid "Background Process"
 msgstr "Hintergrundprozess"
+
 
 #: notify/models.py:234
 msgid "Background Processes"
 msgstr "Hintergrundprozesse"
 
-#: notify/models.py:415 registry/models/harvest.py:2591
+
+#: notify/models.py:415 registry/models/harvest.py:2606
 msgid "Description"
 msgstr "Beschreibung"
 
-#: notify/models.py:427 registry/models/harvest.py:2576
-#: registry/models/monitoring.py:403
+
+#: notify/models.py:427 registry/models/harvest.py:2591
+#: registry/models/monitoring.py:407
 msgid "Datetime field when the task result was created in UTC"
 msgstr "Der Zeitpunkt der Erstellung des Task-Ergebnisses in UTC"
 
-#: notify/models.py:431 registry/models/harvest.py:2596
+
+#: notify/models.py:431 registry/models/harvest.py:2611
 msgid "Extented Description"
 msgstr "Erweiterte Beschreibung"
 
-#: notify/models.py:432 registry/models/harvest.py:2597
+
+#: notify/models.py:432 registry/models/harvest.py:2612
 msgid "this can be the response content for example"
 msgstr "dies kann beispielsweise der Inhalt der Antwort sein"
+
 
 #: notify/models.py:626
 msgid "The details of an incident must be a mapping of structured metadata."
@@ -1004,9 +1199,11 @@ msgstr ""
 "Die Details einer Störung müssen eine Zuordnung strukturierter Metadaten "
 "sein."
 
+
 #: notify/models.py:759
 msgid "id"
 msgstr "ID"
+
 
 #: notify/models.py:761
 msgid ""
@@ -1016,9 +1213,11 @@ msgstr ""
 "die stabile Kennung der Störung, von späteren Integrationen unabhängig von "
 "ihrem Deduplizierungsschlüssel referenzierbar"
 
+
 #: notify/models.py:766
 msgid "dedup key"
 msgstr "Deduplizierungsschlüssel"
+
 
 #: notify/models.py:768
 msgid ""
@@ -1030,9 +1229,11 @@ msgstr ""
 "Störung mit dem Schlüssel aktiv ist, erhöht ein erneutes Auftreten des "
 "Problems dessen Anzahl, statt einen weiteren Eintrag zu erzeugen"
 
-#: notify/models.py:773 notify/serializers.py:216
+
+#: notify/models.py:773 notify/serializers.py:211
 msgid "code"
 msgstr "Code"
+
 
 #: notify/models.py:775
 msgid ""
@@ -1042,11 +1243,13 @@ msgstr ""
 "der strukturierte Störungs-Code, stabil je Bedeutung; Meldende desselben "
 "Problems melden denselben Code und nie einen neuen"
 
-#: notify/models.py:780 notify/serializers.py:222
+
+#: notify/models.py:780 notify/serializers.py:217
 msgid "source"
 msgstr "Quelle"
 
-#: notify/models.py:782 notify/serializers.py:224
+
+#: notify/models.py:782 notify/serializers.py:219
 msgid ""
 "which domain of the deployment raised the incident: harvesting, update, "
 "monitoring or the deployment itself"
@@ -1054,9 +1257,11 @@ msgstr ""
 "welcher Bereich der Installation die Störung hervorgerufen hat: Harvesting, "
 "Update, Monitoring oder die Installation selbst"
 
-#: notify/models.py:787 notify/serializers.py:228
+
+#: notify/models.py:787 notify/serializers.py:223
 msgid "severity"
 msgstr "Schweregrad"
+
 
 #: notify/models.py:789
 msgid ""
@@ -1066,6 +1271,7 @@ msgstr ""
 "wie viel Aufmerksamkeit die Störung verlangt; ein Wiederholungsversuch ist "
 "eine Warnung, seine Erschöpfung ein Fehler desselben Codes"
 
+
 #: notify/models.py:798
 msgid ""
 "the lifecycle of the incident: active while the problem stands, resolved "
@@ -1074,19 +1280,23 @@ msgstr ""
 "der Lebenszyklus der Störung: aktiv, solange das Problem besteht, behoben, "
 "sobald die Wiederherstellung sie behoben hat; eine Behebung ist endgültig"
 
-#: notify/models.py:803 notify/serializers.py:262
+
+#: notify/models.py:803 notify/serializers.py:257
 msgid "first occurrence"
 msgstr "erstes Vorkommnis"
 
-#: notify/models.py:805 notify/serializers.py:264
+
+#: notify/models.py:805 notify/serializers.py:259
 msgid "the moment the incident was reported for the first time"
 msgstr "der Zeitpunkt, an dem die Störung erstmals gemeldet wurde"
 
-#: notify/models.py:808 notify/serializers.py:267
+
+#: notify/models.py:808 notify/serializers.py:262
 msgid "last occurrence"
 msgstr "letztes Vorkommnis"
 
-#: notify/models.py:810 notify/serializers.py:269
+
+#: notify/models.py:810 notify/serializers.py:264
 msgid ""
 "the moment the incident was reported for the last time; every recurrence "
 "moves it"
@@ -1094,9 +1304,11 @@ msgstr ""
 "der Zeitpunkt, an dem die Störung letztmals gemeldet wurde; jedes erneute "
 "Auftreten verschiebt ihn"
 
-#: notify/models.py:815 notify/serializers.py:273
+
+#: notify/models.py:815 notify/serializers.py:268
 msgid "occurrence count"
 msgstr "Anzahl der Vorkommnisse"
+
 
 #: notify/models.py:817
 msgid ""
@@ -1106,11 +1318,13 @@ msgstr ""
 "wie oft das Problem hinter dem Deduplizierungsschlüssel gemeldet wurde, "
 "während die Störung aktiv war"
 
-#: notify/models.py:821 notify/serializers.py:250
+
+#: notify/models.py:821 notify/serializers.py:245
 msgid "summary"
 msgstr "Zusammenfassung"
 
-#: notify/models.py:823 notify/serializers.py:252
+
+#: notify/models.py:823 notify/serializers.py:247
 msgid ""
 "the safe, human readable summary of the incident; it never carries a "
 "credential, a raw response or a stack trace"
@@ -1118,17 +1332,20 @@ msgstr ""
 "die sichere, lesbare Zusammenfassung der Störung; sie enthält niemals "
 "Zugangsdaten, eine Rohantwort oder einen Stack-Trace"
 
-#: notify/models.py:828 notify/serializers.py:256
+
+#: notify/models.py:828 notify/serializers.py:251
 msgid "details"
 msgstr "Details"
 
-#: notify/models.py:830 notify/serializers.py:258
+
+#: notify/models.py:830 notify/serializers.py:253
 msgid ""
 "redacted, bounded structured metadata of the incident; the full evidence "
 "stays in the log of the reported process"
 msgstr ""
 "redigierte, begrenzte strukturierte Metadaten der Störung; die vollständigen "
 "Belege bleiben im Protokoll der gemeldeten Operation"
+
 
 #: notify/models.py:837
 msgid ""
@@ -1138,7 +1355,8 @@ msgstr ""
 "wie viele Wiederholungsversuche die meldende Operation mit ihrer letzten "
 "Meldung genannt hat, oder keine, wenn sie keine kennt"
 
-#: notify/models.py:845 notify/serializers.py:288
+
+#: notify/models.py:845 notify/serializers.py:283
 msgid ""
 "until when the next attempt of the reported operation is due; while this "
 "window is open the incident reports a retry, not a failure"
@@ -1147,27 +1365,33 @@ msgstr ""
 "dieses Fenster offen ist, meldet die Störung einen Wiederholungsversuch, "
 "keinen Fehler"
 
-#: notify/models.py:852 notify/serializers.py:294
+
+#: notify/models.py:852 notify/serializers.py:289
 msgid "resolved at"
 msgstr "Behoben am"
 
-#: notify/models.py:854 notify/serializers.py:296
+
+#: notify/models.py:854 notify/serializers.py:291
 msgid "the moment recovery resolved the incident, empty while it is active"
 msgstr ""
 "der Zeitpunkt, an dem die Wiederherstellung die Störung behoben hat, leer "
 "solange sie aktiv ist"
 
+
 #: notify/models.py:860
 msgid "Datetime field when the incident was created in UTC"
 msgstr "Datumsfeld, wann die Störung in UTC erstellt wurde"
+
 
 #: notify/models.py:939
 msgid "Operational Incident"
 msgstr "Betriebsstörung"
 
+
 #: notify/models.py:940
 msgid "Operational Incidents"
 msgstr "Betriebsstörungen"
+
 
 #: notify/models.py:1001
 msgid ""
@@ -1177,33 +1401,41 @@ msgstr ""
 "Die Details einer Störung überschreiten ihre begrenzte Größe und müssen vor "
 "dem Speichern bereinigt werden."
 
+
 #: notify/permissions.py:17
 msgid "You are not allowed to change the resource of this process."
 msgstr "Sie dürfen die Ressource dieses Prozesses nicht ändern."
+
 
 #: notify/permissions.py:67
 msgid "You are not allowed to retry the references of this process."
 msgstr "Sie dürfen die Referenzen dieses Prozesses nicht wiederholen."
 
+
 #: notify/serializers.py:46
 msgid "date created"
 msgstr "Erstellt am"
+
 
 #: notify/serializers.py:47
 msgid "the datetime when this process was created"
 msgstr "der Zeitpunkt, an dem dieser Prozess erstellt wurde"
 
+
 #: notify/serializers.py:50
 msgid "date at"
 msgstr "Datum von"
+
 
 #: notify/serializers.py:51
 msgid "the datetime when this process reached its terminal state"
 msgstr "der Zeitpunkt, an dem dieser Prozess seinen Endzustand erreicht hat"
 
+
 #: notify/serializers.py:54
 msgid "time until decided"
 msgstr "Zeit bis zur Entscheidung"
+
 
 #: notify/serializers.py:56
 msgid ""
@@ -1214,27 +1446,33 @@ msgstr ""
 "Warte- und Wiederholungsintervalle seiner Aufgaben eingeschlossen; leer "
 "solange er noch läuft"
 
+
 #: notify/serializers.py:61
 msgid "progress"
 msgstr "Fortschritt"
+
 
 #: notify/serializers.py:62
 msgid "the current workflow progress from 0 to 100"
 msgstr "der aktuelle Fortschritt des Workflows von 0 bis 100"
 
+
 #: notify/serializers.py:67
 msgid "the current workflow status."
 msgstr "der aktuelle Status des Workflows."
 
+
 #: notify/serializers.py:69
 msgid "related resource"
 msgstr "zugehörige Ressource"
+
 
 #: notify/serializers.py:71
 msgid "the resource this process belongs to, addressed by its type and id"
 msgstr ""
 "die Ressource, zu der dieser Prozess gehört, adressiert über ihren Typ und "
 "ihre ID"
+
 
 #: notify/serializers.py:75
 msgid ""
@@ -1251,6 +1489,7 @@ msgstr ""
 "action_required während eine Entscheidung eines Menschen erwartet wird, "
 "sowie die abschließenden failed, completed oder aborted"
 
+
 #: notify/serializers.py:85
 msgid ""
 "the number of the state report which every message about this process "
@@ -1261,9 +1500,11 @@ msgstr ""
 "ein Client, der Zustände in falscher Reihenfolge empfängt, behält die "
 "höchste Revision, die er von einem Prozess gesehen hat"
 
+
 #: notify/serializers.py:89
 msgid "error summary"
 msgstr "Fehlerzusammenfassung"
+
 
 #: notify/serializers.py:91
 msgid ""
@@ -1273,6 +1514,7 @@ msgstr ""
 "was der letzte Fehler der gemeldeten Operation mitgeteilt hat, oder nichts, "
 "wenn sie nie einen gemeldet hat"
 
+
 #: notify/serializers.py:97
 msgid ""
 "how many retries of its tasks the reported operation has reported since it "
@@ -1281,9 +1523,11 @@ msgstr ""
 "wie viele Wiederholungen ihrer Aufgaben die gemeldete Operation seit ihrer "
 "Anlage gemeldet hat"
 
+
 #: notify/serializers.py:103
 msgid "what the last reported retry of the operation failed on"
 msgstr "woran die zuletzt gemeldete Wiederholung der Operation gescheitert ist"
+
 
 #: notify/serializers.py:109
 msgid ""
@@ -1294,7 +1538,8 @@ msgstr ""
 "ist; solange dieses Fenster offen ist, meldet sich die Operation als "
 "wiederholend"
 
-#: notify/serializers.py:218
+
+#: notify/serializers.py:213
 msgid ""
 "the structured incident code, stable per meaning; later integrations refer "
 "to codes, never to worded messages"
@@ -1302,7 +1547,8 @@ msgstr ""
 "der strukturierte Störungs-Code, stabil je Bedeutung; spätere Integrationen "
 "beziehen sich auf Codes, nie auf formulierte Meldungen"
 
-#: notify/serializers.py:230
+
+#: notify/serializers.py:225
 msgid ""
 "how much attention the incident asks for: a warning while the reported "
 "operation still moves, an error where it stands"
@@ -1310,7 +1556,8 @@ msgstr ""
 "wie viel Aufmerksamkeit die Störung verlangt: eine Warnung, solange die "
 "gemeldete Operation noch läuft, ein Fehler, wenn sie stillsteht"
 
-#: notify/serializers.py:236
+
+#: notify/serializers.py:231
 msgid ""
 "the lifecycle of the incident: active while the problem stands, resolved "
 "once recovery resolved it"
@@ -1318,7 +1565,8 @@ msgstr ""
 "der Lebenszyklus der Störung: aktiv, solange das Problem besteht, behoben, "
 "sobald die Wiederherstellung sie behoben hat"
 
-#: notify/serializers.py:241
+
+#: notify/serializers.py:236
 msgid ""
 "whether the incident names an affected resource ('resource') or reports "
 "about the deployment itself ('system')"
@@ -1326,11 +1574,13 @@ msgstr ""
 "ob die Störung eine betroffene Ressource nennt ('resource') oder über die "
 "Installation selbst berichtet ('system')"
 
-#: notify/serializers.py:244
+
+#: notify/serializers.py:239
 msgid "affected resource"
 msgstr "betroffene Ressource"
 
-#: notify/serializers.py:246
+
+#: notify/serializers.py:241
 msgid ""
 "the resource this incident stands for, addressed by its type and id; empty "
 "for a system incident"
@@ -1338,7 +1588,8 @@ msgstr ""
 "die Ressource, für die diese Störung steht, adressiert über ihren Typ und "
 "ihre ID; bei einer Systemstörung leer"
 
-#: notify/serializers.py:275
+
+#: notify/serializers.py:270
 msgid ""
 "how often the problem behind the incident was reported while it was active; "
 "a retry is an occurrence, not a new incident"
@@ -1346,7 +1597,8 @@ msgstr ""
 "wie oft das Problem hinter der Störung gemeldet wurde, während sie aktiv "
 "war; ein Wiederholungsversuch ist ein Vorkommnis, keine neue Störung"
 
-#: notify/serializers.py:281
+
+#: notify/serializers.py:276
 msgid ""
 "how many retries the reported operation told with its last report, or none "
 "where it knows none"
@@ -1354,53 +1606,66 @@ msgstr ""
 "wie viele Wiederholungsversuche die gemeldete Operation mit ihrer letzten "
 "Meldung genannt hat, oder keine, wenn sie keine kennt"
 
+
 #: registry/admin/harvest.py:17
 msgid "unknown HierachyLevel"
 msgstr "unbekannte Hierarchieebene"
+
 
 #: registry/admin/harvest.py:18
 msgid "empty dataset contact"
 msgstr "leerer Datensatz-Kontakt"
 
+
 #: registry/admin/harvest.py:19
 msgid "wrong datestamp format"
 msgstr "falsches Datumsstempel-Format"
+
 
 #: registry/admin/harvest.py:20 registry/enums/capacity.py:53
 msgid "unknown"
 msgstr "unbekannt"
 
+
 #: registry/admin/harvest.py:35
 msgid "kind of error"
 msgstr "Art des Fehlers"
 
-#: registry/apps.py:260
+
+#: registry/apps.py:350
 msgid "Registry"
 msgstr "Registrierung"
+
 
 #: registry/enums/capacity.py:32
 msgid "monitoring"
 msgstr "Monitoring"
 
+
 #: registry/enums/capacity.py:33
 msgid "update"
 msgstr "Aktualisierung"
+
 
 #: registry/enums/capacity.py:34
 msgid "harvest"
 msgstr "Ernte"
 
+
 #: registry/enums/capacity.py:50
 msgid "measured elapsed time"
 msgstr "gemessene Gesamtzeit"
+
 
 #: registry/enums/capacity.py:51
 msgid "measured worker time"
 msgstr "gemessene Worker-Zeit"
 
+
 #: registry/enums/capacity.py:52
 msgid "estimated from older observations"
 msgstr "aus älteren Beobachtungen geschätzt"
+
 
 #: registry/enums/capacity.py:64
 msgid "no setting and no schedule proposal was answered to the estimator"
@@ -1408,13 +1673,16 @@ msgstr ""
 "der Schätzung wurde weder eine Einstellung noch ein Zeitplan-Vorschlag "
 "übergeben"
 
+
 #: registry/enums/capacity.py:66
 msgid "the setting has no crontab schedule configured"
 msgstr "für diese Einstellung ist kein Crontab-Zeitplan konfiguriert"
 
+
 #: registry/enums/capacity.py:68
 msgid "the schedule is disabled and dispatches no run"
 msgstr "der Zeitplan ist deaktiviert und löst keinen Lauf aus"
+
 
 #: registry/enums/capacity.py:70
 msgid "the one-off schedule already ran and will not fire again"
@@ -1422,31 +1690,38 @@ msgstr ""
 "der einmalige Zeitplan wurde bereits ausgelöst und wird nicht erneut "
 "ausgelöst"
 
+
 #: registry/enums/capacity.py:72
 msgid "no comparable run of this service has finished successfully"
 msgstr ""
 "kein vergleichbarer Lauf dieses Dienstes ist erfolgreich abgeschlossen worden"
+
 
 #: registry/enums/capacity.py:74
 msgid "too few completed runs to answer a p95 without guessing"
 msgstr ""
 "zu wenige abgeschlossene Läufe, um einen p95-Wert ohne Raten zu beantworten"
 
+
 #: registry/enums/capacity.py:76
 msgid "the completed runs are all older than the observation window"
 msgstr "alle abgeschlossenen Läufe sind älter als der Beobachtungszeitraum"
+
 
 #: registry/enums/capacity.py:78
 msgid "the completed runs of the window answer no measurable duration"
 msgstr "die abgeschlossenen Läufe im Zeitraum liefern keine messbare Dauer"
 
+
 #: registry/enums/capacity.py:80
 msgid "no service of this kind answers under this id"
 msgstr "unter dieser Id antwortet kein Dienst dieser Art"
 
+
 #: registry/enums/capacity.py:82
 msgid "this kind of service has no runs of this periodic operation"
 msgstr "diese Art von Dienst hat keine Läufe dieser periodischen Operation"
+
 
 #: registry/enums/capacity.py:84
 msgid "the answered setting is not the setting of this service and operation"
@@ -1454,17 +1729,20 @@ msgstr ""
 "die genannte Einstellung ist nicht die Einstellung dieses Dienstes für diese "
 "Operation"
 
+
 #: registry/enums/capacity.py:86
 msgid "the proposed crontab or timezone cannot be parsed"
 msgstr ""
 "der vorgeschlagene Crontab-Ausdruck oder die Zeitzone kann nicht "
 "interpretiert werden"
 
+
 #: registry/enums/capacity.py:88
 msgid "no authoritative enqueue-to-start pair is recorded per task"
 msgstr ""
 "pro Aufgabe wird kein maßgebliches Paar aus Einreihung und tatsächlichem "
 "Start aufgezeichnet"
+
 
 #: registry/enums/capacity.py:90
 msgid ""
@@ -1473,6 +1751,7 @@ msgid ""
 msgstr ""
 "es werden keine dauerhaften Worker-Ereignisse pro Aufgabe aufgezeichnet, auf "
 "die sich die Worker-Slot-Belegung eines Laufes zurückführen ließe"
+
 
 #: registry/enums/capacity.py:104
 msgid ""
@@ -1483,6 +1762,7 @@ msgstr ""
 "Crontab: es gibt keine periodische Kadenz, zu der eine Alternative "
 "vorgeschlagen werden könnte"
 
+
 #: registry/enums/capacity.py:107
 msgid ""
 "the schedule ends before the evaluated horizon begins: nothing is scheduled "
@@ -1490,6 +1770,7 @@ msgid ""
 msgstr ""
 "der Zeitplan endet, bevor der bewertete Horizont beginnt: es ist nichts mehr "
 "geplant, das sich zeitlich neu einordnen ließe"
+
 
 #: registry/enums/capacity.py:110
 msgid ""
@@ -1499,6 +1780,7 @@ msgstr ""
 "das Minutenfeld des Zeitplans lässt keine Verschiebung der Minute zu, die "
 "die Kadenz erhalten würde"
 
+
 #: registry/enums/capacity.py:113
 msgid ""
 "no alternative fired the same number of times as the schedule within the "
@@ -1507,6 +1789,7 @@ msgstr ""
 "keine Alternative löste innerhalb des bewerteten Horizonts genauso oft aus "
 "wie der Zeitplan, daher konnte keine Alternative, die die Kadenz erhält, "
 "verifiziert werden"
+
 
 #: registry/enums/capacity.py:117
 msgid ""
@@ -1518,6 +1801,7 @@ msgstr ""
 "Kosten und Worker-Topologie für die Warteschlange dieses Zeitplans: kein "
 "verlässlicher kapazitätsbasierter Vorschlag"
 
+
 #: registry/enums/capacity.py:121
 msgid ""
 "no cadence-preserving alternative measured a lower expected queue occupancy "
@@ -1526,170 +1810,212 @@ msgstr ""
 "keine Alternative, die die Kadenz erhält, hat innerhalb des bewerteten "
 "Horizonts eine niedrigere erwartete Belegung der Warteschlange gemessen"
 
+
 #: registry/enums/harvesting.py:8
 msgid "new"
 msgstr "neu"
+
 
 #: registry/enums/harvesting.py:9
 msgid "updated"
 msgstr "aktualisiert"
 
+
 #: registry/enums/harvesting.py:10
 msgid "existing"
 msgstr "vorhanden"
+
 
 #: registry/enums/harvesting.py:11
 msgid "removed"
 msgstr "entfernt"
 
+
 #: registry/enums/harvesting.py:12
 msgid "duplicated"
 msgstr "dupliziert"
+
 
 #: registry/enums/harvesting.py:16 registry/enums/metadata.py:67
 #: registry/enums/metadata.py:86
 msgid "pending"
 msgstr "ausstehend"
 
+
 #: registry/enums/harvesting.py:17
 msgid "get total records count"
 msgstr "Gesamtanzahl der Datensätze ermitteln"
+
 
 #: registry/enums/harvesting.py:19
 msgid "records to db"
 msgstr "Datensätze in die Datenbank"
 
+
 #: registry/enums/harvesting.py:20
 msgid "completed"
 msgstr "abgeschlossen"
+
 
 #: registry/enums/harvesting.py:21
 msgid "aborted"
 msgstr "abgebrochen"
 
+
 #: registry/enums/harvesting.py:22
 msgid "abort"
 msgstr "abbrechen"
+
 
 #: registry/enums/harvesting.py:26
 msgid "Fatal"
 msgstr "Fatal"
 
+
 #: registry/enums/harvesting.py:27 registry/enums/update.py:11
 msgid "Error"
 msgstr "Fehler"
+
 
 #: registry/enums/harvesting.py:28
 msgid "Warning"
 msgstr "Warnung"
 
+
 #: registry/enums/harvesting.py:29
 msgid "Info"
 msgstr "Info"
+
 
 #: registry/enums/harvesting.py:30
 msgid "Debug"
 msgstr "Debug"
 
+
 #: registry/enums/harvesting.py:34
 msgid "Remote Error"
 msgstr "Fehler auf Gegenstelle"
+
 
 #: registry/enums/harvesting.py:35
 msgid "received records count missmatch"
 msgstr "Anzahl der empfangenen Datensätze stimmt nicht überein"
 
+
 #: registry/enums/harvesting.py:36
 msgid "(Unknown)"
 msgstr "(Unbekannt)"
+
 
 #: registry/enums/metadata.py:27
 msgid "Capabilities"
 msgstr "Capabilities"
 
+
 #: registry/enums/metadata.py:28
 msgid "Upload"
 msgstr "Upload"
+
 
 #: registry/enums/metadata.py:29
 msgid "File System Import"
 msgstr "Import aus Dateisystem"
 
+
 #: registry/enums/metadata.py:30
 msgid "Editor"
 msgstr "Editor"
+
 
 #: registry/enums/metadata.py:31
 msgid "Catalogue"
 msgstr "Katalog"
 
+
 #: registry/enums/metadata.py:68 registry/enums/metadata.py:87
 msgid "leased"
 msgstr "geleast"
+
 
 #: registry/enums/metadata.py:71
 msgid "reference failed"
 msgstr "Referenz fehlgeschlagen"
 
+
 #: registry/enums/metadata.py:88
 msgid "stored"
 msgstr "gespeichert"
+
 
 #: registry/enums/metadata.py:136
 msgid "Database"
 msgstr "Datenbank"
 
+
 #: registry/enums/metadata.py:137
 msgid "Esri shape"
 msgstr "Esri Shape"
+
 
 #: registry/enums/metadata.py:138
 msgid "CSV"
 msgstr "CSV"
 
+
 #: registry/enums/metadata.py:139
 msgid "GML"
 msgstr "GML"
+
 
 #: registry/enums/metadata.py:140
 msgid "GeoTIFF"
 msgstr "GeoTIFF"
 
+
 #: registry/enums/metadata.py:148
 msgid "Single Value"
 msgstr "Einzelwert"
+
 
 #: registry/enums/metadata.py:149
 msgid "Interval"
 msgstr "Intervall"
 
+
 #: registry/enums/metadata.py:150
 msgid "Rolling"
 msgstr "Rollierend"
+
 
 #: registry/enums/update.py:8
 msgid "No update needed"
 msgstr "Keine Aktualisierung nötig"
 
+
 #: registry/enums/update.py:9
 msgid "Updating"
 msgstr "Aktualisierung läuft"
+
 
 #: registry/enums/update.py:10
 msgid "Review required"
 msgstr "Prüfung erforderlich"
 
+
 #: registry/enums/update.py:12
 msgid "Waiting for processing"
 msgstr "Wartet auf Verarbeitung"
+
 
 #: registry/enums/update.py:13
 msgid "Updated"
 msgstr "Aktualisiert"
 
+
 #: registry/enums/update.py:14
 msgid "Resume"
 msgstr "Fortsetzen"
+
 
 #: registry/filters/harvesting.py:33
 msgid ""
@@ -1698,6 +2024,7 @@ msgstr ""
 "Ob der Lauf auf seine Celery-Tasks wartet, wie die Task-Warteschlange es "
 "beantwortet."
 
+
 #: registry/filters/harvesting.py:38
 msgid ""
 "Whether the job was made and has not ended; the runs that are pending, "
@@ -1705,6 +2032,7 @@ msgid ""
 msgstr ""
 "Ob der Lauf gemacht und noch nicht beendet ist; die Läufe, die ausstehen, "
 "arbeiten oder auf eine Entscheidung warten."
+
 
 #: registry/filters/harvesting.py:43
 msgid ""
@@ -1715,18 +2043,22 @@ msgstr ""
 "ermitteln, 2 Datensätze herunterladen, 3 Datensätze in die Datenbank, 4 "
 "abgeschlossen, 5 abgebrochen."
 
+
 #: registry/filters/harvesting.py:48
 msgid "Comma separated phases, for example the working runs as phase=0,1,2,3."
 msgstr ""
 "Kommagetrennte Phasen, zum Beispiel die arbeitenden Läufe als phase=0,1,2,3."
 
+
 #: registry/filters/harvesting.py:52
 msgid "Runs in a phase before the given one."
 msgstr "Läufe in einer Phase vor der angegebenen."
 
+
 #: registry/filters/harvesting.py:55
 msgid "Runs in a phase after the given one."
 msgstr "Läufe in einer Phase nach der angegebenen."
+
 
 #: registry/filters/harvesting.py:59
 msgid ""
@@ -1736,6 +2068,7 @@ msgstr ""
 "Ob mindestens eine temporäre Metadatendatei des Laufs nicht importiert "
 "werden konnte."
 
+
 #: registry/filters/harvesting.py:63
 msgid ""
 "Whether at least one temporary metadata file of the run still awaits its "
@@ -1744,17 +2077,21 @@ msgstr ""
 "Ob mindestens eine temporäre Metadatendatei des Laufs noch auf ihre "
 "Entscheidung wartet."
 
+
 #: registry/filters/harvesting.py:126
 msgid "Id of the harvesting run the line was written for."
 msgstr "Id des Harvesting-Laufs, für den die Zeile geschrieben wurde."
+
 
 #: registry/filters/harvesting.py:129
 msgid "Comma separated ids of harvesting runs."
 msgstr "Kommagetrennte Ids von Harvesting-Läufen."
 
+
 #: registry/filters/harvesting.py:132
 msgid "Exact log level: 0 fatal, 1 error, 2 warning, 3 info, 4 debug."
 msgstr "Exakte Protokollebene: 0 Fatal, 1 Fehler, 2 Warnung, 3 Info, 4 Debug."
+
 
 #: registry/filters/harvesting.py:136
 msgid ""
@@ -1764,9 +2101,11 @@ msgstr ""
 "Zeilen dieser Ebene und schlechter; die Ebenen zählen von Fatal, 2 "
 "beantwortet also Warnungen und Fehler."
 
+
 #: registry/filters/harvesting.py:140
 msgid "Lines of this level and better."
 msgstr "Zeilen dieser Ebene und besser."
+
 
 #: registry/filters/harvesting.py:143
 msgid "Exact log kind: 0 remote error, 1 record count mismatch."
@@ -1774,17 +2113,21 @@ msgstr ""
 "Exakte Protokollart: 0 Fehler auf Gegenstelle, 1 Anzahl der empfangenen "
 "Datensätze stimmt nicht überein."
 
+
 #: registry/filters/harvesting.py:147
 msgid "Comma separated log kinds."
 msgstr "Kommagetrennte Protokollarten."
+
 
 #: registry/filters/historical.py:14
 msgid "Returns records without a previous historical record."
 msgstr "Liefert Datensätze ohne vorherigen Historieneintrag."
 
+
 #: registry/filters/historical.py:26
 msgid "Returns records with more than this many changed fields."
 msgstr "Liefert Datensätze mit mehr als dieser Anzahl geänderter Felder."
+
 
 #: registry/filters/historical.py:32
 msgid ""
@@ -1794,6 +2137,7 @@ msgstr ""
 "Liefert Erstellungsdatensätze oder Datensätze mit geänderten Feldern. False "
 "lässt die Queryset unverändert."
 
+
 #: registry/filters/historical.py:39
 msgid ""
 "Returns deleted records or records with changed fields. False leaves the "
@@ -1802,54 +2146,67 @@ msgstr ""
 "Liefert gelöschte Datensätze oder Datensätze mit geänderten Feldern. False "
 "lässt die Queryset unverändert."
 
+
 #: registry/filters/historical.py:82
 msgid "Changed"
 msgstr "Geändert"
+
 
 #: registry/filters/historical.py:82
 msgid "Unchanged"
 msgstr "Ungeändert"
 
+
 #: registry/filters/historical.py:83
 msgid "Deleted"
 msgstr "Gelöscht"
+
 
 #: registry/filters/historical.py:83
 msgid "Added"
 msgstr "Hinzugefügt"
 
+
 #: registry/filters/historical.py:85
 msgid "Filter layer history by the kind of recorded change."
 msgstr "Filtert die Ebenenhistorie nach der Art der aufgezeichneten Änderung."
+
 
 #: registry/filters/security.py:16 registry/filters/security.py:93
 msgid "primary key in"
 msgstr "Primärschlüssel in"
 
+
 #: registry/filters/security.py:21 registry/filters/security.py:97
 msgid "primary key exact"
 msgstr "Primärschlüssel genau"
+
 
 #: registry/filters/security.py:26 registry/filters/security.py:101
 msgid "primary key icontains"
 msgstr "Primärschlüssel beinhaltet (Groß-/Kleinschreibung egal)"
 
+
 #: registry/filters/security.py:31 registry/filters/security.py:105
 msgid "primary key contains"
 msgstr "Primärschlüssel beinhaltet"
 
+
 #: registry/filters/security.py:47
 msgid "access for group"
 msgstr "Zugriff für Gruppe"
+
 
 #: registry/filters/security.py:48
 msgid "Rules for this group, including rules without a group restriction."
 msgstr ""
 "Regeln für diese Gruppe, einschließlich Regeln ohne Gruppenbeschränkung."
 
+
 #: registry/filters/security.py:54
 msgid "access for user"
 msgstr "Zugriff für Nutzer"
+
 
 #: registry/filters/security.py:55
 msgid ""
@@ -1859,9 +2216,11 @@ msgstr ""
 "Regeln für alle Gruppen, denen dieser Nutzer angehört, einschließlich Regeln "
 "ohne Gruppenbeschränkung."
 
+
 #: registry/filters/security.py:69
 msgid "allowed area contains"
 msgstr "erlaubter Bereich beinhaltet"
+
 
 #: registry/filters/security.py:71
 msgid ""
@@ -1870,18 +2229,22 @@ msgstr ""
 "liefert Regeln mit erlaubtem Bereich, die von der übergebenen Geometrie "
 "enthalten werden"
 
+
 #: registry/filters/security.py:75
 msgid "allowed area covers"
 msgstr "erlaubter Bereich überdeckt"
+
 
 #: registry/filters/security.py:77
 msgid "returns rules with allowed area that are covers the passed geometry"
 msgstr ""
 "liefert Regeln mit erlaubtem Bereich, die die übergebene Geometrie überdecken"
 
+
 #: registry/filters/security.py:81
 msgid "allowed area equals"
 msgstr "erlaubter Bereich gleich"
+
 
 #: registry/filters/security.py:83
 msgid "returns rules with allowed area that are equal to the passed geometry"
@@ -1889,71 +2252,88 @@ msgstr ""
 "liefert Regeln mit erlaubtem Bereich, die der übergebenen Geometrie "
 "entsprechen"
 
+
 #: registry/filters/security.py:87
 msgid "allowed area intersects"
 msgstr "erlaubter Bereich schneidet"
+
 
 #: registry/filters/security.py:89
 msgid "returns rules with allowed area that intersects the passed geometry"
 msgstr ""
 "liefert Regeln mit erlaubtem Bereich, die die übergebene Geometrie schneiden"
 
-#: registry/filters/service.py:59
+
+#: registry/filters/service.py:82
 msgid "bbox contains"
 msgstr "bbox beinhaltet"
 
-#: registry/filters/service.py:61
+
+#: registry/filters/service.py:84
 msgid "returns layers with bbox that are contained by the passed geometry"
 msgstr "liefert alle Ebenen die Teil der übermittelten Geometrie sind"
 
-#: registry/filters/service.py:65
+
+#: registry/filters/service.py:88
 msgid "bbox covers"
 msgstr "bbox überdeckt"
 
-#: registry/filters/service.py:67
+
+#: registry/filters/service.py:90
 msgid "returns layers with bbox that are covers the passed geometry"
 msgstr "liefert alle Ebenen die überdeckt von der übermittelten Geometrie sind"
 
-#: registry/filters/service.py:71
+
+#: registry/filters/service.py:94
 msgid "bbox equals"
 msgstr "bbox gleich"
 
-#: registry/filters/service.py:73
+
+#: registry/filters/service.py:96
 msgid "returns layers with bbox that are equal to the passed geometry"
 msgstr "liefert alle Ebenen die mit der übermittelten Geometrie übereinstimmen"
 
-#: registry/filters/service.py:77
+
+#: registry/filters/service.py:100
 msgid "bbox intersects"
 msgstr "bbox schneidet"
 
-#: registry/filters/service.py:79
+
+#: registry/filters/service.py:102
 msgid "returns layers with bbox that intersects the passed geometry"
 msgstr ""
 "liefert alle Ebenen die sich mit der übermittelten Geometrie überschneiden"
 
-#: registry/filters/service.py:84 registry/filters/service.py:158
+
+#: registry/filters/service.py:107 registry/filters/service.py:185
 msgid "has mapping"
 msgstr "hat Zuordnung"
 
-#: registry/filters/service.py:85
+
+#: registry/filters/service.py:108
 msgid "returns layers that are not mapped to any layer mapping"
 msgstr "liefert Ebenen, die keiner Ebenen-Zuordnung zugeordnet sind"
 
-#: registry/filters/service.py:91 registry/filters/service.py:166
+
+#: registry/filters/service.py:114 registry/filters/service.py:193
 msgid "has reverse mapping"
 msgstr "hat umgekehrte Zuordnung"
 
-#: registry/filters/service.py:92
+
+#: registry/filters/service.py:115
 msgid "returns layers that are mapped to a layer mapping"
 msgstr "liefert Ebenen, die einer Ebenen-Zuordnung zugeordnet sind"
 
-#: registry/filters/service.py:160
+
+#: registry/filters/service.py:187
 msgid "returns featuretypes that are not mapped to any featuretype mapping"
 msgstr "liefert Featuretypes, die keiner Featuretype-Zuordnung zugeordnet sind"
 
-#: registry/filters/service.py:168
+
+#: registry/filters/service.py:195
 msgid "returns featuretypes that are mapped to a featuretype mapping"
 msgstr "liefert Featuretypes, die einer Featuretype-Zuordnung zugeordnet sind"
+
 
 #: registry/mappers/rules.py:147
 #, python-format
@@ -1964,19 +2344,23 @@ msgstr ""
 "Die Prüfregel %(rule)s konnte nicht ausgewertet werden; das Serverprotokoll "
 "enthält den Grund."
 
+
 #: registry/models/document.py:22
 msgid "xml backup"
 msgstr "XML Sicherung"
+
 
 #: registry/models/document.py:24
 msgid "the original xml as backup to restore the xml field."
 msgstr "Das Original XML als Sicherung, um es wieder herzustellen."
 
-#: registry/models/harvest.py:190 registry/models/harvest.py:1574
+
+#: registry/models/harvest.py:191 registry/models/harvest.py:1589
 msgid "download duration"
 msgstr "Download-Dauer"
 
-#: registry/models/harvest.py:191
+
+#: registry/models/harvest.py:192
 msgid ""
 "This is the duration it tooked proportionately to download this record. This "
 "means if the GetRecords response contains 50 records for example, the "
@@ -1988,11 +2372,13 @@ msgstr ""
 "Anfragedauer 50 * self.download_duration. Um die Download-Dauer über einen "
 "gesamten Ernteauftrag zu erhalten, wird diese Spalte aggregiert."
 
-#: registry/models/harvest.py:197
+
+#: registry/models/harvest.py:198
 msgid "processing duration"
 msgstr "Verarbeitungsdauer"
 
-#: registry/models/harvest.py:198
+
+#: registry/models/harvest.py:199
 msgid ""
 "This is the duration it tooked to handle the processing of creating or "
 "updating this record."
@@ -2000,19 +2386,23 @@ msgstr ""
 "Dies ist die Dauer, die die Verarbeitung zur Erstellung oder Aktualisierung "
 "dieses Datensatzes benötigt hat."
 
-#: registry/models/harvest.py:202
+
+#: registry/models/harvest.py:203
 msgid "Datetime field when the relation was created"
 msgstr "Der Zeitpunkt der Erstellung der Relation"
 
-#: registry/models/harvest.py:323
+
+#: registry/models/harvest.py:324
 msgid "the csw for that this job is running"
 msgstr "Die Ebene für diesen Stil"
 
-#: registry/models/harvest.py:327 registry/models/service.py:542
+
+#: registry/models/harvest.py:328 registry/models/service.py:546
 msgid "max step size"
 msgstr "maximale Schrittgröße"
 
-#: registry/models/harvest.py:329
+
+#: registry/models/harvest.py:330
 msgid ""
 "the step size this job asks the catalogue with by a single GetRecords "
 "request. A job which is started without one takes the step size the "
@@ -2022,29 +2412,35 @@ msgstr ""
 "GetRecords-Anfrage fragt. Ein Lauf, der ohne eigene Schrittgröße startet, "
 "übernimmt die Schrittgröße, die der Katalog nachweislich beantwortet."
 
-#: registry/models/harvest.py:344
+
+#: registry/models/harvest.py:345
 msgid "total records"
 msgstr "Postleitzahl"
 
-#: registry/models/harvest.py:345
+
+#: registry/models/harvest.py:346
 msgid "total count of records which will be harvested by this job"
 msgstr "Gesamtanzahl der durch diesen Prozess geernteten Datensätze"
 
-#: registry/models/harvest.py:386 registry/models/harvest.py:1527
-#: registry/models/harvest.py:2295 registry/models/monitoring.py:183
-#: registry/models/update.py:242 registry/serializers/harvesting.py:138
+
+#: registry/models/harvest.py:387 registry/models/harvest.py:1542
+#: registry/models/harvest.py:2310 registry/models/monitoring.py:187
+#: registry/models/update.py:252 registry/serializers/harvesting.py:138
 msgid "background process"
 msgstr "Hintergrundprozess"
 
-#: registry/models/harvest.py:387 registry/models/update.py:243
+
+#: registry/models/harvest.py:388 registry/models/update.py:253
 msgid "the background process which reports this job"
 msgstr "der Hintergrundprozess, der diese Aufgabe meldet"
 
-#: registry/models/harvest.py:398
+
+#: registry/models/harvest.py:399
 msgid "import backlog seen"
 msgstr "gezählte Import-Rückstände"
 
-#: registry/models/harvest.py:400
+
+#: registry/models/harvest.py:401
 msgid ""
 "how many records of this job the import watchdog last counted as waiting for "
 "their import"
@@ -2052,11 +2448,13 @@ msgstr ""
 "wie viele Datensätze dieser Ernteaufgabe der Import-Watchdog zuletzt als auf "
 "ihren Import wartend gezählt hat"
 
-#: registry/models/harvest.py:406
+
+#: registry/models/harvest.py:407
 msgid "import backlog seen at"
 msgstr "Zeitpunkt der letzten Rückstandszählung"
 
-#: registry/models/harvest.py:408
+
+#: registry/models/harvest.py:409
 msgid ""
 "the moment the import watchdog counted that many records waiting; the same "
 "count at the next look is a backlog which did not move"
@@ -2065,11 +2463,13 @@ msgstr ""
 "hat; dieselbe Anzahl beim nächsten Blick ist ein Rückstand, der sich nicht "
 "bewegt hat"
 
-#: registry/models/harvest.py:415 registry/serializers/harvesting.py:377
+
+#: registry/models/harvest.py:416 registry/serializers/harvesting.py:377
 msgid "import stalled at"
 msgstr "Import steht still seit"
 
-#: registry/models/harvest.py:417
+
+#: registry/models/harvest.py:418
 msgid ""
 "since when the import watchdog sees the import backlog of this job "
 "untouched; the run is not waiting on work which somebody is doing. What the "
@@ -2079,52 +2479,64 @@ msgstr ""
 "unberührt sieht; der Lauf wartet nicht auf Arbeit, die jemand verrichtet. "
 "Was der Watchdog dagegen tun konnte, steht in seinem Ernteprotokoll"
 
-#: registry/models/harvest.py:429
+
+#: registry/models/harvest.py:430
 msgid "Harvesting Job"
 msgstr "Ernteaufgabe"
 
-#: registry/models/harvest.py:430
+
+#: registry/models/harvest.py:431
 msgid "Harvesting Jobs"
 msgstr "Ernteaufgaben"
 
-#: registry/models/harvest.py:454 registry/models/update.py:280
+
+#: registry/models/harvest.py:455 registry/models/update.py:290
 #: registry/serializers/update.py:135 registry/serializers/update.py:155
 msgid "There is an existing noncompleted job for this service."
 msgstr "Für diesen Dienst existiert eine nicht abgeschlossene Aufgabe."
 
-#: registry/models/harvest.py:1515
+
+#: registry/models/harvest.py:1530
 msgid "harvesting job"
 msgstr "Ernteaufgabe"
 
-#: registry/models/harvest.py:1546
+
+#: registry/models/harvest.py:1561
 msgid "document acquisition"
 msgstr "Dokumentabruf"
 
-#: registry/models/harvest.py:1550 registry/models/harvest.py:2361
+
+#: registry/models/harvest.py:1565 registry/models/harvest.py:2376
 msgid "response"
 msgstr "Antworten protokollieren"
 
-#: registry/models/harvest.py:1552 registry/models/harvest.py:2363
+
+#: registry/models/harvest.py:1567 registry/models/harvest.py:2378
 msgid "the content of the http response, or of the imported file"
 msgstr "der Inhalt der HTTP-Antwort oder der importierten Datei"
 
-#: registry/models/harvest.py:1556
+
+#: registry/models/harvest.py:1571
 msgid "to re run to db task"
 msgstr "zum erneuten Ausführen der Datenbank-Aufgabe"
 
-#: registry/models/harvest.py:1560
+
+#: registry/models/harvest.py:1575
 msgid "signals if this object can't be imported"
 msgstr "zeigt an, ob dieses Objekt nicht importiert werden kann"
 
-#: registry/models/harvest.py:1563
+
+#: registry/models/harvest.py:1578
 msgid "import error"
 msgstr "Importfehler"
 
-#: registry/models/harvest.py:1564
+
+#: registry/models/harvest.py:1579
 msgid "raised error while importing"
 msgstr "beim Import aufgetretener Fehler"
 
-#: registry/models/harvest.py:1575
+
+#: registry/models/harvest.py:1590
 msgid ""
 "This is the duration it tooked proportionately to download this record. This "
 "means if the GetRecords response contains 50 records for example, the "
@@ -2134,11 +2546,13 @@ msgstr ""
 "enthält die GetRecords-Antwort beispielsweise 50 Datensätze, betrug die "
 "Anfragedauer 50 * self.download_duration"
 
-#: registry/models/harvest.py:1590
+
+#: registry/models/harvest.py:1605
 msgid "reference key"
 msgstr "Referenzschlüssel"
 
-#: registry/models/harvest.py:1592
+
+#: registry/models/harvest.py:1607
 msgid ""
 "sha-256 digest of the described resource and the advertised url of this "
 "reference; set only on registration work rows"
@@ -2146,11 +2560,13 @@ msgstr ""
 "SHA-256-Wert der beschriebenen Ressource und der angebotenen URL dieser "
 "Referenz; nur bei Arbeitszeilen der Registrierung gesetzt"
 
-#: registry/models/harvest.py:1638 registry/serializers/harvesting.py:171
+
+#: registry/models/harvest.py:1653 registry/serializers/harvesting.py:171
 msgid "described resource"
 msgstr "beschriebene Ressource"
 
-#: registry/models/harvest.py:1640 registry/serializers/harvesting.py:173
+
+#: registry/models/harvest.py:1655 registry/serializers/harvesting.py:173
 msgid ""
 "the readable name the described element carried at planning time; kept when "
 "the element was removed since"
@@ -2158,12 +2574,14 @@ msgstr ""
 "der lesbare Name, den das beschriebene Element zum Zeitpunkt der Planung "
 "hatte; bleibt erhalten, wenn das Element seitdem entfernt wurde"
 
-#: registry/models/harvest.py:1651 registry/models/harvest.py:2326
+
+#: registry/models/harvest.py:1666 registry/models/harvest.py:2341
 #: registry/serializers/harvesting.py:145
 msgid "work state"
 msgstr "Arbeitszustand"
 
-#: registry/models/harvest.py:1653 registry/serializers/harvesting.py:147
+
+#: registry/models/harvest.py:1668 registry/serializers/harvesting.py:147
 msgid ""
 "pending, leased or failed state of a registration reference; harvesting rows "
 "never move it"
@@ -2171,11 +2589,13 @@ msgstr ""
 "Zustand einer Registrierungsreferenz: ausstehend, geleast oder "
 "fehlgeschlagen; Zeilen einer Ernte ändern ihn nie"
 
-#: registry/models/harvest.py:1661 registry/models/harvest.py:2338
+
+#: registry/models/harvest.py:1676 registry/models/harvest.py:2353
 msgid "claim token"
 msgstr "Anspruchsmarke"
 
-#: registry/models/harvest.py:1663 registry/models/harvest.py:2340
+
+#: registry/models/harvest.py:1678 registry/models/harvest.py:2355
 msgid ""
 "token of the delivery which currently leases this row; an outcome reported "
 "under another token is discarded"
@@ -2183,11 +2603,13 @@ msgstr ""
 "Marke der Zustellung, die diese Zeile derzeit least; ein Ergebnis, das unter "
 "einer anderen Marke gemeldet wird, wird verworfen"
 
-#: registry/models/harvest.py:1669 registry/models/harvest.py:2346
+
+#: registry/models/harvest.py:1684 registry/models/harvest.py:2361
 msgid "lease expires at"
 msgstr "Lease läuft ab"
 
-#: registry/models/harvest.py:1671 registry/models/harvest.py:2348
+
+#: registry/models/harvest.py:1686 registry/models/harvest.py:2363
 msgid ""
 "until when the current claim may work; a row whose lease ran out is eligible "
 "for a new claim and for recovery"
@@ -2195,12 +2617,14 @@ msgstr ""
 "bis wann die aktuelle Anspruchsmarke arbeiten darf; eine Zeile, deren Lease "
 "abgelaufen ist, kann erneut beansprucht und wiederhergestellt werden"
 
-#: registry/models/harvest.py:1676 registry/models/harvest.py:2353
+
+#: registry/models/harvest.py:1691 registry/models/harvest.py:2368
 #: registry/serializers/harvesting.py:166
 msgid "attempt count"
 msgstr "Anzahl der Versuche"
 
-#: registry/models/harvest.py:1678
+
+#: registry/models/harvest.py:1693
 msgid ""
 "how many deliveries have claimed this row; retries included, and an attempt "
 "which never decided the row leaves the process counters untouched"
@@ -2209,11 +2633,13 @@ msgstr ""
 "Wiederholungen; ein Versuch, der die Zeile nie entschieden hat, lässt die "
 "Zähler des Prozesses unberührt"
 
-#: registry/models/harvest.py:1687 registry/serializers/harvesting.py:154
+
+#: registry/models/harvest.py:1702 registry/serializers/harvesting.py:154
 msgid "error kind"
 msgstr "Fehlerart"
 
-#: registry/models/harvest.py:1689 registry/serializers/harvesting.py:156
+
+#: registry/models/harvest.py:1704 registry/serializers/harvesting.py:156
 msgid ""
 "machine-readable kind of the last failed decision of this reference; empty "
 "while it never failed"
@@ -2221,21 +2647,25 @@ msgstr ""
 "maschinell lesbare Art der letzten fehlgeschlagenen Entscheidung über diese "
 "Referenz; leer, solange sie nie fehlgeschlagen ist"
 
-#: registry/models/harvest.py:1695 registry/serializers/harvesting.py:160
+
+#: registry/models/harvest.py:1710 registry/serializers/harvesting.py:160
 msgid "error at"
 msgstr "Fehlerzeitpunkt"
 
-#: registry/models/harvest.py:1697 registry/serializers/harvesting.py:162
+
+#: registry/models/harvest.py:1712 registry/serializers/harvesting.py:162
 msgid "the moment the last failed decision of this reference was recorded"
 msgstr ""
 "der Zeitpunkt, an dem die letzte fehlgeschlagene Entscheidung über diese "
 "Referenz gespeichert wurde"
 
-#: registry/models/harvest.py:2306
+
+#: registry/models/harvest.py:2321
 msgid "acquisition key"
 msgstr "Schlüssel des Dokumentabrufs"
 
-#: registry/models/harvest.py:2308
+
+#: registry/models/harvest.py:2323
 msgid ""
 "sha-256 digest of the advertised url and the auth scope of this acquisition; "
 "set only on shared document work rows"
@@ -2243,15 +2673,18 @@ msgstr ""
 "SHA-256-Wert der angebotenen URL und des Authentifizierungsbereichs dieses "
 "Dokumentabrufs; nur bei gemeinsamen Dokument-Arbeitszeilen gesetzt"
 
-#: registry/models/harvest.py:2313 registry/models/metadata.py:596
+
+#: registry/models/harvest.py:2328 registry/models/metadata.py:602
 msgid "download link"
 msgstr "Download"
 
-#: registry/models/harvest.py:2315 registry/models/metadata.py:597
+
+#: registry/models/harvest.py:2330 registry/models/metadata.py:603
 msgid "the url where the metadata could be downloaded from."
 msgstr "Die URL von der der Metadatensatz heruntergeladen werden kann."
 
-#: registry/models/harvest.py:2328
+
+#: registry/models/harvest.py:2343
 msgid ""
 "pending, leased or stored state of a shared document acquisition; draining "
 "takes a decided row away"
@@ -2259,74 +2692,91 @@ msgstr ""
 "Zustand ausstehend, geleast oder gespeichert eines gemeinsamen "
 "Dokumentabrufs; das Entleeren entfernt eine entschiedene Zeile"
 
-#: registry/models/harvest.py:2355 registry/serializers/harvesting.py:168
+
+#: registry/models/harvest.py:2370 registry/serializers/harvesting.py:168
 msgid "how many deliveries have claimed this row; retries included"
 msgstr ""
 "wie viele Zustellungen diese Zeile beansprucht haben, einschließlich "
 "Wiederholungen"
 
-#: registry/models/harvest.py:2617 registry/models/metadata.py:815
-#: registry/models/monitoring.py:134 registry/models/service.py:561
-#: registry/models/update.py:193 registry/serializers/monitoring.py:569
-#: registry/serializers/service.py:1287 registry/serializers/update.py:112
+
+#: registry/models/harvest.py:2632 registry/models/metadata.py:821
+#: registry/models/monitoring.py:138 registry/models/service.py:565
+#: registry/models/update.py:200 registry/serializers/monitoring.py:569
+#: registry/serializers/service.py:1329 registry/serializers/update.py:112
 msgid "catalogue service"
 msgstr "Zugehöriger Dienst"
 
-#: registry/models/harvest.py:2618
+
+#: registry/models/harvest.py:2633
 msgid "this is the service which shall be harvested"
 msgstr "dies ist der Dienst, der geerntet werden soll"
 
-#: registry/models/harvest.py:2645
+
+#: registry/models/harvest.py:2662
 msgid "Periodic Harvesting Job"
 msgstr "Periodische Ernteaufgabe"
 
-#: registry/models/harvest.py:2646
+
+#: registry/models/harvest.py:2663
 msgid "Periodic Harvesting Jobs"
 msgstr "Periodische Ernteaufgaben"
 
-#: registry/models/mapcontext.py:51 registry/models/mapcontext.py:318
-#: registry/models/metadata.py:283 registry/models/metadata.py:959
-#: registry/serializers/mapcontext.py:23
+
+#: registry/models/mapcontext.py:63 registry/models/mapcontext.py:340
+#: registry/models/mapcontext.py:503 registry/models/metadata.py:283
+#: registry/models/metadata.py:965 registry/serializers/mapcontext.py:23
 msgid "title"
 msgstr "Titel"
 
-#: registry/models/mapcontext.py:52
+
+#: registry/models/mapcontext.py:64
 msgid "a short descriptive title for this map context"
 msgstr "Eine kurzer beschreibender Titel für diesen MapContext"
 
-#: registry/models/mapcontext.py:57 registry/models/metadata.py:258
+
+#: registry/models/mapcontext.py:69 registry/models/metadata.py:258
 msgid "language"
 msgstr "Sprache"
 
-#: registry/models/mapcontext.py:58
+
+#: registry/models/mapcontext.py:70
 msgid "language of context document"
 msgstr "Sprache des Dokuments"
 
-#: registry/models/mapcontext.py:63 registry/models/metadata.py:963
+
+#: registry/models/mapcontext.py:75 registry/models/metadata.py:969
 msgid "abstract"
 msgstr "Beschreibung"
 
-#: registry/models/mapcontext.py:64
+
+#: registry/models/mapcontext.py:76
 msgid "brief summary of the topic of this map context"
 msgstr "Kurzfassung des Themas dieses MapContext"
 
-#: registry/models/mapcontext.py:68
+
+#: registry/models/mapcontext.py:80
 msgid "pixel width"
 msgstr "Pixel Breite"
 
-#: registry/models/mapcontext.py:177
+
+#: registry/models/mapcontext.py:199
 msgid "Rendering layer"
 msgstr "Darstellungsebene"
 
-#: registry/models/mapcontext.py:178
+
+#: registry/models/mapcontext.py:200
 msgid "Select a layer for rendering."
 msgstr "Wählen Sie einen Stil für die Darstellung."
 
-#: registry/models/mapcontext.py:182 registry/models/service.py:866
+
+#: registry/models/mapcontext.py:204 registry/models/mapcontext.py:563
+#: registry/models/service.py:870
 msgid "scale minimum value"
 msgstr "minimaler Maßstabswert"
 
-#: registry/models/mapcontext.py:184 registry/models/service.py:868
+
+#: registry/models/mapcontext.py:206 registry/models/service.py:872
 msgid ""
 "minimum scale for a possible request to this layer. If the request is out of "
 "the given scope, the service will response with empty transparentimages. "
@@ -2336,11 +2786,14 @@ msgstr ""
 "nicht im angegebenen Bereich gestellt wird, antwortet der Dienst mit leeren "
 "transparenten Bildern.Kein Wert bedeutet keine Einschränkung."
 
-#: registry/models/mapcontext.py:190 registry/models/service.py:877
+
+#: registry/models/mapcontext.py:212 registry/models/mapcontext.py:570
+#: registry/models/service.py:881
 msgid "scale maximum value"
 msgstr "maximaler Maßstabswert"
 
-#: registry/models/mapcontext.py:192 registry/models/service.py:879
+
+#: registry/models/mapcontext.py:214 registry/models/service.py:883
 msgid ""
 "maximum scale for a possible request to this layer. If the request is out of "
 "the given scope, the service will response with empty transparentimages. "
@@ -2350,69 +2803,357 @@ msgstr ""
 "nicht im angegebenen Bereich gestellt wird, antwortet der Dienst mit leeren "
 "transparenten Bildern.Kein Wert bedeutet keine Einschränkung."
 
-#: registry/models/mapcontext.py:200
+
+#: registry/models/mapcontext.py:222
 msgid "Style"
 msgstr "Style"
 
-#: registry/models/mapcontext.py:201
+
+#: registry/models/mapcontext.py:223
 msgid "Select a style for rendering."
 msgstr "Wählen Sie einen Stil für die Darstellung."
 
-#: registry/models/mapcontext.py:203 registry/serializers/service.py:1031
+
+#: registry/models/mapcontext.py:225 registry/serializers/service.py:1037
 msgid "preview image"
 msgstr "Vorschau"
 
-#: registry/models/mapcontext.py:205
+
+#: registry/models/mapcontext.py:227
 msgid "A preview image for the Map Context Layer"
 msgstr "Eine Kurzbeschreibung des Titels für diesen MapContext Ebene"
 
-#: registry/models/mapcontext.py:212 registry/models/mapcontext.py:287
+
+#: registry/models/mapcontext.py:234 registry/models/mapcontext.py:309
 msgid "rendering active"
 msgstr "Darstellungsebene"
 
-#: registry/models/mapcontext.py:213 registry/models/mapcontext.py:288
+
+#: registry/models/mapcontext.py:235 registry/models/mapcontext.py:310
 msgid "should this offering be visible?"
 msgstr "Soll dieses Datenangebot sichtbar sein?"
 
-#: registry/models/mapcontext.py:281
+
+#: registry/models/mapcontext.py:303
 msgid "Selection layer"
 msgstr "Selektionsebene"
 
-#: registry/models/mapcontext.py:282
+
+#: registry/models/mapcontext.py:304
 msgid "Select a layer for feature selection."
 msgstr "Wählen Sie einen Stil für die Darstellung."
 
-#: registry/models/mapcontext.py:319 registry/serializers/mapcontext.py:24
+
+#: registry/models/mapcontext.py:341 registry/serializers/mapcontext.py:24
 msgid "an identifying name for this map context layer"
 msgstr "Ein identifizierender Name für diese MapContext Ebene"
 
-#: registry/models/mapcontext.py:325
+
+#: registry/models/mapcontext.py:347
 msgid "a short description for this map context layer"
 msgstr "Eine Kurzbeschreibung des Titels für diesen MapContext Ebene"
 
-#: registry/models/mapcontext.py:331
+
+#: registry/models/mapcontext.py:353 registry/models/mapcontext.py:540
 msgid "Dataset Metadata"
 msgstr "Datensatz Metadaten"
 
-#: registry/models/mapcontext.py:332
+
+#: registry/models/mapcontext.py:354
 msgid "You can use this field to pre filter possible Layer selection."
 msgstr "Sie können diese Feld nutzen, um die Ebenenauswahl einschränken."
+
+
+#: registry/models/mapcontext.py:476
+msgid "operation headers must be an object of header name and value."
+msgstr ""
+"Die Header einer Operation müssen ein Objekt aus Headername und Wert "
+"sein."
+
+#: registry/models/mapcontext.py:480
+#, python-format
+msgid "header '%(name)s' must not be stored with an operation."
+msgstr ""
+"Der Header '%(name)s' darf nicht mit einer Operation gespeichert "
+"werden."
+
+#: registry/models/mapcontext.py:504
+msgid "an identifying name for this map context entry"
+msgstr "Ein identifizierender Name für diesen MapContext Eintrag"
+
+#: registry/models/mapcontext.py:510
+msgid "a short description for this map context entry"
+msgstr "Eine Kurzbeschreibung des Titels für diesen MapContext Eintrag"
+
+#: registry/models/mapcontext.py:518 registry/models/metadata.py:785
+#: registry/models/service.py:899 registry/serializers/harvesting.py:180
+msgid "layer"
+msgstr "Ebene:"
+
+
+#: registry/models/mapcontext.py:520
+msgid ""
+"the registered layer this entry describes, if it is a registered resource."
+msgstr ""
+"die registrierte Karte (Layer), die dieser Eintrag beschreibt, falls "
+"es eine registrierte Ressource ist."
+
+#: registry/models/mapcontext.py:529 registry/models/service.py:1137
+#: registry/models/service.py:1237 registry/serializers/harvesting.py:182
+msgid "feature type"
+msgstr "Featuretype:"
+
+
+#: registry/models/mapcontext.py:531
+msgid ""
+"the registered feature type this entry describes, if it is a registered "
+"resource."
+msgstr ""
+"der registrierte Featuretype, den dieser Eintrag beschreibt, falls es "
+"eine registrierte Ressource ist."
+
+#: registry/models/mapcontext.py:542
+msgid ""
+"the verified dataset metadata this entry's resource originates from. "
+"Provenance is never derived from the membership alone."
+msgstr ""
+"die verifizierten Dataset-Metadaten, aus denen die Ressource dieses "
+"Eintrags stammt. Eine Herkunft wird niemals allein aus der "
+"Mitgliedschaft abgeleitet."
+
+#: registry/models/mapcontext.py:548 registry/models/mapcontext.py:631
+msgid "resource uri"
+msgstr "Ressourcen-URI"
+
+#: registry/models/mapcontext.py:550
+msgid ""
+"the IRI identifying an external resource this entry describes, when it is "
+"not a registered record."
+msgstr ""
+"die IRI, die die externe Ressource identifiziert, die dieser Eintrag "
+"beschreibt, wenn er kein registriertes Dokument ist."
+
+#: registry/models/mapcontext.py:556 registry/models/service.py:700
+msgid "identifier"
+msgstr "Identifikator"
+
+
+#: registry/models/mapcontext.py:558
+msgid ""
+"the stable identifier of the resource as it was imported, e.g. the id of an "
+"imported OWS Context feature."
+msgstr ""
+"die stabile Kennung der Ressource wie importiert, z. B. die id eines "
+"importierten OWS Context Features."
+
+#: registry/models/mapcontext.py:565
+msgid ""
+"minimum scale denominator of this entry's offerings. None value means no "
+"restriction."
+msgstr ""
+"minimaler Maßstabsnenner der Angebote dieses Eintrags. Ein leerer Wert "
+"bedeutet keine Einschränkung."
+
+#: registry/models/mapcontext.py:572
+msgid ""
+"maximum scale denominator of this entry's offerings. None value means no "
+"restriction."
+msgstr ""
+"maximaler Maßstabsnenner der Angebote dieses Eintrags. Ein leerer Wert "
+"bedeutet keine Einschränkung."
+
+#: registry/models/mapcontext.py:577 registry/models/mapcontext.py:653
+msgid "extension payload"
+msgstr "Erweiterungs-Nutzdaten"
+
+#: registry/models/mapcontext.py:579
+msgid ""
+"attributes of this entry an importer did not recognize, stored verbatim so "
+"they travel back out on export."
+msgstr ""
+"Attribute dieses Eintrags, die ein Importeur nicht erkannt hat, "
+"unverändert gespeichert, damit sie beim Export zurückgegeben werden."
+
+#: registry/models/mapcontext.py:619
+msgid "offering type"
+msgstr "Angebotstyp"
+
+#: registry/models/mapcontext.py:620
+msgid "the recognized offering type code of this offering."
+msgstr "der erkannte Angebotstyp-Code dieses Angebots."
+
+#: registry/models/mapcontext.py:623
+msgid "offering type token"
+msgstr "Angebotstypkennung"
+
+#: registry/models/mapcontext.py:625
+msgid ""
+"the exact offering type identifier this offering was stored with, even when "
+"it is not one of the known profile codes."
+msgstr ""
+"die exakte Angebotstyp-Kennung, mit der dieses Angebot gespeichert "
+"wurde, auch wenn sie nicht zu den bekannten Profil-Codes gehört."
+
+#: registry/models/mapcontext.py:633
+msgid "the IRI of the resource as the offering addresses it."
+msgstr "die IRI der Ressource, wie sie das Angebot anspricht."
+
+#: registry/models/mapcontext.py:641
+msgid "style"
+msgstr "Style"
+
+#: registry/models/mapcontext.py:642
+msgid "the registered style to render this offering with."
+msgstr "der registrierte Style, mit dem dieses Angebot gerendert wird."
+
+#: registry/models/mapcontext.py:646
+msgid "styles payload"
+msgstr "Style-Nutzdaten"
+
+#: registry/models/mapcontext.py:648
+msgid ""
+"the styles of this offering as imported, stored verbatim for offerings whose "
+"styles are not registered records."
+msgstr ""
+"die Styles dieses Angebots wie importiert, unverändert gespeichert für "
+"Angebote, deren Styles keine registrierten Dokumente sind."
+
+#: registry/models/mapcontext.py:655
+msgid ""
+"attributes of this offering an importer did not recognize, stored verbatim "
+"so they travel back out on export."
+msgstr ""
+"Attribute dieses Angebots, die ein Importeur nicht erkannt hat, "
+"unverändert gespeichert, damit sie beim Export zurückgegeben werden."
+
+#: registry/models/mapcontext.py:697 registry/models/security.py:193
+#: registry/models/security.py:205 registry/models/service.py:599
+#: registry/serializers/scheduling.py:108
+msgid "operation"
+msgstr "Erlaubte Bereiche"
+
+
+#: registry/models/mapcontext.py:698
+msgid "the recognized name of this operation, if any."
+msgstr "der erkannte Name dieser Operation, falls vorhanden."
+
+#: registry/models/mapcontext.py:701
+msgid "operation token"
+msgstr "Operationskennung"
+
+#: registry/models/mapcontext.py:703
+msgid ""
+"the exact operation name this operation was stored with, even when it is not "
+"a known OGC operation."
+msgstr ""
+"der exakte Operationsname, mit dem diese Operation gespeichert wurde, "
+"auch wenn er keine bekannte OGC-Operation ist."
+
+#: registry/models/mapcontext.py:709
+msgid "method"
+msgstr "Methode"
+
+#: registry/models/mapcontext.py:710
+msgid "the recognized http method of this operation, if any."
+msgstr "die erkannte HTTP-Methode dieser Operation, falls vorhanden."
+
+#: registry/models/mapcontext.py:713
+msgid "method token"
+msgstr "Methodenkennung"
+
+#: registry/models/mapcontext.py:715
+msgid "the exact http method this operation was stored with."
+msgstr ""
+"die exakte HTTP-Methode, mit der diese Operation gespeichert wurde."
+
+#: registry/models/mapcontext.py:720
+msgid "href"
+msgstr "href"
+
+#: registry/models/mapcontext.py:722
+msgid ""
+"the operation url as the offering addresses it. Empty for operations of "
+"registered records, whose url is derived from the record at export time."
+msgstr ""
+"die URL der Operation, wie sie das Angebot anspricht. Leer bei "
+"Operationen registrierter Dokumente, deren URL beim Export aus dem "
+"Dokument abgeleitet wird."
+
+#: registry/models/mapcontext.py:729
+msgid "type"
+msgstr "Typ"
+
+#: registry/models/mapcontext.py:730
+msgid "the media type this operation answers with."
+msgstr "der Medientyp, mit dem diese Operation antwortet."
+
+#: registry/models/mapcontext.py:734
+msgid "params"
+msgstr "Parameter"
+
+#: registry/models/mapcontext.py:735
+msgid "additional query parameters of this operation."
+msgstr "zusätzliche Query-Parameter dieser Operation."
+
+#: registry/models/mapcontext.py:740
+msgid "headers"
+msgstr "Header"
+
+#: registry/models/mapcontext.py:742
+msgid ""
+"safe header attributes of this operation. Credential headers are rejected."
+msgstr ""
+"sichere Header-Attribute dieser Operation. Header mit Zugangsdaten "
+"werden abgelehnt."
+
+#: registry/models/mapcontext.py:747
+msgid "content"
+msgstr "Inhalt"
+
+#: registry/models/mapcontext.py:749
+msgid ""
+"the inline content of this operation or its reference as imported, e.g. the "
+"``via`` link of a by-reference content."
+msgstr ""
+"der inline gespeicherte Inhalt dieser Operation oder ihr Verweis wie "
+"importiert, z. B. der ``via``-Link eines extern referenzierten "
+"Inhalts."
+
+#: registry/models/mapcontext.py:753
+msgid "active"
+msgstr "aktiv"
+
+#: registry/models/mapcontext.py:754
+msgid "should a viewer offer this operation?"
+msgstr "Soll ein Viewer diese Operation anbieten?"
+
+#: registry/models/mapcontext.py:757
+msgid "sort order"
+msgstr "Sortierreihenfolge"
+
+#: registry/models/mapcontext.py:758
+msgid "the order of this operation within its offering."
+msgstr "die Reihenfolge dieser Operation innerhalb ihres Angebots."
 
 #: registry/models/metadata.py:101 registry/models/metadata.py:107
 msgid "begin"
 msgstr "Beginn"
 
+
 #: registry/models/metadata.py:102
 msgid "the begin of the time period"
 msgstr "der Beginn des Zeitraums"
+
 
 #: registry/models/metadata.py:108
 msgid "the end of the time period"
 msgstr "das Ende des Zeitraums"
 
+
 #: registry/models/metadata.py:115
 msgid "resolution"
 msgstr "Auflösung"
+
 
 #: registry/models/metadata.py:117
 msgid ""
@@ -2421,43 +3162,53 @@ msgstr ""
 "Die Auflösung des Zeitbereichs. Null oder 0 bedeutet eine unendlich feine "
 "Auflösung."
 
+
 #: registry/models/metadata.py:236
 msgid "mime type"
 msgstr "Formattypen:"
+
 
 #: registry/models/metadata.py:237
 msgid "The Internet Media Type"
 msgstr "Der Internet Medientype"
 
+
 #: registry/models/metadata.py:248
 msgid "category"
 msgstr "Kategorie"
+
 
 #: registry/models/metadata.py:249
 msgid "the topic category of the dataset"
 msgstr "die Themenkategorie des Datensatzes"
 
+
 #: registry/models/metadata.py:259
 msgid "the language code as per ISO 639-2"
 msgstr "der Sprachcode gemäß ISO 639-2"
+
 
 #: registry/models/metadata.py:271
 msgid "related layer"
 msgstr "Erstellt am"
 
+
 #: registry/models/metadata.py:273
 msgid "the layer for that this style is for."
 msgstr "Die Ebene für diesen Stil"
 
-#: registry/models/metadata.py:278 registry/models/metadata.py:878
+
+#: registry/models/metadata.py:278 registry/models/metadata.py:884
 msgid "name"
 msgstr "Nutzername"
+
 
 #: registry/models/metadata.py:279
 msgid ""
 "The style's Name is used in the Map request STYLES parameter to lookup the "
 "style on server side."
 msgstr "Der Stil-Name wird für die GetMap Anfrage als STYLES Parameter genutzt"
+
 
 #: registry/models/metadata.py:284
 msgid ""
@@ -2467,6 +3218,7 @@ msgstr ""
 "Der Titel ist ein menschenlesbarer text als eine alternative für das "
 "Namensattribut."
 
+
 #: registry/models/metadata.py:294
 msgid ""
 "contains the location of an image of a map legend appropriate to the "
@@ -2474,43 +3226,53 @@ msgid ""
 msgstr ""
 "Beinhaltet die Lage im Bild der Kartenlegende in Abhängigkeit zum Stil."
 
+
 #: registry/models/metadata.py:301 registry/models/metadata.py:304
 msgid "the size of the image in pixels"
 msgstr "Die Größe des Bild in pixeln"
 
-#: registry/models/metadata.py:310 registry/models/service.py:609
+
+#: registry/models/metadata.py:310 registry/models/service.py:613
 msgid "internet mime type"
 msgstr "Diensttyp"
+
 
 #: registry/models/metadata.py:311
 msgid "the mime type of the remote legend url"
 msgstr "Der Medientyp der gegenseitigen Legendenurl"
 
+
 #: registry/models/metadata.py:315
 msgid "related style"
 msgstr "Erstellt am"
+
 
 #: registry/models/metadata.py:317
 msgid "the style entity which is linked to this legend url"
 msgstr "Der Stil der mit dieser Legenendurl verknüpft ist"
 
+
 #: registry/models/metadata.py:394
 msgid "Name"
 msgstr "Name"
+
 
 #: registry/models/metadata.py:395
 msgid "The name of the organization"
 msgstr "Organisation entfernen"
 
-#: registry/models/metadata.py:599
+
+#: registry/models/metadata.py:605
 msgid "remote content"
 msgstr "Original Inhalt"
 
-#: registry/models/metadata.py:600
+
+#: registry/models/metadata.py:606
 msgid "the fetched content of the download url."
 msgstr "Der Inhalt der heruntergeladenen URL."
 
-#: registry/models/metadata.py:762
+
+#: registry/models/metadata.py:768
 msgid ""
 "the service where this remote metadata is related to. This remote metadata "
 "was found in the GetCapabilites document of the related service."
@@ -2518,62 +3280,68 @@ msgstr ""
 "Der Dienst bei dem dieser Metadatensatz verknüpft ist. Dieser Metadatensatz "
 "wurde im GetCapabilities Dokument gefunden."
 
-#: registry/models/metadata.py:770 registry/models/monitoring.py:110
-#: registry/models/security.py:152 registry/models/service.py:397
-#: registry/models/update.py:107 registry/serializers/harvesting.py:176
+
+#: registry/models/metadata.py:776 registry/models/monitoring.py:114
+#: registry/models/security.py:152 registry/models/service.py:401
+#: registry/models/update.py:108 registry/serializers/harvesting.py:176
 #: registry/serializers/monitoring.py:133 registry/serializers/service.py:67
 #: registry/serializers/service.py:103 registry/serializers/update.py:73
 msgid "web map service"
 msgstr "Ihre registrierten Web Map Services"
 
-#: registry/models/metadata.py:779 registry/models/service.py:895
-#: registry/serializers/harvesting.py:180
-msgid "layer"
-msgstr "Ebene:"
 
-#: registry/models/metadata.py:791 registry/models/monitoring.py:122
+#: registry/models/metadata.py:797 registry/models/monitoring.py:126
 #: registry/models/security.py:165 registry/models/security.py:178
-#: registry/models/service.py:514 registry/models/update.py:150
+#: registry/models/service.py:518 registry/models/update.py:154
 #: registry/serializers/harvesting.py:178
-#: registry/serializers/monitoring.py:350 registry/serializers/service.py:911
+#: registry/serializers/monitoring.py:350 registry/serializers/service.py:917
 #: registry/serializers/update.py:92
 msgid "web feature service"
 msgstr "Ihre registrierten Web Feature Services"
 
-#: registry/models/metadata.py:803
+
+#: registry/models/metadata.py:809
 msgid "featuretype"
 msgstr "Featuretype"
 
-#: registry/models/metadata.py:825
+
+#: registry/models/metadata.py:831
 msgid "access constraints"
 msgstr "Zugangsbeschränkungen"
 
-#: registry/models/metadata.py:826
+
+#: registry/models/metadata.py:832
 msgid "access constraints for the given resource."
 msgstr "Kategorien auswählen"
 
-#: registry/models/metadata.py:829
+
+#: registry/models/metadata.py:835
 msgid "fees"
 msgstr "Gebühren"
 
-#: registry/models/metadata.py:830
+
+#: registry/models/metadata.py:836
 msgid "Costs and of terms of use for the given resource."
 msgstr "Kosten und Nutzungsbedingungen für die Ressource."
 
-#: registry/models/metadata.py:879
+
+#: registry/models/metadata.py:885
 msgid "the machine name of the profile, such as 'iso19139-generic'"
 msgstr "der maschinenlesbare Name des Profils, zum Beispiel 'iso19139-generic'"
 
-#: registry/models/metadata.py:882
+
+#: registry/models/metadata.py:888
 msgid "the display name of the profile, which the editor renders in its header"
 msgstr ""
 "der Anzeigename des Profils, den der Editor in seiner Kopfzeile darstellt"
 
-#: registry/models/metadata.py:885
+
+#: registry/models/metadata.py:891
 msgid "sections"
 msgstr "Abschnitte"
 
-#: registry/models/metadata.py:886
+
+#: registry/models/metadata.py:892
 msgid ""
 "the ordered sections of the editor: the fields each section groups and the "
 "mandatory/recommended flag of every field"
@@ -2581,11 +3349,13 @@ msgstr ""
 "die geordneten Abschnitte des Editors: die Felder, die ein Abschnitt "
 "gruppiert, und der Pflicht/Empfohlen-Vermerk jedes Feldes"
 
-#: registry/models/metadata.py:889
+
+#: registry/models/metadata.py:895
 msgid "rules"
 msgstr "Regeln"
 
-#: registry/models/metadata.py:890
+
+#: registry/models/metadata.py:896
 msgid ""
 "the ISO structural rules which are validated on save (#1243); attribute "
 "constraints keep riding the OpenAPI schema (Q1 option C on #1243)"
@@ -2594,139 +3364,168 @@ msgstr ""
 "Restriktionen einzelner Attribute bleiben wie gehabt im OpenAPI-Schema (Q1-"
 "Option C zu #1243)"
 
-#: registry/models/metadata.py:915
+
+#: registry/models/metadata.py:921
 msgid "all keywords which are related to the content of this metadata."
 msgstr ""
 "Alle Schlüsselwörter, welche mit dem Inhalt des Metadatensatzes in "
 "Verbindung stehen."
 
-#: registry/models/metadata.py:923
+
+#: registry/models/metadata.py:929
 msgid "date stamp"
 msgstr "Zeitpunkt"
 
-#: registry/models/metadata.py:924
+
+#: registry/models/metadata.py:930
 msgid ""
 "date that the metadata was created. If this is a metadata record which is "
 "parsed from remote iso metadata, the date stamp of the remote iso metadata "
 "will be used."
 msgstr "Datum an dem der Metadatensatz erstellt wurde."
 
-#: registry/models/metadata.py:941
+
+#: registry/models/metadata.py:947
 msgid "file identifier"
 msgstr "Dateienidentifikator"
 
-#: registry/models/metadata.py:942
+
+#: registry/models/metadata.py:948
 msgid ""
 "the parsed file identifier from the iso metadata xml (gmd:fileIdentifier) OR "
 "for example if it is a layer/featuretypethe uuid of the described layer/"
 "featuretype shall be used to identify the generated iso metadata xml."
 msgstr "Gefundener Dateienidentifikator"
 
-#: registry/models/metadata.py:949 registry/models/metadata.py:1245
+
+#: registry/models/metadata.py:955 registry/models/metadata.py:1251
 msgid "origin"
 msgstr "Herkunft"
 
-#: registry/models/metadata.py:950
+
+#: registry/models/metadata.py:956
 msgid "Where the metadata record comes from."
 msgstr "Gesundheitszustand der Ressource"
 
-#: registry/models/metadata.py:955
+
+#: registry/models/metadata.py:961
 msgid "origin url"
 msgstr "Original"
 
-#: registry/models/metadata.py:956
+
+#: registry/models/metadata.py:962
 msgid ""
 "the url of the document where the information of this metadata record comes "
 "from"
 msgstr "URL des Dokumentes"
 
-#: registry/models/metadata.py:961
+
+#: registry/models/metadata.py:967
 msgid "a short descriptive title for this metadata"
 msgstr "Eine kurze Beschreibung des Titels für diesen Metadatensatz"
 
-#: registry/models/metadata.py:965
+
+#: registry/models/metadata.py:971
 msgid "brief summary of the content of this metadata."
 msgstr "Kurzfassung des Inhalts"
 
-#: registry/models/metadata.py:970
+
+#: registry/models/metadata.py:976
 msgid "is broken"
 msgstr "Ist defekt"
 
-#: registry/models/metadata.py:971 registry/models/metadata.py:979
+
+#: registry/models/metadata.py:977 registry/models/metadata.py:985
 msgid "TODO"
 msgstr "TODO"
 
-#: registry/models/metadata.py:974
+
+#: registry/models/metadata.py:980
 msgid "is customized"
 msgstr "Ist verändert"
 
-#: registry/models/metadata.py:975
+
+#: registry/models/metadata.py:981
 msgid "If the metadata record is customized, this flag is True"
 msgstr "Wenn der Metadatensatz verändert wurde ist Bit gesetzt."
 
-#: registry/models/metadata.py:981
+
+#: registry/models/metadata.py:987
 msgid "is searchable"
 msgstr "Durchsuchbar"
 
-#: registry/models/metadata.py:982
+
+#: registry/models/metadata.py:988
 msgid "only searchable metadata will be returned from the search api"
 msgstr ""
 "Nur Metadatensätze welche gesucht werden dürfen, werden von der "
 "Suchschnittstelle zurückgeliefert."
 
-#: registry/models/metadata.py:984 registry/models/service.py:152
+
+#: registry/models/metadata.py:990 registry/models/service.py:153
 msgid "hits"
 msgstr "Treffer"
 
-#: registry/models/metadata.py:986 registry/models/service.py:153
+
+#: registry/models/metadata.py:992 registry/models/service.py:154
 msgid "how many times this metadata was requested by a client"
 msgstr "Wie offt dieser Metadatensatz angefragt wurde"
 
-#: registry/models/metadata.py:992 registry/models/metadata.py:1789
-#: registry/models/metadata.py:1876 registry/models/metadata.py:1941
-#: registry/serializers/service.py:109 registry/serializers/service.py:919
+
+#: registry/models/metadata.py:998 registry/models/metadata.py:1794
+#: registry/models/metadata.py:1881 registry/models/metadata.py:1946
+#: registry/serializers/service.py:109 registry/serializers/service.py:925
 msgid "keywords"
 msgstr "Schlüsselwörter"
 
-#: registry/models/metadata.py:999
+
+#: registry/models/metadata.py:1005
 msgid "languages"
 msgstr "Sprachen"
 
-#: registry/models/metadata.py:1000
+
+#: registry/models/metadata.py:1006
 msgid "languages used for documenting metadata"
 msgstr "die zur Dokumentation der Metadaten verwendeten Sprachen"
 
-#: registry/models/metadata.py:1095
+
+#: registry/models/metadata.py:1101
 #, python-format
 msgid ""
 "The keyword '%(keyword)s' publishes %(count)d values in one gmd:keyword "
 "element; the catalogue should publish one gmd:keyword element per value."
 msgstr ""
-"Das Schlüsselwort '%(keyword)s' veröffentlicht %(count)d Werte in einem "
-"gmd:keyword-Element; der Katalog sollte pro Wert ein eigenes gmd:keyword-"
-"Element veröffentlichen."
+"Das Schlüsselwort '%(keyword)s' veröffentlicht %(count)d Werte in einem gmd:"
+"keyword-Element; der Katalog sollte pro Wert ein eigenes gmd:keyword-Element "
+"veröffentlichen."
 
-#: registry/models/metadata.py:1139
+
+#: registry/models/metadata.py:1145
 msgid "service contact"
 msgstr "Service Metadaten"
 
-#: registry/models/metadata.py:1140
+
+#: registry/models/metadata.py:1146
 msgid "This is the contact for the service provider."
 msgstr "Dies ist der Kontakt des Dienstanbieters."
 
-#: registry/models/metadata.py:1144
+
+#: registry/models/metadata.py:1150
 msgid "metadata contact"
 msgstr "Metadaten Datum"
 
-#: registry/models/metadata.py:1145
+
+#: registry/models/metadata.py:1151
 msgid "This is the contact for the metadata information."
 msgstr "Dies ist der Kontakt für die Metadateninformationen."
 
-#: registry/models/metadata.py:1241
+
+#: registry/models/metadata.py:1247
 msgid "internal relation?"
 msgstr "Interne verknüpfung?"
 
-#: registry/models/metadata.py:1242
+
+#: registry/models/metadata.py:1248
 msgid ""
 "true means that this relation is created by a user and the dataset is maybe "
 "not linked in a capabilities document for example."
@@ -2734,17 +3533,20 @@ msgstr ""
 "Wahr bedeutet, das diese Relation von einem Benutzer erstellt wurde und der "
 "Datensatz vielleicht nicht in einemMetadatensatz vernküpft ist."
 
-#: registry/models/metadata.py:1246
+
+#: registry/models/metadata.py:1252
 msgid "determines where this relation was found or it is added by a user."
 msgstr ""
 "Bestimmt wo diese Beziehung gefunden wurde oder ob diese von einem Benutzer "
 "erstellt wurde."
 
-#: registry/models/metadata.py:1497
+
+#: registry/models/metadata.py:1503
 msgid "metadata profile"
 msgstr "Metadaten-Profil"
 
-#: registry/models/metadata.py:1498
+
+#: registry/models/metadata.py:1504
 msgid ""
 "the authoring profile whose sections and rules describe this record (#1240); "
 "records created by an import or through the api answer the seeded iso19139-"
@@ -2755,24 +3557,29 @@ msgstr ""
 "angelegt werden, beantworten das beim Start gesetzte iso19139-generic-"
 "Profil, siehe MetadataProfile.generic()"
 
-#: registry/models/metadata.py:1504
+
+#: registry/models/metadata.py:1510
 msgid "flag to signal if this "
 msgstr "Bit um dies zu signalisieren "
 
-#: registry/models/metadata.py:1511
+
+#: registry/models/metadata.py:1517
 msgid "services"
 msgstr "Dienste"
 
-#: registry/models/metadata.py:1512
+
+#: registry/models/metadata.py:1518
 msgid "all services from which this dataset was harvested."
 msgstr "Gruppe wählen, für welche die Ressource registriert werden soll."
 
-#: registry/models/metadata.py:1519 registry/models/metadata.py:1815
-#: registry/models/metadata.py:1948
+
+#: registry/models/metadata.py:1525 registry/models/metadata.py:1820
+#: registry/models/metadata.py:1953
 msgid "contact"
 msgstr "Kontakt"
 
-#: registry/models/metadata.py:1520
+
+#: registry/models/metadata.py:1526
 msgid ""
 "this is the contact which is responsible for the metadata information of the "
 "dataset."
@@ -2780,202 +3587,247 @@ msgstr ""
 "Dies ist der Kontakt, welcher für die Metadateninformationen verantwortlich "
 "ist."
 
-#: registry/models/metadata.py:1526 registry/models/service.py:720
-#: registry/serializers/service.py:178 registry/serializers/service.py:952
+
+#: registry/models/metadata.py:1532 registry/models/service.py:724
+#: registry/serializers/service.py:178 registry/serializers/service.py:958
 msgid "reference systems"
 msgstr "Referenzsysteme"
 
-#: registry/models/metadata.py:1530
+
+#: registry/models/metadata.py:1536
 msgid "equivalent scale"
 msgstr "äquivalenter Maßstab"
 
-#: registry/models/metadata.py:1531
+
+#: registry/models/metadata.py:1537
 msgid "1 cm : 100 cm for example"
 msgstr "z. B. 1 cm : 100 cm"
 
-#: registry/models/metadata.py:1535
+
+#: registry/models/metadata.py:1541
 msgid "ground resolution"
 msgstr "Bodenauflösung"
 
-#: registry/models/metadata.py:1536
+
+#: registry/models/metadata.py:1542
 msgid "pixel per meter for example"
 msgstr "z. B. Pixel pro Meter"
 
-#: registry/models/metadata.py:1540
+
+#: registry/models/metadata.py:1546
 msgid "identifier of the remote data"
 msgstr "Identifikator für die entfernten Daten"
 
-#: registry/models/metadata.py:1544
+
+#: registry/models/metadata.py:1550
 msgid "code space for the given identifier"
 msgstr "Namensraum für den Indenifkator"
 
-#: registry/models/metadata.py:1548
+
+#: registry/models/metadata.py:1554
 msgid "charset"
 msgstr "Zeichensatz"
 
-#: registry/models/metadata.py:1549
+
+#: registry/models/metadata.py:1555
 msgid "full name of the character coding standard used for the metadata set"
 msgstr ""
 "vollständiger Name des für den Metadatensatz verwendeten "
 "Zeichencodierungsstandards"
 
-#: registry/models/metadata.py:1557 registry/models/service.py:729
+
+#: registry/models/metadata.py:1563 registry/models/service.py:733
 msgid "time extent"
 msgstr "Zeitbereich"
 
-#: registry/models/metadata.py:1559
+
+#: registry/models/metadata.py:1565
 msgid "all time extents which are available for this metadata record."
 msgstr "alle Zeitbereiche, die für diesen Metadatensatz verfügbar sind."
 
-#: registry/models/metadata.py:1798 registry/models/service.py:896
+
+#: registry/models/metadata.py:1803 registry/models/service.py:900
 #: registry/serializers/monitoring.py:78
 msgid "layers"
 msgstr "Ebenen"
 
-#: registry/models/metadata.py:1799
+
+#: registry/models/metadata.py:1804
 msgid ""
 "all layers which are linking to this dataset metadata in there capabilities."
 msgstr ""
 "Alle Ebenen welche mit diesem Datensatz im Capabilities-Dokument verknüpft "
 "sind."
 
-#: registry/models/metadata.py:1808 registry/models/service.py:1134
+
+#: registry/models/metadata.py:1813 registry/models/service.py:1138
 #: registry/serializers/monitoring.py:466
 msgid "feature types"
 msgstr "Merkmalstypen"
 
-#: registry/models/metadata.py:1809
+
+#: registry/models/metadata.py:1814
 msgid ""
 "all feature types which are linking to this dataset metadata in there "
 "capabilities."
 msgstr "Alle Merksmalstypen, welche mit diesem Metadatensatz verknüpft sind."
 
-#: registry/models/metadata.py:1816
+
+#: registry/models/metadata.py:1821
 msgid "this is the contact which provides this dataset."
 msgstr "Die Organisation, welche den Dienst anbietet."
 
-#: registry/models/metadata.py:1820
+
+#: registry/models/metadata.py:1825
 msgid "format"
 msgstr "Format"
 
-#: registry/models/metadata.py:1821
+
+#: registry/models/metadata.py:1826
 msgid "The format in which the described dataset is stored."
 msgstr "Die Organisation für welche der Dienst registriert wurde."
 
-#: registry/models/metadata.py:1826
+
+#: registry/models/metadata.py:1831
 msgid "Flag to signal if the described data has a topologically consistence."
 msgstr ""
 "Bit zum signalisieren, ob die beschriebene Information eine topologische "
 "Konsistenz besitzt."
 
-#: registry/models/metadata.py:1837 registry/models/metadata.py:1957
+
+#: registry/models/metadata.py:1842 registry/models/metadata.py:1962
 msgid "categories"
 msgstr "Kategorien"
 
-#: registry/models/metadata.py:1838
+
+#: registry/models/metadata.py:1843
 msgid "the topic categories of the dataset"
 msgstr "die Themenkategorien des Datensatzes"
 
-#: registry/models/metadata.py:1850 registry/models/metadata.py:1851
-#: registry/serializers/service.py:118 registry/serializers/service.py:928
+
+#: registry/models/metadata.py:1855 registry/models/metadata.py:1856
+#: registry/serializers/service.py:118 registry/serializers/service.py:934
 msgid "dataset metadata"
 msgstr "Datensatz Metadaten"
 
-#: registry/models/metadata.py:1885 registry/models/service.py:398
+
+#: registry/models/metadata.py:1890 registry/models/service.py:402
 msgid "web map services"
 msgstr "Ihre registrierten Web Map Services"
 
-#: registry/models/metadata.py:1886
+
+#: registry/models/metadata.py:1891
 msgid ""
 "all wms which are linking to this service metadata in there capabilities."
 msgstr ""
 "alle WMS, die in ihren Capabilities auf diese Dienst-Metadaten verweisen."
 
-#: registry/models/metadata.py:1893 registry/models/service.py:515
+
+#: registry/models/metadata.py:1898 registry/models/service.py:519
 msgid "web feature services"
 msgstr "Ihre registrierten Web Feature Services"
 
-#: registry/models/metadata.py:1894
+
+#: registry/models/metadata.py:1899
 msgid ""
 "all wfs which are linking to this service metadata in there capabilities."
 msgstr ""
 "alle WFS, die in ihren Capabilities auf diese Dienst-Metadaten verweisen."
 
-#: registry/models/metadata.py:1901 registry/models/service.py:562
+
+#: registry/models/metadata.py:1906 registry/models/service.py:566
 msgid "catalogue services"
 msgstr "Zugehöriger Dienst"
 
-#: registry/models/metadata.py:1902
+
+#: registry/models/metadata.py:1907
 msgid ""
 "all csw which are linking to this service metadata in there capabilities."
 msgstr ""
 "alle CSW, die in ihren Capabilities auf diese Dienst-Metadaten verweisen."
 
-#: registry/models/metadata.py:1949
+
+#: registry/models/metadata.py:1954
 msgid "this is the contact which provides this application."
 msgstr "Die Organisation, welche die Anwendung anbietet."
 
-#: registry/models/metadata.py:1958
+
+#: registry/models/metadata.py:1963
 msgid "the topic categories of the application"
 msgstr "die Themenkategorien der Anwendung"
 
-#: registry/models/metadata.py:1970 registry/models/metadata.py:1971
+
+#: registry/models/metadata.py:1975 registry/models/metadata.py:1976
 msgid "application metadata"
 msgstr "Anwendung Metadaten"
 
-#: registry/models/monitoring.py:99
+
+#: registry/models/monitoring.py:103
 msgid "this is the service which shall be monitored"
 msgstr "Der zu überwachende Dienst"
 
-#: registry/models/monitoring.py:155
+
+#: registry/models/monitoring.py:159
 msgid "Datetime field when the run was created in UTC"
 msgstr "Der Zeitpunkt der Erstellung des Laufs in UTC"
 
-#: registry/models/monitoring.py:167
+
+#: registry/models/monitoring.py:171
 msgid "Done DateTime"
 msgstr "Beendet am"
 
-#: registry/models/monitoring.py:168
+
+#: registry/models/monitoring.py:172
 msgid "Datetime field when the run was done in UTC"
 msgstr "Der Zeitpunkt des Abschlusses des Laufs in UTC"
 
-#: registry/models/monitoring.py:184
+
+#: registry/models/monitoring.py:188
 msgid "the background process which reports this run"
 msgstr "der Hintergrundprozess, der diesen Lauf meldet"
 
-#: registry/models/monitoring.py:380
+
+#: registry/models/monitoring.py:384
 msgid "HTTP status code"
 msgstr "Gesundheitszustand"
 
-#: registry/models/monitoring.py:381
+
+#: registry/models/monitoring.py:385
 msgid "The http status code of the response"
 msgstr "Zeigt den Gesundheitszustand der Ressource."
 
-#: registry/models/monitoring.py:385
+
+#: registry/models/monitoring.py:389
 msgid "monitored uri"
 msgstr "Überwachte Ressource"
 
-#: registry/models/monitoring.py:386
+
+#: registry/models/monitoring.py:390
 msgid "This is the url which was monitored"
 msgstr "Die url die überwacht wurde"
 
-#: registry/models/monitoring.py:391
+
+#: registry/models/monitoring.py:395
 msgid "request duration"
 msgstr "Organisation entfernen"
 
-#: registry/models/monitoring.py:392
+
+#: registry/models/monitoring.py:396
 msgid "elapsed time of the request"
 msgstr "Gesundheitszustand der Ressource"
 
-#: registry/models/monitoring.py:408
+
+#: registry/models/monitoring.py:412
 msgid "Datetime field when the task was completed in UTC"
 msgstr "Der Zeitpunkt des Abschlusses der Aufgabe in UTC"
 
-#: registry/models/monitoring.py:416
+
+#: registry/models/monitoring.py:420
 msgid "response body"
 msgstr "Body der Antwort"
 
-#: registry/models/monitoring.py:418
+
+#: registry/models/monitoring.py:422
 msgid ""
 "the body of the response as the service answered it at execution time, if it "
 "was safe and small enough to keep"
@@ -2983,131 +3835,163 @@ msgstr ""
 "der Body der Antwort, so wie der Dienst ihn zum Ausführungszeitpunkt "
 "geantwortet hat, sofern er sicher und klein genug war, um ihn aufzubewahren"
 
-#: registry/models/monitoring.py:425
+
+#: registry/models/monitoring.py:429
 msgid "response content type"
 msgstr "Content-Typ der Antwort"
 
-#: registry/models/monitoring.py:426
+
+#: registry/models/monitoring.py:430
 msgid "the content type the service answered with"
 msgstr "der Content-Typ, mit dem der Dienst geantwortet hat"
 
-#: registry/models/monitoring.py:431
+
+#: registry/models/monitoring.py:435
 msgid "response size"
 msgstr "Größe der Antwort"
 
-#: registry/models/monitoring.py:432
+
+#: registry/models/monitoring.py:436
 msgid "the amount of bytes the response body carried"
 msgstr "die Anzahl der Bytes, die der Body der Antwort hatte"
 
-#: registry/models/monitoring.py:437
+
+#: registry/models/monitoring.py:441
 msgid "request error"
 msgstr "Fehler der Anfrage"
 
-#: registry/models/monitoring.py:439
+
+#: registry/models/monitoring.py:443
 msgid "the failure which prevented the request from being answered"
 msgstr "der Fehler, der verhindert hat, dass die Anfrage beantwortet wurde"
 
-#: registry/models/monitoring.py:444
+
+#: registry/models/monitoring.py:448
 msgid "error detail"
 msgstr "Fehlerdetail"
 
-#: registry/models/monitoring.py:446
+
+#: registry/models/monitoring.py:450
 msgid "an excerpt of the body which answered a failed request"
 msgstr "ein Auszug des Body, der eine fehlgeschlagene Anfrage beantwortet hat"
 
-#: registry/models/monitoring.py:557 registry/models/monitoring.py:593
-#: registry/models/monitoring.py:626
+
+#: registry/models/monitoring.py:561 registry/models/monitoring.py:597
+#: registry/models/monitoring.py:630
 msgid "Run"
 msgstr "Lauf"
 
-#: registry/models/monitoring.py:669
+
+#: registry/models/monitoring.py:673
 msgid "Check response does not contain"
 msgstr "Antwort enthält nicht"
 
-#: registry/models/monitoring.py:671
+
+#: registry/models/monitoring.py:675
 msgid "comma seperated search strings like: ExceptionReport>,ServiceException>"
 msgstr "kommagetrennte Suchbegriffe wie: ExceptionReport>,ServiceException>"
 
-#: registry/models/monitoring.py:799
+
+#: registry/models/monitoring.py:828
 msgid "Check response does contain"
 msgstr "Antwort enthält"
 
-#: registry/models/monitoring.py:812
+
+#: registry/models/monitoring.py:841
 msgid "comma seperated search strings like: Title>,Abstract>"
 msgstr "kommagetrennte Suchbegriffe wie: Title>,Abstract>"
 
-#: registry/models/monitoring.py:832
+
+#: registry/models/monitoring.py:861
 msgid "The related setting object"
 msgstr "Das zugehörige Einstellungsobjekt"
 
-#: registry/models/monitoring.py:841 registry/models/monitoring.py:930
-#: registry/models/monitoring.py:999
+
+#: registry/models/monitoring.py:870 registry/models/monitoring.py:959
+#: registry/models/monitoring.py:1028
 msgid "Setting"
 msgstr "Einstellung"
 
-#: registry/models/monitoring.py:873 registry/models/service.py:705
+
+#: registry/models/monitoring.py:902 registry/models/service.py:709
 msgid "bounding box"
 msgstr "Räumliche Ausdehnung"
 
-#: registry/models/monitoring.py:950
+
+#: registry/models/monitoring.py:979
 msgid "max features"
 msgstr "maximale Anzahl an Features"
 
-#: registry/models/monitoring.py:952
+
+#: registry/models/monitoring.py:981
 msgid "the maximum number of features the request shall return"
 msgstr "die maximale Anzahl an Features, die die Anfrage zurückgeben soll"
 
-#: registry/models/monitoring.py:968
+
+#: registry/models/monitoring.py:997
 msgid "comma seperated search strings like: FeatureCollection"
 msgstr "kommagetrennte Suchbegriffe wie: FeatureCollection"
 
-#: registry/models/monitoring.py:1019
+
+#: registry/models/monitoring.py:1048
 msgid "type names"
 msgstr "Typnamen"
 
-#: registry/models/monitoring.py:1021
+
+#: registry/models/monitoring.py:1050
 msgid "the type names of the records which shall be requested"
 msgstr "die Typnamen der Datensätze, die angefragt werden sollen"
 
-#: registry/models/monitoring.py:1026
+
+#: registry/models/monitoring.py:1055
 msgid "result type"
 msgstr "Ergebnistyp"
 
-#: registry/models/monitoring.py:1027
+
+#: registry/models/monitoring.py:1056
 msgid "the result type of the get records request"
 msgstr "der Ergebnistyp der GetRecords-Anfrage"
 
-#: registry/models/monitoring.py:1032
+
+#: registry/models/monitoring.py:1061
 msgid "element set name"
 msgstr "Name des Elementsatzes"
 
-#: registry/models/monitoring.py:1034
+
+#: registry/models/monitoring.py:1063
 msgid "the element set name of the records which shall be returned"
 msgstr "der Name des Elementsatzes der zurückzugebenden Datensätze"
 
-#: registry/models/monitoring.py:1038
+
+#: registry/models/monitoring.py:1067
 msgid "max records"
 msgstr "maximale Anzahl an Datensätzen"
 
-#: registry/models/monitoring.py:1040
+
+#: registry/models/monitoring.py:1069
 msgid "the maximum number of records the request shall return"
 msgstr "die maximale Anzahl an Datensätzen, die die Anfrage zurückgeben soll"
 
-#: registry/models/monitoring.py:1049
+
+#: registry/models/monitoring.py:1078
 msgid "comma seperated search strings like: GetRecordsResponse"
 msgstr "kommagetrennte Suchbegriffe wie: GetRecordsResponse"
+
 
 #: registry/models/security.py:35
 msgid "username"
 msgstr "Nutzername"
 
+
 #: registry/models/security.py:36
 msgid "the username used for the authentication."
 msgstr "Dienst benötigt Authentifizierung"
 
+
 #: registry/models/security.py:40
 msgid "password"
 msgstr "Passwort"
+
 
 #: registry/models/security.py:41
 msgid "the password used for the authentication."
@@ -3115,47 +3999,52 @@ msgstr ""
 "Das Passwort, welches für die Authentifizierung des Dienstes genutzt werden "
 "soll."
 
+
 #: registry/models/security.py:47
 msgid "authentication type"
 msgstr "Authentifizierungstyp"
 
+
 #: registry/models/security.py:48
 msgid "kind of authentication mechanism shall used."
 msgstr "Authentifizierungsmechanismus."
+
 
 #: registry/models/security.py:146
 msgid ""
 "the optional authentication type and credentials to request the service."
 msgstr "Die optionalen Authentifizierungsdaten um den Dienst abzufragen."
 
-#: registry/models/security.py:193 registry/models/security.py:205
-#: registry/models/service.py:595 registry/serializers/scheduling.py:108
-msgid "operation"
-msgstr "Erlaubte Bereiche"
 
 #: registry/models/security.py:194
 msgid "the operation which is allowed for this wms"
 msgstr "die Operation, die für diesen WMS erlaubt ist"
 
+
 #: registry/models/security.py:206
 msgid "the operation which is allowed for this wfs"
 msgstr "die Operation, die für diesen WFS erlaubt ist"
+
 
 #: registry/models/security.py:251
 msgid "a short description what this allowed operation controls."
 msgstr "Eine Kurzbeschreibung für was diese erlaubte Funktion steht."
 
+
 #: registry/models/security.py:282 registry/models/security.py:339
 msgid "secured service"
 msgstr "Abonnierte Dienste"
+
 
 #: registry/models/security.py:284 registry/models/security.py:341
 msgid "the service where some layers or feature types are secured of."
 msgstr "Der Dienst welcher Ebenen und Medientypen absichert."
 
+
 #: registry/models/security.py:290
 msgid "secured layers"
 msgstr "abgesicherte Ebene"
+
 
 #: registry/models/security.py:292
 msgid ""
@@ -3165,18 +4054,22 @@ msgstr ""
 "Wählen Sie eine oder mehere Ebenen. Hinweis: Alle Unterebenen einer "
 "gewähltenEbene sind ebenfals abgesichert."
 
+
 #: registry/models/security.py:347
 msgid "secured feature types"
 msgstr "Featuretyp bearbeiten"
+
 
 #: registry/models/security.py:348
 msgid "Select one or more feature types."
 msgstr "Wählen Sie einen oder mehere Medientypen."
 
-#: registry/models/security.py:380 registry/serializers/service.py:647
-#: registry/serializers/service.py:974
+
+#: registry/models/security.py:380 registry/serializers/service.py:655
+#: registry/serializers/service.py:980
 msgid "camouflage"
 msgstr "tarnen"
+
 
 #: registry/models/security.py:382
 msgid ""
@@ -3188,19 +4081,23 @@ msgstr ""
 "alleInternetadressen von verwiesenen Diensten durch den von MrMap ersetzt "
 "werden."
 
-#: registry/models/security.py:390 registry/serializers/service.py:653
-#: registry/serializers/service.py:980
+
+#: registry/models/security.py:390 registry/serializers/service.py:661
+#: registry/serializers/service.py:986
 msgid "log response"
 msgstr "Antworten protokollieren"
+
 
 #: registry/models/security.py:393
 msgid "if true, all responses of the related service will be logged."
 msgstr ""
 "Wenn 'Wahr', werden alle Antworten des vernüpften Dienstes protokolliert."
 
+
 #: registry/models/security.py:412
 msgid "log response without active camouflage is not supported."
 msgstr "Antwort prokollieren ohne die Tarnung zu aktivieren ist nicht erlaubt."
+
 
 #: registry/models/security.py:430
 #, python-brace-format
@@ -3212,21 +4109,26 @@ msgstr ""
 "nicht deaktiviert werden. Alle erlaubten Operationen finden Sie <a href={url}"
 ">hier</a>."
 
+
 #: registry/models/security.py:447 registry/models/security.py:458
 msgid "the security proxy settings for this service."
 msgstr "Die Basis-URL des Dienstes."
+
 
 #: registry/models/security.py:484
 msgid "is test request"
 msgstr "ist Test-Anfrage"
 
+
 #: registry/models/security.py:485
 msgid "indicates if this request was processed in test-as-user mode"
 msgstr "zeigt an, ob diese Anfrage im Test-als-Nutzer-Modus verarbeitet wurde"
 
+
 #: registry/models/security.py:494
 msgid "test user"
 msgstr "Test-Nutzer"
+
 
 #: registry/models/security.py:495
 msgid "the user context used for testing; null if not a test request"
@@ -3234,11 +4136,13 @@ msgstr ""
 "der für den Test verwendete Nutzerkontext; null, wenn es keine Test-Anfrage "
 "ist"
 
-#: registry/models/service.py:157
+
+#: registry/models/service.py:158
 msgid "is active?"
 msgstr "Letzte Aktivitäten"
 
-#: registry/models/service.py:159
+
+#: registry/models/service.py:160
 msgid ""
 "Used to activate/deactivate the service. If it is deactivated, you cant "
 "request the service through the Mr. Map proxy."
@@ -3246,37 +4150,45 @@ msgstr ""
 "Genutzt um den Dienst zu aktivieren/deaktivieren. Wenn der Dienst "
 "deaktiviert ist, kann er nicht über MrMap angefragt werden."
 
-#: registry/models/service.py:174
+
+#: registry/models/service.py:175
 msgid "version"
 msgstr "OGC Version"
 
-#: registry/models/service.py:175
+
+#: registry/models/service.py:176
 msgid "the version of the service type as sem version"
 msgstr "Die Versionsnummer des Dienstes in sem-version"
 
-#: registry/models/service.py:180 registry/models/service.py:601
+
+#: registry/models/service.py:181 registry/models/service.py:605
 msgid "url"
 msgstr "URL"
 
-#: registry/models/service.py:181
+
+#: registry/models/service.py:182
 msgid "the base url of the service"
 msgstr "Die Basis-URL des Dienstes."
 
-#: registry/models/service.py:191
+
+#: registry/models/service.py:192
 msgid "update candidate"
 msgstr "Aktualisierungskandidat"
 
-#: registry/models/service.py:192
+
+#: registry/models/service.py:193
 msgid "this is the update candidate of this service."
 msgstr "dies ist der Aktualisierungskandidat dieses Dienstes."
 
-#: registry/models/service.py:211 registry/serializers/service.py:702
-#: registry/serializers/service.py:845 registry/serializers/service.py:1073
-#: registry/serializers/service.py:1254
+
+#: registry/models/service.py:212 registry/serializers/service.py:710
+#: registry/serializers/service.py:851 registry/serializers/service.py:1079
+#: registry/serializers/service.py:1265
 msgid "owner"
 msgstr "Besitzer"
 
-#: registry/models/service.py:213
+
+#: registry/models/service.py:214
 msgid ""
 "The organization which owns this resource; the rights on the registered "
 "service derive from it. Empty on resources stored before ownership was kept."
@@ -3285,7 +4197,8 @@ msgstr ""
 "registrierten Dienst leiten sich aus ihr ab. Leer bei Ressourcen, die "
 "gespeichert wurden, bevor die Eigentümerschaft geführt wurde."
 
-#: registry/models/service.py:544
+
+#: registry/models/service.py:548
 msgid ""
 "the step size the harvesting runs of this catalogue start with. A run which "
 "finished keeps it up to date with the size its pages answered with, so the "
@@ -3297,61 +4210,70 @@ msgstr ""
 "Seiten geantwortet haben, sodass der Katalog behält, was er mit einer "
 "einzelnen GetRecords-Anfrage nachweislich beantwortet."
 
-#: registry/models/service.py:590
+
+#: registry/models/service.py:594
 msgid "http method"
 msgstr "HTTP-Methode"
 
-#: registry/models/service.py:591
+
+#: registry/models/service.py:595
 msgid "the http method you can perform for this url"
 msgstr "Die HTTP-Methode, welche für diese URL genutzt werden kann."
 
-#: registry/models/service.py:596
+
+#: registry/models/service.py:600
 msgid "the operation you can perform with this url."
 msgstr "Die Operation die mit dieser URL genutzt werden kann."
 
-#: registry/models/service.py:602
+
+#: registry/models/service.py:606
 msgid "the url for this operation"
 msgstr "Die URL für diese Operation."
 
-#: registry/models/service.py:610
+
+#: registry/models/service.py:614
 msgid "all available mime types of the remote url"
 msgstr "Alle verfügbaren Medientypen für diese URL"
 
-#: registry/models/service.py:631
+
+#: registry/models/service.py:635
 msgid "related web map service"
 msgstr "Übergeordneter Dienst"
 
-#: registry/models/service.py:632
+
+#: registry/models/service.py:636
 msgid "the web map service for that this url can be used for."
 msgstr "Der Dienst für den diese URL genutzt wird."
 
-#: registry/models/service.py:651
+
+#: registry/models/service.py:655
 msgid "related web feature service"
 msgstr "Übergeordneter Dienst"
 
-#: registry/models/service.py:653
+
+#: registry/models/service.py:657
 msgid "the web feature service for that this url can be used for."
 msgstr "Der Dienst für den diese URL genutzt wird."
 
-#: registry/models/service.py:672
+
+#: registry/models/service.py:676
 msgid "related catalogue service"
 msgstr "Zugehöriger Dienst"
 
-#: registry/models/service.py:673
+
+#: registry/models/service.py:677
 msgid "the catalogue service for that this url can be used for."
 msgstr "Der Dienst für den diese URL genutzt wird."
 
-#: registry/models/service.py:696
-msgid "identifier"
-msgstr "Identifikator"
 
-#: registry/models/service.py:698
+#: registry/models/service.py:702
 msgid "this is a string which identifies the element on the remote service."
 msgstr ""
 "Dies ist eine Zeichenkette, welche das Element auf der Gegenseite "
 "identifiziert."
 
-#: registry/models/service.py:707
+
+#: registry/models/service.py:711
 msgid ""
 "bounding box shall be supplied regardless of what CRS the map server may "
 "support, but it may be approximate if the data are not natively in "
@@ -3365,23 +4287,28 @@ msgstr ""
 "Begrenzungsbox ist die Erleichterung geografische Suchen, ohne dass "
 "Koordinatentransformationen durch die Suchmaschine erforderlich sind."
 
-#: registry/models/service.py:721
+
+#: registry/models/service.py:725
 msgid "all reference systems which this element supports"
 msgstr "Alle Referenzsystem die dieses Element unterstützt."
 
-#: registry/models/service.py:730
+
+#: registry/models/service.py:734
 msgid "all time extents which are available for this layer."
 msgstr "alle Zeitbereiche, die für diese Ebene verfügbar sind."
 
-#: registry/models/service.py:833 registry/models/service.py:1090
+
+#: registry/models/service.py:837 registry/models/service.py:1094
 msgid "the extras service where this element is part of"
 msgstr "Die Extra-Dienste denen dieses Element angehört."
 
-#: registry/models/service.py:838 registry/serializers/service.py:142
+
+#: registry/models/service.py:842 registry/serializers/service.py:142
 msgid "is queryable"
 msgstr "Abfragbar"
 
-#: registry/models/service.py:840 registry/serializers/service.py:145
+
+#: registry/models/service.py:844 registry/serializers/service.py:145
 msgid ""
 "flag to signal if this layer provides factual information or not. Parsed "
 "from capabilities."
@@ -3389,11 +4316,13 @@ msgstr ""
 "Bit um zu signalisieren, ob die Ebene Sachinformationen liefert oder nicht. "
 "Aus dem Capabilities-XML übernommen."
 
-#: registry/models/service.py:847 registry/serializers/service.py:151
+
+#: registry/models/service.py:851 registry/serializers/service.py:151
 msgid "is opaque"
 msgstr "Durchsichtig"
 
-#: registry/models/service.py:849 registry/serializers/service.py:154
+
+#: registry/models/service.py:853 registry/serializers/service.py:154
 msgid ""
 "flag to signal if this layer support transparency content or not. Parsed "
 "from capabilities."
@@ -3401,22 +4330,26 @@ msgstr ""
 "Bit um zu signalisieren, ob die Ebene transparent geschaltet werden kann "
 "oder nicht. Aus dem Capabilities-XML übernommen."
 
-#: registry/models/service.py:856 registry/serializers/service.py:160
+
+#: registry/models/service.py:860 registry/serializers/service.py:160
 msgid "is cascaded"
 msgstr "Kaskadiert"
 
-#: registry/models/service.py:858 registry/serializers/service.py:163
+
+#: registry/models/service.py:862 registry/serializers/service.py:163
 msgid ""
 "WMS cascading allows to expose layers coming from other WMS servers as if "
 "they were local layers"
 msgstr ""
 "WMS kaskadieren erlaubt es, Ebenen aus anderen WMS diensten zu beziehen."
 
-#: registry/models/service.py:1098
+
+#: registry/models/service.py:1102
 msgid "output formats"
 msgstr "Ausgabeformate"
 
-#: registry/models/service.py:1100
+
+#: registry/models/service.py:1104
 msgid ""
 "This is a list of MIME types indicating the output formats that may be "
 "generated for a feature type.  If this optional element is not specified, "
@@ -3428,101 +4361,119 @@ msgstr ""
 "angegeben ist, dann werden alle für die GetFeature-Operation aufgelisteten "
 "Ergebnisformate angenommen die unterstützt werden."
 
-#: registry/models/service.py:1109
+
+#: registry/models/service.py:1113
 msgid "describe feature type"
 msgstr "Featuretyp bearbeiten"
 
-#: registry/models/service.py:1111
+
+#: registry/models/service.py:1115
 msgid "the fetched content of the download describe feature type document."
 msgstr "Der geladene Inhalt des heruntergeladenen Merkmaltypen."
 
-#: registry/models/service.py:1120
+
+#: registry/models/service.py:1124
 msgid "default reference system"
 msgstr "Standard-Referenzsystem"
 
-#: registry/models/service.py:1121
+
+#: registry/models/service.py:1125
 msgid "the default reference system for this feature type"
 msgstr "das Standard-Referenzsystem für diesen Featuretype"
 
-#: registry/models/service.py:1133 registry/models/service.py:1233
-#: registry/serializers/harvesting.py:182
-msgid "feature type"
-msgstr "Featuretype:"
 
-#: registry/models/service.py:1219
+#: registry/models/service.py:1223
 msgid "The maximum count this property is part of a feature type"
 msgstr "Die maximale Anzahl die dieses Attribut vorkommen kann"
 
-#: registry/models/service.py:1221
+
+#: registry/models/service.py:1225
 msgid "The minimum count this property is part of a feature type"
 msgstr "Die minimale Anzahl die dieses Attribut vorkommen kann"
 
-#: registry/models/service.py:1223
+
+#: registry/models/service.py:1227
 msgid "The identifing type name of the property"
 msgstr "Der identifizierende Typname der Eigenschaft"
 
-#: registry/models/service.py:1225
+
+#: registry/models/service.py:1229
 msgid "The concrete data type of this property"
 msgstr "Der konkrete Datentyp dieser Eigenschaft"
 
-#: registry/models/service.py:1234
+
+#: registry/models/service.py:1238
 msgid "related feature type of this property"
 msgstr "der zugehörige Featuretype dieser Eigenschaft"
 
-#: registry/models/service.py:1238
+
+#: registry/models/service.py:1242
 msgid "feature type property"
 msgstr "Featuretype-Eigenschaft"
 
-#: registry/models/service.py:1239
+
+#: registry/models/service.py:1243
 msgid "feature type properties"
 msgstr "Featuretype-Eigenschaften"
 
-#: registry/models/update.py:94
+
+#: registry/models/update.py:95
 msgid "this is the service which shall be updated"
 msgstr "dies ist der Dienst, der aktualisiert werden soll"
 
-#: registry/models/update.py:136
+
+#: registry/models/update.py:140
 msgid "Web Map Service Update Config"
 msgstr "Aktualisierungskonfiguration Web Map Service"
 
-#: registry/models/update.py:137
+
+#: registry/models/update.py:141
 msgid "Web Map Service Update Configs"
 msgstr "Aktualisierungskonfigurationen Web Map Service"
 
-#: registry/models/update.py:179
+
+#: registry/models/update.py:186
 msgid "Web Feature Service Update Config"
 msgstr "Aktualisierungskonfiguration Web Feature Service"
 
-#: registry/models/update.py:180
+
+#: registry/models/update.py:187
 msgid "Web Feature Service Update Configs"
 msgstr "Aktualisierungskonfigurationen Web Feature Service"
 
-#: registry/models/update.py:222
+
+#: registry/models/update.py:232
 msgid "Web Catalogue Service Update Config"
 msgstr "Aktualisierungskonfiguration Web Catalogue Service"
 
-#: registry/models/update.py:223
+
+#: registry/models/update.py:233
 msgid "Web Catalogue Service Update Configs"
 msgstr "Aktualisierungskonfigurationen Web Catalogue Service"
 
-#: registry/models/update.py:724
+
+#: registry/models/update.py:741
 msgid "Can only resume a job with status REVIEW_REQUIRED"
 msgstr ""
 "Nur eine Aufgabe mit dem Status REVIEW_REQUIRED kann fortgesetzt werden"
 
-#: registry/models/update.py:737
+
+#: registry/models/update.py:754
 msgid "the wms this job is running for"
 msgstr "der WMS, für den diese Aufgabe läuft"
 
-#: registry/models/update.py:743
+
+#: registry/models/update.py:760
 msgid "Web Map Service Update Job"
 msgstr "Aktualisierungsaufgabe Web Map Service"
 
-#: registry/models/update.py:744
+
+#: registry/models/update.py:761
 msgid "Web Map Service Update Jobs"
 msgstr "Aktualisierungsaufgaben Web Map Service"
 
-#: registry/models/update.py:1029
+
+#: registry/models/update.py:1046
 msgid ""
 "Cannot resume the job, because not all layers are updateable. Please review "
 "the layer mappings first."
@@ -3530,19 +4481,23 @@ msgstr ""
 "Die Aufgabe kann nicht fortgesetzt werden, da nicht alle Ebenen "
 "aktualisierbar sind. Bitte prüfen Sie zuerst die Ebenen-Zuordnungen."
 
-#: registry/models/update.py:1052
+
+#: registry/models/update.py:1069
 msgid "the WFS this job is running for"
 msgstr "der WFS, für den diese Aufgabe läuft"
 
-#: registry/models/update.py:1058
+
+#: registry/models/update.py:1075
 msgid "Web Feature Service Update Job"
 msgstr "Aktualisierungsaufgabe Web Feature Service"
 
-#: registry/models/update.py:1059
+
+#: registry/models/update.py:1076
 msgid "Web Feature Service Update Jobs"
 msgstr "Aktualisierungsaufgaben Web Feature Service"
 
-#: registry/models/update.py:1277
+
+#: registry/models/update.py:1294
 msgid ""
 "Cannot resume the job, because not all featuretypes are updateable. Please "
 "review the featuretype mappings first."
@@ -3550,27 +4505,33 @@ msgstr ""
 "Die Aufgabe kann nicht fortgesetzt werden, da nicht alle Featuretypes "
 "aktualisierbar sind. Bitte prüfen Sie zuerst die Featuretype-Zuordnungen."
 
-#: registry/models/update.py:1296
+
+#: registry/models/update.py:1313
 msgid "the CSW this job is running for"
 msgstr "der CSW, für den diese Aufgabe läuft"
 
-#: registry/models/update.py:1302
+
+#: registry/models/update.py:1319
 msgid "Web Catalogue Service Update Job"
 msgstr "Aktualisierungsaufgabe Web Catalogue Service"
 
-#: registry/models/update.py:1303
+
+#: registry/models/update.py:1320
 msgid "Web Catalogue Service Update Jobs"
 msgstr "Aktualisierungsaufgaben Web Catalogue Service"
 
-#: registry/models/update.py:1439
+
+#: registry/models/update.py:1456
 msgid "Layer Mapping"
 msgstr "Ebenen-Zuordnung"
 
-#: registry/models/update.py:1440
+
+#: registry/models/update.py:1457
 msgid "Layer Mappings"
 msgstr "Ebenen-Zuordnungen"
 
-#: registry/models/update.py:1446
+
+#: registry/models/update.py:1463
 msgid ""
 "A new layer can only be mapped once. Please adjust the layer mappings "
 "accordingly."
@@ -3578,15 +4539,18 @@ msgstr ""
 "Eine neue Ebene kann nur einmal zugeordnet werden. Bitte passen Sie die "
 "Ebenen-Zuordnungen entsprechend an."
 
-#: registry/models/update.py:1480
+
+#: registry/models/update.py:1497
 msgid "Feature Type Mapping"
 msgstr "Featuretype-Zuordnung"
 
-#: registry/models/update.py:1481
+
+#: registry/models/update.py:1498
 msgid "Feature Type Mappings"
 msgstr "Featuretype-Zuordnungen"
 
-#: registry/models/update.py:1487
+
+#: registry/models/update.py:1504
 msgid ""
 "A new feature type can only be mapped once. Please adjust the feature type "
 "mappings accordingly."
@@ -3594,7 +4558,8 @@ msgstr ""
 "Ein neuer Featuretype kann nur einmal zugeordnet werden. Bitte passen Sie "
 "die Featuretype-Zuordnungen entsprechend an."
 
-#: registry/querys/alerts.py:751
+
+#: registry/querys/alerts.py:812
 #, python-format
 msgid ""
 "The schedule \"%(schedule)s\" harvests this catalogue more often than a "
@@ -3605,7 +4570,8 @@ msgstr ""
 "Erntevorgang dauert: die abgeschlossenen Erntevorgänge dauerten "
 "durchschnittlich %(duration)s."
 
-#: registry/querys/alerts.py:817
+
+#: registry/querys/alerts.py:878
 #, python-format
 msgid ""
 "The %(type)s service %(pk)s names the capabilities document \"%(path)s\" "
@@ -3618,6 +4584,7 @@ msgstr ""
 "wieder her oder führen Sie den Aktualisierungsworkflow des Dienstes aus, der "
 "das Dokument erneut beim entfernten Dienst abruft und es als "
 "Aktualisierungskandidat bereitlegt."
+
 
 #: registry/querys/capacity.py:113
 msgid ""
@@ -3632,6 +4599,7 @@ msgstr ""
 "ausgelassen wird, ist aufgabenspezifisch und hängt von Nebenläufigkeits- und "
 "Sperrmechanismen ab, die diese Schätzung nicht überprüft."
 
+
 #: registry/querys/capacity.py:122
 msgid ""
 "no durable per-task worker events exist to sum: measuring worker slot "
@@ -3645,6 +4613,7 @@ msgstr ""
 "Kinder und Chord-Callbacks eingeschlossen -, das erst die Phase-2-"
 "Instrumentierung aus #1330 aufzeichnen wird"
 
+
 #: registry/querys/capacity.py:130
 msgid ""
 "queue wait needs the recorded pair of task enqueue and actual task start; "
@@ -3654,6 +4623,7 @@ msgstr ""
 "Einreihung der Aufgabe und tatsächlichem Start; beides wird in der "
 "Installation nicht aufgezeichnet, es existiert kein Paar, das man messen "
 "könnte"
+
 
 #: registry/querys/schedule_suggestions.py:109
 #, python-format
@@ -3674,14 +4644,17 @@ msgstr ""
 "verifizierten Daten, keine Garantie: sie nennt keinen freien Slot und keine "
 "erste Startzeit."
 
+
 #: registry/querys/schedule_suggestions.py:340
 #, python-format
 msgid "the deployment capacity snapshot is unavailable: %s"
 msgstr "der Kapazitäts-Snapshot der Installation ist nicht verfügbar: %s"
 
+
 #: registry/querys/schedule_suggestions.py:343
 msgid "the worker fleet could not be observed"
 msgstr "der Worker-Bestand konnte nicht beobachtet werden"
+
 
 #: registry/querys/schedule_suggestions.py:345
 #, python-format
@@ -3692,10 +4665,12 @@ msgstr ""
 "der Kapazitäts-Snapshot beantwortet keinen Eintrag für die Warteschlange "
 "\"%(queue)s\" dieses Zeitplans"
 
+
 #: registry/querys/schedule_suggestions.py:348
 #, python-format
 msgid "the \"%(queue)s\" queue is in state \"%(status)s\""
 msgstr "die Warteschlange \"%(queue)s\" ist im Zustand \"%(status)s\""
+
 
 #: registry/querys/schedule_suggestions.py:351
 #, python-format
@@ -3707,12 +4682,14 @@ msgstr ""
 "periodischen Kosten oder ihre in Frage kommenden Worker-Slots sind nicht "
 "gemessen"
 
+
 #: registry/querys/schedule_suggestions.py:356
 #, python-format
 msgid "the periodic demand of the \"%(queue)s\" queue is only partially costed"
 msgstr ""
 "der periodische Bedarf der Warteschlange \"%(queue)s\" ist nur kostenbezogen "
 "teilweise erfasst"
+
 
 #: registry/querys/schedule_suggestions.py:361
 #, python-format
@@ -3723,6 +4700,7 @@ msgstr ""
 "für die Warteschlange \"%(queue)s\" wurden im Kostenfenster keine "
 "Stichproben von Aufgaben im Endzustand gemessen"
 
+
 #: registry/querys/schedule_suggestions.py:364
 #, python-format
 msgid ""
@@ -3732,11 +4710,13 @@ msgstr ""
 "der Kapazitäts-Snapshot beantwortet kein Sekunden-Histogramm für die "
 "Warteschlange \"%(queue)s\""
 
+
 #: registry/querys/schedule_suggestions.py:538
 msgid "the capacity snapshot answers no usable horizon for its histograms"
 msgstr ""
 "der Kapazitäts-Snapshot beantwortet keinen brauchbaren Horizont für seine "
 "Histogramme"
+
 
 #: registry/querys/schedule_suggestions.py:577
 msgid ""
@@ -3746,21 +4726,26 @@ msgstr ""
 "der bewertete Horizont liegt außerhalb des Nachweisfensters des Kapazitäts-"
 "Snapshots"
 
+
 #: registry/serializers/harvesting.py:33
 msgid "The internal MrMap catalogue cannot be harvested."
 msgstr "Der interne MrMap-Katalog darf nicht geharvestet werden."
+
 
 #: registry/serializers/harvesting.py:48 registry/serializers/update.py:422
 msgid "Catalogue Service"
 msgstr "Katalogdienst"
 
+
 #: registry/serializers/harvesting.py:49
 msgid "the catalogue service for that this configuration is."
 msgstr "der Katalogdienst, für den diese Konfiguration ist."
 
+
 #: registry/serializers/harvesting.py:55
 msgid "next run at"
 msgstr "Nächster Lauf"
+
 
 #: registry/serializers/harvesting.py:57
 msgid ""
@@ -3773,9 +4758,11 @@ msgstr ""
 "dass ein Zeitplan überfällig ist. Ein Zeitplan, der deaktiviert oder "
 "abgelaufen ist oder keinen Crontab hat, beantwortet nichts."
 
+
 #: registry/serializers/harvesting.py:63
 msgid "last run at"
 msgstr "Letzter Lauf"
+
 
 #: registry/serializers/harvesting.py:65
 msgid "the moment this schedule last fired; nothing, while it never fired."
@@ -3783,13 +4770,16 @@ msgstr ""
 "der Zeitpunkt, an dem dieser Zeitplan zuletzt ausgelöst wurde; nichts, "
 "solange er nie ausgelöst wurde."
 
+
 #: registry/serializers/harvesting.py:70
 msgid "total run count"
 msgstr "Gesamtanzahl der Läufe"
 
+
 #: registry/serializers/harvesting.py:71
 msgid "how often this schedule fired in all."
 msgstr "wie oft dieser Zeitplan insgesamt ausgelöst wurde."
+
 
 #: registry/serializers/harvesting.py:140
 msgid ""
@@ -3799,9 +4789,11 @@ msgstr ""
 "der sammelnde Hintergrundprozess, der diese Referenz geplant hat; null bei "
 "den Zeilen eines Erntelaufs"
 
+
 #: registry/serializers/harvesting.py:192
 msgid "retry"
 msgstr "Wiederholung"
+
 
 #: registry/serializers/harvesting.py:194
 msgid ""
@@ -3812,6 +4804,7 @@ msgstr ""
 "nur eine fehlgeschlagene Referenz einer Registrierung, die nicht selbst "
 "fehlgeschlagen oder abgebrochen ist"
 
+
 #: registry/serializers/harvesting.py:216
 msgid ""
 "Only the references of a registration are retried here; the files of a "
@@ -3820,6 +4813,7 @@ msgstr ""
 "Hier werden nur die Referenzen einer Registrierung wiederholt; die Dateien "
 "eines Erntelaufs werden mit ihrem Lauf neu eingeplant."
 
+
 #: registry/serializers/harvesting.py:221
 msgid ""
 "Only a reference which failed can be retried; this one is still planned or "
@@ -3827,6 +4821,7 @@ msgid ""
 msgstr ""
 "Nur eine fehlgeschlagene Referenz kann wiederholt werden; diese ist noch "
 "geplant oder wird gerade bearbeitet."
+
 
 #: registry/serializers/harvesting.py:226
 msgid ""
@@ -3837,6 +4832,7 @@ msgstr ""
 "fehlgeschlagenen Referenzen sind mit ihm entfallen und können nicht "
 "wiederholt werden."
 
+
 #: registry/serializers/harvesting.py:231
 msgid ""
 "A run which failed or was aborted is not reopened for the retry of its "
@@ -3845,9 +4841,11 @@ msgstr ""
 "Ein fehlgeschlagener oder abgebrochener Lauf wird für die Wiederholung "
 "seiner Referenzen nicht wieder eröffnet."
 
+
 #: registry/serializers/harvesting.py:327
 msgid "records per minute"
 msgstr "Datensätze pro Minute"
+
 
 #: registry/serializers/harvesting.py:329
 msgid ""
@@ -3866,9 +4864,11 @@ msgstr ""
 "deren Datensätze verteilt: die Zahl vergleicht Schrittgrößen miteinander, "
 "sie ist kein Versprechen über einen einzelnen Lauf."
 
+
 #: registry/serializers/harvesting.py:338
 msgid "elapsed seconds"
 msgstr "verstrichene Sekunden"
+
 
 #: registry/serializers/harvesting.py:340
 msgid ""
@@ -3885,9 +4885,11 @@ msgstr ""
 "erste Zeile seiner Historie; ein Lauf, der zu keinem beantwortbaren Moment "
 "angelegt wurde, beantwortet nichts."
 
+
 #: registry/serializers/harvesting.py:347
 msgid "records per minute so far"
 msgstr "Datensätze pro Minute bisher"
+
 
 #: registry/serializers/harvesting.py:349
 msgid ""
@@ -3905,9 +4907,11 @@ msgstr ""
 "er misst, ist der beobachtete Lauf, nicht die Größe der Seiten, mit der eine "
 "Ernte fragt."
 
+
 #: registry/serializers/harvesting.py:356
 msgid "estimated seconds remaining"
 msgstr "geschätzte verbleibende Sekunden"
+
 
 #: registry/serializers/harvesting.py:358
 msgid ""
@@ -3924,9 +4928,11 @@ msgstr ""
 "bekannt sind, der noch nichts getan hat oder der geschlossen ist, "
 "beantwortet nichts, weil dann nichts bekannt oder nichts übrig ist."
 
+
 #: registry/serializers/harvesting.py:365
 msgid "expected done at"
 msgstr "voraussichtliches Ende"
+
 
 #: registry/serializers/harvesting.py:367
 msgid ""
@@ -3937,6 +4943,7 @@ msgstr ""
 "Der Moment, in dem dieser Lauf voraussichtlich enden wird: seine "
 "`estimatedSecondsRemaining` addiert auf den Moment der Anfrage. Wo keine "
 "Schätzung beantwortet wird, wird auch kein Ende beantwortet."
+
 
 #: registry/serializers/harvesting.py:379
 msgid ""
@@ -3950,13 +4957,16 @@ msgstr ""
 "Watchdogs zuvor. Ein Lauf, der importiert, beantwortet nichts, und was der "
 "Watchdog gegen den Stillstand getan hat, steht im Ernteprotokoll des Laufs."
 
+
 #: registry/serializers/harvesting.py:428
 msgid "There is an existing running harvesting job for this service."
 msgstr "Für diesen Dienst existiert eine laufende Ernteaufgabe."
 
+
 #: registry/serializers/harvesting.py:478
 msgid "has extended description"
 msgstr "hat erweiterte Beschreibung"
+
 
 #: registry/serializers/harvesting.py:480
 msgid ""
@@ -3966,33 +4976,41 @@ msgstr ""
 "ob dieser Protokolleintrag eine gespeicherte Antwort hinter sich hat; der "
 "Inhalt der Datei wird am Eintrag selbst beantwortet, nie in einer Liste"
 
+
 #: registry/serializers/mapcontext.py:28
 msgid "tree id"
 msgstr "Baum-ID"
+
 
 #: registry/serializers/mapcontext.py:33
 msgid "parent"
 msgstr "übergeordneter Eintrag"
 
+
 #: registry/serializers/mapcontext.py:34
 msgid "the parent of this node"
 msgstr "der übergeordnete Eintrag dieses Knotens"
+
 
 #: registry/serializers/mapcontext.py:38
 msgid "mptt left value"
 msgstr "mptt-Linkswert"
 
+
 #: registry/serializers/mapcontext.py:42
 msgid "mptt right value"
 msgstr "mptt-Rechtswert"
+
 
 #: registry/serializers/mapcontext.py:46
 msgid "mptt depth value"
 msgstr "mptt-Tiefenwert"
 
+
 #: registry/serializers/mapcontext.py:56
 msgid "position"
 msgstr "Beschreibung"
+
 
 #: registry/serializers/mapcontext.py:58
 msgid "the tree position of the node where it should be moved to"
@@ -4000,70 +5018,98 @@ msgstr ""
 "Die Position innerhalb einer Ebene im Baum, auf die der Knoten verschoben "
 "werden soll."
 
+
 #: registry/serializers/mapcontext.py:80
 msgid "root node can not be moved"
 msgstr "Wurzelknoten kann nicht verschoben werden"
+
 
 #: registry/serializers/mapcontext.py:91
 msgid "position index out of range"
 msgstr "Positionsindex nicht innerhalb des zulässigen Bereichs."
 
+
 #: registry/serializers/metadata.py:69
 msgid "The source document must be sent as the document text."
 msgstr "Das Quelldokument muss als Dokumenttext gesendet werden."
+
 
 #: registry/serializers/metadata.py:233
 msgid "the end of a period must not be before its begin"
 msgstr "das Ende eines Zeitraums darf nicht vor seinem Beginn liegen"
 
+
 #: registry/serializers/metadata.py:237
 msgid "a relative extent names no begin nor end"
 msgstr "ein relativer Zeitraum nennt weder Beginn noch Ende"
 
+
 #: registry/serializers/metadata.py:421
 msgid "This field is answered by the server and can not be written."
-msgstr "Dieses Feld wird vom Server beantwortet und kann nicht geschrieben werden."
+msgstr ""
+"Dieses Feld wird vom Server beantwortet und kann nicht geschrieben werden."
+
 
 #: registry/serializers/metadata.py:445
 #, python-format
 msgid "A relation couples one described element; it names '%s'."
 msgstr "Eine Verknüpfung beschreibt ein einziges Element; sie nennt '%s'."
 
+
 #: registry/serializers/metadata.py:449
 msgid ""
 "A relation couples a metadata record; neither datasetMetadata nor "
 "serviceMetadata was given."
-msgstr "Eine Verknüpfung koppelt einen Metadatensatz; weder datasetMetadata noch serviceMetadata wurde übermittelt."
+msgstr ""
+"Eine Verknüpfung koppelt einen Metadatensatz; weder datasetMetadata noch "
+"serviceMetadata wurde übermittelt."
+
 
 #: registry/serializers/metadata.py:453
 msgid ""
 "A relation couples two metadata records or one element with one metadata "
 "record; it names both records and an element."
-msgstr "Eine Verknüpfung koppelt zwei Metadatensätze oder ein Element mit einem Metadatensatz; sie nennt beide Metadatensätze und ein Element."
+msgstr ""
+"Eine Verknüpfung koppelt zwei Metadatensätze oder ein Element mit einem "
+"Metadatensatz; sie nennt beide Metadatensätze und ein Element."
+
 
 #: registry/serializers/metadata.py:460
 msgid ""
 "A relation couples its metadata record to a described element or to the "
 "other kind of metadata record; it names neither."
-msgstr "Eine Verknüpfung koppelt ihren Metadatensatz an ein beschriebenes Element oder an die andere Art von Metadatensatz; sie nennt keines von beiden."
+msgstr ""
+"Eine Verknüpfung koppelt ihren Metadatensatz an ein beschriebenes Element "
+"oder an die andere Art von Metadatensatz; sie nennt keines von beiden."
+
 
 #: registry/serializers/metadata.py:467
 msgid ""
 "A dataset metadata record is coupled to a layer or a feature type, not to a "
 "whole service."
-msgstr "Ein Metadatensatz eines Datensatzes wird an eine Ebene oder einen Merkmalstyp gekoppelt, nicht an einen ganzen Dienst."
+msgstr ""
+"Ein Metadatensatz eines Datensatzes wird an eine Ebene oder einen "
+"Merkmalstyp gekoppelt, nicht an einen ganzen Dienst."
+
 
 #: registry/serializers/metadata.py:478
 msgid ""
 "Writing a relation requires the change permission over one of the records it "
 "couples, and the view permission over every end."
-msgstr "Das Schreiben einer Verknüpfung verlangt die Bearbeiten-Berechtigung für einen der gekoppelten Metadatensätze und die Ansehen-Berechtigung für jedes Ende."
+msgstr ""
+"Das Schreiben einer Verknüpfung verlangt die Bearbeiten-Berechtigung für "
+"einen der gekoppelten Metadatensätze und die Ansehen-Berechtigung für jedes "
+"Ende."
+
 
 #: registry/serializers/metadata.py:526
 msgid ""
 "The service record's document could not be published; the relation is "
 "refused and nothing changed."
-msgstr "Das Dokument des Dienstdatensatzes konnte nicht veröffentlicht werden; die Verknüpfung wird abgelehnt und nichts wurde geändert."
+msgstr ""
+"Das Dokument des Dienstdatensatzes konnte nicht veröffentlicht werden; die "
+"Verknüpfung wird abgelehnt und nichts wurde geändert."
+
 
 #: registry/serializers/metadata.py:804
 msgid ""
@@ -4075,6 +5121,7 @@ msgstr ""
 "gespeicherten Feldern nicht neu erzeugt werden; die Schreiboperation wird "
 "abgelehnt, damit das ausgelieferte Dokument dem Datensatz nie widerspricht."
 
+
 #: registry/serializers/metadata.py:826
 msgid ""
 "The submitted source document could not be published as the record's "
@@ -4084,13 +5131,16 @@ msgstr ""
 "veröffentlicht werden; die Schreiboperation wird abgelehnt und nichts wurde "
 "geändert."
 
+
 #: registry/serializers/metadata.py:868
 msgid "This field is read-only and can not be written."
 msgstr "Dieses Feld ist schreibgeschützt und kann nicht geschrieben werden."
 
+
 #: registry/serializers/metadata.py:911
 msgid "The file identifier must be a text."
 msgstr "Der Dateienidentifikator muss ein Text sein."
+
 
 #: registry/serializers/metadata.py:921
 #, python-format
@@ -4101,6 +5151,7 @@ msgstr ""
 "Der Dateienidentifikator ist zu lang; er darf höchstens %(max_length)s "
 "Zeichen enthalten."
 
+
 #: registry/serializers/metadata.py:928
 msgid ""
 "A record with this file identifier already exists. The file identifier is "
@@ -4109,6 +5160,7 @@ msgstr ""
 "Ein Datensatz mit diesem Dateienidentifikator existiert bereits. Der "
 "Dateienidentifikator ist die Kennung des Datensatzes in seinem ISO-Dokument "
 "und muss eindeutig sein."
+
 
 #: registry/serializers/metadata.py:965
 msgid ""
@@ -4120,6 +5172,7 @@ msgstr ""
 "Dokument hat keine beschreibbare Zuordnung dafür; diese Schreiboperation "
 "würde das ausgelieferte Dokument hinter dem Datensatz zurücklassen."
 
+
 #: registry/serializers/metadata.py:1009
 msgid ""
 "A created record receives its first document from its fields; the raw source "
@@ -4127,6 +5180,7 @@ msgid ""
 msgstr ""
 "Ein neu erzeugter Datensatz erhält sein erstes Dokument aus seinen Feldern; "
 "das rohe Quelldokument wird auf einen bestehenden Datensatz geschrieben."
+
 
 #: registry/serializers/metadata.py:1028
 msgid ""
@@ -4137,6 +5191,7 @@ msgstr ""
 "Datensatzes; es muss für sich allein, ohne weitere Attribute, gesendet "
 "werden."
 
+
 #: registry/serializers/metadata.py:1040
 #, python-format
 msgid ""
@@ -4145,6 +5200,7 @@ msgid ""
 msgstr ""
 "Das Quelldokument ist nicht wohlgeformtes XML (Zeile %(line)s, Spalte "
 "%(column)s)."
+
 
 #: registry/serializers/metadata.py:1052
 msgid ""
@@ -4157,6 +5213,7 @@ msgstr ""
 "fileIdentifier, mit einem parsebaren dateStamp – als die Art von ISO-19139-"
 "Dokument, als die der Datensatz geführt wird."
 
+
 #: registry/serializers/metadata.py:1090
 msgid ""
 "The profile of this record names structural rules which this version can not "
@@ -4165,6 +5222,7 @@ msgstr ""
 "Das Profil dieses Datensatzes nennt strukturelle Regeln, die diese Version "
 "nicht auswerten kann; die Schreiboperation wird abgelehnt, statt die "
 "Überprüfung zu überspringen."
+
 
 #: registry/serializers/metadata.py:1143
 msgid ""
@@ -4175,37 +5233,46 @@ msgstr ""
 "sein ISO-Dokument ausgewertet werden; die Schreiboperation wird abgelehnt, "
 "statt die Überprüfung zu überspringen."
 
+
 #: registry/serializers/monitoring.py:61
 msgid "monitoring setting"
 msgstr "Monitoring-Einstellung"
+
 
 #: registry/serializers/monitoring.py:63
 msgid "the setting which to used for this run."
 msgstr "die Einstellung, die für diesen Lauf verwendet wurde."
 
+
 #: registry/serializers/monitoring.py:117 registry/serializers/update.py:51
 msgid "the schedule interval for this setting (e.g. '*/5 * * * *')."
 msgstr "das Planungsintervall für diese Einstellung (z. B. '*/5 * * * *')."
+
 
 #: registry/serializers/monitoring.py:119 registry/serializers/update.py:49
 msgid "schedule interval"
 msgstr "Planungsintervall"
 
+
 #: registry/serializers/monitoring.py:134 registry/serializers/update.py:74
 msgid "the web map service for that this settings are."
 msgstr "der Web Map Service, für den diese Einstellungen sind."
+
 
 #: registry/serializers/monitoring.py:167
 msgid "results for get capabilities requests"
 msgstr "Ergebnisse für GetCapabilities-Anfragen"
 
+
 #: registry/serializers/monitoring.py:169
 msgid "Get Capabilities Probe Results"
 msgstr "GetCapabilities-Überprüfungsergebnisse"
 
+
 #: registry/serializers/monitoring.py:171
 msgid "false if any probe has failed"
 msgstr "false, wenn eine Überprüfung fehlgeschlagen ist"
+
 
 #: registry/serializers/monitoring.py:183
 #: registry/serializers/monitoring.py:393
@@ -4213,61 +5280,76 @@ msgstr "false, wenn eine Überprüfung fehlgeschlagen ist"
 msgid "Success"
 msgstr "Erfolgreich"
 
+
 #: registry/serializers/monitoring.py:203
 msgid "Get Map Probe Results"
 msgstr "GetMap-Überprüfungsergebnisse"
+
 
 #: registry/serializers/monitoring.py:204
 msgid "results for get map requests"
 msgstr "Ergebnisse für GetMap-Anfragen"
 
+
 #: registry/serializers/monitoring.py:351 registry/serializers/update.py:93
 msgid "the web feature service for that this settings are."
 msgstr "der Web Feature Service, für den diese Einstellungen sind."
+
 
 #: registry/serializers/monitoring.py:413
 msgid "Get Feature Probe Results"
 msgstr "GetFeature-Überprüfungsergebnisse"
 
+
 #: registry/serializers/monitoring.py:414
 msgid "results for get feature requests"
 msgstr "Ergebnisse für GetFeature-Anfragen"
+
 
 #: registry/serializers/monitoring.py:467
 msgid "the feature types which shall be requested."
 msgstr "die Featuretypes, die angefragt werden sollen."
 
+
 #: registry/serializers/monitoring.py:472
 msgid "reference system"
 msgstr "Referenzsystem"
+
 
 #: registry/serializers/monitoring.py:473
 msgid "the reference system of the requested features."
 msgstr "das Referenzsystem der angefragten Features."
 
+
 #: registry/serializers/monitoring.py:495
 msgid "the run which executed the probe."
 msgstr "der Lauf, der die Überprüfung ausgeführt hat."
+
 
 #: registry/serializers/monitoring.py:497
 msgid "monitoring run"
 msgstr "Monitoring-Lauf"
 
+
 #: registry/serializers/monitoring.py:570 registry/serializers/update.py:113
 msgid "the catalogue service for that this settings are."
 msgstr "der Katalogdienst, für den diese Einstellungen sind."
+
 
 #: registry/serializers/monitoring.py:632
 msgid "Get Records Probe Results"
 msgstr "GetRecords-Überprüfungsergebnisse"
 
+
 #: registry/serializers/monitoring.py:633
 msgid "results for get records requests"
 msgstr "Ergebnisse für GetRecords-Anfragen"
 
+
 #: registry/serializers/schedule_warnings.py:135
 msgid "schedule warnings"
 msgstr "Warnungen zum Zeitplan"
+
 
 #: registry/serializers/schedule_warnings.py:137
 msgid ""
@@ -4284,6 +5366,7 @@ msgstr ""
 "wenn der Zeitplan keine Aufmerksamkeit braucht. Eine Warnung blockiert das "
 "Speichern nie."
 
+
 #: registry/serializers/scheduling.py:50
 msgid ""
 "Invalid timezone - expected an IANA timezone name or a UTC offset like UTC+2"
@@ -4291,35 +5374,43 @@ msgstr ""
 "Ungültige Zeitzone - erwartet wird ein IANA-Zonenname oder ein UTC-Offset "
 "wie UTC+2"
 
+
 #: registry/serializers/scheduling.py:56
 msgid "Invalid crontab - the fields are no schedule Celery can run"
 msgstr ""
 "Ungültiger Crontab - die Felder ergeben keinen Zeitplan, den Celery "
 "ausführen kann"
 
+
 #: registry/serializers/scheduling.py:109
 msgid "the periodic operation the setting schedules."
 msgstr "die periodische Operation, die die Einstellung plant."
+
 
 #: registry/serializers/scheduling.py:113
 msgid "service kind"
 msgstr "Dienstart"
 
+
 #: registry/serializers/scheduling.py:114
 msgid "the kind of the service the setting belongs to."
 msgstr "die Art des Dienstes, zu dem die Einstellung gehört."
+
 
 #: registry/serializers/scheduling.py:117
 msgid "service id"
 msgstr "Dienst-Id"
 
+
 #: registry/serializers/scheduling.py:118
 msgid "the service the proposed setting would schedule."
 msgstr "der Dienst, den die vorgeschlagene Einstellung planen würde."
 
+
 #: registry/serializers/scheduling.py:122
 msgid "setting id"
 msgstr "Einstellungs-Id"
+
 
 #: registry/serializers/scheduling.py:123
 msgid "the setting being edited; absent previews a new one."
@@ -4327,9 +5418,11 @@ msgstr ""
 "die bearbeitete Einstellung; ohne sie wird eine neue in der Vorschau "
 "betrachtet."
 
+
 #: registry/serializers/scheduling.py:127
 msgid "scheduling"
 msgstr "Zeitplanung"
+
 
 #: registry/serializers/scheduling.py:129
 msgid ""
@@ -4339,9 +5432,11 @@ msgstr ""
 "der vorgeschlagene Crontab: fünf Felder \"Minute Stunde Tag des Monats Monat "
 "Wochentag\", mit dem Zeitzonensuffix, das das Harvesting-Formular schreibt."
 
+
 #: registry/serializers/scheduling.py:135
 msgid "timezone"
 msgstr "Zeitzone"
+
 
 #: registry/serializers/scheduling.py:137
 msgid ""
@@ -4351,37 +5446,46 @@ msgstr ""
 "die Zeitzone, in der der Crontab läuft; ohne Angabe die der aktuellen "
 "Planung, sonst UTC."
 
+
 #: registry/serializers/scheduling.py:142
 msgid "enabled"
 msgstr "aktiviert"
+
 
 #: registry/serializers/scheduling.py:143
 msgid "whether the proposed schedule dispatches."
 msgstr "ob der vorgeschlagene Zeitplan auslöst."
 
+
 #: registry/serializers/scheduling.py:147
 msgid "one off"
 msgstr "einmalig"
+
 
 #: registry/serializers/scheduling.py:148
 msgid "whether the setting fires only once."
 msgstr "ob die Einstellung nur einmal auslöst."
 
+
 #: registry/serializers/scheduling.py:152
 msgid "start time"
 msgstr "Startzeit"
+
 
 #: registry/serializers/scheduling.py:153
 msgid "the earliest moment the schedule may dispatch."
 msgstr "der früheste Zeitpunkt, zu dem der Zeitplan auslösen darf."
 
+
 #: registry/serializers/scheduling.py:157
 msgid "expires"
 msgstr "läuft ab"
 
+
 #: registry/serializers/scheduling.py:158
 msgid "the moment after which the schedule stops dispatching."
 msgstr "der Zeitpunkt, nach dem der Zeitplan nicht mehr auslöst."
+
 
 #: registry/serializers/scheduling.py:184
 msgid ""
@@ -4391,6 +5495,7 @@ msgstr ""
 "Ein neuer Zeitplan benötigt den Crontab, den er vorschlägt; nur eine "
 "vorhandene Einstellung kann ohne ihn in der Vorschau betrachtet werden."
 
+
 #: registry/serializers/service.py:60
 msgid ""
 "the organization which owns this service; empty on services registered "
@@ -4399,77 +5504,96 @@ msgstr ""
 "die Organisation, der dieser Dienst gehört; leer bei Diensten, die "
 "registriert wurden, bevor die Eigentümerschaft gespeichert wurde"
 
+
 #: registry/serializers/service.py:69
 msgid "the web map service, where this operation url is part of."
 msgstr "der Web Map Service, zu dem diese Operations-URL gehört."
+
 
 #: registry/serializers/service.py:87
 msgid "is secured"
 msgstr "ist abgesichert"
 
+
 #: registry/serializers/service.py:89
 msgid "is spatial secured"
 msgstr "ist räumlich abgesichert"
+
 
 #: registry/serializers/service.py:104
 msgid "the web map service, where this layer is part of."
 msgstr "Die Extra-Dienste denen dieses Element angehört."
 
+
 #: registry/serializers/service.py:110
 msgid "keywords help to find layers by matching keywords."
 msgstr "Schlagwörter helfen, um Ebenen anhand gleicher zu finden."
 
-#: registry/serializers/service.py:119 registry/serializers/service.py:929
+
+#: registry/serializers/service.py:119 registry/serializers/service.py:935
 msgid "related dataset metadata objects"
 msgstr "zugehörige Datensatz-Metadatenobjekte"
+
 
 #: registry/serializers/service.py:128
 msgid "bbox_l_l"
 msgstr "bbox"
 
+
 #: registry/serializers/service.py:129 registry/serializers/service.py:136
 msgid "this is the spatial extent of the layer."
 msgstr "Dies ist die räumliche Ausdehnung der Ebene."
+
 
 #: registry/serializers/service.py:135
 msgid "bbox"
 msgstr "bbox"
 
+
 #: registry/serializers/service.py:169
 msgid "minimal scale"
 msgstr "Minimale Skalierung"
+
 
 #: registry/serializers/service.py:171
 msgid "the minimum scale value."
 msgstr "minimaler Maßstabswert"
 
+
 #: registry/serializers/service.py:174
 msgid "maximum scale"
 msgstr "maximaler Maßstabswert"
+
 
 #: registry/serializers/service.py:176
 msgid "the maximum scale value."
 msgstr "maximaler Maßstabswert"
 
+
 #: registry/serializers/service.py:179
 msgid "available reference systems of this layer."
 msgstr "Alle Referenzsystem die dieses Element unterstützt."
+
 
 #: registry/serializers/service.py:185
 msgid "time extents"
 msgstr "Zeitbereiche"
 
+
 #: registry/serializers/service.py:186
 msgid "available time extents of this layer."
 msgstr "verfügbare Zeitbereiche dieser Ebene."
+
 
 #: registry/serializers/service.py:192
 msgid "styles"
 msgstr "Style"
 
+
 #: registry/serializers/service.py:193
 msgid "available styles of this layer."
 msgstr "verfügbare Stile dieser Ebene."
+
 
 #: registry/serializers/service.py:202
 msgid "true is the layer is spatial secured by a allowed operation object."
@@ -4477,50 +5601,62 @@ msgstr ""
 "true, wenn die Ebene durch ein erlaubtes Operationsobjekt räumlich "
 "abgesichert ist."
 
-#: registry/serializers/service.py:206 registry/serializers/service.py:998
+
+#: registry/serializers/service.py:206 registry/serializers/service.py:1004
 msgid "capabilities url"
 msgstr "Capabilities URL"
+
 
 #: registry/serializers/service.py:208
 msgid "the url of the capabilities document which advertises only this layer."
 msgstr "Die URL des Capabilities Dokuments, das nur diese Ebene anbietet."
 
+
 #: registry/serializers/service.py:278
 msgid "has alert"
 msgstr "Aufmerksamkeit erforderlich"
+
 
 #: registry/serializers/service.py:279
 msgid "true if any state of the service needs attention"
 msgstr "true, wenn ein Zustand des Dienstes die Aufmerksamkeit benötigt"
 
+
 #: registry/serializers/service.py:283
 msgid "monitoring failed"
 msgstr "Monitoring fehlgeschlagen"
+
 
 #: registry/serializers/service.py:285
 msgid "true if the last monitoring run of the service reported a failure"
 msgstr ""
 "true, wenn der letzte Monitoring-Lauf des Dienstes eine Störung gemeldet hat"
 
+
 #: registry/serializers/service.py:288
 msgid "monitoring failed at"
 msgstr "Monitoring fehlgeschlagen am"
+
 
 #: registry/serializers/service.py:290
 msgid "the point in time the last monitoring run of the service was done"
 msgstr "der Zeitpunkt, an dem der letzte Monitoring-Lauf des Dienstes endete"
 
+
 #: registry/serializers/service.py:294
 msgid "update review required"
 msgstr "Aktualisierung benötigt Prüfung"
+
 
 #: registry/serializers/service.py:296
 msgid "true if an update of the service waits for a decision about it"
 msgstr "true, wenn eine Aktualisierung des Dienstes auf ihre Prüfung wartet"
 
+
 #: registry/serializers/service.py:299
 msgid "update review required at"
 msgstr "Aktualisierung benötigt Prüfung am"
+
 
 #: registry/serializers/service.py:301
 msgid "the point in time the update which waits for a decision was made"
@@ -4528,26 +5664,32 @@ msgstr ""
 "der Zeitpunkt, an dem die Aktualisierung, die auf ihre Prüfung wartet, "
 "erstellt wurde"
 
+
 #: registry/serializers/service.py:304
 msgid "update failed"
 msgstr "Aktualisierung fehlgeschlagen"
+
 
 #: registry/serializers/service.py:306
 msgid "true if the last update of the service came back broken"
 msgstr "true, wenn die letzte Aktualisierung des Dienstes fehlgeschlagen ist"
 
+
 #: registry/serializers/service.py:309
 msgid "update failed at"
 msgstr "Aktualisierung fehlgeschlagen am"
+
 
 #: registry/serializers/service.py:311
 msgid "the point in time the last update of the service was made"
 msgstr ""
 "der Zeitpunkt, an dem die letzte Aktualisierung des Dienstes erstellt wurde"
 
+
 #: registry/serializers/service.py:324
 msgid "monitoring failed run"
 msgstr "fehlgeschlagener Monitoring-Lauf"
+
 
 #: registry/serializers/service.py:326
 msgid ""
@@ -4557,9 +5699,11 @@ msgstr ""
 "der Monitoring-Lauf, der den Fehler gemeldet hat, beantwortet als seine "
 "Kennung und nichts, wenn der Dienst beim Monitoring nichts zu beachten hat"
 
+
 #: registry/serializers/service.py:332
 msgid "update review job"
 msgstr "Job der ausstehenden Aktualisierung"
+
 
 #: registry/serializers/service.py:334
 msgid ""
@@ -4571,9 +5715,11 @@ msgstr ""
 "seine Kennung und nichts, wenn der Dienst nur wegen einer hängen gebliebenen "
 "Aktualisierung auf eine Entscheidung wartet"
 
+
 #: registry/serializers/service.py:340
 msgid "update failed job"
 msgstr "fehlgeschlagener Aktualisierungsjob"
+
 
 #: registry/serializers/service.py:342
 msgid ""
@@ -4584,9 +5730,11 @@ msgstr ""
 "Kennung und nichts, wenn die letzte Aktualisierung des Dienstes nicht "
 "fehlgeschlagen ist"
 
+
 #: registry/serializers/service.py:431
 msgid "visibility"
 msgstr "Sichtbarkeit"
+
 
 #: registry/serializers/service.py:433
 msgid ""
@@ -4601,11 +5749,13 @@ msgstr ""
 "Zustand, in dem jede neue Ressource beginnt - und eingeschränkt bedeutet "
 "weder noch; beschreibbar sind nur öffentlich und organisationsintern"
 
+
 #: registry/serializers/service.py:485
 msgid "The publish permission of this resource is required to make it public."
 msgstr ""
 "Die Veröffentlichen-Berechtigung für diese Ressource ist erforderlich, um "
 "sie öffentlich zu machen."
+
 
 #: registry/serializers/service.py:491
 msgid ""
@@ -4616,6 +5766,7 @@ msgstr ""
 "werden; die übrigen Rechte einer Ressource verwaltet die Verteilung der "
 "Zugriffsregeln."
 
+
 #: registry/serializers/service.py:498
 msgid ""
 "The publish permission or the management of the access rules of this "
@@ -4625,6 +5776,7 @@ msgstr ""
 "dieser Ressource ist erforderlich, um sie aus der Öffentlichkeit "
 "zurückzunehmen."
 
+
 #: registry/serializers/service.py:504
 msgid ""
 "restricted is answered by the grants a resource does not carry; it is not "
@@ -4633,72 +5785,87 @@ msgstr ""
 "eingeschränkt wird durch die Rechte beantwortet, die eine Ressource nicht "
 "hat; hier ist es nicht beschreibbar."
 
+
 #: registry/serializers/service.py:581
 msgid "This are the configured monitoring settings."
 msgstr "Dies sind die konfigurierten Monitoring-Einstellungen."
+
 
 #: registry/serializers/service.py:583
 msgid "monitoring settings"
 msgstr "Monitoring-Einstellungen"
 
+
 #: registry/serializers/service.py:585
 msgid "this are the urls to use for the ogc operations."
 msgstr "Die URL für diese Operation."
+
 
 #: registry/serializers/service.py:587
 msgid "operation urls"
 msgstr "Erlaubte Bereiche"
 
-#: registry/serializers/service.py:649 registry/serializers/service.py:976
+
+#: registry/serializers/service.py:657 registry/serializers/service.py:982
 msgid "true means the service only accessable via mrmap proxy"
 msgstr "true bedeutet, dass der Dienst nur über den mrmap-Proxy erreichbar ist"
 
-#: registry/serializers/service.py:655 registry/serializers/service.py:982
+
+#: registry/serializers/service.py:663 registry/serializers/service.py:988
 msgid "true means that all responses via mrmap proxy are detected and logged"
 msgstr ""
 "true bedeutet, dass alle Antworten über den mrmap-Proxy erkannt und "
 "protokolliert werden"
 
-#: registry/serializers/service.py:661 registry/serializers/service.py:988
+
+#: registry/serializers/service.py:669 registry/serializers/service.py:994
 msgid "true means the service is secured by a allowed operation object."
 msgstr ""
 "true bedeutet, dass der Dienst durch ein erlaubtes Operationsobjekt "
 "abgesichert ist."
 
-#: registry/serializers/service.py:667 registry/serializers/service.py:994
+
+#: registry/serializers/service.py:675 registry/serializers/service.py:1000
 msgid ""
 "true means the service is spatial secured by a allowed operation object."
 msgstr ""
 "true bedeutet, dass der Dienst durch ein erlaubtes Operationsobjekt räumlich "
 "abgesichert ist."
 
-#: registry/serializers/service.py:671
+
+#: registry/serializers/service.py:679
 msgid "secured xml backup file"
 msgstr "gesicherte XML-Sicherungsdatei"
 
-#: registry/serializers/service.py:673
+
+#: registry/serializers/service.py:681
 msgid "the original xml backup file as secured url to restore the xml field."
 msgstr ""
 "die ursprüngliche XML-Sicherungsdatei als gesicherte URL, um das XML-Feld "
 "wiederherzustellen."
 
-#: registry/serializers/service.py:685
+
+#: registry/serializers/service.py:693
 msgid "update settings"
 msgstr "Aktualisierungseinstellungen"
 
-#: registry/serializers/service.py:686
+
+#: registry/serializers/service.py:694
 msgid "This are the configured update settings."
 msgstr "Dies sind die konfigurierten Aktualisierungseinstellungen."
 
-#: registry/serializers/service.py:692
+
+#: registry/serializers/service.py:700
 msgid "preview url"
 msgstr "Vorschau-URL"
 
-#: registry/serializers/service.py:693
+
+#: registry/serializers/service.py:701
 msgid "the url to the preview image of the service."
 msgstr "die URL zum Vorschaubild des Dienstes."
 
-#: registry/serializers/service.py:810
+
+#: registry/serializers/service.py:816
 msgid ""
 "The creating user is not a member of the selected organization. A resource "
 "can only be registered for an organization the creating user is a member of."
@@ -4707,7 +5874,8 @@ msgstr ""
 "Organisation. Eine Ressource kann nur für eine Organisation registriert "
 "werden, deren Mitglied der erstellende Benutzer ist."
 
-#: registry/serializers/service.py:820
+
+#: registry/serializers/service.py:826
 msgid ""
 "The owner relation is required: the creating user's memberships do not "
 "answer one owning organization."
@@ -4715,7 +5883,8 @@ msgstr ""
 "Die Eigentümer-Relation ist erforderlich: Die Mitgliedschaften des "
 "erstellenden Benutzers ergeben keine besitzende Organisation."
 
-#: registry/serializers/service.py:829
+
+#: registry/serializers/service.py:835
 msgid ""
 "The creating user is not member of any organization. The owner relation must "
 "name the organization which shall own the registered service."
@@ -4724,7 +5893,8 @@ msgstr ""
 "Die Eigentümer-Relation muss die Organisation benennen, der der registrierte "
 "Dienst gehören soll."
 
-#: registry/serializers/service.py:834
+
+#: registry/serializers/service.py:840
 msgid ""
 "The creating user is member of more than one organization. The owner "
 "relation must name the organization which shall own the registered service."
@@ -4733,7 +5903,8 @@ msgstr ""
 "Organisationen. Die Eigentümer-Relation muss die Organisation benennen, der "
 "der registrierte Dienst gehören soll."
 
-#: registry/serializers/service.py:847
+
+#: registry/serializers/service.py:853
 msgid ""
 "The organization which owns the registered service and grants all rights on "
 "it. Required when the creating user belongs to more than one organization; "
@@ -4744,27 +5915,33 @@ msgstr ""
 "Organisation angehört; der erstellende Benutzer muss Mitglied einer hier "
 "benannten Organisation sein."
 
-#: registry/serializers/service.py:860
+
+#: registry/serializers/service.py:866
 msgid "get capabilities url"
 msgstr "Capabilities"
 
-#: registry/serializers/service.py:861
+
+#: registry/serializers/service.py:867
 msgid "a valid get capabilities url."
 msgstr "Capabilities"
 
-#: registry/serializers/service.py:866
+
+#: registry/serializers/service.py:872
 msgid "authentication credentials"
 msgstr "Authentifizierungstyp"
 
-#: registry/serializers/service.py:867
+
+#: registry/serializers/service.py:873
 msgid "Optional authentication credentials to request the remote service."
 msgstr "Die optionalen Authentifizierungsdaten um den Dienst abzufragen."
 
-#: registry/serializers/service.py:875 registry/serializers/service.py:1120
+
+#: registry/serializers/service.py:881 registry/serializers/service.py:1126
 msgid "collect metadata records"
 msgstr "Metadaten erfassen"
 
-#: registry/serializers/service.py:877 registry/serializers/service.py:1122
+
+#: registry/serializers/service.py:883 registry/serializers/service.py:1128
 msgid ""
 "If checked, Mr. Map collects the metadata documents referenced by the "
 "capabilities document after the registration task. A document which cannot "
@@ -4777,19 +5954,23 @@ msgstr ""
 "Metadatenreferenz in den Hintergrundjobs gemeldet, wo es erneut versucht "
 "werden kann."
 
-#: registry/serializers/service.py:913
+
+#: registry/serializers/service.py:919
 msgid "the web feature service, where this featuretype is part of."
 msgstr "Die Extra-Dienste denen dieses Element angehört."
 
-#: registry/serializers/service.py:920
+
+#: registry/serializers/service.py:926
 msgid "keywords help to find featuretypes by matching keywords."
 msgstr "Schlagwörter helfen, um Ebenen anhand gleicher zu finden."
 
-#: registry/serializers/service.py:939
+
+#: registry/serializers/service.py:945
 msgid "metadata references uncollected"
 msgstr "Metadaten-Verweise nicht erfasst"
 
-#: registry/serializers/service.py:941
+
+#: registry/serializers/service.py:947
 msgid ""
 "true means the capabilities of this feature type reference metadata "
 "documents while no dataset metadata record is linked to it: the references "
@@ -4804,32 +5985,38 @@ msgstr ""
 "einer Erfassung, deren Verweise alle fehlgeschlagen sind; ein einzelner "
 "verknüpfter Datensatz beantwortet dies mit false."
 
-#: registry/serializers/service.py:953
+
+#: registry/serializers/service.py:959
 msgid "available reference systems of this featuretype."
 msgstr "Alle Referenzsystem die dieses Element unterstützt."
 
-#: registry/serializers/service.py:1000
+
+#: registry/serializers/service.py:1006
 msgid ""
 "the url of the capabilities document which advertises only this featuretype."
 msgstr ""
 "Die URL des Capabilities Dokuments, das nur dieses Featuretype anbietet."
 
-#: registry/serializers/service.py:1173
+
+#: registry/serializers/service.py:1184
 msgid "harvest aborted"
 msgstr "Harvesting abgebrochen"
 
-#: registry/serializers/service.py:1175
+
+#: registry/serializers/service.py:1186
 msgid ""
 "true if the last harvesting job of the catalogue ended before it was done"
 msgstr ""
 "true, wenn der letzte Harvesting-Lauf des Katalogs vor seinem Ende "
 "abgebrochen wurde"
 
-#: registry/serializers/service.py:1179
+
+#: registry/serializers/service.py:1190
 msgid "harvest incomplete"
 msgstr "Harvesting unvollständig"
 
-#: registry/serializers/service.py:1181
+
+#: registry/serializers/service.py:1192
 msgid ""
 "true if the last harvesting job of the catalogue left records behind - "
 "records it could not import into the registry or records its pages did not "
@@ -4839,20 +6026,24 @@ msgstr ""
 "Datensätze, die er nicht in die Registry übernehmen konnte, oder Datensätze, "
 "die seine Seiten nicht geliefert haben"
 
-#: registry/serializers/service.py:1186
+
+#: registry/serializers/service.py:1197
 msgid "harvest failed at"
 msgstr "Harvesting fehlgeschlagen am"
 
-#: registry/serializers/service.py:1188
+
+#: registry/serializers/service.py:1199
 msgid "the point in time the last harvesting job of the catalogue was made"
 msgstr ""
 "der Zeitpunkt, an dem der letzte Harvesting-Lauf des Katalogs erstellt wurde"
 
-#: registry/serializers/service.py:1192
+
+#: registry/serializers/service.py:1203
 msgid "harvest job"
 msgstr "Ernteaufgabe"
 
-#: registry/serializers/service.py:1194
+
+#: registry/serializers/service.py:1205
 msgid ""
 "the harvesting job of the catalogue which ended before it was done or which "
 "left records behind, answered as its identifier and nothing if the last "
@@ -4862,17 +6053,21 @@ msgstr ""
 "Datensätze zurückließ, beantwortet als ihre Kennung und nichts, wenn das "
 "letzte Harvesting des Katalogs nichts zu beachten hat"
 
-#: registry/serializers/service.py:1236
+
+#: registry/serializers/service.py:1247
 msgid "periodic harvesting jobs"
 msgstr "periodische Ernteaufgaben"
 
-#: registry/serializers/service.py:1237
+
+#: registry/serializers/service.py:1248
 msgid "this are the related harvesting job objects."
 msgstr "dies sind die zugehörigen Ernteaufgaben."
 
-#: registry/serializers/service.py:1289
+
+#: registry/serializers/service.py:1331
 msgid "the catalogue service, where this operation url is part of."
 msgstr "der Katalogdienst, zu dem diese Operations-URL gehört."
+
 
 #: registry/serializers/shares.py:160
 #, python-format
@@ -4882,17 +6077,20 @@ msgstr ""
 "Aktionen, die dieser Dienst nicht freigeben kann: %(actions)s. Freigebbar: "
 "%(shareable)s."
 
+
 #: registry/serializers/shares.py:173
 msgid "A share names one target: a user, or an organization with a role."
 msgstr ""
 "Eine Freigabe nennt genau ein Ziel: einen Nutzer, oder eine Organisation mit "
 "einer Rolle."
 
+
 #: registry/serializers/shares.py:178
 msgid "A share names a target: a user, or an organization with a role."
 msgstr ""
 "Eine Freigabe nennt ein Ziel: einen Nutzer, oder eine Organisation mit einer "
 "Rolle."
+
 
 #: registry/serializers/shares.py:183
 msgid ""
@@ -4902,122 +6100,152 @@ msgstr ""
 "Eine Freigabe für eine Organisation teilt mit einer ihrer Rollen; geben Sie "
 "den Slug der Rollendefinition an."
 
+
 #: registry/serializers/shares.py:196
 msgid "No user with this id."
 msgstr "Kein Nutzer mit dieser ID."
+
 
 #: registry/serializers/shares.py:206
 msgid "No organization with this id."
 msgstr "Keine Organisation mit dieser ID."
 
+
 #: registry/serializers/shares.py:212
 msgid "The organization has no active role of this definition."
 msgstr "Die Organisation hat keine aktive Rolle dieser Definition."
+
 
 #: registry/serializers/update.py:130
 msgid "You may not update this service."
 msgstr "Sie dürfen diesen Dienst nicht aktualisieren."
 
+
 #: registry/serializers/update.py:159 registry/serializers/update.py:185
 msgid "Created"
 msgstr "Erstellt"
+
 
 #: registry/serializers/update.py:160
 msgid "The date and time when this update job was created."
 msgstr "Der Zeitpunkt, zu dem diese Aktualisierungsaufgabe erstellt wurde."
 
+
 #: registry/serializers/update.py:164
 msgid "Done"
 msgstr "Beendet"
+
 
 #: registry/serializers/update.py:165
 msgid "The date and time when this update job was completed."
 msgstr ""
 "Der Zeitpunkt, zu dem diese Aktualisierungsaufgabe abgeschlossen wurde."
 
+
 #: registry/serializers/update.py:170
 msgid "Status Code"
 msgstr "Statuscode"
+
 
 #: registry/serializers/update.py:172
 msgid "The current status of the update job. (Internal Representation)"
 msgstr "Der aktuelle Status der Aktualisierungsaufgabe. (interne Darstellung)"
 
+
 #: registry/serializers/update.py:177
 msgid "Status"
 msgstr "Status"
+
 
 #: registry/serializers/update.py:178
 msgid "The current status of the update job."
 msgstr "Der aktuelle Status der Aktualisierungsaufgabe."
 
+
 #: registry/serializers/update.py:186
 msgid "The date and time when this layer mapping was created."
 msgstr "Der Zeitpunkt, zu dem diese Ebenen-Zuordnung erstellt wurde."
+
 
 #: registry/serializers/update.py:190
 msgid "Is Confirmed"
 msgstr "Ist bestätigt"
 
+
 #: registry/serializers/update.py:191
 msgid "Whether this layer mapping is confirmed or not."
 msgstr "Ob diese Ebenen-Zuordnung bestätigt ist oder nicht."
+
 
 #: registry/serializers/update.py:219 registry/serializers/update.py:251
 msgid "Update Job"
 msgstr "Aktualisierungsaufgabe"
 
+
 #: registry/serializers/update.py:220
 msgid "The update job this layer mapping belongs to."
 msgstr "Die Aktualisierungsaufgabe, zu der diese Ebenen-Zuordnung gehört."
+
 
 #: registry/serializers/update.py:224
 msgid "New Layer"
 msgstr "Neue Ebene"
 
+
 #: registry/serializers/update.py:225
 msgid "The new layer this mapping points to."
 msgstr "Die neue Ebene, auf die diese Zuordnung zeigt."
+
 
 #: registry/serializers/update.py:229
 msgid "Old Layer"
 msgstr "Alte Ebene"
 
+
 #: registry/serializers/update.py:230
 msgid "The old layer this mapping points to."
 msgstr "Die alte Ebene, auf die diese Zuordnung zeigt."
+
 
 #: registry/serializers/update.py:252
 msgid "The update job this featuretype mapping belongs to."
 msgstr "Die Aktualisierungsaufgabe, zu der diese Featuretype-Zuordnung gehört."
 
+
 #: registry/serializers/update.py:256
 msgid "New FeatureType"
 msgstr "Neuer Featuretype"
+
 
 #: registry/serializers/update.py:257
 msgid "The new featuretype this mapping points to."
 msgstr "Der neue Featuretype, auf den diese Zuordnung zeigt."
 
+
 #: registry/serializers/update.py:261
 msgid "Old FeatureType"
 msgstr "Alter Featuretype"
+
 
 #: registry/serializers/update.py:262
 msgid "The old featuretype this mapping points to."
 msgstr "Der alte Featuretype, auf den diese Zuordnung zeigt."
 
+
 #: registry/serializers/update.py:277
 msgid "Update Candidate"
 msgstr "Aktualisierungskandidat"
+
 
 #: registry/serializers/update.py:289
 msgid "Web Map Service"
 msgstr "Web Map Service"
 
+
 #: registry/serializers/update.py:290
 msgid "The web map service this update job belongs to."
 msgstr "Der Web Map Service, zu dem diese Aktualisierungsaufgabe gehört."
+
 
 #: registry/serializers/update.py:297
 msgid "The web map service this update job is a candidate for updating."
@@ -5025,13 +6253,16 @@ msgstr ""
 "Der Web Map Service, für den diese Aktualisierungsaufgabe ein "
 "Aktualisierungskandidat ist."
 
+
 #: registry/serializers/update.py:386
 msgid "Web Feature Service"
 msgstr "Web Feature Service"
 
+
 #: registry/serializers/update.py:387
 msgid "The web feature service this update job belongs to."
 msgstr "Der Web Feature Service, zu dem diese Aktualisierungsaufgabe gehört."
+
 
 #: registry/serializers/update.py:394
 msgid "The web feature service this update job is a candidate for updating."
@@ -5039,9 +6270,11 @@ msgstr ""
 "Der Web Feature Service, für den diese Aktualisierungsaufgabe ein "
 "Aktualisierungskandidat ist."
 
+
 #: registry/serializers/update.py:423
 msgid "The catalogue service this update job belongs to."
 msgstr "Der Katalogdienst, zu dem diese Aktualisierungsaufgabe gehört."
+
 
 #: registry/serializers/update.py:430
 msgid "The catalogue service this update job is a candidate for updating."
@@ -5049,12 +6282,14 @@ msgstr ""
 "Der Katalogdienst, für den diese Aktualisierungsaufgabe ein "
 "Aktualisierungskandidat ist."
 
+
 #: registry/settings.py:101
 msgid ""
 "The health state is unknown, cause no health checks runs for this resource."
 msgstr ""
 "Gesundheitszustand unbekannt, da kein Check für diese Ressource durchgeführt "
 "wurde."
+
 
 #: registry/views/metadata.py:237
 msgid ""
@@ -5064,16 +6299,22 @@ msgstr ""
 "Das Schreiben von Metadatensätzen ist in dieser Installation deaktiviert "
 "(MRMAP_METADATA_EDITOR_WRITES_ENABLED)."
 
+
 #: registry/views/metadata.py:711
 msgid ""
 "Only relations which an editor added can be taken back through this "
 "endpoint; a harvested coupling belongs to the document which declared it."
-msgstr "Nur Verknüpfungen, die ein Bearbeiter hinzugefügt hat, können über diesen Endpunkt zurückgenommen werden; eine geharvestete Kopplung gehört zu dem Dokument, das sie erklärt hat."
+msgstr ""
+"Nur Verknüpfungen, die ein Bearbeiter hinzugefügt hat, können über diesen "
+"Endpunkt zurückgenommen werden; eine geharvestete Kopplung gehört zu dem "
+"Dokument, das sie erklärt hat."
+
 
 #: registry/views/scheduling.py:136
 msgid "Preview a proposed schedule without saving it"
 msgstr ""
 "Einen vorgeschlagenen Zeitplan ohne Speichern in der Vorschau betrachten"
+
 
 #: registry/views/scheduling.py:138
 msgid ""
@@ -5091,13 +6332,16 @@ msgstr ""
 "alternative Crontab-Zeitpläne, die die Kadenz erhalten, samt ihren "
 "Nachweisen."
 
+
 #: registry/views/scheduling.py:158
 msgid "This kind of service has no runs of this periodic operation."
 msgstr "Diese Art von Dienst hat keine Läufe dieser periodischen Operation."
 
+
 #: registry/views/scheduling.py:190
 msgid "No service of this kind answers under this id."
 msgstr "Unter dieser Id antwortet kein Dienst dieser Art."
+
 
 #: registry/views/scheduling.py:193
 msgid ""
@@ -5105,6 +6349,7 @@ msgid ""
 msgstr ""
 "Die Ansehen-Berechtigung für den Dienst ist erforderlich, um seine Zeitpläne "
 "in der Vorschau zu betrachten."
+
 
 #: registry/views/scheduling.py:208
 msgid ""
@@ -5114,11 +6359,13 @@ msgstr ""
 "Die Hinzufügen-Berechtigung für die Art der Einstellung ist erforderlich, um "
 "einen Zeitplan in der Vorschau zu betrachten, der noch nicht existiert."
 
+
 #: registry/views/scheduling.py:216
 msgid "The answered setting is not the setting of this service and operation."
 msgstr ""
 "Die beantwortete Einstellung ist nicht die Einstellung dieses Dienstes und "
 "dieser Operation."
+
 
 #: registry/views/scheduling.py:221
 msgid ""
@@ -5127,9 +6374,11 @@ msgstr ""
 "Die Bearbeiten-Berechtigung für die Einstellung ist erforderlich, um eine "
 "Änderung an ihr in der Vorschau zu betrachten."
 
-#: system/apps.py:111
+
+#: system/apps.py:214
 msgid "System"
 msgstr "System"
+
 
 #~ msgid "The validation state is unknown."
 #~ msgstr "Der Überprüfungszustand ist unbekannt"
@@ -5270,9 +6519,6 @@ msgstr "System"
 #~ "Der Erweiterungstext beschreibt, welche Werte entlang der Achse, "
 #~ "angemessen für diese Art Geodaten ist."
 
-#~ msgid "the related dataset metadata of this dimension entity"
-#~ msgstr "Gesundheitszustand der Ressource"
-
 #~ msgid "related dimension"
 #~ msgstr "verknüpfter Dimensionseintrag"
 
@@ -5356,9 +6602,6 @@ msgstr "System"
 
 #~ msgid "service title"
 #~ msgstr "Dienstetitel"
-
-#~ msgid "resource"
-#~ msgstr "Ressource"
 
 #~ msgid ""
 #~ "the run or job which carries the problem, addressed by its type and id"

@@ -4,15 +4,21 @@ from urllib.parse import parse_qs, urlparse
 from django.contrib.gis.db import models
 from django.contrib.gis.geos import Polygon
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from extras.permissions import allowed
 from mptt2.models import Node
-from registry.managers.mapcontext import (MapContextLayerManager,
-                                          MapContextManager)
+from registry.enums.mapcontext import OWSOfferingTypeEnum
+from registry.enums.service import HttpMethodEnum, OGCOperationEnum
+from registry.managers.mapcontext import (MapContextEntryManager,
+                                          MapContextLayerManager,
+                                          MapContextManager,
+                                          MapContextOfferingManager,
+                                          MapContextOperationManager)
 from registry.models.metadata import DatasetMetadataRecord, Style
-from registry.models.service import Layer
+from registry.models.service import FeatureType, Layer
 from simple_history.models import HistoricalRecords
 
 
@@ -451,3 +457,313 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
             ows_feature["properties"]["degraded"] = DEGRADED_ACCESS
 
         return ows_feature
+
+
+#: header names whose values must never be persisted with an operation: an
+#: imported OWS document may carry a ``headers`` object of its upstream call
+#: and those values are credentials of the importer, not public attributes of
+#: the offering (#1283, security redaction rules of docs/ows-context-interoperability.md)
+SENSITIVE_HEADER_NAMES = frozenset({
+    "authorization", "cookie", "proxy-authorization", "set-cookie",
+    "x-api-key", "apikey", "proxy-connection",
+})
+
+
+def validate_operation_headers(headers):
+    """Reject operation headers carrying credential material."""
+    if not isinstance(headers, dict):
+        raise ValidationError(
+            _("operation headers must be an object of header name and value."))
+    for name in headers:
+        if isinstance(name, str) and name.strip().lower() in SENSITIVE_HEADER_NAMES:
+            raise ValidationError(
+                _("header '%(name)s' must not be stored with an operation.")
+                % {"name": name})
+
+
+class MapContextEntry(Node):
+    """One resource of a map context, independent of any one OGC service.
+
+    An entry is the resource level of an OWS Context feature: a registered
+    ``Layer`` or ``FeatureType``, an external resource identified only by its
+    ``resource_uri``, or a generic extension. The protocol bindings live in
+    the entry's :class:`MapContextOffering` records, so a resource is never
+    required to carry a WMS or WFS foreign key and no generic foreign key or
+    implicit metadata relation is involved (#1283).
+    """
+    map_context = models.ForeignKey(
+        to=MapContext,
+        on_delete=models.CASCADE,
+        related_name='entries',
+        related_query_name='entry')
+    title = models.CharField(
+        max_length=1000,
+        blank=True,
+        default="",
+        verbose_name=_("title"),
+        help_text=_("an identifying name for this map context entry"))
+    description = models.CharField(
+        max_length=1000,
+        null=True,
+        blank=True,
+        verbose_name=_("description"),
+        help_text=_("a short description for this map context entry"))
+    layer = models.ForeignKey(
+        to=Layer,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="map_context_entries",
+        related_query_name="map_context_entry",
+        verbose_name=_("layer"),
+        help_text=_(
+            "the registered layer this entry describes, if it is a "
+            "registered resource."))
+    feature_type = models.ForeignKey(
+        to=FeatureType,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="map_context_entries",
+        related_query_name="map_context_entry",
+        verbose_name=_("feature type"),
+        help_text=_(
+            "the registered feature type this entry describes, if it is a "
+            "registered resource."))
+    dataset_metadata = models.ForeignKey(
+        to=DatasetMetadataRecord,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="map_context_entries",
+        related_query_name="map_context_entry",
+        verbose_name=_("Dataset Metadata"),
+        help_text=_(
+            "the verified dataset metadata this entry's resource originates "
+            "from. Provenance is never derived from the membership alone."))
+    resource_uri = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        verbose_name=_("resource uri"),
+        help_text=_(
+            "the IRI identifying an external resource this entry describes, "
+            "when it is not a registered record."))
+    identifier = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        verbose_name=_("identifier"),
+        help_text=_(
+            "the stable identifier of the resource as it was imported, e.g. "
+            "the id of an imported OWS Context feature."))
+    layer_scale_min = models.FloatField(
+        null=True,
+        blank=True,
+        verbose_name=_("scale minimum value"),
+        help_text=_(
+            "minimum scale denominator of this entry's offerings. None value "
+            "means no restriction."))
+    layer_scale_max = models.FloatField(
+        null=True,
+        blank=True,
+        verbose_name=_("scale maximum value"),
+        help_text=_(
+            "maximum scale denominator of this entry's offerings. None value "
+            "means no restriction."))
+    extension_payload = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_("extension payload"),
+        help_text=_(
+            "attributes of this entry an importer did not recognize, stored "
+            "verbatim so they travel back out on export."))
+
+    change_log = HistoricalRecords(
+        related_name="change_logs",
+    )
+    objects = MapContextEntryManager()
+
+    def __str__(self):
+        return f"{self.title}"
+
+    @property
+    def folder_name(self) -> str:
+        if self.is_root_node:
+            return f"/{self.id}"
+        else:
+            return f"{self.mptt_parent.folder_name}/{self.id}"
+
+    @property
+    def updated(self) -> datetime:
+        history = latest_history(self)
+        return history.history_date if history else None
+
+
+class MapContextOffering(models.Model):
+    """A protocol binding of a :class:`MapContextEntry` (#1283).
+
+    The offering carries the offering type code of the OWS Context GeoJSON
+    profile; the exact identifier it was stored with travels in
+    ``offering_type_token``, so an unrecognized profile or extension code
+    survives save/reopen unchanged.
+    """
+    entry = models.ForeignKey(
+        to=MapContextEntry,
+        on_delete=models.CASCADE,
+        related_name="offerings",
+        related_query_name="offering")
+    offering_type = models.IntegerField(
+        choices=OWSOfferingTypeEnum.choices,
+        default=OWSOfferingTypeEnum.EXTENSION,
+        verbose_name=_("offering type"),
+        help_text=_("the recognized offering type code of this offering."))
+    offering_type_token = models.CharField(
+        max_length=512,
+        verbose_name=_("offering type token"),
+        help_text=_(
+            "the exact offering type identifier this offering was stored "
+            "with, even when it is not one of the known profile codes."))
+    resource_uri = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        verbose_name=_("resource uri"),
+        help_text=_(
+            "the IRI of the resource as the offering addresses it."))
+    style = models.ForeignKey(
+        to=Style,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="map_context_offerings",
+        related_query_name="map_context_offering",
+        verbose_name=_("style"),
+        help_text=_("the registered style to render this offering with."))
+    styles_payload = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name=_("styles payload"),
+        help_text=_(
+            "the styles of this offering as imported, stored verbatim for "
+            "offerings whose styles are not registered records."))
+    extension_payload = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_("extension payload"),
+        help_text=_(
+            "attributes of this offering an importer did not recognize, "
+            "stored verbatim so they travel back out on export."))
+
+    change_log = HistoricalRecords(
+        related_name="change_logs",
+    )
+    objects = MapContextOfferingManager()
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [
+            models.CheckConstraint(
+                name="%(app_label)s_%(class)s_token_known_only",
+                condition=(
+                    Q(offering_type=int(OWSOfferingTypeEnum.EXTENSION))
+                    | Q(offering_type_token__in=[
+                        member.label for member in OWSOfferingTypeEnum
+                        if member != OWSOfferingTypeEnum.EXTENSION])),
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.offering_type_token}"
+
+
+class MapContextOperation(models.Model):
+    """One operation of a :class:`MapContextOffering` (#1283).
+
+    The recognized operation and method are persisted through the shared
+    service enums; the original protocol tokens travel in ``operation_token``
+    and ``method_token``, so values the enums do not know survive a round
+    trip. ``headers`` is validated to never persist credential material.
+    """
+    offering = models.ForeignKey(
+        to=MapContextOffering,
+        on_delete=models.CASCADE,
+        related_name="operations",
+        related_query_name="operation")
+    operation = models.IntegerField(
+        choices=OGCOperationEnum.choices,
+        null=True,
+        blank=True,
+        verbose_name=_("operation"),
+        help_text=_("the recognized name of this operation, if any."))
+    operation_token = models.CharField(
+        max_length=255,
+        verbose_name=_("operation token"),
+        help_text=_(
+            "the exact operation name this operation was stored with, even "
+            "when it is not a known OGC operation."))
+    method = models.IntegerField(
+        choices=HttpMethodEnum.choices,
+        null=True,
+        blank=True,
+        verbose_name=_("method"),
+        help_text=_("the recognized http method of this operation, if any."))
+    method_token = models.CharField(
+        max_length=32,
+        verbose_name=_("method token"),
+        help_text=_(
+            "the exact http method this operation was stored with."))
+    href = models.CharField(
+        max_length=2048,
+        blank=True,
+        default="",
+        verbose_name=_("href"),
+        help_text=_(
+            "the operation url as the offering addresses it. Empty for "
+            "operations of registered records, whose url is derived from the "
+            "record at export time."))
+    type = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        verbose_name=_("type"),
+        help_text=_("the media type this operation answers with."))
+    params = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_("params"),
+        help_text=_("additional query parameters of this operation."))
+    headers = models.JSONField(
+        default=dict,
+        blank=True,
+        validators=[validate_operation_headers],
+        verbose_name=_("headers"),
+        help_text=_(
+            "safe header attributes of this operation. Credential headers "
+            "are rejected."))
+    content = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_("content"),
+        help_text=_(
+            "the inline content of this operation or its reference as "
+            "imported, e.g. the ``via`` link of a by-reference content."))
+    active = models.BooleanField(
+        default=True,
+        verbose_name=_("active"),
+        help_text=_("should a viewer offer this operation?"))
+    sort_order = models.IntegerField(
+        default=0,
+        verbose_name=_("sort order"),
+        help_text=_("the order of this operation within its offering."))
+
+    change_log = HistoricalRecords(
+        related_name="change_logs",
+    )
+    objects = MapContextOperationManager()
+
+    class Meta:
+        ordering = ["sort_order", "pk"]
+
+    def __str__(self):
+        return f"{self.operation_token} ({self.method_token})"

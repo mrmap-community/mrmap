@@ -642,6 +642,70 @@ def test_developer_reference_pages_tie_to_the_code() -> None:
               relations >= 5, str(relations))
 
 
+# ------------------------------------------- the optional generated openapi reference ---
+OPENAPI_ARTIFACT = SOURCE / "api" / "openapi.yaml"
+OPENAPI_PAGE = SOURCE / "api" / "openapi-reference.rst"
+OPENAPI_GENERATOR = ROOT / "scripts" / "gen_openapi_reference.py"
+
+
+def test_the_generated_openapi_reference_is_optional_and_honest() -> None:
+    """The #1600 wiring, offline: a page that presents, never derives.
+
+    Three properties are worth a check each because each has a failure mode
+    that reads as success: a page that *looks* populated while its artifact is
+    stale or foreign, a renderer smuggled into an offline portal, and a
+    committed machine-readable file that Sphinx quietly starts treating as a
+    document of its own.
+    """
+    extension = read(EXTENSION)
+    conf = read(CONF)
+    check("the OpenAPI mode is a declared knob, not an assumption",
+          "MRMAP_DOCS_OPENAPI" in conf and "mrmap_openapi" in conf)
+    check("the portal presents the artifact through its own directive",
+          'app.add_directive("openapi-reference", OpenApiReference)' in extension)
+    check("an artifact without the generator's marker is refused, not rendered",
+          "OPENAPI_GENERATOR_MARKER" in extension
+          and "mrmap-reference-unavailable" in extension)
+    check("the reference is recorded in the build's identity",
+          '"openapi"' in extension)
+    check("the offline portal bundles no renderer and fetches none",
+          "<script" not in extension
+          and "jsdelivr" not in extension.lower()
+          and "unpkg" not in extension.lower())
+
+    check("the page exists and states both of its states",
+          OPENAPI_PAGE.is_file()
+          and ".. openapi-reference::" in read(OPENAPI_PAGE))
+    check("the page points interactive rendering at the instance",
+          OPENAPI_PAGE.is_file()
+          and "/api/schema/swagger-ui" in read(OPENAPI_PAGE))
+    # A file the corpus publishes must not become a phantom document: the
+    # strict ``-W`` build turns "not in any toctree" into a failure, so a
+    # committed .yaml that Sphinx considered a source would break every host.
+    check("the artifact slot can never become a document",
+          OPENAPI_ARTIFACT not in documents())
+
+    if not OPENAPI_ARTIFACT.is_file():
+        # Optional by design (#1600): the placeholder is the correct outcome
+        # of a portal build, so its absence is reported, not failed.
+        print("  ok    no artifact committed; the page degrades to its "
+              "placeholder (generate with scripts/gen_openapi_reference.py)")
+        return
+    try:
+        import yaml  # noqa: F401  (the gate needs it; the backend pins it too)
+    except ImportError:
+        print("SKIP  the committed artifact is not gated here "
+              "(PyYAML is not installed for this interpreter)")
+        return
+    spec = importlib.util.spec_from_file_location("gen_openapi_reference",
+                                                  OPENAPI_GENERATOR)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _, problems = module.read_artifact(OPENAPI_ARTIFACT)
+    check("the committed artifact passes the generator's gate", not problems,
+          "; ".join(problems))
+
+
 def test_hosting_is_managed_and_the_force_push_publisher_stays_gone() -> None:
     """Hosting is Read the Docs configuration, not a publisher of our own (#1608).
 
@@ -1152,6 +1216,7 @@ def main() -> int:
     test_local_links_of_the_authored_corpus_resolve()
     test_configuration_holds_the_contracts_the_pages_depend_on()
     test_developer_reference_pages_tie_to_the_code()
+    test_the_generated_openapi_reference_is_optional_and_honest()
     test_hosting_is_managed_and_the_force_push_publisher_stays_gone()
     test_requirements_are_pinned_and_isolated()
     test_the_strict_build_is_the_gate()

@@ -1,0 +1,203 @@
+@prefix cnt: <http://www.w3.org/2011/content#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix geodcatap: <http://data.europa.eu/930/> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+geodcatap: a dcterms:Standard .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> a dcat:Role .
+
+<http://publications.europa.eu/resource/authority/language/GER> a dcterms:LinguisticSystem .
+
+<https://www.gisserver.de/schwaebischhall> a dcat:Dataset,
+        foaf:Document ;
+    geodcatap:purpose "Bürgerinformation"@de ;
+    geodcatap:resourceType <http://inspire.ec.europa.eu/metadata-codelist/ResourceType/dataset> ;
+    geodcatap:topicCategory <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/boundaries>,
+        <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/elevation>,
+        <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/environment>,
+        <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/imageryBaseMapsEarthCover>,
+        <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/location>,
+        <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/planningCadastre>,
+        <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/society> ;
+    dcterms:description "Portal zur Darstellung von kommunalen Geodaten der Stadt Schwäbisch Hall aus den Bereichen Stadtkarte, Stadtinformationen/POI, Bodenrichtwertkarte, Flächennutzungsplan, Bebauungsplan, Wahlbezirke, Grundschulbezirke, Statistische Einheiten (Stadtteil, Stadtviertel), Gedenkorte, Häuserlexikon, Bauplatz, Historische Luftbilder."@de ;
+    dcterms:identifier "https://www.gisserver.de/schwaebischhall"^^xsd:anyURI ;
+    dcterms:issued "2010-06-10T00:00:00"^^xsd:dateTime ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[9.54,49.18],[9.92,49.18],[9.92,49.02],[9.54,49.02],[9.54,49.18]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>9.54 49.02</gml:lowerCorner><gml:upperCorner>9.92 49.18</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((9.54 49.18,9.92 49.18,9.92 49.02,9.54 49.02,9.54 49.18))"^^geo:wktLiteral ] ;
+    dcterms:title "Geoportal Stadt Schwäbisch Hall"@de ;
+    dcat:contactPoint [ a vcard:Individual ;
+            vcard:fn "Uwe Traum"@de ;
+            vcard:hasAddress [ a vcard:Address ;
+                    vcard:country-name "Deutschland" ;
+                    vcard:locality "Langenfeld" ;
+                    vcard:postal-code "40764" ;
+                    vcard:region "Nordrhein-Westfalen" ;
+                    vcard:street-address "Elisabeth-Selbert-Straße 4a" ] ;
+            vcard:hasEmail <mailto:info@ibbgdv.de> ;
+            vcard:hasTelephone <tel:+02173/915310> ;
+            vcard:hasURL <http://www.ibbgdv.de> ;
+            vcard:organization-name "ibb DV-Systems GmbH"@de ] ;
+    dcat:keyword "Bauplatz"@de,
+        "Bebauungsplan"@de,
+        "Bodenrichtwert"@de,
+        "Flächennutzungsplan"@de,
+        "Gedenkorte"@de,
+        "Historische Luftbilder"@de,
+        "Häuserlexikon"@de,
+        "Schulbezirk"@de,
+        "Stadtkarte"@de,
+        "Statistik"@de,
+        "Wahlbezirk"@de,
+        "Wahllokal"@de,
+        "kommunale Geodaten"@de,
+        "ÖPNV"@de ;
+    dcat:landingPage <https://www.gisserver.de/schwaebischhall> ;
+    dcat:theme [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Geodäsie"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Kartographie"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Geobasisdaten"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Höhe"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2010-01-13"^^xsd:date ;
+                    dcterms:title "GEneral Multilingual Environmental Thesaurus"@de ] ;
+            skos:prefLabel "Protected sites"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2010-01-13"^^xsd:date ;
+                    dcterms:title "GEneral Multilingual Environmental Thesaurus"@de ] ;
+            skos:prefLabel "Administrative units"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2010-01-13"^^xsd:date ;
+                    dcterms:title "GEneral Multilingual Environmental Thesaurus"@de ] ;
+            skos:prefLabel "Addresses"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2010-01-13"^^xsd:date ;
+                    dcterms:title "GEneral Multilingual Environmental Thesaurus"@de ] ;
+            skos:prefLabel "Orthoimagery"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2010-01-13"^^xsd:date ;
+                    dcterms:title "GEneral Multilingual Environmental Thesaurus"@de ] ;
+            skos:prefLabel "Buildings"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Tourismus und Freizeit"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2010-01-13"^^xsd:date ;
+                    dcterms:title "GEneral Multilingual Environmental Thesaurus"@de ] ;
+            skos:prefLabel "Statistical units"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Straße"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2010-01-13"^^xsd:date ;
+                    dcterms:title "GEneral Multilingual Environmental Thesaurus"@de ] ;
+            skos:prefLabel "Cadastral parcels"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Topographie"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Kataster"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:modified "2010-10-14"^^xsd:date ;
+                    dcterms:title "GDI-BW-Schlüsselwortliste nach dem mehrsprachigen Umwelt-Thesaurus GEMET"@de ] ;
+            skos:prefLabel "Raumordnung"@de ] ;
+    prov:qualifiedAttribution [ a prov:Attribution ;
+            dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+            prov:agent [ a prov:Agent,
+                        foaf:Person ;
+                    locn:address [ a locn:Address ;
+                            locn:adminUnitL1 "Deutschland" ;
+                            locn:adminUnitL2 "Nordrhein-Westfalen" ;
+                            locn:postCode "40764" ;
+                            locn:postName "Langenfeld" ;
+                            locn:thoroughfare "Elisabeth-Selbert-Straße 4a" ] ;
+                    org:memberOf [ a foaf:Organization ;
+                            foaf:name "ibb DV-Systems GmbH"@de ] ;
+                    foaf:mbox <mailto:info@ibbgdv.de> ;
+                    foaf:name "Uwe Traum"@de ;
+                    foaf:phone <tel:+02173/915310> ;
+                    foaf:workplaceHomepage <http://www.ibbgdv.de> ] ] ;
+    foaf:isPrimaryTopicOf [ a dcat:CatalogRecord ;
+            dcterms:conformsTo geodcatap: ;
+            dcterms:identifier "78538593-0e19-a5b7-c64a-756898eac073"^^xsd:string ;
+            dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+            dcterms:modified "2023-11-14T16:29:30"^^xsd:dateTime ;
+            dcterms:source [ a dcat:CatalogRecord ;
+                    dcterms:conformsTo [ a dcterms:Standard ;
+                            dcterms:title "ISO 19115:2003 (GDI-BW)"@de ;
+                            owl:versionInfo "1.2"@de ] ;
+                    dcterms:modified "2023-11-14"^^xsd:date ;
+                    cnt:characterEncoding "UTF-8"^^xsd:string ] ;
+            dcat:contactPoint [ a vcard:Individual ;
+                    vcard:fn "Alexander Gessler"@de ;
+                    vcard:hasAddress [ a vcard:Address ;
+                            vcard:country-name "Deutschland" ;
+                            vcard:locality "Schwäbisch Hall" ;
+                            vcard:postal-code "74523" ;
+                            vcard:region "Baden-Württemberg" ;
+                            vcard:street-address "Am Markt 6" ] ;
+                    vcard:hasEmail <mailto:alexander.gessler@schwaebischhall.de> ;
+                    vcard:hasTelephone <tel:+0791/751265> ;
+                    vcard:hasURL <http://www.schwaebischhall.de> ;
+                    vcard:organization-name "Stadt Schwäbisch Hall"@de ] ;
+            prov:qualifiedAttribution [ a prov:Attribution ;
+                    dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+                    prov:agent [ a prov:Agent,
+                                foaf:Person ;
+                            locn:address [ a locn:Address ;
+                                    locn:adminUnitL1 "Deutschland" ;
+                                    locn:adminUnitL2 "Baden-Württemberg" ;
+                                    locn:postCode "74523" ;
+                                    locn:postName "Schwäbisch Hall" ;
+                                    locn:thoroughfare "Am Markt 6" ] ;
+                            org:memberOf [ a foaf:Organization ;
+                                    foaf:name "Stadt Schwäbisch Hall"@de ] ;
+                            foaf:mbox <mailto:alexander.gessler@schwaebischhall.de> ;
+                            foaf:name "Alexander Gessler"@de ;
+                            foaf:phone <tel:+0791/751265> ;
+                            foaf:workplaceHomepage <http://www.schwaebischhall.de> ] ] ;
+            foaf:primaryTopic <https://www.gisserver.de/schwaebischhall> ] .

@@ -114,13 +114,13 @@ profiler. Values here describe the baseline, not new environment options.
 | Profiling | `TASK_PROFILING_ENABLED` (`MRMAP_TASK_PROFILING`) off, `TASKS` empty, `SAMPLE_RATE` .05, `BUFFER_LIMIT` 200, `MEMORY_MIB` 128, `MEMORY_SAMPLE_SECONDS` .5 (`TASK_PROFILING_` prefix; environment exists for tasks/rate/memory knobs). Module-only defaults: `SLOW_SQL_SECONDS` .5, `MAX_SLOW_STATEMENTS` 10, `SLOW_SECONDS` 30, `SHAPE_THRESHOLD` .5. |
 | Performance exporter | `TASK_PERFORMANCE_EXPORT_ENABLED` (`MRMAP_TASK_PERFORMANCE_EXPORT`) off; `WINDOW_MINUTES` 5, `MAX_BUCKETS` 200, `DRILLDOWN_CLASSES` 3, `SAMPLES_PER_CLASS` 5, `FIRST_WINDOW_MINUTES` 60 (all `TASK_PERFORMANCE_EXPORT_` prefix). Named environment values; cache cursor expires per exporter policy. |
 | Detector | `TASK_PERFORMANCE_ENABLED` off (`MRMAP_TASK_PERFORMANCE`), `INTERVAL_MINUTES` 15, `WINDOW_HOURS` 24, `MIN_SAMPLES` 5, `DEFAULT_BUDGET_SECONDS` 600, `DEFAULT_LONG_SECONDS` 1800, `LONG_MIN_ACTIVE_SECONDS` 60, `LONG_GRACE_SECONDS` 300, `REGRESSION_FACTOR` 2, `SPIKE_SHARE` .10, `REGRESSION_MIN_BASELINE_SECONDS` 1, `MAX_CLASSES` 200, `MAX_VERDICTS_PER_FIRE` 25, `COVERAGE_MIN_STAMPED` .5, `ABANDON_STALE_HOURS` 6, `STALE_AFTER_HOURS` 72, `POLICY` {}, `POLICIES` env JSON (all `TASK_PERFORMANCE_`). No broad detector expansion. |
-| Capacity projection | `CAPACITY_TOPOLOGY_CACHE_SECONDS` 60, `TIMEOUT_SECONDS` 1; `CAPACITY_SNAPSHOT_TTL_SECONDS` 900, `HORIZON_DAYS` 7, `MAX_HORIZON_DAYS` 31, `BUILD_LOCK_SECONDS` 300, `MIN_REBUILD_SECONDS` 60, `BUCKET_SECONDS` 3600, `MAX_BUCKETS` 744, `MAX_SCHEDULES` 100000, `MAX_OCCURRENCES` 2000000, `MAX_OCCURRENCES_PER_SETTING` 20000; `CAPACITY_FINGERPRINT_CACHE_SECONDS` 30; `CAPACITY_COST_LOOKBACK_DAYS` 7, `MIN_SAMPLES` 3, `GROUP_LIMIT` 5000; `CAPACITY_RHO_ADVISORY_THRESHOLD` .7. Short names inherit the nearest full prefix. |
+| Capacity projection | `CAPACITY_TOPOLOGY_CACHE_SECONDS` 60, `TIMEOUT_SECONDS` 1; `CAPACITY_SNAPSHOT_TTL_SECONDS` 900, `HORIZON_DAYS` 7, `MAX_HORIZON_DAYS` 31, `BUILD_LOCK_SECONDS` 300, `BUCKET_SECONDS` 3600, `MAX_BUCKETS` 744, `MAX_SCHEDULES` 100000, `MAX_OCCURRENCES` 2000000, `MAX_OCCURRENCES_PER_SETTING` 20000; `CAPACITY_FINGERPRINT_CACHE_SECONDS` 30; `CAPACITY_COST_LOOKBACK_DAYS` 7, `MIN_SAMPLES` 3, `GROUP_LIMIT` 5000; `CAPACITY_RHO_ADVISORY_THRESHOLD` .7. Short names inherit the nearest full prefix. |
 | Domain/status/runtime | `SYSTEM_STATUS_DOCKER_URL/PROJECT`; `BACKGROUND_PROCESS_RETENTION_DAYS` 90, `OPERATIONAL_INCIDENT_RETENTION_DAYS` 90, `MONITORING_PROBE_RESPONSE_MAX_SIZE` 5 MiB, `MONITORING_PROBE_RESPONSE_RETENTION_DAYS` 30; `CELERY_RESULT_EXPIRES` 86400s, worker recycling/revocation, HTTP process/DB-pool knobs remain under existing runbooks. Module defaults in `notify/apps.py` / `incident_watchdog.py`: `OPERATIONAL_WATCH_INTERVAL_MINUTES` 5, `RETRY_GRACE_MINUTES` 15, `RETRY_LOOKBACK_HOURS` 24, `MAX_VERDICTS` 25 (all `OPERATIONAL_WATCH_`). These are retained families, not new technical observability settings. |
 
 | Persisted surface | Existing creation/retention and future migration constraint |
 | --- | --- |
 | `system_celerytaskattempt` | `backend/system/migrations/0002_celery_attempt_samples.py`; `0003_text_columns_reject_null.py`, `0004_alter_celerytaskattempt_parent_id_and_more.py`, `0005_celerytaskattempt_attempt_recorded_idx.py` refine data/columns/retention index. Keep history; never edit these generated artifacts for retirement. `0001_removes_the_scheduled_refresh_of_the_statistics_views.py` already retires an unrelated old task and must not be undone. |
-| Beat rows, `django_celery_beat_*` | `system/apps.py` post-migrate: dump cleanup :05 hourly; attempt bounding :50 hourly; capacity refresh :13,:28,:43,:58 (comment says twice hourly but code is four); performance detector interval default 15m, row remains while disabled; exporter cadence default :02 every 5m, row only created while enabled and its own named row deleted on migrate while disabled. Operator-renamed rows are not inferred disposable. |
+| Beat rows, `django_celery_beat_*` | `system/apps.py` post-migrate: dump cleanup :05 hourly; attempt bounding :50 hourly; capacity refresh :13,:28,:43,:58 (a forced rebuild, four an hour for the snapshot's 900 s TTL); performance detector interval default 15m, row remains while disabled; exporter cadence default :02 every 5m, row only created while enabled and its own named row deleted on migrate while disabled. Operator-renamed rows are not inferred disposable. |
 | Notify rows and schedules | `notify/migrations/0001_initial.py` process/log foundation, `0010_operationalincident.py` typed incidents and later constraint/data migrations retained. `notify/apps.py` process cleanup :30, resolved-incident cleanup :40 hourly; independent incident watch interval. Do not remove all PeriodicTask rows sharing a crontab. |
 | Domain monitoring/history/proxy/alerts | Registry `0001_initial.py`, `0013_catalogueservicemonitoringrun_and_more.py`, `0037_store_the_rows_of_the_alerts.py` and subsequent migrations establish domain data; retained in full. Probe-body cleanup :20 hourly (`registry/apps.py`). Domain migration/retention changes belong to their owners. |
 | Files/cache/volumes | `MEDIA_ROOT/logs`, protected domain media and `BackgroundProcessLog.extented_description` are different stores; no broad `MEDIA_ROOT` sweep. Attempt/profile buffers and snapshot/export cursors are not durable job truth. Victoria `vlogs-data`, Docker `json-file`, Beat heartbeat and Celery statedb each have distinct lifecycle/backup policies. No automatic volume/disk deletion or reinterpretation of historical data. |
@@ -220,3 +220,24 @@ consumer tests, operator settings/schedule snapshot, historical retention/backup
 decision, rollout owner and rollback evidence. Preserve #1104 resource visibility
 and #1497 data protection; native observability retention is not domain deletion
 authority.
+
+## The #1777 matched baseline protocol
+
+The [baseline record](evidence/observability-1777-baseline.json) carries the command
+sequence for the matched diagnostics-off and legacy-detector comparison, its revision
+and its limitations. It records **no measurements** and is not a baseline: the
+uncontended measurement host the issue makes a precondition has not been admitted, so
+its `results` are null and `measurements_present` is `false`. Read its limitations
+before quoting anything from it, and fill it only from one admitted session which
+measured both arms on one host, one image set and one revision.
+
+Two of its decisions are worth knowing before that session rather than during it. The
+legacy detector is excluded for the off arm by a throwaway settings module which that
+session uses and never commits — no setting or code path is added to the shipped
+application for it. `MRMAP_SLOW_REQUEST_THRESHOLD_MS` is not a substitute: raising the
+threshold keeps the middleware and its per-request `execute_wrapper` in the chain, so
+such a run is a legacy-on run and must not be labelled diagnostics-off. And each
+protocol figure (7 repeats, seed `20261121`, cv `0.03`, p95 ratio `1.25`) is reused
+from `scripts/task_perf_baseline.json` and `scripts/task_perf_runner.sh`, so this
+runbook and that one mean the same thing; none of them is a new threshold and none of
+them gates anything.

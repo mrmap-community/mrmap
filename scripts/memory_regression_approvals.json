@@ -1,0 +1,22 @@
+{
+  "_comment": [
+    "Human-owned file: the intentional runtime-memory increases (#1623, epic #1612). scripts/memory_regression.py reads the entries whose `reviewed` is true and treats them as approved up to `ratio`; it never approves anything itself, and an entry that nobody reviewed is inert.",
+    "One entry per intended increase. `workload` is required, `mode`/`phase`/`container` may be omitted to widen the entry, `metric` names the judged metric (see METRICS in scripts/memory_regression.py). `ratio` is the largest candidate/baseline the approval covers - beyond it the report blocks again. `reason` and `approved_by` are the review, so write them the way a reviewer would.",
+    "`expires` is the date the decision stops answering, so a growth agreed for one release cannot become a permanent licence. An entry is removed once the increase it approved is the new baseline and has been recorded as such.",
+    "The entry below is the shape, not a decision: `reviewed` is false, so it approves nothing. Set it true only as the maintainer who actually reviewed the increase."
+  ],
+  "approvals": [
+    {
+      "workload": "concurrent-monitoring-harvesting-update",
+      "mode": "full",
+      "phase": "concurrent",
+      "container": "harvesting-worker",
+      "metric": "container.committed_peak_mib",
+      "ratio": 1.4,
+      "reason": "example shape: a deliberate chunk-size increase that trades RAM for fewer harvesting round trips",
+      "approved_by": "maintainer",
+      "reviewed": false,
+      "expires": "2027-12-31"
+    }
+  ]
+}

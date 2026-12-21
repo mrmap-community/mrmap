@@ -1239,10 +1239,9 @@ CAPACITY_TOPOLOGY_TIMEOUT_SECONDS = 1.0
 CAPACITY_SNAPSHOT_TTL_SECONDS = 900
 CAPACITY_SNAPSHOT_HORIZON_DAYS = 7
 CAPACITY_SNAPSHOT_MAX_HORIZON_DAYS = 31
-# the shared verdict of "a build is running" and the shortest distance two
-# builds may have, so a busy fleet of readers cannot stack refreshes
+# the shared verdict of "a build is running": the one cold-cache build of
+# a reader and beat's refreshes never stack (#2288)
 CAPACITY_SNAPSHOT_BUILD_LOCK_SECONDS = 300
-CAPACITY_SNAPSHOT_MIN_REBUILD_SECONDS = 60
 # how often the schedule fingerprint may be re-read: one bounded aggregate
 # statement per this interval, shared by every reader of the endpoint
 CAPACITY_FINGERPRINT_CACHE_SECONDS = 30

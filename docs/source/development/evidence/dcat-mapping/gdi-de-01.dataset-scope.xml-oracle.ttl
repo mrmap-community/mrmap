@@ -1,0 +1,121 @@
+@prefix cnt: <http://www.w3.org/2011/content#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix geodcatap: <http://data.europa.eu/930/> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+geodcatap: a dcterms:Standard .
+
+<http://www.opengis.net/def/crs/EPSG/0/25832> a dcterms:Standard ;
+    dcterms:type <http://inspire.ec.europa.eu/glossary/SpatialReferenceSystem> .
+
+<https://geoportal.kreis-herford.de/geoviewer/?layerIds=51,1,104,930&visibility=true,true,true,true&transparency=50,0,0,0&center=962361.3,6828291.72&zoomLevel=11> a foaf:Document ;
+    dcterms:description "GEOViewer"@de .
+
+<https://www.kreis-herford.de/UND-BEWEGEN/Auto-fahren-und-mobil-sein/Radfahren-Fahr-im-Kreis-und-Radverkehr> a foaf:Document ;
+    dcterms:description "Homepage"@de .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> a dcat:Role .
+
+<http://publications.europa.eu/resource/authority/language/GER> a dcterms:LinguisticSystem .
+
+[] a dcat:Dataset ;
+    geodcatap:purpose "Radwegenetz für Berufspendler"@de ;
+    geodcatap:referenceSystem <http://www.opengis.net/def/crs/EPSG/0/25832> ;
+    geodcatap:resourceType <http://inspire.ec.europa.eu/metadata-codelist/ResourceType/dataset> ;
+    geodcatap:topicCategory <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/transportation> ;
+    dcterms:created "2024-04-17"^^xsd:date ;
+    dcterms:description "Der Kreis Herford hat mit Hilfe des Planungsbüros Bockermann+Fritze ein Alltagsradwegenetz ausgearbeitet. Die Ergebnisse wurden im Frühjahr 2023 im Umwelt- und Planungsausschuss des Kreises Herford präsentiert. Das Alltagsradwegenetz stellt einen möglichen Ausbau der Fahrradinfrastruktur im Kreis Herford dar, mit dem das Ziel verfolgt wird, ein leistungsfähiges Radwegenetz für Berufspendler aufzubauen. Die Schwierigkeit bei der Realisierung besteht unter anderem in dem begrenzten Straßenraum (Bebauung, Eigentumsverhältnisse und topographische Rahmenbedingungen) sowie den unterschiedlichen Zuständigkeiten (Kommunen, Kreis, Land, Bund). Dadurch sind Änderungen der Planung / Abweichungen in der Umsetzung jederzeit möglich. Weiteren Informationen zum Alltagsradwegenetz sowie zu den Freizeitrouten im Kreis Herford sind unter Info-Links zu finden."@de ;
+    dcterms:issued "2024-05-07"^^xsd:date ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[8.396,52.28],[8.932,52.28],[8.932,52.043],[8.396,52.043],[8.396,52.28]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>8.396 52.043</gml:lowerCorner><gml:upperCorner>8.932 52.28</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((8.396 52.28,8.932 52.28,8.932 52.043,8.396 52.043,8.396 52.28))"^^geo:wktLiteral ] ;
+    dcterms:title "Kreis Herford: Alltagsradwegenetz"@de ;
+    dcat:contactPoint [ a vcard:Individual ;
+            vcard:fn "Kreis Herford"@de ;
+            vcard:hasAddress [ a vcard:Address ;
+                    vcard:country-name "Deutschland" ;
+                    vcard:locality "Herford" ;
+                    vcard:postal-code "32051" ;
+                    vcard:region "Kreis" ;
+                    vcard:street-address "Amtshausstraße 3" ] ;
+            vcard:hasEmail <mailto:radverkehr@kreis-herford.de> ;
+            vcard:hasURL <https://www.kreis-herford.de> ;
+            vcard:organization-name "Stabsbereich Kreisentwicklung und Klimaschutz"@de ] ;
+    dcat:keyword "Alltag"@de,
+        "Alltagsradwegenetz"@de,
+        "Bicycle"@de,
+        "Bike"@de,
+        "Bünde"@de,
+        "Enger"@de,
+        "Fahrrad"@de,
+        "Fahrradstraße"@de,
+        "Fahrradweg"@de,
+        "Herford"@de,
+        "Hiddenhausen"@de,
+        "Kirchlengern"@de,
+        "KreisHerford"@de,
+        "Löhne"@de,
+        "Mobilität"@de,
+        "Mobilitätsmanagement"@de,
+        "Pendler"@de,
+        "Radweg"@de,
+        "Radwege"@de,
+        "Radwegenetz"@de,
+        "Rödinghausen"@de,
+        "Spenge"@de,
+        "Startseite"@de,
+        "Vlotho"@de ;
+    prov:qualifiedAttribution [ a prov:Attribution ;
+            dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+            prov:agent [ a prov:Agent,
+                        foaf:Person ;
+                    locn:address [ a locn:Address ;
+                            locn:adminUnitL1 "Deutschland" ;
+                            locn:adminUnitL2 "Kreis" ;
+                            locn:postCode "32051" ;
+                            locn:postName "Herford" ;
+                            locn:thoroughfare "Amtshausstraße 3" ] ;
+                    org:memberOf [ a foaf:Organization ;
+                            foaf:name "Stabsbereich Kreisentwicklung und Klimaschutz"@de ] ;
+                    foaf:mbox <mailto:radverkehr@kreis-herford.de> ;
+                    foaf:name "Kreis Herford"@de ;
+                    foaf:workplaceHomepage <https://www.kreis-herford.de> ] ] ;
+    foaf:isPrimaryTopicOf [ a dcat:CatalogRecord ;
+            dcterms:conformsTo geodcatap: ;
+            dcterms:identifier "17517355-a52a-4823-add7-1d5c99536eeb"^^xsd:string ;
+            dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+            dcterms:modified "2024-05-07"^^xsd:date ;
+            dcterms:source [ a dcat:CatalogRecord ;
+                    dcterms:modified "2024-05-07"^^xsd:date ;
+                    cnt:characterEncoding "UTF-8"^^xsd:string ] ;
+            dcat:contactPoint [ a vcard:Individual ;
+                    vcard:fn "Kreis Herford"@de ;
+                    vcard:hasAddress [ a vcard:Address ;
+                            vcard:locality "Herford" ;
+                            vcard:postal-code "32051" ;
+                            vcard:street-address "Amtshausstraße 2" ] ;
+                    vcard:hasEmail <mailto:geoportal@kreis-herford.de> ;
+                    vcard:organization-name "Kataster und Vermessung"@de ] ;
+            prov:qualifiedAttribution [ a prov:Attribution ;
+                    dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+                    prov:agent [ a prov:Agent,
+                                foaf:Person ;
+                            locn:address [ a locn:Address ;
+                                    locn:postCode "32051" ;
+                                    locn:postName "Herford" ;
+                                    locn:thoroughfare "Amtshausstraße 2" ] ;
+                            org:memberOf [ a foaf:Organization ;
+                                    foaf:name "Kataster und Vermessung"@de ] ;
+                            foaf:mbox <mailto:geoportal@kreis-herford.de> ;
+                            foaf:name "Kreis Herford"@de ] ] ] ;
+    foaf:page <https://geoportal.kreis-herford.de/geoviewer/?layerIds=51,1,104,930&visibility=true,true,true,true&transparency=50,0,0,0&center=962361.3,6828291.72&zoomLevel=11>,
+        <https://www.kreis-herford.de/UND-BEWEGEN/Auto-fahren-und-mobil-sein/Radfahren-Fahr-im-Kreis-und-Radverkehr> .

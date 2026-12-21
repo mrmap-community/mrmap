@@ -1,0 +1,42 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/ns/locn#> .
+@prefix ns2: <http://www.w3.org/2006/vcard/ns#> .
+@prefix ns3: <http://www.w3.org/ns/adms#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:mrmap-spike:gdi-de-03.xml> a dcat:Dataset ;
+    dcterms:description "Daten der nach dem Bundes- Immissionsschutzgesetz genehmigungsbedürftigen Anlagen." ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns1:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[11.449474,53.24872],[11.449474,53.79753],[12.363561,53.79753],[12.363561,53.24872],[11.449474,53.24872]]]}}"^^geo:asGeoJSON ],
+        [ a dcterms:Location ;
+            ns1:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[11.295836,53.54441],[11.295836,53.687523],[11.505556,53.687523],[11.505556,53.54441],[11.295836,53.54441]]]}}"^^geo:asGeoJSON ],
+        [ a dcterms:Location ;
+            ns1:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[10.593673,53.11003],[10.593673,53.65325],[11.85377,53.65325],[11.85377,53.11003],[10.593673,53.11003]]]}}"^^geo:asGeoJSON ],
+        [ a dcterms:Location ;
+            ns1:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[10.747711,53.56645],[10.747711,54.033928],[11.810316,54.033928],[11.810316,53.56645],[10.747711,53.56645]]]}}"^^geo:asGeoJSON ],
+        [ a dcterms:Location ;
+            ns1:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[11.391164,53.864788],[11.391164,53.94405],[11.53354,53.94405],[11.53354,53.864788],[11.391164,53.864788]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:temporal [ a dcterms:PeriodOfTime ;
+            dcat:startDate "1990-07-01"^^xsd:date ] ;
+    dcterms:title "Daten genehmigungsbedürfiger Anlagen (StALU WM Schwerin)" ;
+    ns3:identifier [ a ns3:Identifier ;
+            skos:notation "18923033-6CCD-11D3-98D2-0060086FDABA" ] ;
+    dcat:contactPoint [ a ns2:Organization ;
+            ns2:fn "Staatliches Amt für Landwirtschaft und Umwelt Westmecklenburg, Dienststelle Schwerin (StALU WM SN)" ;
+            ns2:hasEmail <mailto:edgar.neuwirth@staunsn.mv-regierung.de> ] ;
+    dcat:theme <urn:mrmap-spike:keyword:4.%20bundesimmissionsschutzverordnung%20%28bimschv%29>,
+        <urn:mrmap-spike:keyword:bundesimmissionsschutzgesetz%20%28bimschg%29>,
+        <urn:mrmap-spike:keyword:produktions-%20und%20industrieanlagen> .
+
+<urn:mrmap-spike:keyword:4.%20bundesimmissionsschutzverordnung%20%28bimschv%29> a skos:Concept ;
+    skos:prefLabel "4. Bundesimmissionsschutzverordnung (BImSchV)" .
+
+<urn:mrmap-spike:keyword:bundesimmissionsschutzgesetz%20%28bimschg%29> a skos:Concept ;
+    skos:prefLabel "Bundesimmissionsschutzgesetz (BImSchG)" .
+
+<urn:mrmap-spike:keyword:produktions-%20und%20industrieanlagen> a skos:Concept ;
+    skos:prefLabel "Produktions- und Industrieanlagen" .

@@ -1,0 +1,1 @@
+Recursion exception - metadata has self reference in mapbender database!

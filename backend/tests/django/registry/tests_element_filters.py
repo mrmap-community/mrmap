@@ -46,6 +46,7 @@ class ElementServiceFilterTest(QueryMeasurementMixin, TestCase):
                     model.objects.values('service_id')
                     .annotate(element_count=Count('pk'))
                     .filter(element_count__gt=1)
+                    .order_by('service_id')
                     .values_list('service_id', flat=True)
                     .first()
                 )

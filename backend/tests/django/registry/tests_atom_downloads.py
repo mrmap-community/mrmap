@@ -7,6 +7,10 @@ the map viewer. These tests hold the boundaries the issue names:
 * a link is a download only when the document says so - an
   ``information`` or ``GetCapabilities`` link describes a service and never
   answers a download,
+* only the record's own node of that document answers: an aggregated document
+  carries one node per member, so the node is asked for by the identity rule
+  of the publish - model and ``file_identifier`` of the row - and a document
+  which names the record not at all, or more than once, answers nothing,
 * distinct urls stay distinct sources: the legacy feed answered one entry for
   layer 61681 and 61689 because it identified sources by name; identity here
   is the normalized url, so the collapse is not repeatable,
@@ -23,6 +27,7 @@ The documents are the ones the resolver reads: ``xml_backup`` of the record
 mapped by ``MDMetadataXmlMapper.extract_mapped_values``, which is the only
 authority for a link because links are not persisted.
 """
+import hashlib
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from xml.sax.saxutils import escape
@@ -197,11 +202,33 @@ def dataset_document(identifier, links=(), distributor_links=(), bbox=None):
         + '</gmd:MD_Metadata>').encode('utf-8')
 
 
+def aggregated_document(*nodes):
+    """Several ``MD_Metadata`` nodes as one stored aggregate document.
+
+    The shape a harvesting leaves behind when a catalogue response carried
+    more than one member: the nodes are stored side by side in one file, so
+    the record's own node has to be found by its identity, not by its place.
+    """
+    return (f'<records {GMD_NAMESPACES}>' + ''.join(nodes)
+            + '</records>').encode('utf-8')
+
+
 def download_link(url, **kwargs):
     """A link which states its delivering function and names its format."""
     kwargs.setdefault('function', 'download')
     kwargs.setdefault('name', 'Download')
     return online_link(url, **kwargs)
+
+
+def expected_source_id(record_pk, identity):
+    """The per-source handle the descriptor contract promises (#1887).
+
+    Derived from the record and the source identity alone - never from the
+    position of the link in the document, which is what a consumer keying its
+    per-source state on ``source_id`` depends on.
+    """
+    digest = hashlib.sha256(identity.encode('utf-8')).hexdigest()
+    return f'{record_pk}:src:{digest[:16]}'
 
 
 class ClassifyOnlineLinkTests(SimpleTestCase):
@@ -363,7 +390,9 @@ class DatasetDownloadResolverTests(TestCase):
         self.assertEqual(source.url, 'https://example.org/rr/fluren.zip')
         self.assertEqual(source.origin, 'online_link')
         self.assertEqual(source.enumeration, Enumeration.DIRECT)
-        self.assertEqual(source.source_id, f'{record.pk}:src:1')
+        self.assertEqual(
+            source.source_id,
+            expected_source_id(record.pk, 'https://example.org/rr/fluren.zip'))
         representation, = source.representations
         self.assertEqual(representation.function, 'download')
         self.assertEqual(representation.name, 'Download')
@@ -398,10 +427,41 @@ class DatasetDownloadResolverTests(TestCase):
             [LAYER_61681_IDENTITY, LAYER_61689_IDENTITY])
         self.assertEqual(
             [source.source_id for source in descriptor.sources],
-            [f'{record.pk}:src:1', f'{record.pk}:src:2'])
+            [expected_source_id(record.pk, LAYER_61681_IDENTITY),
+             expected_source_id(record.pk, LAYER_61689_IDENTITY)])
         # nothing but the url identifies a source: the shared name is no merge
         self.assertEqual({source.representations[0].name
                           for source in descriptor.sources}, {'same name'})
+
+    def test_a_source_keeps_its_id_when_another_link_is_removed(self):
+        """The handle a consumer keys on is the source, not its place.
+
+        ``source_id`` is derived from the record and the normalized url, so a
+        curator removing the link which used to be answered before it must not
+        move the id of the source which stayed: an enumeration or a selection
+        a consumer kept across resolutions would name another source.
+        """
+        first = 'https://example.org/rr/fluren.zip'
+        second = 'https://example.org/rr/alt.zip'
+        record = self.visible('rr', document=dataset_document(
+            'de.mrmap.rr',
+            links=[download_link(first), download_link(second)]))
+        descriptor, = self.descriptors()
+        ids_before = {source.url: source.source_id
+                      for source in descriptor.sources}
+        self.assertEqual(len(ids_before), 2)
+
+        # the document loses the link which was answered before this one
+        record.xml_backup_file = SimpleUploadedFile(
+            'de.mrmap.rr.xml',
+            dataset_document('de.mrmap.rr', links=[download_link(second)]),
+            content_type='text/xml')
+        record.save()
+
+        descriptor, = self.descriptors()
+        source, = descriptor.sources
+        self.assertEqual(source.url, second)
+        self.assertEqual(source.source_id, ids_before[second])
 
     def test_identical_urls_answer_one_source_with_every_representation(self):
         """Multiple representations of one source: exact duplicates collapse."""
@@ -490,18 +550,87 @@ class DatasetDownloadResolverTests(TestCase):
             + '</gmd:MD_DigitalTransferOptions></gmd:transferOptions>'
             '</gmd:MD_Distribution></gmd:distributionInfo>'
             '</gmd:MD_Metadata>')
-        aggregated = (
-            f'<records {GMD_NAMESPACES}>'
-            + dataset_document(
+        self.visible('rr', document=aggregated_document(
+            dataset_document(
                 'de.mrmap.rr',
-                links=[download_link('https://example.org/rr/fluren.zip')]).decode('utf-8')
-            + service_node
-            + '</records>').encode('utf-8')
-        self.visible('rr', document=aggregated)
+                links=[download_link(
+                    'https://example.org/rr/fluren.zip')]).decode('utf-8'),
+            service_node))
         descriptor, = self.descriptors()
         self.assertEqual(
             [source.url for source in descriptor.sources],
             ['https://example.org/rr/fluren.zip'])
+
+    def test_the_node_naming_the_records_file_identifier_is_the_answer(self):
+        """A foreign member of the same kind is never the record's node.
+
+        Which node describes the record is decided by the authoritative
+        identity rule of the publish (#1244): model and ``fileIdentifier`` of
+        the row. The first dataset node of this aggregate is another record's
+        - its links and its bounding box belong to that record, and answering
+        them under this record's identity is the collapse the issue forbids.
+        """
+        foreign_node = dataset_document(
+            'de.mrmap.fremd',
+            links=[download_link('https://foreign.example.org/other.zip')],
+            bbox=(1.0, 1.0, 2.0, 2.0)).decode('utf-8')
+        own_node = dataset_document(
+            'de.mrmap.rr',
+            links=[download_link(
+                'https://example.org/rr/fluren.zip')]).decode('utf-8')
+        self.visible('rr', document=aggregated_document(
+            foreign_node, own_node))
+        descriptor, = self.descriptors()
+        self.assertEqual(
+            [source.url for source in descriptor.sources],
+            ['https://example.org/rr/fluren.zip'])
+        # the foreign node's box is no extent of this record either
+        self.assertIsNone(descriptor.extent)
+        self.assertEqual(descriptor.extent_provenance, ExtentProvenance.NONE)
+
+    def test_a_document_without_the_records_own_node_answers_no_sources(self):
+        """No node of the file names this record: nothing may be attributed to it.
+
+        The resolver mirrors the refusal of the publish instead of guessing a
+        node: what it can not identify as this record's document answers no
+        sources and no extent, and says so in the log.
+        """
+        document = aggregated_document(
+            dataset_document(
+                'de.mrmap.eins',
+                links=[download_link(
+                    'https://one.example.org/eins.zip')],
+                bbox=(1.0, 1.0, 2.0, 2.0)).decode('utf-8'),
+            dataset_document(
+                'de.mrmap.zwei',
+                links=[download_link(
+                    'https://two.example.org/zwei.zip')]).decode('utf-8'))
+        record = self.visible('rr', document=document)
+        with self.assertLogs('MrMap.root', level='WARNING') as logged:
+            descriptor, = self.descriptors()
+        self.assertEqual(descriptor.sources, ())
+        self.assertIsNone(descriptor.extent)
+        self.assertEqual(descriptor.extent_provenance, ExtentProvenance.NONE)
+        # the refusal is named, with the record it belongs to
+        self.assertTrue(any(str(record.pk) in message
+                            for message in logged.output), logged.output)
+
+    def test_a_document_naming_the_record_twice_answers_no_sources(self):
+        """Two own nodes are not decidable either: the resolver answers nothing."""
+        own_node = dataset_document(
+            'de.mrmap.rr',
+            links=[download_link(
+                'https://example.org/rr/fluren.zip')]).decode('utf-8')
+        record = self.visible('rrdup', document=aggregated_document(
+            own_node, own_node), file_identifier='de.mrmap.rr')
+        with self.assertLogs('MrMap.root', level='WARNING') as logged:
+            descriptor, = self.descriptors()
+        self.assertEqual(str(record.file_identifier), 'de.mrmap.rr')
+        self.assertEqual(descriptor.sources, ())
+        self.assertIsNone(descriptor.extent)
+        self.assertEqual(descriptor.extent_provenance, ExtentProvenance.NONE)
+        self.assertTrue(any(str(record.pk) in message
+                            for message in logged.output), logged.output)
 
     # -- extent and rights are never invented -----------------------------
 

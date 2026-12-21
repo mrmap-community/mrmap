@@ -8,7 +8,8 @@ viewer. It builds on the current registry only:
   (:attr:`DocumentModelMixin.xml_backup`), re-read through
   :meth:`MDMetadataXmlMapper.extract_mapped_values` - the read side of the
   mapper's single traversal, side effect free; links are not persisted, so
-  the document stays the only authority and there is no second registry,
+  the document stays the only authority and there is no second registry, and
+  only the node which stands for this record answers its links,
 * authorization is the authoritative decision of ``extras.permissions``
   (guardian grants plus the #739 public and organization axes) - a layer
   referencing the dataset is not a statement of consent, only a read grant
@@ -22,6 +23,7 @@ viewer. It builds on the current registry only:
 Query budget of one ``for_user`` call: one records query, one relations
 query, plus one stored-document read per record. No N+1, no raw SQL.
 """
+import hashlib
 from logging import Logger
 from urllib.parse import parse_qs, urlsplit
 
@@ -41,7 +43,8 @@ from registry.atom.descriptors import (
     RightsDescriptor,
     ServiceIdentity,
 )
-from registry.mappers.factory import MDMetadataXmlMapper
+from registry.mappers.factory import MDMetadataXmlMapper, \
+    record_node_positions
 from registry.models.metadata import DatasetMetadataRecord, MetadataRelation
 
 logger: Logger = settings.ROOT_LOGGER
@@ -170,6 +173,25 @@ def _source_identity(url: str) -> str:
                           query=query).geturl()
 
 
+#: the length of the digest prefix a source id carries; the sources of one
+#: record are a handful of urls, so a collision within a record is not a
+#: practical concern while the id stays short enough to travel in a feed entry
+_SOURCE_ID_DIGEST = 16
+
+
+def _source_id(record_pk, identity: str) -> str:
+    """The handle a consumer keys per-source state on.
+
+    Derived from the record and the source identity alone - never from the
+    position of the link in the document: a curator adding or removing another
+    link must not move the handle of a source which stayed the same, which is
+    what makes an enumeration or a selection a consumer can keep across
+    resolutions.
+    """
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    return f"{record_pk}:src:{digest[:_SOURCE_ID_DIGEST]}"
+
+
 #: the distribution branches of the dataset specification which carry links
 _LINK_SPECS = (("online_link", "online_links"),
                ("distributor_online_link", "distributor_online_links"))
@@ -221,14 +243,13 @@ def _sources(record, values: dict) -> tuple[DownloadSource, ...]:
     """
     return tuple(
         DownloadSource(
-            source_id=f"{record.pk}:src:{ordinal}",
+            source_id=_source_id(record.pk, identity),
             url=identity,
             origin="+".join(group["origins"]),
             enumeration=_enumeration(group["reps"]),
             representations=tuple(group["reps"]),
         )
-        for ordinal, (identity, group) in enumerate(
-            _grouped_links(values).items(), start=1)
+        for identity, group in _grouped_links(values).items()
     )
 
 
@@ -360,13 +381,23 @@ class DatasetDownloadResolver:
         return queryset.order_by("code", "pk")
 
     def _document_values(self, record) -> dict:
-        """The mapped values of the record's stored document, ``{}`` when absent.
+        """The mapped values of the record's own node, ``{}`` when absent.
 
         The read side of the mapper's single traversal: links are not
         persisted, so the stored ISO document stays the only authority and no
         second registry grows beside it. A lost or malformed backup answers
         like a document without download links; the resolver never fetches a
         replacement.
+
+        Only the node which describes this record may answer its links and
+        its bounding box. An aggregated document carries one node per member,
+        so the node is asked for by the authoritative identity rule
+        (:func:`registry.mappers.factory.record_node_positions`, the same the
+        publish of #1244 asks): model and ``fileIdentifier`` of the row. A
+        document which names this record not at all, or more than once, has no
+        answer this resolver may attribute to the record's identity, so it
+        answers no sources - the mirrored refusal of the publish, without its
+        consequences.
         """
         try:
             xml = record.xml_backup
@@ -381,13 +412,14 @@ class DatasetDownloadResolver:
                 f"Could not read the stored document of dataset record "
                 f"{record.pk}; it answers without download sources.")
             return {}
-        for node in mapped:
-            # only the node which describes the dataset itself may answer
-            # this record's links; an aggregated document's other nodes
-            # belong to other records and are never merged in
-            if node.get("spec") == "dataset":
-                return node.get("values") or {}
-        return {}
+        positions = record_node_positions(mapped, record)
+        if len(positions) != 1:
+            logger.warning(
+                f"The stored document of dataset record {record.pk} names it "
+                f"{len(positions)} times of {len(mapped)} nodes; it answers "
+                f"without download sources.")
+            return {}
+        return mapped[positions[0]].get("values") or {}
 
     def _service_identities(self, record_pks: list) -> dict:
         """The publishable map-server contexts of the records, in one query.

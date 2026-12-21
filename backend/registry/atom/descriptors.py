@@ -73,10 +73,13 @@ class DownloadRepresentation:
 class DownloadSource:
     """One downloadable source, identified by its normalized url.
 
-    ``source_id`` is stable for one record and document order: the ordinal
-    of the source among the record's distinct urls. Links whose urls differ
-    stay distinct sources even when every other field agrees - the legacy
-    collapse of layer 61681 and 61689 must not be repeatable.
+    ``source_id`` is the per-source handle a consumer keys on: it is derived
+    from the record and the source identity, so it survives any resolution in
+    which the source is answered again - including one where the document
+    gained, lost or reordered another link - and one id never names two
+    sources. Links whose urls differ stay distinct sources even when every
+    other field agrees - the legacy collapse of layer 61681 and 61689 must not
+    be repeatable.
     """
 
     source_id: str

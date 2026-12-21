@@ -411,40 +411,6 @@ def _discard_failed_install(globals_set: bool, *providers) -> None:
                 pass
 
 
-#: The two namespaces the native exporters log their failures to. The second is the
-#: transport of the first; both are named because either can be the one which fails.
-_EXPORTER_LOG_NAMESPACES = ("opentelemetry.exporter.otlp.proto",
-                            "opentelemetry.exporter.otlp.proto.http")
-
-
-def _diagnostics_sinks() -> list:
-    """The handlers an exporter failure has to land in; empty when unconfigured.
-
-    The first logger which owns handlers wins, in this order: this module's own
-    logger, ``settings.ROOT_LOGGER_NAME`` -- the application's root logger, which
-    ``LOGGING`` names and gives the console, syslog and admin mail handlers -- and
-    then the ancestors of this module's logger. The last of those is the harness'
-    root logger, which ``LOGGING`` leaves unconfigured: it owns handlers only where
-    an unrelated import logged before this ran and made ``logging.basicConfig()``
-    put one there, which no entry point of MrMap does. That is why the ancestor walk
-    alone cannot be relied on to find the handlers of the deployment at all.
-    """
-    from django.conf import settings
-
-    sources = [logger]
-    root_name = getattr(settings, "ROOT_LOGGER_NAME", None)
-    if root_name:
-        sources.append(logging.getLogger(root_name))
-    source = logger.parent
-    while source is not None:
-        sources.append(source)
-        source = source.parent
-    for source in sources:
-        if source.handlers:
-            return list(source.handlers)
-    return []
-
-
 def _diagnostics_keep_working() -> None:
     """Do not let a broken or missing exporter silence the application's logs.
 
@@ -454,17 +420,20 @@ def _diagnostics_keep_working() -> None:
     handlers of the deployment and away from ``victoria-logs``, the one reader of
     the application logs (#1781). An exporter which fails has to fail where the
     deployment can see it: this hands the diagnostics of those namespaces to the
-    handlers of :func:`_diagnostics_sinks` and stops them propagating further, so
-    they land in the application's log files once.
+    handlers this module's own logger resolves to and stops them propagating
+    further, so they land in the application's log files once.
     """
-    sinks = _diagnostics_sinks()
-    if not sinks:  # nothing configured for this process to join
+    source = logger
+    while source is not None and not source.handlers:
+        source = source.parent
+    if source is None:  # nothing configured for this process to join
         return
-    for name in _EXPORTER_LOG_NAMESPACES:
+    for name in ("opentelemetry.exporter.otlp.proto",
+                 "opentelemetry.exporter.otlp.proto.http"):
         sdk_logger = logging.getLogger(name)
         if sdk_logger.handlers:
             continue
-        for handler in sinks:
+        for handler in source.handlers:
             sdk_logger.addHandler(handler)
         sdk_logger.propagate = False
 

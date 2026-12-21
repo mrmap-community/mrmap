@@ -64,7 +64,8 @@ from registry.exceptions.metadata import PublishRefused
 from registry.enums.metadata import MetadataOriginEnum
 from registry.helper.xml import parse_untrusted
 from registry.mappers.configs import XPATH_MAP
-from registry.mappers.factory import MDMetadataXmlMapper
+from registry.mappers.factory import MDMetadataXmlMapper, \
+    record_node_positions
 from registry.mappers.parsers.value import string_to_datetime
 from registry.mappers.persistence.custom import (
     METADATA_RECORD_TYPE_KEYS, XML_BACKUP_NAME)
@@ -199,17 +200,11 @@ def _locate_record(records, record):
 
     Validation needs THE node; guessing it among several or answering for
     none is the disconnected assessment the readiness clarification refuses
-    (the posture #1243 pinned on the endpoint).
+    (the posture #1243 pinned on the endpoint). Which node stands for the
+    record is decided by ``registry.mappers.factory.record_node_positions``,
+    the same rule the download resolver of #1887 asks.
     """
-    model_label = (f"{record._meta.app_label}."
-                   f"{record.__class__.__name__}")
-    file_identifier = str(record.file_identifier)
-    positions = [
-        index for index, candidate in enumerate(records)
-        if candidate.get("model") == model_label
-        and str(candidate["values"].get("file_identifier") or "").strip()
-        == file_identifier
-    ]
+    positions = record_node_positions(records, record)
     if len(positions) != 1:
         logger.error(
             "record %s does not appear exactly once in its own document "

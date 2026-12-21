@@ -229,13 +229,27 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
 
         executor = MigrationExecutor(connection)
         executor.migrate(MIGRATE_FROM)
+        # ``0066`` owns the tables of the generic records; the reverse of the
+        # backfill empties them, it does not drop them. A table which is gone
+        # here would take the schema revision's records with it
         tables = connection.introspection.table_names()
         for table in ('registry_mapcontextentry',
                       'registry_mapcontextoffering',
                       'registry_mapcontextoperation',
                       'registry_historicalmapcontextentry'):
-            self.assertNotIn(table, tables,
-                             f"the reverse left the table {table} behind")
+            self.assertIn(
+                table, tables,
+                f"the reverse dropped a table which {MIGRATE_FROM[1]} owns")
+        self.assertEqual(MapContextEntry.objects.count(), 0,
+                         "the reverse left entries of its own behind")
+        self.assertEqual(MapContextOffering.objects.count(), 0,
+                         "the reverse left offerings of its own behind")
+        self.assertEqual(MapContextOperation.objects.count(), 0,
+                         "the reverse left operations of its own behind")
+        # the repo convention: the audit model is reached through its
+        # accessor, never imported as a Historical* class
+        self.assertEqual(MapContextEntry.change_log.model.objects.count(), 0,
+                         "the reverse left an audit row of its own behind")
         self.assertEqual(
             MapContextLayer.objects.count(), len(legacy_rows),
             "the reverse touched the legacy rows it must not own")

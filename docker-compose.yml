@@ -107,7 +107,7 @@ services:
         tag: "{{.Name}}"
     volumes:
       - type: volume
-        source: db-data-18
+        source: db-data-19
         target: /var/lib/postgresql
       - type: tmpfs
         target: /dev/shm
@@ -805,6 +805,7 @@ volumes:
   db-data: null
   db-data-17: null
   db-data-18: null
+  db-data-19: null
   mem-db-data: null
   vlogs-data: null
   # the two stores of the optional OpenTelemetry path (#1778): one volume per

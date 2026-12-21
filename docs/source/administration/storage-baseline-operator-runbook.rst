@@ -270,8 +270,12 @@ be shared.
     FILE_IMPORT_DIR MRMAP_FILE_IMPORT_DIR, else /var/mrmap/import
     celery state    /var/run/celery
     compose volumes backend-media, backend-log, backend-import, celery-state,
-                    db-data-18, mem-db-data, vlogs-data, vm-data, vt-data,
+                    db-data-19, mem-db-data, vlogs-data, vm-data, vt-data,
                     grafana-data
+
+The previous PostgreSQL 18 volume, ``db-data-18``, remains declared but
+unmounted for explicit migration or restore. Do not remove it until its data
+has been migrated or deliberately retired.
 
 Verify actual mounts and any fallback directories before measuring them.
 Run these examples with Bash and GNU utilities in the relevant mount namespace.

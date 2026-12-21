@@ -2,12 +2,15 @@ from camel_converter import to_camel
 from django.db.models import Exists, F, OuterRef, Prefetch, Subquery
 from django.db.models import Value as V
 from django.db.models.functions import Coalesce
-from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema, extend_schema_view
+from drf_spectacular.utils import (OpenApiParameter, OpenApiTypes, extend_schema,
+                                   extend_schema_view, inline_serializer)
 from django.http import HttpResponse, JsonResponse
 from guardian.core import ObjectPermissionChecker
+from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.renderers import JSONRenderer
+from rest_framework.response import Response
 from extras.permissions import (DjangoObjectPermissionsOrAnonReadOnly, allowed)
 from extras.viewsets import (AsyncCreateMixin, ExtendedPreloadIncludesMixin,
                              HistoryInformationViewSetMixin,
@@ -451,6 +454,42 @@ class ServiceElementHistoryInformationViewSetMixin(HistoryInformationViewSetMixi
         ))
 
 
+class ParentServiceCountRenderer(JSONRenderer):
+    """Answer JSON:API clients with the plain ``{"count": n}`` body.
+
+    The endpoint is requested with the JSON:API media type, so the plain
+    ``application/json`` renderer would be rejected by content negotiation;
+    the body itself stays a plain JSON object, not a JSON:API document.
+    """
+    media_type = "application/vnd.api+json"
+
+
+class ParentServiceCountViewSetMixin:
+    @extend_schema(
+        responses={
+            200: inline_serializer(
+                name="ParentServiceCount",
+                fields={"count": serializers.IntegerField(min_value=0)},
+            ),
+        },
+        description=(
+            "Count distinct parent services for the elements matching the same "
+            "filters as the element list."
+        ),
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="parent-services-count",
+        pagination_class=None,
+        renderer_classes=[ParentServiceCountRenderer, JSONRenderer],
+    )
+    def parent_services_count(self, request, *args, **kwargs):
+        elements = self.filter_queryset(self.get_queryset())
+        count = elements.order_by().values("service_id").distinct().count()
+        return Response({"count": count})
+
+
 OPERATION_URLS = "service.operation_urls"
 
 
@@ -568,7 +607,12 @@ class LayerViewSetMixin(
         # - a detail answer, the nested list, or a request which filters or
         # sorts the derivation - keeps it inside its statement, where the
         # answer always came from.
-        if not self.reads_inherited_attributes_per_page():
+        derives_attributes = (
+            self.derives_inherited_attributes()
+            if self.action == "parent_services_count"
+            else not self.reads_inherited_attributes_per_page()
+        )
+        if derives_attributes:
             qs = qs.with_inherited_attributes_cte(
                 None if getattr(self, 'swagger_fake_view', False)
                 else self.request)
@@ -592,7 +636,13 @@ class LayerViewSetMixin(
         return page
 
 
+@extend_schema_view(
+    parent_services_count=extend_schema(
+        operation_id="count_parent_services_Layer",
+    ),
+)
 class LayerViewSet(
+        ParentServiceCountViewSetMixin,
         LayerViewSetMixin,
         ModelViewSet):
     """ Endpoints for resource `Layer`
@@ -971,7 +1021,13 @@ class FeatureTypeViewSetMixin(
         )
 
 
+@extend_schema_view(
+    parent_services_count=extend_schema(
+        operation_id="count_parent_services_FeatureType",
+    ),
+)
 class FeatureTypeViewSet(
+    ParentServiceCountViewSetMixin,
     FeatureTypeViewSetMixin,
     ModelViewSet
 ):

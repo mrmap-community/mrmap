@@ -367,9 +367,11 @@ def legacy_generator_changed_since_base(repo=ROOT):
     for base in ("origin/develop", "develop"):
         try:
             _git(repo, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+            # a shallow checkout can resolve the ref but have no merge base,
+            # which fails the diff itself - that is the same "no base" case
+            listing = _git(repo, "diff", "--name-only", "%s...HEAD" % base)
         except subprocess.CalledProcessError:
             continue
-        listing = _git(repo, "diff", "--name-only", "%s...HEAD" % base)
         return _protected(listing), base
     try:
         listing = _git(repo, "diff", "--name-only", "HEAD~1", "HEAD")
@@ -854,9 +856,13 @@ export function go() { /* produces nothing on purpose */ }
 
 
 MINI_PARITY_ENV = {
-    "MRMAP_PARITY_PLAN": "keywords:2,wms:1",
+    # the weighted phase guards that every plan route was hit; the plan is the
+    # documented default and MRMAP_PARITY_REQUESTS is the total iterations,
+    # so with 2 VUs the staggered walk (vu - 1 + iter) % 6 needs 12 requests
+    # to reach every entry of the six-entry plan
+    "MRMAP_PARITY_PLAN": "keywords:3,wms:2,harvesting-jobs:1",
     "MRMAP_PARITY_VUS": "2",
-    "MRMAP_PARITY_REQUESTS": "4",
+    "MRMAP_PARITY_REQUESTS": "12",
     "MRMAP_PEER_INTERVAL": "0.1",
     "MRMAP_PEER_DURATION": "2s",
     "MRMAP_WS_COUNT": "3",
@@ -896,7 +902,7 @@ def test_parity_phase_green_with_ticket_flow():
                 weighted = metric_value(summary, "iterations{scenario:weighted}")
                 check(
                     "k6 parity answered the verifiable plan count",
-                    weighted["count"] == 4,
+                    weighted["count"] == int(MINI_PARITY_ENV["MRMAP_PARITY_REQUESTS"]),
                     str(weighted),
                 )
                 peer = metric_value(summary, "mrmap_journey_requests{route:peer}")

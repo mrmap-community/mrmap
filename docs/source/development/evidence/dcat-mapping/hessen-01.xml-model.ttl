@@ -1,0 +1,70 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/2006/vcard/ns#> .
+@prefix ns2: <http://www.w3.org/ns/adms#> .
+@prefix ns3: <http://www.w3.org/ns/locn#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:mrmap-spike:hessen-01.xml> a dcat:Dataset ;
+    dcterms:accessRights "keine Beschränkung" ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/ASNEEDED> ;
+    dcterms:description """Statistik räumlich sehen, ist unsere Mission.
+Die Geodateninfrastruktur (GDI) ist unser Rückgrat.
+Digital und nutzerfreundlich sind unsere Ansprüche.
+Das Competence Center Geoinformation (CCG) des Hessischen Statistischen Landesamtes zeigt eine Story Map.""" ;
+    dcterms:identifier "https://statistik-hessen.de/registry/spatial/dataset/0a7cb996-69d1-69bd-9e64-da089a3bb1e4" ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns3:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[7.695788,49.379589],[7.695788,51.658643],[10.238454,51.658643],[10.238454,49.379589],[7.695788,49.379589]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:temporal [ a dcterms:PeriodOfTime ;
+            dcat:endDate "2021-12-31"^^xsd:date ;
+            dcat:startDate "2021-01-01"^^xsd:date ] ;
+    dcterms:title "Statistik räumlich sehen - das CCG" ;
+    ns2:identifier [ a ns2:Identifier ;
+            skos:notation "0a7cb996-69d1-69bd-9e64-da089a3bb1e4" ] ;
+    dcat:contactPoint [ a ns1:Organization ;
+            ns1:fn "HSL" ;
+            ns1:hasEmail <mailto:ccgeoinformation@statistik.hessen.de> ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcat:accessURL <https://gis-hsl.hessen.de/portal/apps/storymaps/stories/39ad6da5de5e42fb96aeec255f44c8f9> ] ;
+    dcat:theme <http://publications.europa.eu/resource/authority/data-theme/ENVI>,
+        <http://publications.europa.eu/resource/authority/data-theme/REGI>,
+        <http://publications.europa.eu/resource/authority/data-theme/TECH>,
+        <urn:mrmap-spike:keyword:1c349fea-924b-488f-b6a2-e896f40ac897>,
+        <urn:mrmap-spike:keyword:ccg>,
+        <urn:mrmap-spike:keyword:digital>,
+        <urn:mrmap-spike:keyword:fernerkundung>,
+        <urn:mrmap-spike:keyword:gdi>,
+        <urn:mrmap-spike:keyword:geodateninfrastruktur>,
+        <urn:mrmap-spike:keyword:hessen>,
+        <urn:mrmap-spike:keyword:hessisches%20statistisches%20landesamt>,
+        <urn:mrmap-spike:keyword:statistik> .
+
+<urn:mrmap-spike:keyword:1c349fea-924b-488f-b6a2-e896f40ac897> a skos:Concept ;
+    skos:prefLabel "1c349fea-924b-488f-b6a2-e896f40ac897" .
+
+<urn:mrmap-spike:keyword:ccg> a skos:Concept ;
+    skos:prefLabel "CCG" .
+
+<urn:mrmap-spike:keyword:digital> a skos:Concept ;
+    skos:prefLabel "Digital" .
+
+<urn:mrmap-spike:keyword:fernerkundung> a skos:Concept ;
+    skos:prefLabel "Fernerkundung" .
+
+<urn:mrmap-spike:keyword:gdi> a skos:Concept ;
+    skos:prefLabel "GDI" .
+
+<urn:mrmap-spike:keyword:geodateninfrastruktur> a skos:Concept ;
+    skos:prefLabel "Geodateninfrastruktur" .
+
+<urn:mrmap-spike:keyword:hessen> a skos:Concept ;
+    skos:prefLabel "Hessen" .
+
+<urn:mrmap-spike:keyword:hessisches%20statistisches%20landesamt> a skos:Concept ;
+    skos:prefLabel "Hessisches Statistisches Landesamt" .
+
+<urn:mrmap-spike:keyword:statistik> a skos:Concept ;
+    skos:prefLabel "Statistik" .

@@ -1,0 +1,47 @@
+{
+  "_comment": [
+    "The one authoritative answer to 'what counts as a runtime-memory regression' (#1623, epic #1612). scripts/memory_regression.py reads it; a reviewer reads it to know what a report means. Numbers are percent growth of the candidate over the baseline of the same workload digest.",
+    "advisory_pct: the report says review, nothing more. block_pct: `gate --policy-mode block` refuses. Both default to warn, so a first report never reddens a pull request (#1387's rule).",
+    "targets are the epic's acceptance numbers, expressed as budgets to validate rather than facts to assume: 'core + backend up in a container under 3 GiB, standard full stack under 6 GiB'. A candidate over budget is blocked by `gate`, and the budget is per mode and phase.",
+    "environment_must_match: the fingerprint keys both arms must share. git_commit and hostname are deliberately absent - the candidate differs from the baseline in those by definition. host_memory_total_mib and cgroup_limit_mib are present because a 16 GiB agent cgroup and a 32 GiB development host are different environments (#1613) and must never be averaged.",
+    "An intentional increase is approved here, not per pull request: add an entry naming workload/mode/phase/metric/container with a ratio, a reason and a name, and set reviewed true. An entry with an expires date stops answering after that day, so a decision about one release cannot become a permanent licence."
+  ],
+  "stability": {
+    "min_repeats": 2,
+    "max_coefficient_of_variation": 0.15,
+    "fail_on_unavailable": false
+  },
+  "advisory_pct": {
+    "default": 10,
+    "stack": 10,
+    "container": 15,
+    "http": 15
+  },
+  "block_pct": {
+    "default": 25,
+    "stack": 25,
+    "container": 30,
+    "http": 40
+  },
+  "environment_must_match": [
+    "kernel",
+    "docker",
+    "host_memory_total_mib",
+    "cgroup_limit_mib",
+    "agent_client",
+    "mcp_service",
+    "model_service"
+  ],
+  "targets": {
+    "core": {
+      "warmed-idle": 3072,
+      "api-load": 3072
+    },
+    "full": {
+      "warmed-idle": 6144,
+      "api-load": 6144,
+      "concurrent": 6144
+    }
+  },
+  "approvals_file": "scripts/memory_regression_approvals.json"
+}

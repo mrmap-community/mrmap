@@ -281,6 +281,24 @@ matching workflow run and ``trivy-<category>`` artifact provide the target, inst
 versions and full JSON/SARIF/table evidence. Triage data is not a reason to add blanket CVE
 ignores or duplicate per-CVE issues; remediate the package/image and rerun the workflow.
 
+Closing a ledger issue is not a tool action: the triage workflow never closes anything, and a
+one-shot glance at the alert list is not enough evidence either - a manual cleanup in
+December 2026 closed 33 issues from a stale snapshot while their alerts were open the whole
+time, and the next triage run legitimately recreated them. Cleanup therefore runs through
+``scripts/vuln_ledger_cleanup.py``, which encodes the evidence rules: the open-alert list is
+read twice and must agree; the newest successful monitoring run is cross-checked against its
+uploaded artifacts and any disagreement aborts the run; an issue may close as fixed only when
+its findings are absent from the artifacts of two consecutive successful runs, or as moved
+only when another ledger issue demonstrably tracks each still-open finding; everything
+undecidable is deferred to a human. The summary issue is never cleaned, and nothing mutates
+without ``--apply``. The monitoring prefixes every scan result's location with its category,
+which keeps each Code Scanning alert owned by exactly one scanned target (GitHub identifies
+alerts by tool, rule and location rather than by category, so without the prefix identical
+rules in different images shared one alert whose reported lane flipped with the scan order).
+When a lane retires, the plan also uploads an empty SARIF under the retired category (a
+tombstone): GitHub closes alerts per tool and upload category only when that category uploads
+again, and a category that simply disappears would otherwise leave its alerts open forever.
+
 Dependency Graph, Dependabot alerts and automated security fixes are repository settings which
 a maintainer owns. Renovate remains the update bot; monitoring does not change that strategy.
 The pinned Trivy FS result currently detects both npm lockfiles. Python coverage is separate:
@@ -289,6 +307,29 @@ these requirements are not demonstrated coverage targets of the current Trivy FS
 Python dependency-file coverage is unsupported until an exported lock or compatible scanner
 is verified. This does not mean binary scanning or a release gate
 has been implemented.
+
+Derivative images of third-party bases
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A Compose service that declares both ``build:`` and ``image:`` is a derivative
+of a third-party base. The daily monitoring builds it from its Dockerfile and
+scans the result as one target (``develop-wrapper-<service>``), which covers
+the base layers and the patched layers together and therefore replaces the
+upstream pull scan instead of duplicating it. The stable lane keeps scanning
+the published release's upstream pins, because that is what operators run.
+
+``docker/postgis/Dockerfile`` is the first derivative: it replaces the
+vendored ``gosu`` binary of ``postgis/postgis:19-3.7-alpine``. Upstream builds
+gosu as a copied-in Go binary on a toolchain whose embedded standard library
+carries the open crypto/tls findings (CVE-2025-68121, CVSS 10.0) that the
+monitoring reported against ``develop-compose-postgis``. gosu only execve's a
+command after dropping privileges and never speaks TLS, the upstream
+maintainer does not consider the class reachable, and the newest gosu release
+is still built on the affected toolchain - so no vendor update resolves it.
+Building the same gosu release on a fixed toolchain takes that binary from 66
+findings to one LOW (verified with the workflow's pinned Trivy); the
+``vuln-expires`` marker in the Dockerfile retires the replacement once
+upstream ships a fixed build.
 
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

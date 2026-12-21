@@ -1,0 +1,148 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/ns/adms#> .
+@prefix ns2: <http://www.w3.org/ns/locn#> .
+@prefix ns3: <http://www.w3.org/2006/vcard/ns#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<urn:mrmap-spike:gdi-bw-04.dataset-scope.xml> a dcat:Dataset ;
+    dcterms:description "Portal zur Darstellung von kommunalen Geodaten der Stadt Schwäbisch Hall aus den Bereichen Stadtkarte, Stadtinformationen/POI, Bodenrichtwertkarte, Flächennutzungsplan, Bebauungsplan, Wahlbezirke, Grundschulbezirke, Statistische Einheiten (Stadtteil, Stadtviertel), Gedenkorte, Häuserlexikon, Bauplatz, Historische Luftbilder." ;
+    dcterms:identifier "https://www.gisserver.de/schwaebischhall" ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns2:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[9.54,49.02],[9.54,49.18],[9.92,49.18],[9.92,49.02],[9.54,49.02]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:title "Geoportal Stadt Schwäbisch Hall" ;
+    ns1:identifier [ a ns1:Identifier ;
+            skos:notation "78538593-0e19-a5b7-c64a-756898eac073" ] ;
+    dcat:contactPoint [ a ns3:Organization ;
+            ns3:fn "ibb DV-Systems GmbH" ;
+            ns3:hasEmail <mailto:info@ibbgdv.de> ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcat:accessURL <https://www.gisserver.de/schwaebischhall> ] ;
+    dcat:theme <http://publications.europa.eu/resource/authority/data-theme/ECON>,
+        <http://publications.europa.eu/resource/authority/data-theme/ENVI>,
+        <http://publications.europa.eu/resource/authority/data-theme/GOVE>,
+        <http://publications.europa.eu/resource/authority/data-theme/REGI>,
+        <http://publications.europa.eu/resource/authority/data-theme/SOCI>,
+        <http://publications.europa.eu/resource/authority/data-theme/TECH>,
+        <urn:mrmap-spike:keyword:%C3%B6pnv>,
+        <urn:mrmap-spike:keyword:addresses>,
+        <urn:mrmap-spike:keyword:administrative%20units>,
+        <urn:mrmap-spike:keyword:bauplatz>,
+        <urn:mrmap-spike:keyword:bebauungsplan>,
+        <urn:mrmap-spike:keyword:bodenrichtwert>,
+        <urn:mrmap-spike:keyword:buildings>,
+        <urn:mrmap-spike:keyword:cadastral%20parcels>,
+        <urn:mrmap-spike:keyword:fl%C3%A4chennutzungsplan>,
+        <urn:mrmap-spike:keyword:gedenkorte>,
+        <urn:mrmap-spike:keyword:geobasisdaten>,
+        <urn:mrmap-spike:keyword:geod%C3%A4sie>,
+        <urn:mrmap-spike:keyword:h%C3%A4userlexikon>,
+        <urn:mrmap-spike:keyword:h%C3%B6he>,
+        <urn:mrmap-spike:keyword:historische%20luftbilder>,
+        <urn:mrmap-spike:keyword:kartographie>,
+        <urn:mrmap-spike:keyword:kataster>,
+        <urn:mrmap-spike:keyword:kommunale%20geodaten>,
+        <urn:mrmap-spike:keyword:orthoimagery>,
+        <urn:mrmap-spike:keyword:protected%20sites>,
+        <urn:mrmap-spike:keyword:raumordnung>,
+        <urn:mrmap-spike:keyword:schulbezirk>,
+        <urn:mrmap-spike:keyword:stadtkarte>,
+        <urn:mrmap-spike:keyword:statistical%20units>,
+        <urn:mrmap-spike:keyword:statistik>,
+        <urn:mrmap-spike:keyword:stra%C3%9Fe>,
+        <urn:mrmap-spike:keyword:topographie>,
+        <urn:mrmap-spike:keyword:tourismus%20und%20freizeit>,
+        <urn:mrmap-spike:keyword:wahlbezirk>,
+        <urn:mrmap-spike:keyword:wahllokal> .
+
+<urn:mrmap-spike:keyword:%C3%B6pnv> a skos:Concept ;
+    skos:prefLabel "ÖPNV" .
+
+<urn:mrmap-spike:keyword:addresses> a skos:Concept ;
+    skos:prefLabel "Addresses" .
+
+<urn:mrmap-spike:keyword:administrative%20units> a skos:Concept ;
+    skos:prefLabel "Administrative units" .
+
+<urn:mrmap-spike:keyword:bauplatz> a skos:Concept ;
+    skos:prefLabel "Bauplatz" .
+
+<urn:mrmap-spike:keyword:bebauungsplan> a skos:Concept ;
+    skos:prefLabel "Bebauungsplan" .
+
+<urn:mrmap-spike:keyword:bodenrichtwert> a skos:Concept ;
+    skos:prefLabel "Bodenrichtwert" .
+
+<urn:mrmap-spike:keyword:buildings> a skos:Concept ;
+    skos:prefLabel "Buildings" .
+
+<urn:mrmap-spike:keyword:cadastral%20parcels> a skos:Concept ;
+    skos:prefLabel "Cadastral parcels" .
+
+<urn:mrmap-spike:keyword:fl%C3%A4chennutzungsplan> a skos:Concept ;
+    skos:prefLabel "Flächennutzungsplan" .
+
+<urn:mrmap-spike:keyword:gedenkorte> a skos:Concept ;
+    skos:prefLabel "Gedenkorte" .
+
+<urn:mrmap-spike:keyword:geobasisdaten> a skos:Concept ;
+    skos:prefLabel "Geobasisdaten" .
+
+<urn:mrmap-spike:keyword:geod%C3%A4sie> a skos:Concept ;
+    skos:prefLabel "Geodäsie" .
+
+<urn:mrmap-spike:keyword:h%C3%A4userlexikon> a skos:Concept ;
+    skos:prefLabel "Häuserlexikon" .
+
+<urn:mrmap-spike:keyword:h%C3%B6he> a skos:Concept ;
+    skos:prefLabel "Höhe" .
+
+<urn:mrmap-spike:keyword:historische%20luftbilder> a skos:Concept ;
+    skos:prefLabel "Historische Luftbilder" .
+
+<urn:mrmap-spike:keyword:kartographie> a skos:Concept ;
+    skos:prefLabel "Kartographie" .
+
+<urn:mrmap-spike:keyword:kataster> a skos:Concept ;
+    skos:prefLabel "Kataster" .
+
+<urn:mrmap-spike:keyword:kommunale%20geodaten> a skos:Concept ;
+    skos:prefLabel "kommunale Geodaten" .
+
+<urn:mrmap-spike:keyword:orthoimagery> a skos:Concept ;
+    skos:prefLabel "Orthoimagery" .
+
+<urn:mrmap-spike:keyword:protected%20sites> a skos:Concept ;
+    skos:prefLabel "Protected sites" .
+
+<urn:mrmap-spike:keyword:raumordnung> a skos:Concept ;
+    skos:prefLabel "Raumordnung" .
+
+<urn:mrmap-spike:keyword:schulbezirk> a skos:Concept ;
+    skos:prefLabel "Schulbezirk" .
+
+<urn:mrmap-spike:keyword:stadtkarte> a skos:Concept ;
+    skos:prefLabel "Stadtkarte" .
+
+<urn:mrmap-spike:keyword:statistical%20units> a skos:Concept ;
+    skos:prefLabel "Statistical units" .
+
+<urn:mrmap-spike:keyword:statistik> a skos:Concept ;
+    skos:prefLabel "Statistik" .
+
+<urn:mrmap-spike:keyword:stra%C3%9Fe> a skos:Concept ;
+    skos:prefLabel "Straße" .
+
+<urn:mrmap-spike:keyword:topographie> a skos:Concept ;
+    skos:prefLabel "Topographie" .
+
+<urn:mrmap-spike:keyword:tourismus%20und%20freizeit> a skos:Concept ;
+    skos:prefLabel "Tourismus und Freizeit" .
+
+<urn:mrmap-spike:keyword:wahlbezirk> a skos:Concept ;
+    skos:prefLabel "Wahlbezirk" .
+
+<urn:mrmap-spike:keyword:wahllokal> a skos:Concept ;
+    skos:prefLabel "Wahllokal" .

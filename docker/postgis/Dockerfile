@@ -1,0 +1,28 @@
+################################
+# Derivative of the pinned upstream PostGIS image
+################################
+# Why this exists at all: upstream ships /usr/local/bin/gosu as a copied-in
+# Go binary (not an apk package), built with a Go toolchain whose embedded
+# standard library carries open crypto/tls findings - CVE-2025-68121 alone is
+# CVSS 10.0, and the same binary accounts for the bulk of the HIGH and MEDIUM
+# stdlib findings the daily monitoring reports against this image. gosu only
+# execve's a command after dropping privileges and never speaks TLS, so none
+# of those findings is reachable in it; the upstream maintainer has said so
+# explicitly and the newest release is still built on the affected toolchain,
+# so no vendor update is scheduled to fix this class. Replacing the single
+# binary with one built on a fixed toolchain clears the whole class at the
+# root without forking PostGIS, and unlike a blanket ignore it stays
+# verifiable: the monitoring scan of this build (category develop-wrapper-
+# postgis) proves the findings are gone.
+#
+# Keep the base in lockstep with the Compose pin; Renovate updates both.
+FROM golang:1.27-alpine AS gosu-builder
+RUN CGO_ENABLED=0 go install -trimpath -ldflags="-s -w" github.com/tianon/gosu@1.20
+
+FROM postgis/postgis:19-3.7-alpine
+
+# Same upstream release, current toolchain. tianon/gosu#182 tracks upstream's
+# own toolchain bump.
+# vuln-expires: drop this COPY (and the stage above) once upstream ships a
+# gosu built with Go >= 1.24.13 / 1.25.7, then let Renovate bump the base.
+COPY --from=gosu-builder /go/bin/gosu /usr/local/bin/gosu

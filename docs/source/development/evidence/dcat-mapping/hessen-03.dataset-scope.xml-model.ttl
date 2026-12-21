@@ -1,0 +1,168 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/2006/vcard/ns#> .
+@prefix ns2: <http://www.w3.org/ns/locn#> .
+@prefix ns3: <http://www.w3.org/ns/adms#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:mrmap-spike:hessen-03.dataset-scope.xml> a dcat:Dataset ;
+    dcterms:accessRights "keine Beschränkungen" ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/CONTINUAL> ;
+    dcterms:description "Über das Geoportal Südhessen erhalten Sie Zugang zur Kartenanwendung und zu weiteren Informationen zu den bearbeiteten Fachthemen, sowie sämtliche veröffentlichten Geodienste der GDI-Südhessen im harmonisierten und im INSPIRE-konformen Datenmodell.  Ein wesentliches Ziel der GDI-Südhessen ist die gemeinsame, übergreifende Bereitstellung und Harmonisierung von Fachdaten der Region." ;
+    dcterms:identifier "https://gdi-suedhessen.de/registry/spatial/dataset/1a83899e-8bad-5be4-1ec3-7486a9ec3d35" ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns2:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[7.7724673,49.3952723],[7.7724673,50.5996859],[9.7488228,50.5996859],[9.7488228,49.3952723],[7.7724673,49.3952723]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:temporal [ a dcterms:PeriodOfTime ;
+            dcat:endDate "2026-11-02"^^xsd:date ;
+            dcat:startDate "2022-07-24"^^xsd:date ] ;
+    dcterms:title "Geoportal Südhessen" ;
+    ns3:identifier [ a ns3:Identifier ;
+            skos:notation "1a83899e-8bad-5be4-1ec3-7486a9ec3d35" ] ;
+    dcat:contactPoint [ a ns1:Organization ;
+            ns1:fn "GDI-SÜDHESSEN" ;
+            ns1:hasEmail <mailto:info@gdi-suedhessen.de> ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcat:accessURL <https://www.gdi-suedhessen.de/geoportal/> ] ;
+    dcat:theme <urn:mrmap-spike:keyword:1c349fea-924b-488f-b6a2-e896f40ac897>,
+        <urn:mrmap-spike:keyword:bauleitplan>,
+        <urn:mrmap-spike:keyword:bauleitplanung>,
+        <urn:mrmap-spike:keyword:bebauunsplan>,
+        <urn:mrmap-spike:keyword:bergstra%C3%9Fe>,
+        <urn:mrmap-spike:keyword:biotop-%20und%20nutzungskartierung>,
+        <urn:mrmap-spike:keyword:darmstadt-dieburg>,
+        <urn:mrmap-spike:keyword:feuerwehr>,
+        <urn:mrmap-spike:keyword:feuerwehrstandorte%20und%20einsatzbereiche>,
+        <urn:mrmap-spike:keyword:frankfurtrheinmain>,
+        <urn:mrmap-spike:keyword:gdi-s%C3%BCdhessen>,
+        <urn:mrmap-spike:keyword:geodaten>,
+        <urn:mrmap-spike:keyword:geodateninfrastruktur>,
+        <urn:mrmap-spike:keyword:geoportal>,
+        <urn:mrmap-spike:keyword:geoportal%20s%C3%BCdhessen>,
+        <urn:mrmap-spike:keyword:gro%C3%9F-gerau>,
+        <urn:mrmap-spike:keyword:hochtaunuskreis>,
+        <urn:mrmap-spike:keyword:industriefl%C3%A4chen>,
+        <urn:mrmap-spike:keyword:kbrp>,
+        <urn:mrmap-spike:keyword:kita>,
+        <urn:mrmap-spike:keyword:kommunale%20boden-%20und%20raumplanung>,
+        <urn:mrmap-spike:keyword:limburg-weilburg>,
+        <urn:mrmap-spike:keyword:main-kinzig-kreis>,
+        <urn:mrmap-spike:keyword:main-taunus-kreis>,
+        <urn:mrmap-spike:keyword:odenwaldkreis>,
+        <urn:mrmap-spike:keyword:open-data>,
+        <urn:mrmap-spike:keyword:regfnp>,
+        <urn:mrmap-spike:keyword:regionaler%20fl%C3%A4chennutzungsplan>,
+        <urn:mrmap-spike:keyword:regionalverband>,
+        <urn:mrmap-spike:keyword:rettungswachen>,
+        <urn:mrmap-spike:keyword:rettungswachen%20und%20-bezirke>,
+        <urn:mrmap-spike:keyword:rheingau-taunus-kreis>,
+        <urn:mrmap-spike:keyword:schulstandorte%20und%20-bezirke>,
+        <urn:mrmap-spike:keyword:wetteraukreis>,
+        <urn:mrmap-spike:keyword:xplanung> .
+
+<urn:mrmap-spike:keyword:1c349fea-924b-488f-b6a2-e896f40ac897> a skos:Concept ;
+    skos:prefLabel "1c349fea-924b-488f-b6a2-e896f40ac897" .
+
+<urn:mrmap-spike:keyword:bauleitplan> a skos:Concept ;
+    skos:prefLabel "Bauleitplan" .
+
+<urn:mrmap-spike:keyword:bauleitplanung> a skos:Concept ;
+    skos:prefLabel "Bauleitplanung" .
+
+<urn:mrmap-spike:keyword:bebauunsplan> a skos:Concept ;
+    skos:prefLabel "Bebauunsplan" .
+
+<urn:mrmap-spike:keyword:bergstra%C3%9Fe> a skos:Concept ;
+    skos:prefLabel "Bergstraße" .
+
+<urn:mrmap-spike:keyword:biotop-%20und%20nutzungskartierung> a skos:Concept ;
+    skos:prefLabel "Biotop- und Nutzungskartierung" .
+
+<urn:mrmap-spike:keyword:darmstadt-dieburg> a skos:Concept ;
+    skos:prefLabel "Darmstadt-Dieburg" .
+
+<urn:mrmap-spike:keyword:feuerwehr> a skos:Concept ;
+    skos:prefLabel "Feuerwehr" .
+
+<urn:mrmap-spike:keyword:feuerwehrstandorte%20und%20einsatzbereiche> a skos:Concept ;
+    skos:prefLabel "Feuerwehrstandorte und Einsatzbereiche" .
+
+<urn:mrmap-spike:keyword:frankfurtrheinmain> a skos:Concept ;
+    skos:prefLabel "FrankfurtRheinMain" .
+
+<urn:mrmap-spike:keyword:gdi-s%C3%BCdhessen> a skos:Concept ;
+    skos:prefLabel "GDI-Südhessen" .
+
+<urn:mrmap-spike:keyword:geodaten> a skos:Concept ;
+    skos:prefLabel "Geodaten" .
+
+<urn:mrmap-spike:keyword:geodateninfrastruktur> a skos:Concept ;
+    skos:prefLabel "Geodateninfrastruktur" .
+
+<urn:mrmap-spike:keyword:geoportal> a skos:Concept ;
+    skos:prefLabel "Geoportal" .
+
+<urn:mrmap-spike:keyword:geoportal%20s%C3%BCdhessen> a skos:Concept ;
+    skos:prefLabel "Geoportal Südhessen" .
+
+<urn:mrmap-spike:keyword:gro%C3%9F-gerau> a skos:Concept ;
+    skos:prefLabel "Groß-Gerau" .
+
+<urn:mrmap-spike:keyword:hochtaunuskreis> a skos:Concept ;
+    skos:prefLabel "Hochtaunuskreis" .
+
+<urn:mrmap-spike:keyword:industriefl%C3%A4chen> a skos:Concept ;
+    skos:prefLabel "Industrieflächen" .
+
+<urn:mrmap-spike:keyword:kbrp> a skos:Concept ;
+    skos:prefLabel "KBRP" .
+
+<urn:mrmap-spike:keyword:kita> a skos:Concept ;
+    skos:prefLabel "Kita" .
+
+<urn:mrmap-spike:keyword:kommunale%20boden-%20und%20raumplanung> a skos:Concept ;
+    skos:prefLabel "Kommunale Boden- und Raumplanung" .
+
+<urn:mrmap-spike:keyword:limburg-weilburg> a skos:Concept ;
+    skos:prefLabel "Limburg-Weilburg" .
+
+<urn:mrmap-spike:keyword:main-kinzig-kreis> a skos:Concept ;
+    skos:prefLabel "Main-Kinzig-Kreis" .
+
+<urn:mrmap-spike:keyword:main-taunus-kreis> a skos:Concept ;
+    skos:prefLabel "Main-Taunus-Kreis" .
+
+<urn:mrmap-spike:keyword:odenwaldkreis> a skos:Concept ;
+    skos:prefLabel "Odenwaldkreis" .
+
+<urn:mrmap-spike:keyword:open-data> a skos:Concept ;
+    skos:prefLabel "Open-Data" .
+
+<urn:mrmap-spike:keyword:regfnp> a skos:Concept ;
+    skos:prefLabel "RegFNP" .
+
+<urn:mrmap-spike:keyword:regionaler%20fl%C3%A4chennutzungsplan> a skos:Concept ;
+    skos:prefLabel "Regionaler Flächennutzungsplan" .
+
+<urn:mrmap-spike:keyword:regionalverband> a skos:Concept ;
+    skos:prefLabel "Regionalverband" .
+
+<urn:mrmap-spike:keyword:rettungswachen> a skos:Concept ;
+    skos:prefLabel "Rettungswachen" .
+
+<urn:mrmap-spike:keyword:rettungswachen%20und%20-bezirke> a skos:Concept ;
+    skos:prefLabel "Rettungswachen und -bezirke" .
+
+<urn:mrmap-spike:keyword:rheingau-taunus-kreis> a skos:Concept ;
+    skos:prefLabel "Rheingau-Taunus-Kreis" .
+
+<urn:mrmap-spike:keyword:schulstandorte%20und%20-bezirke> a skos:Concept ;
+    skos:prefLabel "Schulstandorte und -bezirke" .
+
+<urn:mrmap-spike:keyword:wetteraukreis> a skos:Concept ;
+    skos:prefLabel "Wetteraukreis" .
+
+<urn:mrmap-spike:keyword:xplanung> a skos:Concept ;
+    skos:prefLabel "XPlanung" .

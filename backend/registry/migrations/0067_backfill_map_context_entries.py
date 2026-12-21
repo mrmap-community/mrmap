@@ -115,17 +115,30 @@ def backfill_map_context_entries(apps, schema_editor):
 
 
 def forget_backfilled_entries(apps, schema_editor):
+    MapContextLayer = apps.get_model("registry", "MapContextLayer")
     MapContextEntry = apps.get_model("registry", "MapContextEntry")
     HistoricalMapContextEntry = apps.get_model(
         "registry", "HistoricalMapContextEntry")
     Tree = apps.get_model("mptt2", "Tree")
 
+    # the trees the forward direction created are exactly the ones the
+    # backfilled entries reference; their ids must be read before the
+    # entries are gone
+    entry_tree_ids = set(
+        MapContextEntry.objects.exclude(
+            mptt_tree__isnull=True).values_list("mptt_tree_id", flat=True))
+    # a "no entry references it" filter would drag every other mptt node of
+    # the database, including the layers, into the deletion collector; the
+    # trees of the legacy rows stay untouched by this migration
+    legacy_tree_ids = set(
+        MapContextLayer.objects.exclude(
+            mptt_tree__isnull=True).values_list("mptt_tree_id", flat=True))
+
     HistoricalMapContextEntry.objects.all().delete()
     # offerings and operations cascade with their entries; the tree rows were
     # created by this migration alone and may go again
     MapContextEntry.objects.all().delete()
-    Tree.objects.filter(
-        registry_mapcontextentry_node__isnull=True).delete()
+    Tree.objects.filter(pk__in=entry_tree_ids - legacy_tree_ids).delete()
 
 
 class Migration(migrations.Migration):

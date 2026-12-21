@@ -597,6 +597,7 @@ class VisibilityTests(DcatFixtures, TestCase):
         # a published public record without any evidence is the only
         # diagnostic the anonymous caller is told about
         silent_public = self.record(code="silent-public")
+        set_public(silent_public, True)
         self.assertTrue(set(self.ids(dcat.excluded())).issubset(
             set(self.ids(dcat.viewable_by(None)))))
         self.assertEqual(set(self.ids(dcat.excluded())), {silent_public.pk})

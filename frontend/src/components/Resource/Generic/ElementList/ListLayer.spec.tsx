@@ -12,14 +12,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import en from "../../../../i18n/en";
 import { SelectedRecordContextProvider } from "../../../../jsonapi/components/SelectedRecordContext";
+import ElementMapViewerButton from "./ElementMapViewerButton";
 import { FEATURE_TYPE_LIST_FIELDS } from "./ListFeatureType";
-import { LAYER_LIST_FIELDS, LayerMapViewerButton } from "./ListLayer";
+import { LAYER_LIST_FIELDS } from "./ListLayer";
 
 import "@testing-library/jest-dom/vitest";
 
 /**
- * The button which opens one layer in the map viewer — in the row of the list
- * as well as in the footer of the details panel.
+ * The row action which opens one layer in the map viewer.
  *
  * The layer must be opened by its own secured capabilities document, which the
  * api answers per layer (`registry/helper/resource_capabilities.py`), while the
@@ -47,6 +47,11 @@ vi.mock("../../WebMapService/Button/MapViewerButton", () => ({
     />
   ),
 }));
+vi.mock("../../WebFeatureService/Button/MapViewerButton", () => ({
+  default: ({ capabilititesUrl, wfsRecord, element }: ViewerProps & { wfsRecord?: RaRecord }) => (
+    <span data-testid="wfs" data-url={capabilititesUrl} data-service={wfsRecord?.id} data-type={element?.id} />
+  ),
+}));
 vi.mock("../../Generic/ServiceShow/SelectedElementViewerCard", () => ({
   default: () => <div>viewer of the service</div>,
 }));
@@ -67,19 +72,21 @@ const tree = ({
   rowRecord,
   selectedRecord,
   namedRecord,
+  resource = "Layer",
 }: {
   rowRecord?: RaRecord;
   selectedRecord?: RaRecord;
   namedRecord?: RaRecord;
+  resource?: string;
 } = {}) => (
   <AdminContext
     dataProvider={testDataProvider({})}
     i18nProvider={polyglotI18nProvider(() => en, "en")}
   >
-    <ResourceContextProvider value="Layer">
+    <ResourceContextProvider value={resource}>
       <SelectedRecordContextProvider record={selectedRecord}>
         <RecordContextProvider value={rowRecord}>
-          <LayerMapViewerButton record={namedRecord} size="small" />
+          <ElementMapViewerButton record={namedRecord} size="small" />
         </RecordContextProvider>
       </SelectedRecordContextProvider>
     </ResourceContextProvider>
@@ -90,7 +97,16 @@ const renderButton = (
   records?: Parameters<typeof tree>[0],
 ) => render(tree(records));
 
-describe("LayerMapViewerButton", () => {
+describe("ElementMapViewerButton", () => {
+  it.each(["rowRecord", "selectedRecord"])("opens the WFS document of the %s", (source) => {
+    const type = { id: "type-1", service: { id: "wfs-2" }, capabilitiesUrl: "/type-1/capabilities" };
+    renderButton({ resource: "FeatureType", [source]: type });
+    const button = screen.getByTestId("wfs");
+    expect(button).toHaveAttribute("data-url", type.capabilitiesUrl);
+    expect(button).toHaveAttribute("data-service", type.service.id);
+    expect(button).toHaveAttribute("data-type", type.id);
+  });
+
   it("opens the layer of the row by its own capabilities document", () => {
     renderButton({ rowRecord: layer });
     const viewer = screen.getByTestId("viewer");
@@ -101,9 +117,8 @@ describe("LayerMapViewerButton", () => {
     expect(viewer.getAttribute("data-layer")).toBe("layer-1");
   });
 
-  it("opens the layer the panel selected when it stands outside a row", () => {
-    // the same button in the footer of the details panel: there is no row
-    // record, the selection of the screen names the layer
+  it("opens the selected layer when it stands outside a row", () => {
+    // a caller outside the row can name the current selection explicitly
     renderButton({ selectedRecord: layer });
     const viewer = screen.getByTestId("viewer");
     expect(viewer.getAttribute("data-url")).toBe(layer.capabilitiesUrl);
@@ -111,11 +126,9 @@ describe("LayerMapViewerButton", () => {
   });
 
   it("hands the document of the layer which the panel selects next", () => {
-    // the panel keeps its footer mounted while its user picks the next layer,
+    // the aside keeps its action mounted while its user picks the next layer,
     // so the button is never remounted: it has to name the document of the
-    // layer which is selected now, not the one of the layer before it. What
-    // the viewer does with it — asking exactly that document — the real button
-    // answers in Button/MapViewerButton.spec.tsx
+    // layer which is selected now, not the one of the layer before it.
     const other = {
       id: "layer-2",
       title: "Chlorophyll",
@@ -194,11 +207,8 @@ describe("sparse fieldset of the element screens", () => {
   });
 
   it("answers the feature types the rows and the panel show", () => {
-    // FeatureTypeFilterSet declares no filter for the states of an element, so
-    // the screen shows no status chip and asks for none
     expect(FEATURE_TYPE_LIST_FIELDS).toEqual(
-      expect.arrayContaining(shownToAReader),
+      expect.arrayContaining([...shownToAReader, "is_active", "is_broken", "capabilities_url"]),
     );
-    expect(FEATURE_TYPE_LIST_FIELDS).not.toContain("is_broken");
   });
 });

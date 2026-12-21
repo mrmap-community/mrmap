@@ -163,6 +163,7 @@ const HistoryFeed = ({
   return (
     <>
       <SimpleList
+        empty={false}
         dense
         rowClick={(id, resource, record) => { openDetails(record); return false }}
         leftIcon={getIcon}

@@ -1221,10 +1221,13 @@ const en = lodashMerge(
       },
       tiles: {
         total: "Elements in this view",
+        parentServices: "Parent services in this view",
         broken: "Broken",
         inactive: "Not active",
+        countUnavailable: "The parent service count could not be loaded.",
         hints: {
           total: "The elements this view answers - the same number as the rows of the list.",
+          parentServices: "Distinct services which own elements matching the current search and filters.",
           broken: "Elements of this view which the registry stores as broken, because their service answered them in a form which could not be imported.",
           inactive: "Elements of this view which the registry does not serve, because their service is deactivated or the element was withdrawn.",
         },

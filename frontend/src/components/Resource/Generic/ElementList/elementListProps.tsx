@@ -2,7 +2,7 @@ import type { ListGuesserProps } from '../../../../jsonapi/components/ListGuesse
 import type { StatusFacet } from '../ServiceList/alertFacets.js'
 import type { ElementListConfig } from './config.js'
 
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactElement } from 'react'
 import {
   SearchInput,
   TextField,
@@ -36,10 +36,7 @@ const SORTABLE_FIELDS = new Set(['id', 'title', 'abstract', 'hits', 'date_stamp'
 /**
  * The facets offered above the lists of layers and feature types, mirroring the
  * status tiles of the service lists: each facet answers one human-readable
- * state with a filter the filterset of the resource declares — `is_broken` and
- * `is_active` are declared by `LayerFilterSet` of registry/filters/service.py.
- * `FeatureTypeFilterSet` declares neither, so the list of feature types answers
- * its summary without facets, which `elementFacetsFor` enforces.
+ * state with a filter shared by both registry endpoints.
  */
 export const ELEMENT_FACETS: StatusFacet[] = [
   { key: 'broken', filter: { is_broken: true } },
@@ -50,12 +47,6 @@ export const ELEMENT_FACETS: StatusFacet[] = [
 export const ELEMENT_FACET_KEYS: string[] = ELEMENT_FACETS.flatMap(
   (facet) => Object.keys(facet.filter ?? {}),
 )
-
-/** The facets of one list: only the ones its filterset declares filters for. */
-export const elementFacetsFor = (declaredFilters: string[]): StatusFacet[] =>
-  ELEMENT_FACETS.filter((facet) =>
-    Object.keys(facet.filter ?? {}).every((key) => declaredFilters.includes(key)),
-  )
 
 /** The state of the row in the words and colors shared with the details panel. */
 const ElementStatusChip = () => {
@@ -90,11 +81,6 @@ export const elementListColumns = (
 ): ReactElement[] => {
   const serviceResource = SERVICE_OF_ELEMENT_RESOURCE[config.resource]
   const keys = `elementList.columns`
-  // only layers answer the states `is_active` and `is_broken`; a feature type
-  // would show an empty column for a state it does not have
-  const answersStatus = config.declaredFilters.some((key) =>
-    ELEMENT_FACET_KEYS.includes(key),
-  )
   return [
     <TextField
       key="title"
@@ -128,18 +114,14 @@ export const elementListColumns = (
       label={`${keys}.service`}
       sortable={false}
     />,
-    ...(answersStatus
-      ? [
-          <WrapperField
-            key="status"
-            source="isBroken"
-            label={`${keys}.status`}
-            sortable={false}
-          >
-            <ElementStatusChip />
-          </WrapperField>,
-        ]
-      : []),
+    <WrapperField
+      key="status"
+      source="isBroken"
+      label={`${keys}.status`}
+      sortable={false}
+    >
+      <ElementStatusChip />
+    </WrapperField>,
     <TextField
       key="hits"
       source="hits"
@@ -174,9 +156,7 @@ export const elementListColumns = (
 /**
  * The react-admin properties of the element lists which the shared element
  * list screen and its specs answer — mirrors `serviceListProps` of the service
- * lists, including the sparse fieldset which names the per-resource
- * capabilities url the viewer button of a row needs and the list filter which
- * keeps the update candidates out, like the service lists do.
+ * lists. The resource definition supplies the permanent filter and fieldset.
  */
 export const elementListProps = (
   config: ElementListConfig,
@@ -185,7 +165,6 @@ export const elementListProps = (
   additionalFilters: [
     { component: SearchInput, props: { source: 'search', alwaysOn: true } },
   ],
-  filter: { is_update_candidate: false },
   sort: ELEMENT_LIST_SORT,
   perPage: ELEMENT_LIST_PER_PAGE,
   dataGridProps: {
@@ -206,15 +185,5 @@ export const elementListProps = (
       '& .RaDatagrid-rowCell:last-child': { whiteSpace: 'nowrap' },
     },
   },
-  queryOptions: {
-    meta: {
-      jsonApiParams: {
-        [`fields[${config.resource}]`]: config.fields.join(','),
-      },
-    },
-  },
-})
 
-/** the action column content — the shared row action of the screen */
-export const elementRowActions = (config: ElementListConfig): ReactNode =>
-  config.RowAction ? <config.RowAction /> : undefined
+})

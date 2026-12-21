@@ -3,8 +3,11 @@ import { useResourceContext, useTranslate, type ListProps } from 'react-admin'
 import { Box, Stack, Typography } from '@mui/material'
 
 import ListWithDialogs from '../../../../jsonapi/components/ListWithDialogs'
+import SelectedElementViewerCard from '../ServiceShow/SelectedElementViewerCard'
 import { type ElementListConfig } from './config'
-import { elementFacetsFor, elementListProps, elementRowActions } from './elementListProps'
+import ElementListAside from './ElementListAside'
+import { ELEMENT_FACETS, elementListProps } from './elementListProps'
+import ElementMapViewerButton from './ElementMapViewerButton'
 import ElementSummaryTiles from './ElementSummaryTiles'
 
 export interface ElementListProps extends Partial<ListProps> {
@@ -17,7 +20,7 @@ export interface ElementListProps extends Partial<ListProps> {
  * what the screen manages, above the tiles which count the elements by their
  * states — the same composition the screens of the registered services use.
  */
-const ElementHeader = ({ config }: { config: ElementListConfig }) => {
+const ElementHeader = () => {
   const translate = useTranslate()
   const resource = useResourceContext()
   return (
@@ -33,7 +36,7 @@ const ElementHeader = ({ config }: { config: ElementListConfig }) => {
       {/* the tiles count the states the filterset of the resource declares -
           the same answer which gives the facets, so a tile never filters by
           a name the api would ignore */}
-      <ElementSummaryTiles facets={elementFacetsFor(config.declaredFilters)} />
+      <ElementSummaryTiles facets={ELEMENT_FACETS} />
     </Stack>
   )
 }
@@ -45,14 +48,18 @@ const ElementHeader = ({ config }: { config: ElementListConfig }) => {
  * the caller composes from the shared details card and the recent changes,
  * and the create and edit dialog routes beside the list.
  */
-const ElementList = ({ config, aside, ...props }: ElementListProps) => (
+const ElementList = ({ config, ...props }: ElementListProps) => (
   <ListWithDialogs
     listGuesserProps={{
       ...props,
       ...elementListProps(config),
-      header: <ElementHeader config={config} />,
-      aside,
-      additionalActions: elementRowActions(config),
+      header: <ElementHeader />,
+      aside: (
+        <ElementListAside>
+          <SelectedElementViewerCard />
+        </ElementListAside>
+      ),
+      additionalActions: <ElementMapViewerButton />,
     }}
   />
 )

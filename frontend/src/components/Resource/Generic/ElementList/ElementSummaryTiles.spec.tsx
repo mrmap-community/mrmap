@@ -12,7 +12,7 @@ import polyglotI18nProvider from "ra-i18n-polyglot";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import en from "../../../../i18n/en";
-import { elementFacetsFor } from "./elementListProps";
+import { ELEMENT_FACETS } from "./elementListProps";
 import ElementSummaryTiles, {
   filterOfElementTile,
   elementSummaryTiles,
@@ -28,14 +28,15 @@ import "@testing-library/jest-dom/vitest";
  * answer of the api and nothing the screen calculates.
  */
 
-/** the facets of the layers — the feature types answer none of these states */
-const LAYER_FACETS = elementFacetsFor(["is_broken", "is_active"]);
-
 /** the filter the element lists apply on their own, as elementListProps does */
 const OWN_FILTER = { is_update_candidate: false };
 
 const getList = vi.fn();
-const dataProvider = testDataProvider({ getList });
+const countParentServices = vi.fn();
+const dataProvider = {
+  ...testDataProvider({ getList }),
+  countParentServices,
+};
 
 /**
  * A query client of its own per test, so a count of one test is not the cached
@@ -54,7 +55,7 @@ const renderTiles = (
   resource: "Layer" | "FeatureType",
   filter: Record<string, unknown> = OWN_FILTER,
   filterValues: Record<string, unknown> = {},
-  facets = LAYER_FACETS,
+  facets = ELEMENT_FACETS,
 ) =>
   render(
     <AdminContext
@@ -117,6 +118,8 @@ const linkedList = (label: string) => {
 beforeEach(() => {
   getList.mockReset();
   getList.mockResolvedValue({ data: [], total: 0 });
+  countParentServices.mockReset();
+  countParentServices.mockResolvedValue(0);
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -132,19 +135,10 @@ describe("ElementSummaryTiles", () => {
     expect(screen.getByText("Not active")).toBeInTheDocument();
   });
 
-  it("counts no state tiles for a list whose filterset declares none", async () => {
-    renderTiles("FeatureType", OWN_FILTER, {}, []);
-    expect(
-      await screen.findByText("Elements in this view"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Broken")).not.toBeInTheDocument();
-    expect(screen.queryByText("Not active")).not.toBeInTheDocument();
-  });
-
-  it("counts every tile by the query of the list, narrowed to its state", async () => {
-    renderTiles("Layer", OWN_FILTER, { search: "weather" });
+  it.each(["Layer", "FeatureType"] as const)("counts each %s status within the current search", async (resource) => {
+    renderTiles(resource, OWN_FILTER, { search: "weather" });
     await screen.findByText("Elements in this view");
-    expect(filtersOf("Layer")).toEqual([
+    expect(filtersOf(resource)).toEqual([
       // the total tile answers the search and the permanent filter of the list
       { is_update_candidate: false, search: "weather" },
       // and each state tile narrows that query to its own state
@@ -152,6 +146,29 @@ describe("ElementSummaryTiles", () => {
       { is_update_candidate: false, search: "weather", is_active: false },
     ]);
   });
+
+  it.each(["Layer", "FeatureType"] as const)(
+    "counts distinct parent services for the current %s filters",
+    async (resource) => {
+      countParentServices.mockResolvedValue(4);
+      renderTiles(resource, OWN_FILTER, {
+        search: "weather",
+        is_active: false,
+      });
+
+      expect(
+        await screen.findByText("Parent services in this view"),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(countParentServices).toHaveBeenCalledWith(resource, {
+          is_update_candidate: false,
+          search: "weather",
+          is_active: false,
+        }),
+      );
+      expect(screen.getByText("4")).toBeInTheDocument();
+    },
+  );
 
   it("drops the states a user already chose from the scope of the tiles", async () => {
     // a tile counts the elements of its own state — a state chosen by a facet
@@ -188,15 +205,16 @@ describe("ElementSummaryTiles", () => {
 
   it("marks a count the api refuses instead of answering it as none", async () => {
     getList.mockRejectedValue(new Error("unreachable"));
+    countParentServices.mockRejectedValue(new Error("unreachable"));
     renderTiles("Layer");
     expect(
       await screen.findByText("Elements in this view"),
     ).toBeInTheDocument();
     // the count is marked as refused — a tile never reads a refused count as
-    // a zero, which would hide that the api did not answer at all; the three
-    // counts fail with their own query, so the spec waits for all three marks
+    // a zero, which would hide that the api did not answer at all; each count
+    // fails with its own query, so the spec waits for all four marks
     await waitFor(() =>
-      expect(screen.getAllByTestId("ErrorIcon")).toHaveLength(3),
+      expect(screen.getAllByTestId("ErrorIcon")).toHaveLength(4),
     );
     expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
@@ -204,12 +222,16 @@ describe("ElementSummaryTiles", () => {
 
 describe("elementSummaryTiles", () => {
   it("mirrors the facets of the resource behind its state tiles", () => {
-    expect(elementSummaryTiles(LAYER_FACETS).map((tile) => tile.key)).toEqual([
+    expect(elementSummaryTiles(ELEMENT_FACETS).map((tile) => tile.key)).toEqual([
       "total",
+      "parentServices",
       "broken",
       "inactive",
     ]);
-    expect(elementSummaryTiles([]).map((tile) => tile.key)).toEqual(["total"]);
+    expect(elementSummaryTiles([]).map((tile) => tile.key)).toEqual([
+      "total",
+      "parentServices",
+    ]);
   });
 
   it("narrows the scope of the list by the state of the tile alone", () => {

@@ -3,6 +3,7 @@ import { useListContext, useTranslate } from 'react-admin'
 
 import BlockIcon from '@mui/icons-material/Block'
 import CategoryIcon from '@mui/icons-material/Category'
+import DnsIcon from '@mui/icons-material/Dns'
 import ReportProblemIcon from '@mui/icons-material/ReportProblem'
 import {
   Card,
@@ -13,12 +14,14 @@ import {
 } from '@mui/material'
 
 import { Count } from '../../../../jsonapi/components/Count'
+import { type ElementListResource } from '../../../../providers/dataProvider'
 import {
   type StatusFacet,
   queryOfList,
   withoutAlertKeys,
 } from '../ServiceList/alertFacets'
 import { ELEMENT_FACET_KEYS } from './elementListProps'
+import ParentServiceCount from './ParentServiceCount'
 
 /** what a tile above the list of elements counts */
 export interface ElementSummaryTile {
@@ -49,14 +52,13 @@ const ELEMENT_TILE_STATE: Record<
  * filters included — narrowed to the state of the tile, so a tile answers the
  * same number of elements as the rows of the list do. The facets of the
  * elements are named by the attributes of the elements themselves
- * (`is_broken` and `is_active` of registry/filters/service.py); a screen whose
- * filterset declares neither — the list of feature types — gets the total tile
- * only, which is what `elementFacetsFor` of `elementListProps` answers.
+ * (`is_broken` and `is_active` of registry/filters/service.py).
  */
 export const elementSummaryTiles = (
   facets: StatusFacet[] = [],
 ): ElementSummaryTile[] => [
   { key: 'total', icon: CategoryIcon, color: 'primary' },
+  { key: 'parentServices', icon: DnsIcon, color: 'info' },
   ...facets.map(
     (facet): ElementSummaryTile => ({
       key: facet.key,
@@ -101,6 +103,10 @@ const ElementSummaryTiles = ({
   const { filter, filterValues, resource } = useListContext()
   const translate = useTranslate()
 
+  const parentServiceFilter = useMemo(
+    () => queryOfList(filter, filterValues),
+    [filter, filterValues],
+  )
   // the query of the list, minus the states which the tiles answer themselves
   const scope = useMemo(() => {
     const query = withoutAlertKeys(queryOfList(filter, filterValues))
@@ -111,7 +117,7 @@ const ElementSummaryTiles = ({
 
   const tiles = useMemo(() => elementSummaryTiles(facets), [facets])
 
-  if (resource === undefined) return null
+  if (!isElementListResource(resource)) return null
 
   return (
     <Stack
@@ -120,7 +126,7 @@ const ElementSummaryTiles = ({
         gridTemplateColumns: {
           xs: 'minmax(0, 1fr)',
           sm: 'repeat(2, minmax(0, 1fr))',
-          lg: 'repeat(3, minmax(0, 1fr))',
+          lg: 'repeat(4, minmax(0, 1fr))',
         },
         width: '100%',
         gap: 2,
@@ -148,13 +154,20 @@ const ElementSummaryTiles = ({
                   {translate(`elementList.tiles.${tile.key}`)}
                 </Typography>
               </Tooltip>
-              <Count
-                resource={resource}
-                filter={filterOfElementTile(tile, scope)}
-                link
-                variant="h5"
-                refetchInterval={60000}
-              />
+              {tile.key === 'parentServices' ? (
+                <ParentServiceCount
+                  resource={resource}
+                  filter={parentServiceFilter}
+                />
+              ) : (
+                <Count
+                  resource={resource}
+                  filter={filterOfElementTile(tile, scope)}
+                  link
+                  variant="h5"
+                  refetchInterval={60000}
+                />
+              )}
             </Stack>
           </Stack>
         </Card>
@@ -164,3 +177,8 @@ const ElementSummaryTiles = ({
 }
 
 export default ElementSummaryTiles
+
+const isElementListResource = (
+  resource: string,
+): resource is ElementListResource =>
+  resource === 'Layer' || resource === 'FeatureType'

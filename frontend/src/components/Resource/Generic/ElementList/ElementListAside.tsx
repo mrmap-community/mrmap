@@ -1,5 +1,10 @@
 import type { ReactNode } from 'react'
-import { useGetRecordRepresentation, useResourceContext, useTranslate } from 'react-admin'
+import {
+  CanAccess,
+  useGetRecordRepresentation,
+  useResourceContext,
+  useTranslate,
+} from 'react-admin'
 
 import { Stack } from '@mui/material'
 
@@ -22,11 +27,8 @@ import ElementDetailsCard from './ElementDetailsCard'
  * all; otherwise the details card is the whole aside.
  */
 const ElementListAside = ({
-  footer,
   children,
 }: {
-  /** the buttons shown in the footer of the details card */
-  footer?: ReactNode
   /** further cards shown below the changelog, as the viewer of the service */
   children?: ReactNode
 }) => {
@@ -49,49 +51,51 @@ const ElementListAside = ({
         alignSelf: 'flex-start',
       }}
     >
-      <ElementDetailsCard footer={footer} />
+      <ElementDetailsCard />
       {historyOperation && resource && (
-        <SimpleCard
-          headerProps={{ sx: { flexShrink: 0 } }}
-          contentProps={{
-            sx: {
-              p: 0,
-              minHeight: 0,
-              overflowY: 'auto',
-              '&:last-child': { pb: 0 },
-            },
-          }}
-          cardProps={{
-            variant: 'outlined',
-            sx: {
-              width: '100%',
-              maxHeight: 360,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-            },
-          }}
-          title={translate('historyList.title')}
-          subheader={
-            selectedRecord
-              ? translate('historyList.selectedElement', {
-                  element:
-                    selectedRecord.title ||
-                    getRecordRepresentation(selectedRecord),
-                })
-              : translate('historyList.allElements')
-          }
-        >
-          {/* the events of the changelog belong to one element, so a new
-              selection asks for the events of the element it names and not for
-              the events of the element before it */}
-          <HistoryList
-            key={selectedRecord?.id ?? 'all'}
-            variant="compact"
-            resource={historyResource}
-            related={resource}
-          />
-        </SimpleCard>
+        <CanAccess action="list" resource={historyResource}>
+          <SimpleCard
+            headerProps={{ sx: { flexShrink: 0 } }}
+            contentProps={{
+              sx: {
+                p: 0,
+                minHeight: 0,
+                overflowY: 'auto',
+                '&:last-child': { pb: 0 },
+              },
+            }}
+            cardProps={{
+              variant: 'outlined',
+              sx: {
+                width: '100%',
+                maxHeight: 360,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              },
+            }}
+            title={translate('historyList.title')}
+            subheader={
+              selectedRecord
+                ? translate('historyList.selectedElement', {
+                    element:
+                      selectedRecord.title ||
+                      getRecordRepresentation(selectedRecord),
+                  })
+                : translate('historyList.allElements')
+            }
+          >
+            {/* the events of the changelog belong to one element, so a new
+                selection asks for the events of the element it names and not for
+                the events of the element before it */}
+            <HistoryList
+              key={selectedRecord?.id ?? 'all'}
+              variant="compact"
+              resource={historyResource}
+              related={resource}
+            />
+          </SimpleCard>
+        </CanAccess>
       )}
       {children}
     </Stack>

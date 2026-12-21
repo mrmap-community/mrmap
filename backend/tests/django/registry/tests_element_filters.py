@@ -1,3 +1,4 @@
+from django.db.models import Count
 from django.test import TestCase
 from registry.models.service import FeatureType, Layer
 from tests.django.registry.tests_query_performance import SERVICES, \
@@ -18,6 +19,55 @@ class ElementServiceFilterTest(QueryMeasurementMixin, TestCase):
 
     def test_feature_types_filter_by_parent_service(self):
         self._assert_filters_by_service(FeatureType, 'featuretypes')
+
+    def test_feature_type_status_filters(self):
+        target = FeatureType.objects.order_by('pk').first()
+        self.assertIsNotNone(target)
+        FeatureType.objects.update(is_active=True, is_broken=False)
+        FeatureType.objects.filter(pk=target.pk).update(is_active=False, is_broken=True)
+        for field, value in [('is_active', 'false'), ('is_broken', 'true')]:
+            with self.subTest(field=field):
+                status, body, _ = self.request(
+                    '/api/registry/featuretypes', user='user',
+                    **{f'filter[{field}]': value,
+                       'fields[FeatureType]': 'is_active,is_broken'})
+                self.assertEqual(status, 200, body)
+                self.assertEqual(self.ids_of(body), [str(target.pk)])
+                self.assertEqual(body['data'][0]['attributes'],
+                                 {'isActive': False, 'isBroken': True})
+
+    def test_parent_service_counts_follow_the_element_filters(self):
+        for model, endpoint in (
+            (Layer, 'layers'),
+            (FeatureType, 'featuretypes'),
+        ):
+            with self.subTest(resource=model.__name__):
+                target_service_id = (
+                    model.objects.values('service_id')
+                    .annotate(element_count=Count('pk'))
+                    .filter(element_count__gt=1)
+                    .values_list('service_id', flat=True)
+                    .first()
+                )
+                self.assertIsNotNone(target_service_id)
+                model.objects.update(is_active=True)
+                model.objects.filter(service_id=target_service_id).update(
+                    is_active=False)
+                self.assertGreater(
+                    model.objects.filter(
+                        service_id=target_service_id, is_active=False).count(),
+                    1,
+                )
+                status, body, _ = self.request(
+                    f'/api/registry/{endpoint}/parent-services-count',
+                    user='user',
+                    **{
+                        'filter[is_active]': 'false',
+                        'filter[service]': str(target_service_id),
+                    },
+                )
+                self.assertEqual(status, 200, body)
+                self.assertEqual(body, {'count': 1})
 
     def _assert_filters_by_service(self, model, endpoint):
         """only the rows of the filtered service are answered"""

@@ -44,7 +44,7 @@ const renderCard = (resource: string, selectedRecord?: RaRecord) =>
 
 describe("the map viewer button of the selected element", () => {
   it("asks the service which owns the selected layer", () => {
-    getOne.mockReturnValue({ data: service, isPending: false, error: undefined });
+    getOne.mockReturnValue({ data: service, isPending: false, error: null });
     renderCard("Layer", { id: "layer-1", service: { id: "service-1" } });
 
     expect(getOne).toHaveBeenCalledWith(
@@ -56,7 +56,7 @@ describe("the map viewer button of the selected element", () => {
   });
 
   it("asks the service which owns the selected feature type", () => {
-    getOne.mockReturnValue({ data: service, isPending: false, error: undefined });
+    getOne.mockReturnValue({ data: service, isPending: false, error: null });
     renderCard("FeatureType", { id: "type-1", service: { id: "service-1" } });
 
     expect(getOne).toHaveBeenCalledWith(
@@ -64,6 +64,7 @@ describe("the map viewer button of the selected element", () => {
       { id: "service-1" },
       { enabled: true },
     );
+    expect(screen.queryByText("ra.notification.http_error")).not.toBeInTheDocument();
     expect(screen.getByText("wfs buttons of service-1 for type-1")).toBeInTheDocument();
   });
 

@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import {
   AdminContext,
+  type AuthProvider,
   ResourceContextProvider,
   testDataProvider,
   type RaRecord,
 } from "react-admin";
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import polyglotI18nProvider from "ra-i18n-polyglot";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -54,23 +55,22 @@ const renderAside = ({
   resource = "Layer",
   record,
   children,
+  authProvider,
 }: {
   resource?: string;
   record?: RaRecord;
   children?: ReactNode;
+  authProvider?: AuthProvider;
 } = {}) =>
   render(
     <AdminContext
+      authProvider={authProvider}
       dataProvider={testDataProvider({})}
       i18nProvider={polyglotI18nProvider(() => en, "en")}
     >
       <ResourceContextProvider value={resource}>
         <SelectedRecordContextProvider record={record}>
-          <ElementListAside
-            footer={<button type="button">Open in map viewer</button>}
-          >
-            {children}
-          </ElementListAside>
+          <ElementListAside>{children}</ElementListAside>
         </SelectedRecordContextProvider>
       </ResourceContextProvider>
     </AdminContext>,
@@ -91,11 +91,6 @@ describe("ElementListAside", () => {
     expect(screen.getByText("Relief of the north")).toBeInTheDocument();
     expect(screen.getByText("Active")).toBeInTheDocument();
     expect(screen.getByText("Weather WMS")).toBeInTheDocument();
-  });
-
-  it("hands the buttons of the caller to the details card", () => {
-    renderAside({ record: selectedLayer });
-    expect(screen.getByRole("button", { name: "Open in map viewer" })).toBeInTheDocument();
   });
 
   it("names the click which answers the details when nothing is selected", () => {
@@ -128,6 +123,19 @@ describe("ElementListAside", () => {
     expect(screen.queryByText("Recent changes")).not.toBeInTheDocument();
     expect(screen.queryByText("events of HistoricalLayer for Layer")).not.toBeInTheDocument();
     // the details stay — they answer the record, not the changelog
+    expect(screen.getByText("Topographic maps")).toBeInTheDocument();
+  });
+
+  it("keeps a denied history feed closed when its endpoint exists", async () => {
+    const canAccess = vi.fn().mockResolvedValue(false);
+    renderAside({
+      record: selectedLayer,
+      authProvider: { login: vi.fn(), logout: vi.fn(), checkAuth: vi.fn(), checkError: vi.fn(), canAccess },
+    });
+    await waitFor(() => expect(canAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "list", resource: "HistoricalLayer" }),
+    ));
+    expect(screen.queryByText("Recent changes")).not.toBeInTheDocument();
     expect(screen.getByText("Topographic maps")).toBeInTheDocument();
   });
 

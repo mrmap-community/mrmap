@@ -1371,10 +1371,13 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     },
     tiles: {
       total: "Elemente in dieser Ansicht",
+      parentServices: "Übergeordnete Dienste in dieser Ansicht",
       broken: "Defekt",
       inactive: "Nicht aktiv",
+      countUnavailable: "Die Anzahl der übergeordneten Dienste konnte nicht geladen werden.",
       hints: {
         total: "Die Elemente, die diese Ansicht beantwortet – dieselbe Anzahl wie die Zeilen der Liste.",
+        parentServices: "Eindeutige Dienste mit Elementen, die zur aktuellen Suche und Filterung passen.",
         broken: "Elemente dieser Ansicht, die das Register als defekt führt, weil ihr Dienst sie in einer Form beantwortet hat, die nicht importiert werden konnte.",
         inactive: "Elemente dieser Ansicht, die das Register nicht bereitstellt, weil ihr Dienst deaktiviert oder das Element zurückgezogen ist.",
       },

@@ -14,8 +14,7 @@ type Translate = ReturnType<typeof useTranslate>
  * - an element which is not stored as active is inactive, whatever else it
  *   carries, because nothing of it is served and searched;
  * - a broken element answers itself;
- * - a record which answers neither attribute — a feature type, which has no
- *   such state — stays undefined and is shown without a state.
+ * - a record which answers neither attribute stays undefined and is shown without a state.
  *
  * The attributes are read as the api answers them, which camelizes its field
  * names (settings.py `JSON_API_FORMAT_FIELD_NAMES`): `isActive` by everything

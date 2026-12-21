@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import {
   AdminContext,
   ResourceContextProvider,
@@ -69,12 +68,10 @@ const selectedLayer: RaRecord = {
 const renderCard = ({
   resource = "Layer",
   record = selectedLayer,
-  footer,
 }: {
   resource?: string;
   /** `null` for the screen state without a selection */
   record?: RaRecord | null;
-  footer?: ReactNode;
 } = {}) =>
   render(
     <AdminContext
@@ -83,7 +80,7 @@ const renderCard = ({
     >
       <ResourceContextProvider value={resource}>
         <SelectedRecordContextProvider record={record ?? undefined}>
-          <ElementDetailsCard footer={footer} />
+          <ElementDetailsCard />
         </SelectedRecordContextProvider>
       </ResourceContextProvider>
     </AdminContext>,
@@ -182,6 +179,7 @@ describe("ElementDetailsCard", () => {
       },
     });
     const labels = chipLabels(container);
+    expect(labels).toContain("Active");
     expect(labels.indexOf("EPSG:4326")).toBeLessThan(
       labels.indexOf("EPSG:25832"),
     );
@@ -212,10 +210,4 @@ describe("ElementDetailsCard", () => {
     expect(screen.getByRole("button", { name: "Copy UUID" })).toBeInTheDocument();
   });
 
-  it("hands the buttons of the caller to the card below the description", () => {
-    renderCard({ footer: <button type="button">Open in map viewer</button> });
-    expect(
-      screen.getByRole("button", { name: "Open in map viewer" }),
-    ).toBeInTheDocument();
-  });
 });

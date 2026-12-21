@@ -207,6 +207,8 @@ class FeatureTypeFilterSet(GeoFilterSet):
             # the list of feature types links each row to its parent web feature
             # service and offers it as a filter - mirrors LayerFilterSet
             'service': ['exact'],
+            'is_active': ['exact'],
+            'is_broken': ['exact'],
         }
 
 

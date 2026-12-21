@@ -16,7 +16,6 @@ import { type ElementListConfig } from "./config";
 import {
   ELEMENT_LIST_PER_PAGE,
   ELEMENT_LIST_SORT,
-  elementFacetsFor,
   elementListProps,
 } from "./elementListProps";
 
@@ -30,37 +29,12 @@ import "@testing-library/jest-dom/vitest";
  * below ask exactly these two promises, plus the states the rows answer.
  */
 
-const LAYER_FIELDS = [
-  "id",
-  "title",
-  "abstract",
-  "hits",
-  "date_stamp",
-  "is_active",
-  "is_broken",
-  "capabilities_url",
-  "service",
-];
-
-const FEATURE_TYPE_FIELDS = [
-  "id",
-  "title",
-  "abstract",
-  "hits",
-  "date_stamp",
-  "service",
-];
-
 const LAYER_CONFIG: ElementListConfig = {
   resource: "Layer",
-  fields: LAYER_FIELDS,
-  declaredFilters: ["is_broken", "is_active"],
 };
 
 const FEATURE_TYPE_CONFIG: ElementListConfig = {
   resource: "FeatureType",
-  fields: FEATURE_TYPE_FIELDS,
-  declaredFilters: [],
 };
 
 /** the service as the api includes it, so the reference answers without asking */
@@ -167,8 +141,8 @@ describe("element list columns", () => {
     }
   });
 
-  it("names the state of an element in the row, inactive before broken", () => {
-    renderColumns(LAYER_CONFIG);
+  it.each([LAYER_CONFIG, FEATURE_TYPE_CONFIG])("shows the status of each $resource row", (config) => {
+    renderColumns(config);
     expect(
       cellOf("Status", rowOf("Topographic maps")).textContent,
     ).toBe("Active");
@@ -190,22 +164,6 @@ describe("element list columns", () => {
     // answered by the schema representation, which a test context has none of
     expect(link.getAttribute("href")).toContain("/WebMapService/wms-1/show");
     expect(link).toHaveTextContent("wms-1");
-  });
-
-  it("leaves the state out of the list whose filterset declares none", () => {
-    renderColumns(FEATURE_TYPE_CONFIG);
-    const labels = screen
-      .getAllByRole("columnheader")
-      .map((cell) => cell.textContent);
-    expect(labels).not.toContain("Status");
-    expect(labels).toEqual([
-      "Title",
-      "Abstract",
-      "Service",
-      "Hits",
-      "Last modified",
-      "ID",
-    ]);
   });
 });
 
@@ -266,29 +224,5 @@ describe("element list query", () => {
     const props = elementListProps(LAYER_CONFIG);
     expect(props.perPage).toBe(ELEMENT_LIST_PER_PAGE);
     expect(props.sort).toBe(ELEMENT_LIST_SORT);
-    // the update candidates are not served elements — the service lists keep
-    // them out by the same permanent filter
-    expect(props.filter).toEqual({ is_update_candidate: false });
-  });
-
-  it("answers the attributes the screen shows in a sparse fieldset", () => {
-    const props = elementListProps(LAYER_CONFIG);
-    expect(props.queryOptions?.meta?.jsonApiParams).toEqual({
-      "fields[Layer]": LAYER_FIELDS.join(","),
-    });
-    expect(elementListProps(FEATURE_TYPE_CONFIG).queryOptions?.meta?.jsonApiParams).toEqual({
-      "fields[FeatureType]": FEATURE_TYPE_FIELDS.join(","),
-    });
-  });
-
-  it("offers only the facets the filterset of the resource declares", () => {
-    expect(
-      elementFacetsFor(["is_broken", "is_active"]).map((facet) => facet.key),
-    ).toEqual(["broken", "inactive"]);
-    // the filterset of the feature types declares neither state
-    expect(elementFacetsFor([])).toEqual([]);
-    expect(elementFacetsFor(["is_broken"]).map((facet) => facet.key)).toEqual([
-      "broken",
-    ]);
   });
 });

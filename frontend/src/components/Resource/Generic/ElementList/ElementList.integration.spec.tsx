@@ -13,7 +13,6 @@ import en from "../../../../i18n/en";
 import ListGuesser from "../../../../jsonapi/components/ListGuesser";
 import ElementDetailsCard from "./ElementDetailsCard";
 import { elementListProps } from "./elementListProps";
-import { LAYER_LIST_FIELDS } from "./ListLayer";
 
 import "@testing-library/jest-dom/vitest";
 
@@ -75,8 +74,6 @@ const renderScreen = (getList = vi.fn().mockResolvedValue({ data: [layer], total
         <ListGuesser
           {...elementListProps({
             resource: "Layer",
-            fields: LAYER_LIST_FIELDS,
-            declaredFilters: ["is_broken", "is_active"],
           })}
           resource="Layer"
           aside={<ElementDetailsCard />}

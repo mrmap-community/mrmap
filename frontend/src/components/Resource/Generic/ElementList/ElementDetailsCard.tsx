@@ -186,11 +186,8 @@ const DescribedValues = ({
  * of the answer describe themselves and leave out what the element does not
  * have. The two technical values are copied from the panel, which is where a
  * user reaches for them.
- *
- * The caller may hand the buttons which open the element in the viewer to the
- * `footer`, the way the aside of a service hands its buttons to its card.
  */
-const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
+const ElementDetailsCard = () => {
   const { selectedRecord: record } = useSelectedRecordContext()
   const resource = useResourceContext() as ElementListResource
   const translate = useTranslate()
@@ -237,7 +234,6 @@ const ElementDetailsCard = ({ footer }: { footer?: ReactNode }) => {
     <SimpleCard
       title={translate(`${keys}.title`)}
       cardProps={{ variant: 'outlined', sx: { width: '100%', height: 'auto' } }}
-      footer={footer}
     >
       {content}
     </SimpleCard>

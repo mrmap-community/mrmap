@@ -115,7 +115,14 @@ corpus the endpoint reads. Budget accordingly and report what you measured
 rather than a projection.
 
 Every record of a tier carries ``code_space="urn:mrmap-1906:<tier>"``, which
-is what makes the tier disposable:
+is what makes the tier disposable. The keyword records which the ``subject``
+filter of the run joins, and the many-to-many links that connect them to the
+records, are written with the records from one vocabulary; the manifest hands
+the very same list to k6, so a filter scenario can never quietly measure an
+empty result set, and ``keywords_list`` is left to the database trigger which
+derives it from those links. The geometry is written as ``MultiPolygon``,
+which is the type of the ``bounding_geometry`` column — a plain ``Polygon``
+GeoJSON is rejected on insert:
 
 .. code:: console
 

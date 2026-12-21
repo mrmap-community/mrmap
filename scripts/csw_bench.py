@@ -604,6 +604,16 @@ def workload_flags(comparisons, policy):
     """
     required = policy.get("workload", {})
     flags = []
+    # the runbook repeats the policy's floor to k6 as MIN_DURATION; a run
+    # shorter than that is an exploration, not a measurement, and must not
+    # fill the matrix of the decision record
+    minimum = duration_seconds(required.get("min_duration"))
+    if minimum is not None:
+        for comparison in comparisons:
+            seconds = duration_seconds(comparison.get("duration"))
+            if seconds is not None and seconds < minimum:
+                flags.append(f"workload-missing:duration="
+                             f"{comparison['duration']}")
     # the comparison names its axes per the measurement record, the policy
     # lists them in the plural, and the flag names one missing value
     for axis, listed in (("scenario", "scenarios"), ("vu", "vus"),

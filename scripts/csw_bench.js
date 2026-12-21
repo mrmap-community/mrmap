@@ -73,6 +73,25 @@ const DURATION = __ENV.DURATION || '30s';
 const PAGES = (__ENV.PAGES || '10,50,100').split(',').map((v) => parseInt(v, 10));
 const SUMMARY_OUT = __ENV.SUMMARY_OUT || 'csw-bench-summary.jsonl';
 
+// the policy's floor for a run; k6's own defaults (1 VU, 1s) are not a
+// benchmark, so a run below the floor is flagged rather than trusted
+const MIN_DURATION = (__ENV.MIN_DURATION || '30s').trim();
+
+function durationSeconds(value) {
+  const text = String(value == null ? '' : value).trim();
+  if (/^\d+(\.\d+)?$/.test(text)) {
+    return parseFloat(text);
+  }
+  const unit = text.match(/^(\d+(?:\.\d+)?)(ms|s|m|h)$/);
+  if (!unit) {
+    return null;
+  }
+  const factor = { ms: 0.001, s: 1, m: 60, h: 3600 }[unit[2]];
+  return parseFloat(unit[1]) * factor;
+}
+
+const MIN_SECONDS = durationSeconds(MIN_DURATION);
+
 if (!__ENV.MANIFEST) {
   throw new Error('MANIFEST is required: seed first and pass the manifest ' +
                   'emitted by scripts/csw_seed_dataset.py --emit-ids');
@@ -94,6 +113,19 @@ const BASE_PARAMS = {
 
 const respBytes = new Trend('resp_bytes', true);
 const correctnessErrors = new Counter('csw_correctness_errors');
+
+// the enforcement of the floor, after the metrics exist: a run below the
+// policy's min_duration is an exploration, not a measurement, and must not
+// silently fill the matrix of the decision record with k6's own 1 VU / 1s
+// default (finding of review #2294 on #1906)
+const RUN_SECONDS = durationSeconds(__ENV.DURATION);
+if (MIN_SECONDS !== null && (RUN_SECONDS === null || RUN_SECONDS < MIN_SECONDS)) {
+  const missing = String(__ENV.DURATION || 'unset');
+  console.error(`workload-missing:duration=${missing}: the run is below `
+    + `the policy's min_duration=${MIN_DURATION}, k6's own defaults are `
+    + 'not a measurement');
+  correctnessErrors.add(1, { scenario: 'workload', reason: 'duration_below_min' });
+}
 
 function url(params) {
   const query = Object.keys(params)
@@ -141,6 +173,12 @@ function getRecords(scenario, params, extra) {
     if (parseInt(returned[1], 10) !== expected) {
       // the page the client may see must be exactly the page it asked for;
       // a wrong count on a 200 is a correctness error, not a pass
+      correctnessErrors.add(1, tags);
+    }
+    if (extra && extra.filter && parseInt(matched[1], 10) === 0) {
+      // a filter scenario which hits nothing is the broken benchmark of
+      // #1906: timing an empty result set proves nothing about the facade,
+      // so a zero-hit filter is an error and not a silent pass
       correctnessErrors.add(1, tags);
     }
   } else {

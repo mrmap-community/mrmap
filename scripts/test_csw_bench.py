@@ -31,6 +31,7 @@ SCRIPTS = Path(__file__).resolve().parent
 ANALYZER = SCRIPTS / "csw_bench.py"
 SEEDER = SCRIPTS / "csw_seed_dataset.py"
 K6_SCRIPT = SCRIPTS / "csw_bench.js"
+SEED_PATH = SCRIPTS / "csw_seed_dataset.py"
 POLICY = SCRIPTS / "csw_bench_policy.json"
 SAMPLER = SCRIPTS / "stack_memory_profile"
 QUERY_COUNT_TEST = (SCRIPTS.parent / "backend" / "tests" / "django"
@@ -793,6 +794,15 @@ def test_the_k6_script_answers_the_same_workload_the_policy_names():
                   f"{scenario}:" in source, scenario)
     check("k6 is told to trace with OpenTelemetry, not a bespoke tracer",
           "native-tracing" in source and "K6_TRACES_OUTPUT" in source)
+    # the enforcement, not the copy: a script which only names the floor
+    # would let k6's own 1 VU / 1s default pass the gate (finding 4)
+    check("k6 flags a run below the policy's duration floor",
+          "if (MIN_SECONDS !== null" in source
+          and "workload-missing:duration" in source
+          and "durationSeconds(__ENV.DURATION)" in source)
+    at = source.find("extra && extra.filter")
+    check("a filter which matches nothing is an error, not a silent pass",
+          at != -1 and "correctnessErrors.add(1" in source[at:at + 400])
     check("tracing is configured outside the script, not as an option",
           "tracesOutput:" not in source)
     check("every measurement names the deployment that answered it",
@@ -842,6 +852,72 @@ def test_the_k6_script_answers_the_same_workload_the_policy_names():
 # the seed datasets
 
 
+def test_the_seeder_targets_the_records_csw_filters_on():
+    """The seeded rows are the rows the /csw filters of the run answer.
+
+    A seeder which writes an unsupported geometry or skips the keywords
+    relation breaks the benchmark silently: every request answers 200 with
+    zero matches. The INSERT and the filters themselves are guarded by the
+    Django test of the runbook (tests/django/test_csw_seed_dataset.py);
+    here the contract between generator, manifest and the filters of k6 is
+    checked.
+    """
+    geometry = json.loads(SEED.geometry(SEED.rng_for("representative")))
+    check("the coverage geometry is a MultiPolygon, which the column is",
+          geometry.get("type") == "MultiPolygon", geometry.get("type"))
+    ring = geometry["coordinates"][0][0]
+    west, south = ring[0]
+    east, north = ring[2]
+    check("a geometry of the benchmark lies inside the German extent",
+          4 <= west and south >= 44 and east <= 16 and north <= 56, ring)
+    kwargs, keywords = SEED.record_kwargs(
+        SEED.rng_for("representative"), "representative", "dataset", 0)
+    check("the seeder leaves the database-owned keywords_list alone",
+          "keywords_list" not in kwargs, sorted(kwargs))
+    check("the keywords of a record are names the seeder can link",
+          keywords and all(word in SEED.KEYWORDS for word in keywords),
+          keywords)
+    seeder_source = SEED_PATH.read_text(encoding="utf-8")
+    check("the seeder writes the keyword rows the subject filter joins",
+          "ensure_keywords" in seeder_source
+          and "keywords.through" in seeder_source)
+    entries = []
+    rng = SEED.rng_for("manifest-check")
+    for index in range(100):
+        kind = SEED.pick_kind(index, 100)
+        _kwargs, record_keywords = SEED.record_kwargs(
+            rng, "manifest-check", kind, index)
+        entries.append({
+            "id": SEED.file_identifier("manifest-check", kind, index),
+            "kind": kind,
+            "keyword": record_keywords[0],
+        })
+    manifest = SEED.build_manifest("manifest-check", entries)
+    check("the manifest hands k6 only keywords the seeder links",
+          manifest["keywords"]
+          and set(manifest["keywords"]) <= set(SEED.KEYWORDS),
+          manifest["keywords"][:3])
+    k6_source = K6_SCRIPT.read_text(encoding="utf-8")
+    check("k6 repeats the policy's duration floor instead of k6's default",
+          "MIN_DURATION" in k6_source
+          and "workload-missing:duration" in k6_source)
+
+
+def test_the_purge_removes_the_stored_documents_from_the_media_storage():
+    """The xml_backup files are media storage content, not only rows.
+
+    Deleting only the rows leaves every ``xml_backup_file`` orphaned under
+    ``xml_backup/``, so a "disposable" dataset littered the media root
+    forever.
+    """
+    import inspect
+    source = inspect.getsource(SEED.purge_dataset)
+    check("purge deletes the stored documents from the storage",
+          "default_storage" in source and "delete" in source)
+    check("a missing file does not abort the purge",
+          "FileNotFoundError" in source)
+
+
 def test_the_seed_is_reproducible_and_disposable():
     other = load(SEEDER, "csw_seed_dataset_other")
     kwargs_a, keywords_a = SEED.record_kwargs(SEED.rng_for("representative"),
@@ -863,7 +939,8 @@ def test_the_seed_is_reproducible_and_disposable():
               "urn:mrmap-1906:representative:"), kwargs_a["file_identifier"])
     check("a record is searchable and has keywords, a bbox and a date",
           kwargs_a["is_searchable"] is True and 1 <= len(keywords_a) <= 4
-          and json.loads(kwargs_a["bounding_geometry"])["type"] == "Polygon"
+          and json.loads(
+              kwargs_a["bounding_geometry"])["type"] == "MultiPolygon"
           and kwargs_a["date_stamp"].year >= 2016,
           sorted(kwargs_a))
 
@@ -885,7 +962,7 @@ def test_the_seed_mix_and_geometry_are_the_ones_the_benchmark_assumes():
     geometries = [json.loads(SEED.geometry(rng)) for _ in range(200)]
 
     def inside_germany(polygon):
-        ring = polygon["coordinates"][0]
+        ring = polygon["coordinates"][0][0]
         west, south = ring[0]
         east, north = ring[2]
         return west >= 4 and south >= 44 and east <= 16 and north <= 56
@@ -894,8 +971,10 @@ def test_the_seed_mix_and_geometry_are_the_ones_the_benchmark_assumes():
           all(inside_germany(item) for item in geometries),
           "the bbox scenario's hit rate would be an accident of the generator")
     check("the generated bboxes are areas, not points",
-          all(item["coordinates"][0][2][0] > item["coordinates"][0][0][0]
-              for item in geometries))
+          all(item["coordinates"][0][0][2][0]
+              > item["coordinates"][0][0][0][0] for item in geometries))
+    check("every geometry is the MultiPolygon the coverage column is",
+          all(item["type"] == "MultiPolygon" for item in geometries))
 
 
 def test_the_stored_document_of_every_record_is_readable():
@@ -994,6 +1073,39 @@ def test_the_summary_and_the_ingest_must_name_the_same_experiment():
           and "__ENV.CACHE ||" not in source)
 
 
+def test_a_run_below_the_min_duration_is_flagged_not_trusted():
+    """The duration axis is as binding as the scenario axes.
+
+    Without the floor the runbook could name a 1 VU / 1s smoke run of #1906
+    a benchmark; the gate must refuse the shorter run while accepting the
+    policy's 30s floor.
+    """
+    from datetime import datetime, timezone
+    with open(POLICY, encoding="utf-8") as handle:
+        policy = json.load(handle)
+    minimum = B.duration_seconds(policy["workload"]["min_duration"])
+    check("the policy's floor is a duration the analyzer understands",
+          minimum is not None, policy["workload"]["min_duration"])
+    now = datetime.now(timezone.utc).isoformat()
+    comparisons = [{
+        "scenario": "q", "dataset": "1k", "cache": "warm", "vus": 20,
+        "duration": "5s", "baseline": {"p95": 1.0},
+        "candidate": {"p95": 1.0}, "samples": {"baseline": 2, "candidate": 2},
+        "environment": {}, "observed_at": now, "provenance": {},
+    }]
+    short = B.workload_flags(comparisons, policy)
+    check("a run below the floor is refused",
+          any(flag.startswith("workload-missing:duration=5s")
+              for flag in short), short)
+    comparisons[0]["duration"] = "30s"
+    ok = B.workload_flags(comparisons, policy)
+    check("the floor itself passes and the other axes are untouched",
+          not any(flag.startswith("workload-missing:duration")
+                  for flag in ok)
+          and any(flag.startswith("workload-missing:vu=100")
+                  for flag in ok), ok)
+
+
 def test_the_whole_loop_from_two_measured_arms_to_a_decision():
     with workdir() as directory:
         store = str(directory / "store.jsonl")
@@ -1040,11 +1152,14 @@ TESTS = [
     test_the_analyzer_never_needs_k6_to_be_installed,
     test_the_decision_record_requires_the_whole_workload,
     test_the_k6_script_answers_the_same_workload_the_policy_names,
+    test_the_seeder_targets_the_records_csw_filters_on,
+    test_the_purge_removes_the_stored_documents_from_the_media_storage,
     test_the_seed_is_reproducible_and_disposable,
     test_the_seed_mix_and_geometry_are_the_ones_the_benchmark_assumes,
     test_the_stored_document_of_every_record_is_readable,
     test_the_manifest_hands_k6_what_python_generated,
     test_the_summary_and_the_ingest_must_name_the_same_experiment,
+    test_a_run_below_the_min_duration_is_flagged_not_trusted,
     test_the_whole_loop_from_two_measured_arms_to_a_decision,
 ]
 

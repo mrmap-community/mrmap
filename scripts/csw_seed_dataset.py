@@ -26,6 +26,13 @@ the German extent (for the bbox scenario). The paging depths of the
 benchmark (10/50/100) sit far under the endpoint's ``maxRecords`` cap, so
 paging measures the merged-CTE query plan of #1151, not payload size.
 
+Records are not only columns: the ``Keyword`` rows and the many-to-many
+links of the keywords relation are written with them, because the
+``subject`` filter of the benchmark joins exactly that relation
+(``csw/queryables.py``) and a filter scenario over records without
+keywords would time an empty result set. ``keywords_list`` is left to the
+database, which maintains it from those links (``registry/triggers.py``).
+
 Realism is bounded honestly: the keyword list and the text templates are
 realistic, the records are synthetic. A fixture of 500k real records would
 itself be a committed artifact of the size of the problem, so the values
@@ -158,7 +165,9 @@ def geometry(rng):
     height = 0.05 + rng.random() * 1.4
     ring = [(lon, lat), (lon + width, lat), (lon + width, lat + height),
             (lon, lat + height), (lon, lat)]
-    return json.dumps({"type": "Polygon", "coordinates": [ring]})
+    # the coverage column is a MULTIPOLYGON and PostGIS refuses a plain
+    # Polygon GeoJSON on insert, so the ring carries one polygon entry
+    return json.dumps({"type": "MultiPolygon", "coordinates": [[ring]]})
 
 
 def code_space(dataset):
@@ -191,7 +200,10 @@ def record_kwargs(rng, dataset, kind, index):
         "bounding_geometry": geometry(rng),
         "code_space": code_space(dataset),
         "code": f"{kind}-{index:09d}",
-        "keywords_list": keywords,
+        # keywords_list is the database's column: the trigger of
+        # registry/triggers.py derives it from the keyword links written
+        # with the record (see seed_dataset); sending it is wrong even
+        # where a trigger tolerates the value
         "is_searchable": True,
         "inspire_interoperability": False,
     }
@@ -212,7 +224,8 @@ def xml_backup_for(kwargs):
     abstract = escape(kwargs["abstract"])
     identifier = escape(kwargs["file_identifier"])
     date = kwargs["date_stamp"].strftime("%Y-%m-%d")
-    coordinates = json.loads(kwargs["bounding_geometry"])["coordinates"][0]
+    coordinates = json.loads(
+        kwargs["bounding_geometry"])["coordinates"][0][0]
     west, south = coordinates[0]
     east, north = coordinates[2]
     return f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -272,9 +285,55 @@ def ensure_contact():
     return contact
 
 
+def ensure_keywords():
+    """The Keyword rows which every seeded record links to.
+
+    A ``subject`` filter joins the keywords relation of a record
+    (``csw/queryables.py``); without these rows the filter scenarios of
+    the benchmark answer 200 with zero hits and time an empty result set.
+    Keyword is unique on its text (#894), so a re-run reuses the rows.
+    """
+    from registry.models import Keyword
+    Keyword.objects.bulk_create(
+        (Keyword(keyword=name) for name in KEYWORDS), ignore_conflicts=True)
+    rows = {row.keyword: row for row in Keyword.objects.filter(
+        keyword__in=KEYWORDS)}
+    missing = set(KEYWORDS) - set(rows)
+    if missing:
+        raise RuntimeError(f"keywords were not written: {sorted(missing)}")
+    return rows
+
+
+def not_in_container():
+    """True when the tool is run outside the backend container of the stack.
+
+    Seed and purge write rows in the database of the stack and documents
+    into its media root; on the host they would write into the checkout or
+    against a deployment nobody owns.
+    """
+    return os.environ.get("RUNNING_IN_CONTAINER") != "yes"
+
+
 def purge_dataset(dataset):
+    """Delete everything the seeder wrote for one dataset.
+
+    The stored documents live in the media storage, not in the rows: a
+    purge which only deletes rows leaves every ``xml_backup_file`` orphaned
+    under the storage prefix, so the disposable dataset would litter the
+    media root of the stack forever.
+    """
+    from django.core.files.storage import default_storage
     deleted = {}
     for kind, model in record_models().items():
+        stored = list(model.objects.filter(
+            code_space=code_space(dataset)).values_list(
+                "xml_backup_file", flat=True))
+        for name in stored:
+            if name:
+                try:
+                    default_storage.delete(name)
+                except FileNotFoundError:
+                    pass
         count, _ = model.objects.filter(code_space=code_space(dataset)).delete()
         deleted[kind] = count
     return deleted
@@ -284,6 +343,7 @@ def seed_dataset(dataset, count=None, batch=DEFAULT_BATCH):
     """Generate and insert the named tier; returns the manifest summary."""
     models = record_models()
     contact = ensure_contact()
+    keywords_by_name = ensure_keywords()
     total = count if count is not None else TIERS[dataset]
     if total <= 0:
         raise ValueError("count must be positive")
@@ -302,14 +362,15 @@ def seed_dataset(dataset, count=None, batch=DEFAULT_BATCH):
                 instance.dataset_contact = contact
             elif kind == "application":
                 instance.application_contact = contact
-            chunk.append((models[kind], instance, xml_backup_for(kwargs)))
+            chunk.append((models[kind], instance, xml_backup_for(kwargs),
+                          keywords))
             manifest_records.append({
                 "id": instance.file_identifier,
                 "kind": kind,
                 "keyword": keywords[0],
             })
             written[kind] = written.get(kind, 0) + 1
-        _write_chunk(chunk)
+        _write_chunk(chunk, keywords_by_name)
     return {
         "dataset": dataset,
         "count": sum(written.values()),
@@ -319,18 +380,30 @@ def seed_dataset(dataset, count=None, batch=DEFAULT_BATCH):
     }
 
 
-def _write_chunk(chunk):
-    """Bulk-insert one batch and store its backup documents.
+def _write_chunk(chunk, keywords_by_name):
+    """Bulk-insert one batch, link its keywords, store its backup documents.
 
-    A crashed run therefore leaves complete batches or none. The FileField
-    needs the primary key for its upload path, hence the backup save after
-    the insert.
+    A crashed run therefore leaves complete batches or none. The links and
+    the backups need the primary keys of the rows, hence both after the
+    insert; the keyword trigger of the database answers the links with the
+    record's ``keywords_list``.
     """
     from django.core.files.base import ContentFile
     for model in {entry[0] for entry in chunk}:
         model.objects.bulk_create(
-            [instance for m, instance, _backup in chunk if m is model])
-    for _model, instance, backup in chunk:
+            [instance for m, instance, _backup, _keywords in chunk
+             if m is model])
+        link = model.keywords.through
+        record_field = next(
+            field.name for field in link._meta.fields
+            if getattr(field, "related_model", None) is model)
+        link.objects.bulk_create(
+            (link(**{record_field: instance,
+                     "keyword": keywords_by_name[name]})
+             for m, instance, _backup, names in chunk if m is model
+             for name in names),
+            ignore_conflicts=True)
+    for _model, instance, backup, _keywords in chunk:
         instance.xml_backup_file.save(
             f"{instance.file_identifier}.xml",
             ContentFile(backup, name=f"{instance.file_identifier}.xml"),
@@ -362,7 +435,7 @@ def build_manifest(dataset, records):
 
 
 def cmd_seed(args):
-    if os.environ.get("RUNNING_IN_CONTAINER") != "yes":
+    if not_in_container():
         print("refusing: the seed must run inside the container of a "
               "job-owned stack (RUNNING_IN_CONTAINER=yes), never against a "
               "production deployment", file=sys.stderr)
@@ -380,6 +453,11 @@ def cmd_seed(args):
 
 
 def cmd_purge(args):
+    if not_in_container():
+        print("refusing: purge deletes rows and stored documents of the "
+              "stack and must run inside the container of a job-owned "
+              "stack (RUNNING_IN_CONTAINER=yes)", file=sys.stderr)
+        return 1
     setup_django()
     print(json.dumps(purge_dataset(args.dataset), sort_keys=True))
     return 0

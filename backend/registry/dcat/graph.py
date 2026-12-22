@@ -635,7 +635,7 @@ class DcatGraphBuilder:
             # two copies of it
             if contact is not None and contact.pk not in seen:
                 seen.add(contact.pk)
-                graph.add((dataset, DCTERMS.contactPoint,
+                graph.add((dataset, DCAT.contactPoint,
                            self._contact_node(graph, contact)))
 
     def _contact_node(self, graph, contact):

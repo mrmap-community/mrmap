@@ -342,7 +342,7 @@ class LiteralTermTests(GraphFixtures, TestCase):
 
     def test_contacts_answer_the_persisted_metadata_contacts_once(self):
         contacts = self.objects_of(self.graph, self.dataset,
-                                   DCTERMS.contactPoint)
+                                   DCAT.contactPoint)
         self.assertEqual(len(contacts), 1)  # one contact for both roles
         contact = next(iter(contacts))
         self.assertEqual(self.objects_of(self.graph, contact, VCARD_FN),

@@ -71,7 +71,7 @@
           "datasource": { "type": "victoriametrics-logs-datasource", "uid": "victorialogs" },
           "editorMode": "code",
           "queryType": "raw",
-          "expr": "app_name:mrmap-postgis-1 duration"
+          "expr": "app_name:~\"postgis\" duration"
         }
       ]
     },

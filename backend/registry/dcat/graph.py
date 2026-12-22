@@ -371,7 +371,15 @@ class DcatGraphBuilder:
         catalog = self.catalog_uri()
         self._catalog_node(graph, catalog, catalog_label, diagnostics)
 
+        # one record is mapped exactly once: the selection queryset can
+        # deliver the same record through more than one joined service, and
+        # a second pass would mint fresh blank nodes for its extent, temporal
+        # policy and contacts instead of collapsing into the same graph
+        mapped = set()
         for record in records:
+            if record.pk in mapped:
+                continue
+            mapped.add(record.pk)
             self._record_node(graph, record, catalog, diagnostics)
 
         diagnostics.sort(key=lambda diagnostic: diagnostic.key())
@@ -727,7 +735,7 @@ class DcatGraphBuilder:
                 geometry = geometry.transform(4326, clone=True)
         except Exception:
             return None
-        if geometry.is_empty:
+        if geometry.empty:
             return None
         return _text(geometry.wkt)
 
@@ -851,7 +859,7 @@ def _bbox_wkt(wkt):
         geometry = GEOSGeometry(wkt)
     except Exception:
         return None
-    if geometry.is_empty:
+    if geometry.empty:
         return None
     x_min, y_min, x_max, y_max = geometry.extent
     return (f"POLYGON(({x_min} {y_min},{x_min} {y_max},{x_max} {y_max},"

@@ -76,7 +76,10 @@ class GraphFixtures(DcatFixtures):
 
     def rich_record(self, **kwargs):
         """A record which can answer every mandatory term of the profile."""
-        record = self.dcat_record(abstract="Ein Datensatz.", **kwargs)
+        # the caller's abstract wins: a hard coded kwarg here would collide
+        # with a caller passing one (TypeError: multiple values for 'abstract')
+        kwargs.setdefault("abstract", "Ein Datensatz.")
+        record = self.dcat_record(**kwargs)
         record.languages.add(self.german)
         record.keywords.add(self.keyword("Bergbau"))
         record.categories.add(self.environment)
@@ -144,7 +147,7 @@ class CatalogueStructureTests(GraphFixtures, TestCase):
         self.published(delivered, curated=False)
 
         graph, _ = build_catalog_graph(
-            [self.record_a, delivered], base_url=BASE)
+            [self.record_a, delivered, self.record_b], base_url=BASE)
         dataset = self.builder().dataset_uri(self.record_a)
 
         dataset_nodes = [

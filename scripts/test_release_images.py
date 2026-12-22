@@ -1070,15 +1070,32 @@ PUBLISHED_SBOM = re.compile(
     r"|\bpublished sboms?\b|\bsboms? published\b"
     r"|\bpublish(?:es|ed|ing) (?:an? |the )?sbom\b", re.I)
 
-# The pages that describe a released artifact to an operator, and that a reader
-# trusts to be true of the artifact. CHANGELOG.md is not among them: it is
-# release-please's generated output, and hand-editing it is forbidden.
-# release-sbom.rst itself is excluded — it is bound to its pending notice by the
-# checks above.
-SBOM_NEIGHBOUR_DOCS = (
-    ROOT / "docs" / "source" / "development" / "versioned-images.rst",
-    ROOT / "docs" / "source" / "development" / "release-promotion.rst",
-)
+# The sibling of that half-truth: the issue recorded as finished while no digest
+# carries a document. A pull request titled `fix` and linked with a closing
+# keyword closes #1973 when it merges, and whoever audits the epic next reads a
+# closed security deliverable as coverage that exists (review, P1). "relate to
+# #1973" and "do not close" are the honest forms of the same sentence and stay.
+ISSUE_DELIVERED = re.compile(
+    r"\b(?:completes|closes|implements|fulfils|fulfills|resolves|fixes)\s+#1973\b"
+    r"|#1973\b[^.\n]{0,40}\b(?:is|was|has\s+been|now)\s+"
+    r"(?:complete|completed|delivered|done|implemented|shipped|merged|live)\b",
+    re.I)
+
+
+def operator_docs() -> list:
+    """Every document an operator or auditor reads about a release, as
+    ``(label, text)``. The whole ``docs/source`` tree plus ``CHANGELOG.md``,
+    because the promotion quotes that file verbatim as a release's notes
+    (``.github/workflows/release-promotion.yml``), so a claim that a release
+    carries an SBOM is just as false in a release note as in a developer guide.
+    It is read, never written: ``CHANGELOG.md`` is release-please's output and
+    hand-editing it is forbidden.
+    """
+    source = ROOT / "docs" / "source"
+    paths = sorted(list(source.rglob("*.rst")) + list(source.rglob("*.md"))
+                   + [ROOT / "CHANGELOG.md"])
+    return [(str(p.relative_to(ROOT)), read(p))
+            for p in paths if p.is_file() and "_build" not in p.parts]
 
 
 def tag_writing_lines(code: str) -> list:
@@ -1095,7 +1112,7 @@ def tag_writing_lines(code: str) -> list:
 
 
 def sbom_checks(recorder=check, workflow_text: str | None = None,
-                page: str | None = None) -> bool:
+                page: str | None = None, docs: list | None = None) -> bool:
     """The SBOM pairing of workflow and documentation (#1973, epic #1959).
 
     The generating half of this feature lives in the protected workflow and
@@ -1109,8 +1126,9 @@ def sbom_checks(recorder=check, workflow_text: str | None = None,
     branch against mutated fixtures, because nothing in the repository exercises
     it today.
 
-    `workflow_text` and `page` are the fixture seam; `recorder` lets a caller
-    judge the guard without reporting a synthetic workflow as the real one.
+    `workflow_text`, `page` and `docs` are the fixture seam; `recorder` lets a
+    caller judge the guard without reporting a synthetic workflow as the real
+    one.
     """
     recorder.log("\n--- release SBOMs (#1973) ---")
     text = read(WORKFLOW) if workflow_text is None else workflow_text
@@ -1139,6 +1157,9 @@ def sbom_checks(recorder=check, workflow_text: str | None = None,
         return generating
 
     lowered = page.lower()
+    # Line-wrapped prose must not decide a check, so the sentence-level rules
+    # read the page with its wrapping folded away.
+    flat = " ".join(page.split()).lower()
     recorder("the page names both machine-readable interchange formats",
              "cyclonedx" in lowered and "spdx" in lowered)
     recorder("the page binds the SBOM to the digest and refuses the tag as an anchor",
@@ -1164,18 +1185,30 @@ def sbom_checks(recorder=check, workflow_text: str | None = None,
                      "predicate)")
         recorder("while generation is off the page carries its pending notice",
                  "not yet wired" in lowered and "sbom: false" in page)
+        # The scope of the change that owns this page: it relates to the issue
+        # and says so. Without this the half-delivered issue is only honest
+        # inside the page's prose, while the pull request and the issue tracker
+        # can still record the deliverable as complete (review, P1).
+        recorder("while generation is off the page relates to #1973 instead of closing it",
+                 "relate to #1973" in flat and "do not close" in flat
+                 and "``Related to``" in page)
+        recorder("while generation is off the page lists what still stays open",
+                 "stays open" in flat and "#1971" in page)
         claimed = [line.strip() for line in code.splitlines()
                    if SBOM_CLAIM.search(line)
                    and not line.strip().startswith("sbom:")]
         recorder("no build names an SBOM document or predicate it does not produce",
                  not claimed, str(claimed[:3]))
-        claims = []
-        for doc in SBOM_NEIGHBOUR_DOCS:
-            if doc.is_file():
-                claims += [f"{doc.name}: {line.strip()}" for line in read(doc).splitlines()
-                           if PUBLISHED_SBOM.search(line)]
-        recorder("while generation is off no development page claims published SBOMs",
-                 not claims, str(claims[:3]))
+        if docs is None:
+            docs = operator_docs()
+        ships = [f"{label}: {line.strip()}" for label, text in docs
+                 for line in text.splitlines() if PUBLISHED_SBOM.search(line)]
+        recorder("while generation is off no documentation or release note states"
+                 " that a release carries an SBOM", not ships, str(ships[:3]))
+        delivered = [f"{label}: {line.strip()}" for label, text in docs
+                     for line in text.splitlines() if ISSUE_DELIVERED.search(line)]
+        recorder("while generation is off no documentation or release note records"
+                 " #1973 as delivered", not delivered, str(delivered[:3]))
         return False
 
     # Activated contract: a build has started generating, so the whole pairing
@@ -1280,6 +1313,27 @@ def companion_job(name: str, command: str) -> str:
         run: |
           set -euo pipefail
           {command}
+"""
+
+
+# The page in the honest off state — pending notice and scope sentence — so a
+# documentation fixture decides only about the claim it adds itself.
+PENDING_PAGE = COMPLIANT_PAGE + """
+**Status of this page.** Both builds state ``sbom: false``, so the publishing
+half of this contract is **not yet wired** and no document travels with a
+released digest.
+
+These pages relate to #1973 and do not close it: the pull request links the
+issue with ``Related to``, never with a closing keyword. #1973 stays open until
+a digest answers ``gh attestation download`` with a document, with #1971's
+inventory decision outstanding.
+"""
+
+# What an honest neighbour page says about the same digest. The negated forms
+# are the state of the world, so the scan may not report them (#1973 review, P1).
+HONEST_DOC = """The candidate digest carries signed provenance only. As of #1973 the
+release publishes none, so no SBOM is published yet, and :ref:`release-sbom`
+holds the contract. #1973 stays open until a digest carries a document.
 """
 
 
@@ -1397,6 +1451,56 @@ def sbom_guard_selftests() -> None:
               generating == activates and not missed and not extra,
               f"activates={generating} expected={expected} "
               f"missed={missed} unexpected={extra}")
+
+    # The same for the documentation half: while no build generates, the record
+    # a reader trusts — any page of the docs, and CHANGELOG.md as the source of
+    # a release's notes — may not describe the deliverable as shipped. These
+    # fixtures are the mutations that the last review found unguarded: a page
+    # that closes the issue in prose, and a page that loses the sentence saying
+    # this change only relates to it.
+    doc_fixtures = [
+        # label, docs, page, expected failing check substrings
+        ("the honest off state of page and documentation stays green",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE, []),
+        ("a release note stating SBOMs are published goes red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC),
+          ("CHANGELOG.md", "### Features\n\n"
+           "* SBOMs are published for every released candidate image.\n")],
+         PENDING_PAGE, ["states that a release carries an SBOM"]),
+        ("a page stating an image publishes an SBOM goes red",
+         [("docs/source/admin-guide/images.rst",
+           "Each released image publishes an SBOM bound to its digest.\n")],
+         PENDING_PAGE, ["states that a release carries an SBOM"]),
+        ("a page that closes #1973 in prose goes red",
+         [("docs/source/development/release-promotion.rst",
+           "The documentation change closes #1973 for the epic.\n")],
+         PENDING_PAGE, ["records #1973 as delivered"]),
+        ("a page reporting #1973 as delivered goes red",
+         [("docs/source/development/versioned-images.rst",
+           "As of this release #1973 is delivered: candidates carry the"
+           " documents.\n")],
+         PENDING_PAGE, ["records #1973 as delivered"]),
+        ("a page that drops its relate-not-close sentence goes red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE.replace("relate to #1973 and do not close it",
+                              "extend the epic"),
+         ["relates to #1973 instead of closing it"]),
+        ("a page that drops its open-criteria list goes red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE.replace("#1973 stays open until\na digest answers",
+                              "a digest answers"),
+         ["lists what still stays open"]),
+    ]
+    for label, docs, page, expected in doc_fixtures:
+        recorder = CheckRecorder(quiet=True)
+        sbom_checks(recorder, workflow_text=base, page=page, docs=docs)
+        missed = [needle for needle in expected
+                  if not any(needle in name for name in recorder.failures)]
+        extra = [name for name in recorder.failures
+                 if not any(needle in name for needle in expected)]
+        check(label, not missed and not extra,
+              f"expected={expected} missed={missed} unexpected={extra}")
 
 
 def main() -> int:

@@ -5,8 +5,8 @@ Release SBOMs
 =============
 
 Issue #1973 of epic #1959: the bill of materials that travels with a released
-MrMap image. This page owns three things and nothing else: what a published SBOM
-of a candidate digest claims, how anyone retrieves and verifies it with native
+MrMap image. This page owns three things and nothing else: what the SBOM of a
+candidate digest claims, how anyone retrieves and verifies it with native
 tooling, and what it can and cannot prove. :ref:`versioned-images` owns the
 artifact identity - the names, the labels, the candidate tags, the digests and
 the provenance attestation; :ref:`security-scanner-benchmark` owns which tool
@@ -31,6 +31,40 @@ provenance attestation and nothing else.
 The SBOM is advisory evidence, never a release gate. The gates of #1799 and
 #1800 - smoke, provenance verification, the promotion approvals - keep judging
 exactly what they judge today, and nothing may wait on an SBOM to pass or fail.
+
+What this change delivers
+=========================
+
+This page and its guard are the contract half of the issue: they **relate to
+#1973 and do not close** it, and the pull request that carries them links the
+issue with ``Related to`` rather than with the ``Closes`` keyword. The
+distinction is not decorum. GitHub closes an issue automatically when a linking
+pull request merges, so a closed #1973 would read to the next maintainer and to
+every later auditor as "release SBOMs ship with the candidates" - a claim no
+released digest supports, because the artifact itself is the half that is
+missing (`What still needs the trusted maintainer path`_). The change class
+follows from the same fact: under :ref:`commit-classification` this is a
+``docs(release)`` change, not a ``fix``, since nothing here alters what an
+image carries.
+
+The criteria of the issue that stay open, in one place so the issue has a
+target while it stays open:
+
+1. no generator runs against the pushed candidate digest in either image job;
+2. no SBOM predicate is attested onto that digest, so ``gh attestation
+   verify`` on a released digest answers with provenance alone;
+3. the inventory and native-library controls of
+   :ref:`security-scanner-benchmark` have not been run with the chosen
+   generator, so no inventory claim of the acceptance criteria may be made;
+4. #1971, which owns the inventory and grading tool decision the generator has
+   to satisfy, is still outstanding;
+5. retrieving and interpreting an SBOM has therefore not been demonstrated by a
+   maintainer or operator on a released digest.
+
+`release-sbom-guard`_ is what keeps the record honest while those stay open:
+while both builds state ``sbom: false``, no page of this documentation and
+nothing in ``CHANGELOG.md`` - the source of a release's notes - may state that
+a release carries an SBOM or record this issue as delivered.
 
 What a release SBOM is
 ======================
@@ -179,9 +213,14 @@ in that suite - and holds:
   create`` naming a tag - so a companion SBOM job cannot become a second writer
   of a stable name;
 * **while generation is off** (the state today): the page carries its pending
-  notice out loud, no build names an SBOM predicate or document it does not
-  produce, and neither :ref:`versioned-images` nor :ref:`release-promotion`
-  claims that SBOMs are published;
+  notice and its scope statement out loud - it relates to the issue and does not
+  close it - no build names an SBOM predicate or document it does not produce,
+  and no document an operator reads states that a release carries an SBOM or
+  records the issue as delivered. That scan is the whole documentation surface,
+  not two pages: every ``.rst`` and ``.md`` under ``docs/source`` plus
+  ``CHANGELOG.md``, which is the text the promotion turns into a release's
+  notes. A negated sentence of the honest kind - "no SBOM is published yet" -
+  is the state of the world and stays;
 * **once generation is on**: the pending notice must be gone in the same change,
   each build attests a CycloneDX/SPDX predicate with ``subject-digest`` bound to
   the digest it pushed - the SLSA provenance attestation that is already there
@@ -198,11 +237,14 @@ The activated block is code no build exercises today, so the suite runs it
 against mutated copies of the workflow. The violations that must go red:
 ``sbom: true`` with no SBOM predicate, a companion job running ``oras push``,
 ``crane cp`` onto ``:latest``, ``docker push`` or a tagged ``imagetools
-create``, a surviving pending notice, and a generator line that is pulled by a
-mutable tag or only says the word "digest". The allowed paths that must stay
-green: a pinned CLI generator plus a digest-bound predicate, the same predicate
-on the BuildKit native switch, an ``imagetools create`` that names no tag, and a
-Trivy scan of the candidate digest.
+create``, a surviving pending notice, a generator line that is pulled by a
+mutable tag or only says the word "digest", a page that drops its scope
+statement, a documentation or release-notes page that states a release carries
+an SBOM, and one that reports the issue as delivered. The allowed paths that
+must stay green: a pinned CLI generator plus a digest-bound predicate, the same
+predicate on the BuildKit native switch, an ``imagetools create`` that names no
+tag, a Trivy scan of the candidate digest, the scope sentence itself, and the
+negated sentences the neighbouring pages carry today.
 
 The pairing of page and workflow is the point: the checks go red if either side
 flips without the other, so "we publish SBOMs" can only be true when the
@@ -225,7 +267,15 @@ patch has to:
 3. run the control evidence of :ref:`security-scanner-benchmark` with the chosen
    generator and commit the graded reports, before any inventory claim;
 4. drop the pending notice from this page - the guard demands it in the same
-   commit.
+   commit;
+5. carry the closing keyword for #1973 in the pull request that does 1-4, so the
+   issue closes when, and only when, a released digest actually answers
+   ``gh attestation download`` with an SBOM document.
+
+Until 1 to 4 exist on a released digest, #1973 stays open with the criteria of
+`What this change delivers`_ listed on it. A page and a guard are not the
+artifact: no documentation change of any size can complete the issue, and the
+pull request that writes one relates to it instead.
 
 Acceptance beyond the offline guard stays CI's, honestly: that the generator
 runs on the real candidate, that the attestation verifies against the pushed

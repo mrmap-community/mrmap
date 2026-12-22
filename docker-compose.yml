@@ -68,22 +68,31 @@ services:
     # Derivative of the upstream postgis line: docker/postgis/Dockerfile
     # replaces the vendored gosu binary, whose embedded Go standard library
     # carries the bulk of this image's open findings (crypto/tls class,
-    # CVSS 10.0) with a build on the patched toolchain. Like backend and
-    # frontend this is "build from a checkout"; the deployment builds it, and
-    # the daily monitoring scans that build as its develop-wrapper-postgis
-    # target.
-    # #1981: that base is a PostgreSQL major version line above the one the
-    # latest published release runs, 18-3.6-alpine, and PostgreSQL supports no
-    # in-place major upgrade, so accepting it is an operator decision of its
-    # own. The daily scan covers the built derivative, so no scan reported
-    # that upstream line itself and its status is unknown. The assessed
+    # CVSS 10.0), with one built on a Go release at or above the correction of
+    # CVE-2025-68121. Like backend and frontend this is "build from a
+    # checkout"; the deployment builds it, and the daily monitoring scans that
+    # build as its develop-wrapper-postgis target.
+    # #1981: the upstream image that Dockerfile builds FROM is pinned to the
+    # same PostgreSQL major version as the volume below, because PostgreSQL
+    # supports no in-place major upgrade. A newer major version line is an
+    # operator decision of its own, taken together with a fresh
+    # major-version-specific volume and the backup and restore steps of
+    # docs/source/administration/release-operator-runbook.rst, never as a base
+    # bump of that Dockerfile. No scan has reported such a line, so its status
+    # is unknown and it stays unscanned until a run covers it. The assessed
     # digest, the gosu and Go evidence for the assessed image and the open
     # maintainer decision are the "Third-party Compose image triage" ledger
     # of docs/source/development/code-quality.rst; do not duplicate them here.
-    # Built FROM the upstream image: postgis/postgis:19-3.7-alpine.
+    # Renovate maintains the published tags of the FROM lines of that Dockerfile.
+    # It cannot reach the tag below: that one names the locally built artifact
+    # and matches no tag of any registry, and the repository merges nothing of
+    # these lines automatically. What keeps that tag equal to the base tag, to
+    # the pin the fixture records and to the major version of the volume below
+    # is scripts/test_third_party_image_triage.py.
+    # Built FROM the upstream image: postgis/postgis:18-3.6-alpine.
     build:
       context: ./docker/postgis
-    image: mrmap-postgis:19-3.7-alpine
+    image: mrmap-postgis:18-3.6-alpine
     # Every service in this file declares the same restart policy (#901): after
     # a host reboot the docker engine brings the whole stack back and the
     # backend's readiness wait plus the healthcheck-gated depends_on converge

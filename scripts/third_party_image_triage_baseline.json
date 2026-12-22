@@ -34,6 +34,25 @@
       "go_version": "go1.24.6",
       "method": "the version string of the go.buildVersion and go.tags buildinfo keys of the binary; extracting the embedded buildinfo of a Go binary is the only way to read the toolchain it was built with, because gosu does not record it in its metadata",
       "verified_on": "2026-12-16"
+    },
+    "source_build": {
+      "what": "docker/postgis/Dockerfile replaces the binary these two records describe with one it builds itself, because neither published binary carries the Go release that fixes the reported finding; what that build pins is recorded here so the Dockerfile is checked against evidence instead of against prose",
+      "gosu_version": "1.20",
+      "commit": "29b939aa5bd4dc588af765b8248f6e39150d2565",
+      "commit_source": "the commit the upstream tag 1.20 points at, which is also the Origin.Hash the module proxy reports for the module version below; the repository publishes no Go semver tags, so a release name is not something the build can pin by",
+      "module_version": "v0.0.0-20261025094355-29b939aa5bd4",
+      "module_hash": "h1:1SHWv8GcArm5ipwzlVf6Xp4e9mAvzBVlfrkxJTCh4jc=",
+      "module_hash_source": "the go.sum line the checksum database publishes for that module version at https://sum.golang.org/lookup/github.com/tianon/gosu@v0.0.0-20261025094355-29b939aa5bd4, which the build verifies against sum.golang.org",
+      "go_floor": "1.24.13",
+      "go_floor_source": "the Go release that fixes the reported standard library finding per https://osv.dev/GO-2026-4337; the build of the builder stage refuses a toolchain below it",
+      "verified_on": "2026-12-21"
+    },
+    "go_base_image": {
+      "what": "the builder stage of docker/postgis/Dockerfile compiles gosu with this image, so its digest belongs to the same class of evidence as the two binary records above",
+      "reference": "docker.io/library/golang:1.27-alpine",
+      "digest": "sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa",
+      "digest_source": "the Docker-Content-Digest of the manifest list of the tag, read from the registry on 2026-12-21, which is the digest the Dockerfile pins the builder by",
+      "verified_on": "2026-12-21"
     }
   },
   "images": [
@@ -46,16 +65,19 @@
       "job_id": "149069376753",
       "artifact_id": "16392569470",
       "reported_findings": "1 CRITICAL and 65 HIGH findings",
-      "develop_tag": "19-3.7-alpine",
+      "develop_tag": "18-3.6-alpine",
       "develop_pin_kind": "major",
-      "develop_tag_note": "19-3.7-alpine is a PostgreSQL major release with a new PostGIS minor, not an update of the assessed deployment, and PostgreSQL supports no in-place major upgrade; the same-major alpine line of the assessed reference is 18-3.6-alpine and the newer 18-3.7-alpine",
+      "develop_pin_note": "the kind is major because the line this image is being evaluated for is 19-3.7-alpine, a PostgreSQL major release with a new PostGIS minor; what develop pins today is the assessed reference itself, because PostgreSQL supports no in-place major upgrade, the volume of the Compose service belongs to major 18, and adopting that line is the operator decision the ledger row records",
       "tracking": "the parent image docker-library/postgres installs gosu at a pinned GOSU_VERSION (1.20 in its current Dockerfile template) and gosu releases are built with the Go toolchain its Makefile pins; https://github.com/tianon/gosu/issues/176 is open and tracks the Go finding; https://github.com/mrmap-community/mrmap/issues/1975 is the accepted release-blocking exception",
       "tag_list_observation": {
-        "observed_on": "2026-12-16",
+        "observed_on": "2026-12-21",
         "source": "the Docker Hub tag list of the repository",
         "published_same_major": [
           "18-3.6-alpine",
           "18-3.7-alpine"
+        ],
+        "published_newer_major": [
+          "19-3.7-alpine"
         ],
         "checked_not_published": [
           "18-3.5-alpine"
@@ -67,6 +89,7 @@
       },
       "evidence_links": [
         "https://github.com/mrmap-community/mrmap/issues/1975",
+        "https://github.com/mrmap-community/mrmap/issues/2298",
         "https://github.com/tianon/gosu/issues/176",
         "https://osv.dev/GO-2026-4337"
       ]

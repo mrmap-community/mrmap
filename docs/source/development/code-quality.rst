@@ -361,6 +361,8 @@ workflow and requires ``jq``. These checks do not prove every possible scanner
 failure mode. Synthetic findings must not be published under stable monitoring
 categories; failed, empty or target-missing scans must not mark alerts resolved.
 
+.. _third-party-image-triage:
+
 Third-party Compose image triage
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -408,30 +410,34 @@ evidence.
      - ``postgis/postgis:18-3.6-alpine@sha256:c53a483fc274072dfa02cd491efa79f3c8ae0a10774a0ece6c9c53b6a632cdef``
      - artifact ``16392569470`` · job ``149069376753`` of run 48522677645:
        1 CRITICAL and 65 HIGH findings
-     - ``19-3.7-alpine`` — unscanned; status ``unknown``
+     - —
      - Status: ``unfixed``. The reported CRITICAL is a Go standard library
        finding of ``gosu``, the one non-distribution binary the parent
        ``docker-library/postgres`` Dockerfile installs at a pinned
        ``GOSU_VERSION``: the published ``gosu-amd64`` binaries of ``1.19``, the
        version the assessed build used, and of ``1.20``, the version the current
-       Dockerfile pins, both carry the ``go1.24.6`` build version, which
-       predates the ``1.24.13`` release that fixes `CVE-2025-68121
+       Dockerfile pins, both carry the ``go1.24.6`` build version, read from the
+       binaries on 2026-12-16, which predates the ``1.24.13`` release that fixes
+       `CVE-2025-68121
        <https://osv.dev/GO-2026-4337>`_. No published ``gosu`` release remediates
        it, and `tianon/gosu#176 <https://github.com/tianon/gosu/issues/176>`_ is
        open on it. The HIGH findings are distribution findings.
 
-       The develop pin ``19-3.7-alpine`` is not a newer patch of the assessed
-       image but a different PostgreSQL major version line, and PostgreSQL does
-       not support an in-place major upgrade, so accepting it needs its own
-       upgrade path and its own entry here, neither of which exists yet. It has
-       not been scanned, so nothing about it is verified. `#1975
-       <https://github.com/mrmap-community/mrmap/issues/1975>`_ accepted the
-       release gate exception for the assessed image alone. Next action: the next
-       scheduled monitoring run scans the pin of each branch. The candidate of the
-       assessed major line is ``18-3.7-alpine``, published on 2026-12-14 (observed
-       on Docker Hub on 2026-12-16) and unscanned too; :ref:`release-operator-runbook`
-       documents the image change that keeps the PostgreSQL major version and says
-       nothing about a line above it.
+       ``develop`` pins the assessed reference: this image is a derivative built
+       by ``docker/postgis/Dockerfile``, and that Dockerfile builds FROM major
+       ``18``, the major version of the volume of the Compose service, because
+       PostgreSQL supports no in-place major upgrade. ``Decision pending`` —
+       `#2298 <https://github.com/mrmap-community/mrmap/issues/2298>`_ tracks the
+       operator decision to adopt the newer major line ``19-3.7-alpine``, which
+       moves that pin together with a fresh major-version volume and the backup
+       and restore steps of :ref:`release-operator-runbook`; it is not a base
+       image bump, and nothing here adopts it. The tag list of Docker Hub listed
+       ``18-3.7-alpine`` of the assessed major and ``19-3.7-alpine`` on
+       2026-12-21; both are unscanned candidates, so their status is ``unknown``.
+       `#1975 <https://github.com/mrmap-community/mrmap/issues/1975>`_ accepted
+       the release gate exception for the assessed image alone. Next action: the
+       next scheduled monitoring run scans the pin of each branch, and it scans a
+       new major before an operator moves a volume to it.
    * - ``redis``
      - ``library/redis``
      - ``library/redis:8.12.2-alpine@sha256:1393c3a0ca1888254b6129002eec13320610ba7ca96932c8681d2ecf0cfd4740``

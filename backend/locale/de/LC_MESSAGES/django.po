@@ -5131,6 +5131,26 @@ msgstr ""
 msgid "System"
 msgstr "System"
 
+#: registry/models/mapcontext.py
+msgid ""
+"the immutable uuid4 identity of this map context; the OWS Context export "
+"answers with the URI built from it"
+msgstr ""
+"Die unveränderliche uuid4-Identität dieses MapContext; der OWS Context "
+"Export antwortet mit der aus ihr gebildeten URI"
+
+#: registry/models/mapcontext.py
+msgid "iri"
+msgstr "IRI"
+
+#: registry/models/mapcontext.py
+msgid ""
+"the persistent identity of this map context layer as it is answered by the "
+"OWS Context export"
+msgstr ""
+"Die persistente Identität dieser MapContext Ebene, wie sie vom OWS Context "
+"Export geantwortet wird"
+
 #~ msgid "The validation state is unknown."
 #~ msgstr "Der Überprüfungszustand ist unbekannt"
 
@@ -5374,3 +5394,26 @@ msgstr "System"
 
 #~ msgid "The service of this request is not visible to you."
 #~ msgstr "Der Dienst dieser Anfrage ist für Sie nicht sichtbar."
+
+#~ msgid "IRI"
+#~ msgstr "IRI"
+
+#~ msgid ""
+#~ "Stable absolute latest URI under which the exported map context is "
+#~ "published; the JSON:API primary key of the row is only a transport "
+#~ "detail and never part of this identity."
+#~ msgstr ""
+#~ "Stabile absolute latest URI, unter der der exportierte "
+#~ "Kartendienst-Kontext veröffentlicht wird; der JSON:API-"
+#~ "Primärschlüssel des Datensatzes ist nur ein Transportdetail und "
+#~ "gehört nie zu dieser Identität."
+
+#~ msgid ""
+#~ "Stable identity of this entry within the exported map context; it "
+#~ "survives renames, rebindings and re-exports, is generated once for "
+#~ "authored entries and kept verbatim for imported ones."
+#~ msgstr ""
+#~ "Stabile Identität dieses Eintrags innerhalb des exportierten "
+#~ "Kartendienst-Kontexts; sie übersteht Umbenennungen, Neuzuweisungen "
+#~ "und erneute Exporte, wird für erstellte Einträge einmalig "
+#~ "erzeugt und für importierte unverändert beibehalten."

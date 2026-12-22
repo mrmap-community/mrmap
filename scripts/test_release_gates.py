@@ -552,10 +552,18 @@ def test_current_changelog_shape_is_accepted():
           (notes or "").startswith("### Migration notes")
           and "registry.0064_remove_metadatarelation" in (notes or ""),
           repr(notes[:300] if notes else notes))
+    # The Unreleased section MAY carry migration notes - cmd_version() demands
+    # every migration the range ADDS be named there - so the rule #1940 left
+    # is non-duplication: no migration the published baseline already names
+    # may reappear under Unreleased.
+    unreleased_notes = module.migration_notes_section(
+        module.unreleased_section(root)) or ""
+    repeated = [token for token in
+                re.findall(r"[a-z_]+\.\d{4}_[A-Za-z0-9_]+", notes or "")
+                if token in unreleased_notes]
     check("changelog: the Unreleased section does not repeat a note the "
           "v0.2.0 baseline already published",
-          module.migration_notes_section(module.unreleased_section(root)) is None,
-          repr(module.unreleased_section(root)[:300]))
+          not repeated, repr(repeated))
 
 
 def test_committed_baseline_and_ledger_are_valid():

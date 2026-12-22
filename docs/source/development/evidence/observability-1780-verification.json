@@ -1,0 +1,940 @@
+{
+  "issue": 1780,
+  "parent_issue": 1775,
+  "blocked_by": [
+    1777,
+    1778,
+    1779
+  ],
+  "adr": "docs/architecture/decisions/ADR-0003-low-overhead-observability.md",
+  "revision": "8878d8ea080084169a7cd60b2ab6b4b112659cdd",
+  "baseline_protocol": {
+    "record": "docs/source/development/evidence/observability-1777-baseline.json",
+    "baseline_develop_sha": "bfe42990ed4a48d08b5e3e1123cab483e6c510c7",
+    "measurements_present": false,
+    "protocol": {
+      "note": "Every figure below is the committed convention of scripts/task_perf_baseline.json stability or scripts/task_perf_runner.sh, reused rather than invented. None of them is a new threshold and none gates anything.",
+      "repetitions": 7,
+      "seed": 20261121,
+      "warmup": "one wait-ready plus one discarded load round per arm before the first measured repetition; the warmup round is recorded in the JSONL with --phase <arm>.warmup and excluded from the verdict",
+      "repeats_source": "scripts/task_perf_baseline.json stability.default_repeats and scripts/task_perf_runner.sh REPEATS default",
+      "seed_source": "scripts/task_perf_runner.sh SEED default",
+      "variability_floor": "coefficient of variation of an arm's repeat medians at most 0.03, the committed stability.max_cv; an arm outside it reports and never gates",
+      "p95_ratio": "1.25, the committed stability.p95_ratio, reused as the comparison budget per #1775",
+      "min_samples": 20,
+      "review": "no measurement recorded here is a gate. Per #1775 and the review_policy of scripts/task_perf_baseline.json a human has to approve any ratio before it blocks, and this file approves nothing."
+    },
+    "cells": [
+      "http-list",
+      "http-proxy",
+      "http-list-ws",
+      "celery-harvest",
+      "celery-monitoring"
+    ]
+  },
+  "arms": [
+    {
+      "arm": "telemetry-off",
+      "telemetry": "off",
+      "definition": "The shipped application with MRMAP_OTEL_ENABLED unset: no provider, no exporter thread, no OTLP request. The safe default the issue asks to verify.",
+      "phases": [
+        "off"
+      ],
+      "telemetry_environment": null,
+      "provenance": "scripts/otel_runtime_smoke.py phase_off (reused, not re-implemented)"
+    },
+    {
+      "arm": "telemetry-enabled",
+      "telemetry": "enabled",
+      "definition": "The shipped application with MRMAP_OTEL_ENABLED=true and both OTLP endpoints of the runtime check's sink; sampler at the shipped rate for the load arms and as the phase chooses for the assertion arms.",
+      "phases": [
+        "on_sampled",
+        "on_unsampled",
+        "shutdown"
+      ],
+      "telemetry_environment": "smoke.telemetry_env",
+      "provenance": "scripts/otel_runtime_smoke.py phase_on_sampled, phase_on_unsampled, phase_shutdown (reused)"
+    },
+    {
+      "arm": "telemetry-unavailable",
+      "telemetry": "unavailable",
+      "definition": "As telemetry-enabled with both stores of #1778 stopped: the exporter's peer is gone while the application keeps serving and running tasks, and a restart resumes export.",
+      "phases": [
+        "outage"
+      ],
+      "telemetry_environment": "smoke.telemetry_env",
+      "provenance": "scripts/otel_runtime_smoke.py phase_outage (reused)"
+    },
+    {
+      "arm": "telemetry-malformed",
+      "telemetry": "off-by-failure",
+      "definition": "Enabled with an incomplete or malformed configuration: telemetry stays off with the documented error and the process is never failed by it.",
+      "phases": [
+        "malformed"
+      ],
+      "telemetry_environment": "smoke.telemetry_env",
+      "provenance": "scripts/otel_runtime_smoke.py phase_malformed (reused)"
+    },
+    {
+      "arm": "diagnostics-off",
+      "definition": "The shipped application with system.logging.middleware.LogSlowRequestsMiddleware absent from MIDDLEWARE.",
+      "exclusion_mechanism": "A throwaway settings module used only by the measurement session and never committed. It star-imports MrMap.settings and rebuilds MIDDLEWARE without the detector. No setting, environment variable or code path is added to the shipped application for this purpose - #1844's permanent knob was closed without merge and is not reintroduced.",
+      "settings_module": "bench_diagnostics_off",
+      "content": "from MrMap.settings import *  # noqa: F401,F403\n\nMIDDLEWARE = [\n    m for m in MIDDLEWARE  # noqa: F405\n    if m != \"system.logging.middleware.LogSlowRequestsMiddleware\"\n]",
+      "placement": "On the driver's PYTHONPATH, outside the repository. It is deleted with the session.",
+      "how_to_run_both_arms": "Run the HTTP arm with gunicorn's --env (DJANGO_SETTINGS_MODULE is inherited by the workers) and the Celery arm with the same variable in the worker container's environment; recreate the backend between arms so no process carries the other arm's chain. Verify the chain from inside the running container before every phase (see the check in verification_offline) and put that line in the notes of the run, because an arm which silently kept the detector is not diagnostics-off.",
+      "verified": "The import of MrMap.settings and the filter expression were checked against backend/MrMap/settings.py at baseline_develop_sha: the entry is the literal string at the end of the committed MIDDLEWARE list, and settings.py defines no __all__, so the star import carries MIDDLEWARE. The chain was not printed from inside a live container here, because no stack was admitted on this host; that print is the first step of the admitted session.",
+      "not_used": "MRMAP_SLOW_REQUEST_THRESHOLD_MS only raises the threshold and keeps the middleware and its per-request execute_wrapper in the chain, so it is not diagnostics-off and must not be recorded as the off arm."
+    },
+    {
+      "arm": "legacy-shipped",
+      "definition": "The shipped application exactly as it is on baseline_develop_sha, with LogSlowRequestsMiddleware in the chain. This is the legacy HTTP slow detector arm the issue asks for.",
+      "exclusion_mechanism": "none - default DJANGO_SETTINGS_MODULE=MrMap.settings"
+    }
+  ],
+  "matched_run_requirements": {
+    "same": [
+      "host",
+      "image set",
+      "revision",
+      "seed",
+      "fixture counts",
+      "process topology",
+      "worker count",
+      "request counts",
+      "generator tool and version",
+      "account/role distribution"
+    ],
+    "process_topology": {
+      "gunicorn_workers": "2",
+      "celery_children": "2"
+    },
+    "commands": [
+      "python3 scripts/http_process_bench.py wait-ready --arm <arm> --out bench-<arm>.jsonl",
+      "python3 scripts/http_process_bench.py token --base-url <base-url> --credentials <admin:password>",
+      "python3 scripts/http_process_bench.py report --in bench-<arm>.jsonl",
+      "python3 scripts/stack_memory_profile sample --project <compose-project> --phase <phase> --proc-interval 15 --pss --out mem-<arm>.jsonl --during \"<load command>\"",
+      "python3 scripts/stack_memory_profile report --in mem-<arm>.jsonl",
+      "scripts/task_perf_runner.sh --family <family> --repeats 7 --seed 20261121"
+    ],
+    "note": "Every arm runs the #1777 cell list and protocol unchanged. A run which changes the generator changes every arm, including the two #1777 arms, or it is not a comparison."
+  },
+  "live": false,
+  "commands": [
+    "python3 scripts/otel_integration_verification.py"
+  ],
+  "delegated_runtime_check": {
+    "script": "scripts/otel_runtime_smoke.py",
+    "phases": [
+      "off",
+      "on_sampled",
+      "on_unsampled",
+      "shutdown",
+      "outage",
+      "malformed"
+    ],
+    "stores": {
+      "victoria-metrics": "victoriametrics/victoria-metrics:v1.158.0",
+      "victoria-traces": "victoriametrics/victoria-traces:v0.13.0"
+    }
+  },
+  "compose_pinned_images": [
+    "dpage/pgadmin4:9.20",
+    "grafana/grafana:13.4.0-slim",
+    "haproxy:3.5-alpine",
+    "library/redis:8.12.2-alpine",
+    "mher/flower:2.2",
+    "mrmap-postgis:19-3.7-w1",
+    "victoriametrics/victoria-logs:v1.56.0",
+    "victoriametrics/victoria-metrics:v1.158.0",
+    "victoriametrics/victoria-traces:v0.13.0"
+  ],
+  "k6": {
+    "pin": "2.4.0",
+    "workloads": [
+      "tests/performance/k6/mrmap_readonly.js",
+      "tests/performance/k6/web_tier_parity.js",
+      "tests/performance/k6/lib/journeys.js",
+      "tests/performance/k6/lib/auth.js",
+      "tests/performance/k6/lib/target.js"
+    ],
+    "otlp_export": "absent in every arm - the workload sends no OTLP and no trace header, so the optional k6-side export cannot confound a comparison or bypass the ingress"
+  },
+  "privacy_evidence_reused": [
+    "backend/tests/django/system/test_telemetry.py",
+    "backend/tests/django/system/test_telemetry.py",
+    "backend/tests/django/system/test_telemetry.py",
+    "scripts/otel_runtime_smoke.py",
+    "scripts/otel_runtime_smoke.py",
+    "scripts/otel_runtime_smoke.py",
+    "scripts/otlp_storage_smoke.py"
+  ],
+  "measurements_present": false,
+  "verdicts": {
+    "privacy": "decided by the checks below plus the delegated stack run; a failure disables the affected signal (#1779's module owns the fix)",
+    "propagation": "decided by the checks below plus the delegated stack run",
+    "outage_and_termination": "decided by the delegated runtime check's outage and shutdown phases",
+    "overhead_and_parity": "pending_admission - no uncontended measurement host has been admitted; per #1775 a failed comparison is a maintainer decision, never a threshold edit",
+    "safe_default_off": "decided by the off arm of the delegated stack run and the module-level import guard checked here"
+  },
+  "checks": [
+    {
+      "name": "the runtime check this issue delegates to passes its own offline contract",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the #1777 record still declares measurements absent",
+      "ok": true,
+      "detail": "measurements_present=False - a filled baseline is a different comparison and must be re-recorded here"
+    },
+    {
+      "name": "the #1777 record still names this issue as the enabled/outage owner",
+      "ok": true,
+      "detail": "its follow-ups no longer point at #1780, so the reuse this harness asserts has no anchor"
+    },
+    {
+      "name": "the protocol's repetitions still equal both of their sources",
+      "ok": true,
+      "detail": "baseline=7, task_perf_baseline.json=7, task_perf_runner.sh=7"
+    },
+    {
+      "name": "the protocol's seed still equals its authoritative default",
+      "ok": true,
+      "detail": "baseline=20261121, task_perf_runner.sh=20261121"
+    },
+    {
+      "name": "the protocol's minimum sample count still equals the committed stability budget",
+      "ok": true,
+      "detail": "baseline=20, task_perf_baseline.json=20"
+    },
+    {
+      "name": "the protocol's coefficient-of-variation floor still equals the committed stability budget",
+      "ok": true,
+      "detail": "baseline=0.03, task_perf_baseline.json=0.03"
+    },
+    {
+      "name": "the protocol's p95 ratio still equals the committed #1775 budget",
+      "ok": true,
+      "detail": "baseline=1.25, task_perf_baseline.json=1.25"
+    },
+    {
+      "name": "the protocol keeps being a review rather than a gate",
+      "ok": true,
+      "detail": "no measurement recorded here is a gate. Per #1775 and the review_policy of scripts/task_perf_baseline.json a human has to approve any ratio before it blocks, and this file approves nothing."
+    },
+    {
+      "name": "the record still refuses an unadmitted host as a measurement source",
+      "ok": true,
+      "detail": "host_requirements lost its admission precondition"
+    },
+    {
+      "name": "the two legacy arms this comparison is matched against are still defined",
+      "ok": true,
+      "detail": "['diagnostics-off', 'legacy-shipped']"
+    },
+    {
+      "name": "the diagnostics-off arm is still excluded by the throwaway settings module and never by a raised threshold",
+      "ok": true,
+      "detail": "A throwaway settings module used only by the measurement session and never committed. It star-imports MrMap.settings and rebuilds MIDDLEWARE without the detector. No setting, environment variable or code path is added to the shipped application for this purpose - #1844's permanent knob was closed without merge and is not reintroduced."
+    },
+    {
+      "name": "the cell list still covers HTTP and Celery work",
+      "ok": true,
+      "detail": "['celery', 'http']"
+    },
+    {
+      "name": "the http-list cell still names a committed tool",
+      "ok": true,
+      "detail": "python3 scripts/http_process_bench.py load --arm <arm> --phase api-load --endpoint /api/registry/keywords*3 --endpoint /api/registry/wms*2 --endpoint /api/registry/harvesting/harvesting-jobs*1 --requests 3000 --concurrency 16 --peer-endpoint /__cheap_peer__ --peer-interval 0.25 --out bench-<arm>.jsonl"
+    },
+    {
+      "name": "the http-list cell still says what it measures and what to record",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the http-proxy cell still names a committed tool",
+      "ok": true,
+      "detail": "python3 scripts/http_process_bench.py load --arm <arm> --phase proxy-load --endpoint /mrmap-proxy/wms/<uuid-of-a-registered-wms-service>*1 --requests 3000 --concurrency 16 --peer-endpoint /__cheap_peer__ --peer-interval 0.25 --token <one reused knox token> --out bench-<arm>.jsonl"
+    },
+    {
+      "name": "the http-proxy cell still says what it measures and what to record",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the http-list-ws cell still names a committed tool",
+      "ok": true,
+      "detail": "python3 scripts/http_process_bench.py load --arm <arm> --phase api-load-ws --endpoint /api/registry/keywords*3 --endpoint /api/registry/wms*2 --endpoint /api/registry/harvesting/harvesting-jobs*1 --requests 1500 --concurrency 16 --peer-endpoint /__cheap_peer__ --peer-interval 0.25 --ws-base-url http://127.0.0.1:18002 --ws-count 25 --ws-hold 75 --token <one reused knox token> --out bench-<arm>.jsonl"
+    },
+    {
+      "name": "the http-list-ws cell still says what it measures and what to record",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the celery-harvest cell still names a committed tool",
+      "ok": true,
+      "detail": "scripts/task_perf_runner.sh --family harvesting.import_chunk --repeats 7 --seed 20261121 --mode warn"
+    },
+    {
+      "name": "the celery-harvest cell still says what it measures and what to record",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the celery-monitoring cell still names a committed tool",
+      "ok": true,
+      "detail": "scripts/task_perf_runner.sh --family monitoring.wms --repeats 7 --seed 20261121 --mode warn"
+    },
+    {
+      "name": "the celery-monitoring cell still says what it measures and what to record",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the resource arm still wraps the same cells in the committed sampler",
+      "ok": true,
+      "detail": "python3 scripts/stack_memory_profile sample --project <compose-project> --phase <arm>.<cell> --proc-interval 15 --pss --out mem-<arm>.jsonl --during \"<the cell command above>\""
+    },
+    {
+      "name": "this harness restates no protocol figure of its own",
+      "ok": true,
+      "detail": "a budget was hard-coded here"
+    },
+    {
+      "name": "this harness hard-codes no seed - the runner's default is the one source",
+      "ok": true,
+      "detail": "a seed literal would let two arms drift apart"
+    },
+    {
+      "name": "the arms of #1780 are the off, enabled and unavailable runs the issue names, plus the malformed-configuration boundary",
+      "ok": true,
+      "detail": "['telemetry-off', 'telemetry-enabled', 'telemetry-unavailable', 'telemetry-malformed']"
+    },
+    {
+      "name": "the #1777 arms are not redefined here - they are reused from its record",
+      "ok": true,
+      "detail": "['telemetry-off', 'telemetry-enabled', 'telemetry-unavailable', 'telemetry-malformed']"
+    },
+    {
+      "name": "the protocol both issues run under is one document, the #1777 record",
+      "ok": true,
+      "detail": "the record lost its protocol or its cell list"
+    },
+    {
+      "name": "the telemetry-off arm's phase 'off' exists in the runtime check it delegates to",
+      "ok": true,
+      "detail": "the phase was renamed or removed - the arm would measure nothing"
+    },
+    {
+      "name": "the telemetry-off arm leaves the single switch unset",
+      "ok": true,
+      "detail": "{'arm': 'telemetry-off', 'telemetry': 'off', 'definition': 'The shipped application with MRMAP_OTEL_ENABLED unset: no provider, no exporter thread, no OTLP request. The safe default the issue asks to verify.', 'phases': ['off'], 'telemetry_environment': None, 'provenance': 'scripts/otel_runtime_smoke.py phase_off (reused, not re-implemented)'}"
+    },
+    {
+      "name": "the telemetry-enabled arm's phase 'on_sampled' exists in the runtime check it delegates to",
+      "ok": true,
+      "detail": "the phase was renamed or removed - the arm would measure nothing"
+    },
+    {
+      "name": "the telemetry-enabled arm's phase 'on_unsampled' exists in the runtime check it delegates to",
+      "ok": true,
+      "detail": "the phase was renamed or removed - the arm would measure nothing"
+    },
+    {
+      "name": "the telemetry-enabled arm's phase 'shutdown' exists in the runtime check it delegates to",
+      "ok": true,
+      "detail": "the phase was renamed or removed - the arm would measure nothing"
+    },
+    {
+      "name": "the telemetry-enabled arm's environment is the runtime check's enabled environment",
+      "ok": true,
+      "detail": "smoke.telemetry_env"
+    },
+    {
+      "name": "the telemetry-unavailable arm's phase 'outage' exists in the runtime check it delegates to",
+      "ok": true,
+      "detail": "the phase was renamed or removed - the arm would measure nothing"
+    },
+    {
+      "name": "the telemetry-unavailable arm's environment is the runtime check's enabled environment",
+      "ok": true,
+      "detail": "smoke.telemetry_env"
+    },
+    {
+      "name": "the telemetry-malformed arm's phase 'malformed' exists in the runtime check it delegates to",
+      "ok": true,
+      "detail": "the phase was renamed or removed - the arm would measure nothing"
+    },
+    {
+      "name": "the telemetry-malformed arm's environment is the runtime check's enabled environment",
+      "ok": true,
+      "detail": "smoke.telemetry_env"
+    },
+    {
+      "name": "an enabled arm turns the switch on and names both signals' endpoints",
+      "ok": true,
+      "detail": "{\"MRMAP_OTEL_ENABLED\": \"true\", \"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT\": \"http://otel-runtime-sink:4318/v1/traces\", \"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT\": \"http://otel-runtime-sink:4318/v1/metrics\", \"OTEL_TRACES_SAMPLER_ARG\": \"1.0\", \"OTEL_SEMCONV_STABILITY_OPT_IN\": \"http\", \"OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE\": \"CUMULATIVE\", \"OTEL_METRIC_EXPORT_INTERVAL\": \"5000\", \"OTEL_BSP_SCHEDULE_DELAY\": null, \"OTEL_SERVICE_NAME\": null, \"GUNICORN_WORKERS\": \"2\", \"GUNICORN_THREADS\": \"2\", \"CELERY_WORKER_CONCURRENCY\": \"2\"}"
+    },
+    {
+      "name": "an enabled arm keeps the cumulative temporality whose stream separation the issue asks to verify",
+      "ok": true,
+      "detail": "CUMULATIVE"
+    },
+    {
+      "name": "the multi-worker topology of the arms is the topology the runtime check pins - two web workers and two prefork children",
+      "ok": true,
+      "detail": "2/2"
+    },
+    {
+      "name": "every knob of an enabled arm is read by the shipped application or the compose pass-through it travels on",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no arm adds a diagnostic mode, an extra exporter or a per-arm benchmark knob",
+      "ok": true,
+      "detail": "['CELERY_WORKER_CONCURRENCY', 'GUNICORN_THREADS', 'GUNICORN_WORKERS', 'MRMAP_OTEL_ENABLED', 'OTEL_BSP_SCHEDULE_DELAY', 'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT', 'OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE', 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'OTEL_METRIC_EXPORT_INTERVAL', 'OTEL_SEMCONV_STABILITY_OPT_IN', 'OTEL_SERVICE_NAME', 'OTEL_TRACES_SAMPLER_ARG']"
+    },
+    {
+      "name": "the unavailable arm stops the same stores the storage check pins",
+      "ok": true,
+      "detail": "scripts/otel_runtime_smoke.py phase_outage (reused)"
+    },
+    {
+      "name": "the shutdown arm still rides the runtime check's graceful-stop phase",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the k6 pin of the committed workload is readable",
+      "ok": true,
+      "detail": "no PINNED_K6_VERSION in scripts/test_k6_workload.py"
+    },
+    {
+      "name": "the committed workload pins one k6 version and the README names it",
+      "ok": true,
+      "detail": "workload pin=2.4.0"
+    },
+    {
+      "name": "tests/performance/k6/mrmap_readonly.js neither exports OTLP nor sends a trace header",
+      "ok": true,
+      "detail": "found []"
+    },
+    {
+      "name": "tests/performance/k6/web_tier_parity.js neither exports OTLP nor sends a trace header",
+      "ok": true,
+      "detail": "found []"
+    },
+    {
+      "name": "tests/performance/k6/lib/journeys.js neither exports OTLP nor sends a trace header",
+      "ok": true,
+      "detail": "found []"
+    },
+    {
+      "name": "tests/performance/k6/lib/auth.js neither exports OTLP nor sends a trace header",
+      "ok": true,
+      "detail": "found []"
+    },
+    {
+      "name": "tests/performance/k6/lib/target.js neither exports OTLP nor sends a trace header",
+      "ok": true,
+      "detail": "found []"
+    },
+    {
+      "name": "no k6 file of this repository adds an observability export of its own",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the k6 workload is judged by fail-closed checks only - the committed policy reports latency and never gates it, so no new measurement gate entered through k6",
+      "ok": true,
+      "detail": "a latency threshold appeared in the workload"
+    },
+    {
+      "name": "the switch is off for an environment which says nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the switch is off for MRMAP_OTEL_ENABLED=''",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the switch is off for MRMAP_OTEL_ENABLED='false'",
+      "ok": true,
+      "detail": "false"
+    },
+    {
+      "name": "the switch is off for MRMAP_OTEL_ENABLED='0'",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "the switch is off for MRMAP_OTEL_ENABLED='no'",
+      "ok": true,
+      "detail": "no"
+    },
+    {
+      "name": "the switch is off for MRMAP_OTEL_ENABLED='off'",
+      "ok": true,
+      "detail": "off"
+    },
+    {
+      "name": "the switch is off for MRMAP_OTEL_ENABLED='nope'",
+      "ok": true,
+      "detail": "nope"
+    },
+    {
+      "name": "the switch is on for MRMAP_OTEL_ENABLED='1'",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "the switch is on for MRMAP_OTEL_ENABLED='true'",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "the switch is on for MRMAP_OTEL_ENABLED='yes'",
+      "ok": true,
+      "detail": "yes"
+    },
+    {
+      "name": "the switch is on for MRMAP_OTEL_ENABLED='on'",
+      "ok": true,
+      "detail": "on"
+    },
+    {
+      "name": "the switch is on for MRMAP_OTEL_ENABLED='TRUE'",
+      "ok": true,
+      "detail": "TRUE"
+    },
+    {
+      "name": "a web tier which was never told to export installs nothing at all",
+      "ok": true,
+      "detail": "setup_telemetry returned something with the switch unset"
+    },
+    {
+      "name": "that call imported no part of the SDK",
+      "ok": true,
+      "detail": "['__main__', '_abc', '_ast', '_bisect', '_bz2', '_codecs', '_collections', '_collections_abc', '_compression', '_datetime', '_distutils_hack', '_frozen_importlib', '_frozen_importlib_external', '_functools', '_imp', '_io', '_json', '_locale', '_lzma', '_operator', '_posixsubprocess', '_random', '_sha2', '_signal', '_sitebuiltins', '_socket', '_sre', '_ssl', '_stat', '_string', '_struct', '_thread', '_tokenize', '_warnings', '_weakref', '_weakrefset', 'abc', 'argparse', 'array', 'ast', 'atexit', 'base64', 'binascii', 'bisect', 'builtins', 'bz2', 'calendar', 'codecs', 'collections', 'collections.abc', 'compose_profiles_smoke', 'contextlib', 'copyreg', 'datetime', 'email', 'email._encoded_words', 'email._parseaddr', 'email._policybase', 'email.base64mime', 'email.charset', 'email.encoders', 'email.errors', 'email.feedparser', 'email.header', 'email.iterators', 'email.message', 'email.parser', 'email.quoprimime', 'email.utils', 'encodings', 'encodings.aliases', 'encodings.ascii', 'encodings.utf_8', 'enum', 'errno', 'fcntl', 'fnmatch', 'functools', 'genericpath', 'gettext', 'http', 'http.client', 'importlib', 'importlib._abc', 'importlib._bootstrap', 'importlib._bootstrap_external', 'importlib.util', 'io', 'ipaddress', 'itertools', 'json', 'json.decoder', 'json.encoder', 'json.scanner', 'keyword', 'linecache', 'locale', 'logging', 'lzma', 'marshal', 'math', 'mrmap_telemetry_under_verification', 'ntpath', 'operator', 'os', 'os.path', 'otel_runtime_smoke', 'otlp_storage_smoke', 'pathlib', 'platform', 'posix', 'posixpath', 'quopri', 'random', 're', 're._casefix', 're._compiler', 're._constants', 're._parser', 'reprlib', 'select', 'selectors', 'shutil', 'signal', 'site', 'sitecustomize', 'socket', 'ssl', 'stat', 'string', 'struct', 'subprocess', 'sys', 'tempfile', 'textwrap', 'threading', 'time', 'token', 'tokenize', 'traceback', 'types', 'urllib', 'urllib.parse', 'uuid', 'warnings', 'weakref', 'zipimport', 'zlib']"
+    },
+    {
+      "name": "being told to export without an endpoint stays off rather than guessing one",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "one endpoint of two is still an incomplete configuration - the metrics stream would silently never arrive",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the projection keeps the reviewed attribute values and refuses a canary under an allowlisted name",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the projection drops 'url.full' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "url.full"
+    },
+    {
+      "name": "the projection drops 'url.query' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "url.query"
+    },
+    {
+      "name": "the projection drops 'client.address' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "client.address"
+    },
+    {
+      "name": "the projection drops 'user_agent.original' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "user_agent.original"
+    },
+    {
+      "name": "the projection drops 'http.request.header.authorization' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "http.request.header.authorization"
+    },
+    {
+      "name": "the projection drops 'exception.message' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "exception.message"
+    },
+    {
+      "name": "the projection drops 'exception.stacktrace' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "exception.stacktrace"
+    },
+    {
+      "name": "the projection drops 'celery.retry.reason' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "celery.retry.reason"
+    },
+    {
+      "name": "the projection drops 'error.type' - the canary of the decoded OTLP check has nothing to be found in",
+      "ok": true,
+      "detail": "error.type"
+    },
+    {
+      "name": "a span of a scope the policy cannot name is dropped rather than exported under the reviewed rules",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the metric stream is the reviewed pair only",
+      "ok": true,
+      "detail": "('http.server.request.duration', 'http.server.duration')"
+    },
+    {
+      "name": "the reviewed histogram keeps the boundary the slow-request comparison of #1781 reads",
+      "ok": true,
+      "detail": "(0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.4, 0.5, 0.75, 1, 2.5, 5, 7.5, 10)"
+    },
+    {
+      "name": "the module imports nothing of the SDK at module level, so a process whose switch is unset never loads the SDK at all",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the single switch is checked before anything is built",
+      "ok": true,
+      "detail": "setup_telemetry no longer returns at the switch"
+    },
+    {
+      "name": "the telemetry module contains no 'django.db' (a database import: telemetry would write to the DB on a hot path)",
+      "ok": true,
+      "detail": "django.db"
+    },
+    {
+      "name": "the telemetry module contains no 'django.core.management' (a management call: telemetry would shell out to Django)",
+      "ok": true,
+      "detail": "django.core.management"
+    },
+    {
+      "name": "the telemetry module contains no 'import requests' (a synchronous HTTP client: export would block the request)",
+      "ok": true,
+      "detail": "import requests"
+    },
+    {
+      "name": "the telemetry module contains no 'import urllib.request' (a synchronous HTTP client outside the SDK's transport)",
+      "ok": true,
+      "detail": "import urllib.request"
+    },
+    {
+      "name": "the telemetry module contains no 'import http.client' (a synchronous HTTP client outside the SDK's transport)",
+      "ok": true,
+      "detail": "import http.client"
+    },
+    {
+      "name": "the telemetry module contains no 'open(' (a file write: telemetry would add a disk write to a hot path)",
+      "ok": true,
+      "detail": "open("
+    },
+    {
+      "name": "the telemetry module contains no 'subprocess' (a subprocess call from the telemetry module)",
+      "ok": true,
+      "detail": "subprocess"
+    },
+    {
+      "name": "the telemetry module contains no 'sqlite3' (a second storage engine)",
+      "ok": true,
+      "detail": "sqlite3"
+    },
+    {
+      "name": "the telemetry module contains no 'time.sleep' (a synchronous wait on the hot path)",
+      "ok": true,
+      "detail": "time.sleep"
+    },
+    {
+      "name": "the web tier installs telemetry once, at process start, before the middleware chain is built",
+      "ok": true,
+      "detail": "the install moved below the application build - a forked worker would then instrument nothing"
+    },
+    {
+      "name": "the Celery hooks import the SDK lazily and only in the per-child process receivers",
+      "ok": true,
+      "detail": "the hooks would patch or import at import time of the master"
+    },
+    {
+      "name": "no telemetry code runs inside the task_prerun hook of a task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no telemetry code runs inside the task_postrun hook of a task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no telemetry code runs inside the task_failure hook of a task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no telemetry code runs inside the before_task_publish hook of a task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no telemetry code runs inside the after_task_publish hook of a task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "every telemetry dependency is pinned exactly",
+      "ok": true,
+      "detail": "['opentelemetry-api==1.46.2', 'opentelemetry-sdk==1.46.2', 'opentelemetry-exporter-otlp-proto-http==1.46.2', 'opentelemetry-instrumentation-django==0.67b2', 'opentelemetry-instrumentation-celery==0.67b2']"
+    },
+    {
+      "name": "the pins hold exactly the reviewed instrumentors and exporters",
+      "ok": true,
+      "detail": "['opentelemetry-api==1.46.2', 'opentelemetry-sdk==1.46.2', 'opentelemetry-exporter-otlp-proto-http==1.46.2', 'opentelemetry-instrumentation-django==0.67b2', 'opentelemetry-instrumentation-celery==0.67b2']"
+    },
+    {
+      "name": "no pin of the telemetry extra could add a synchronous exporter path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the decoded OTLP canaries evidence is present in backend/tests/django/system/test_telemetry.py",
+      "ok": true,
+      "detail": "missing []"
+    },
+    {
+      "name": "the bounded metric dimensions evidence is present in backend/tests/django/system/test_telemetry.py",
+      "ok": true,
+      "detail": "missing []"
+    },
+    {
+      "name": "the public ingress trace-context stripping evidence is present in backend/tests/django/system/test_telemetry.py",
+      "ok": true,
+      "detail": "missing []"
+    },
+    {
+      "name": "the decoded OTLP canaries on the real stack evidence is present in scripts/otel_runtime_smoke.py",
+      "ok": true,
+      "detail": "missing []"
+    },
+    {
+      "name": "the outbound OGC headers including the redirect hop evidence is present in scripts/otel_runtime_smoke.py",
+      "ok": true,
+      "detail": "missing []"
+    },
+    {
+      "name": "the multi-worker cumulative stream separation per instance id evidence is present in scripts/otel_runtime_smoke.py",
+      "ok": true,
+      "detail": "missing []"
+    },
+    {
+      "name": "the decoded-OTLP reader the canary evidence is read with evidence is present in scripts/otlp_storage_smoke.py",
+      "ok": true,
+      "detail": "missing []"
+    },
+    {
+      "name": "the canary evidence asserts the encoded request, not a stub exporter",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the metric evidence asserts the bounded dimension set rather than an allowlist of names only",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the propagation evidence covers the forged public trace context",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the reused evidence is driven by suites CI runs",
+      "ok": true,
+      "detail": "the evidence would not be executed by any suite"
+    },
+    {
+      "name": "the privacy rule is a projection onto reviewed names, not a scanner for secrets",
+      "ok": true,
+      "detail": "a rewriting scanner would contradict the ADR's positively defined projection"
+    },
+    {
+      "name": "backend/system/telemetry.py contains no a custom mrmap.* metric name (evaluation evidence only, not in scope)",
+      "ok": true,
+      "detail": "[\\\"']mrmap\\.[a-z0-9_]+\\.[a-z0-9_.]+[\\\"'] -> []"
+    },
+    {
+      "name": "backend/system/telemetry.py contains no a custom drop counter",
+      "ok": true,
+      "detail": "drop_counter|DROPPED_SPANS|dropped_spans -> []"
+    },
+    {
+      "name": "backend/system/telemetry.py contains no a diagnostic mode",
+      "ok": true,
+      "detail": "diagnostic_mode|DIAGNOSTIC_MODE -> []"
+    },
+    {
+      "name": "backend/system/telemetry.py contains no a null exporter instead of the native one",
+      "ok": true,
+      "detail": "NullExporter -> []"
+    },
+    {
+      "name": "backend/system/telemetry.py contains no a custom exporter, reader, processor or storage subclass of the SDK",
+      "ok": true,
+      "detail": "class\\s+\\w+\\((?:[\\w.]*\\.)?(?:SpanExporter|MetricExporter|MetricReader|SpanProcessor|MetricStorage)\\) -> []"
+    },
+    {
+      "name": "scripts/otel_runtime_smoke.py contains no a custom mrmap.* metric name (evaluation evidence only, not in scope)",
+      "ok": true,
+      "detail": "[\\\"']mrmap\\.[a-z0-9_]+\\.[a-z0-9_.]+[\\\"'] -> []"
+    },
+    {
+      "name": "scripts/otel_runtime_smoke.py contains no a custom drop counter",
+      "ok": true,
+      "detail": "drop_counter|DROPPED_SPANS|dropped_spans -> []"
+    },
+    {
+      "name": "scripts/otel_runtime_smoke.py contains no a diagnostic mode",
+      "ok": true,
+      "detail": "diagnostic_mode|DIAGNOSTIC_MODE -> []"
+    },
+    {
+      "name": "scripts/otel_runtime_smoke.py contains no a null exporter instead of the native one",
+      "ok": true,
+      "detail": "NullExporter -> []"
+    },
+    {
+      "name": "scripts/otel_runtime_smoke.py contains no a custom exporter, reader, processor or storage subclass of the SDK",
+      "ok": true,
+      "detail": "class\\s+\\w+\\((?:[\\w.]*\\.)?(?:SpanExporter|MetricExporter|MetricReader|SpanProcessor|MetricStorage)\\) -> []"
+    },
+    {
+      "name": "scripts/otlp_storage_smoke.py contains no a custom mrmap.* metric name (evaluation evidence only, not in scope)",
+      "ok": true,
+      "detail": "[\\\"']mrmap\\.[a-z0-9_]+\\.[a-z0-9_.]+[\\\"'] -> []"
+    },
+    {
+      "name": "scripts/otlp_storage_smoke.py contains no a custom drop counter",
+      "ok": true,
+      "detail": "drop_counter|DROPPED_SPANS|dropped_spans -> []"
+    },
+    {
+      "name": "scripts/otlp_storage_smoke.py contains no a diagnostic mode",
+      "ok": true,
+      "detail": "diagnostic_mode|DIAGNOSTIC_MODE -> []"
+    },
+    {
+      "name": "scripts/otlp_storage_smoke.py contains no a null exporter instead of the native one",
+      "ok": true,
+      "detail": "NullExporter -> []"
+    },
+    {
+      "name": "scripts/otlp_storage_smoke.py contains no a custom exporter, reader, processor or storage subclass of the SDK",
+      "ok": true,
+      "detail": "class\\s+\\w+\\((?:[\\w.]*\\.)?(?:SpanExporter|MetricExporter|MetricReader|SpanProcessor|MetricStorage)\\) -> []"
+    },
+    {
+      "name": "backend/MrMap/celery.py contains no a custom mrmap.* metric name (evaluation evidence only, not in scope)",
+      "ok": true,
+      "detail": "[\\\"']mrmap\\.[a-z0-9_]+\\.[a-z0-9_.]+[\\\"'] -> []"
+    },
+    {
+      "name": "backend/MrMap/celery.py contains no a custom drop counter",
+      "ok": true,
+      "detail": "drop_counter|DROPPED_SPANS|dropped_spans -> []"
+    },
+    {
+      "name": "backend/MrMap/celery.py contains no a diagnostic mode",
+      "ok": true,
+      "detail": "diagnostic_mode|DIAGNOSTIC_MODE -> []"
+    },
+    {
+      "name": "backend/MrMap/celery.py contains no a null exporter instead of the native one",
+      "ok": true,
+      "detail": "NullExporter -> []"
+    },
+    {
+      "name": "backend/MrMap/celery.py contains no a custom exporter, reader, processor or storage subclass of the SDK",
+      "ok": true,
+      "detail": "class\\s+\\w+\\((?:[\\w.]*\\.)?(?:SpanExporter|MetricExporter|MetricReader|SpanProcessor|MetricStorage)\\) -> []"
+    },
+    {
+      "name": "backend/MrMap/wsgi.py contains no a custom mrmap.* metric name (evaluation evidence only, not in scope)",
+      "ok": true,
+      "detail": "[\\\"']mrmap\\.[a-z0-9_]+\\.[a-z0-9_.]+[\\\"'] -> []"
+    },
+    {
+      "name": "backend/MrMap/wsgi.py contains no a custom drop counter",
+      "ok": true,
+      "detail": "drop_counter|DROPPED_SPANS|dropped_spans -> []"
+    },
+    {
+      "name": "backend/MrMap/wsgi.py contains no a diagnostic mode",
+      "ok": true,
+      "detail": "diagnostic_mode|DIAGNOSTIC_MODE -> []"
+    },
+    {
+      "name": "backend/MrMap/wsgi.py contains no a null exporter instead of the native one",
+      "ok": true,
+      "detail": "NullExporter -> []"
+    },
+    {
+      "name": "backend/MrMap/wsgi.py contains no a custom exporter, reader, processor or storage subclass of the SDK",
+      "ok": true,
+      "detail": "class\\s+\\w+\\((?:[\\w.]*\\.)?(?:SpanExporter|MetricExporter|MetricReader|SpanProcessor|MetricStorage)\\) -> []"
+    },
+    {
+      "name": "the integration ships no benchmark framework of its own",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "this harness generates no load of its own - it only inspects files and delegates the one live run it ever starts",
+      "ok": true,
+      "detail": "a load generator inside the verifier would make the verifier the measured party"
+    },
+    {
+      "name": "a failed privacy check reports the affected signal rather than a relaxed budget",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "performance and parity report pending admission while unmeasured",
+      "ok": true,
+      "detail": "a latency figure entered this harness, which owns no measurement host"
+    },
+    {
+      "name": "the budgets are read, never restated",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "measurements": [
+    {
+      "name": "cells reused from the #1777 protocol",
+      "value": 5,
+      "unit": "cells",
+      "note": ""
+    },
+    {
+      "name": "k6 pin reused for all three arms",
+      "value": "2.4.0",
+      "unit": "version",
+      "note": "the same tool, version and workload in every arm; k6 stays optional (#1881's parity procedure owns the switch)"
+    }
+  ],
+  "limitations": [
+    "No latency figure is recorded. No arm has been measured on an admitted uncontended host - the same precondition #1777 records and which has not been granted - so this file is the verification design plus the static evidence, not a measurement, and must not be quoted as a go verdict on overhead or parity.",
+    "The performance and parity arms are pending_admission: the matched runs are the five arms of this comparison on one host, one image set, one revision, one seed, driven by the commands the #1777 record names. The two #1777 arms have to be measured in the same session, because a ratio against an unfilled off arm is not a ratio.",
+    "A failed privacy or propagation check is a no-go for the affected signal and nothing else: the fix belongs to #1779's module, not to a threshold. A failed performance or parity comparison is a maintainer decision per #1775; this harness carries no knob that could weaken a budget, and the budgets are read from their authoritative files on every run.",
+    "The hot-path and scope answers are static: they read the shipped code and the pins. They prove the integration contains no sync I/O, no DB or disk write and no deferred instrumentor; they do not replace the runtime observation of an outage, which the delegated stack check owns.",
+    "The k6 statement asserts the committed workload exports no OTLP and sends no trace header, so the optional k6-side export is consistently absent in all arms and cannot confound them. Choosing k6 over the legacy generator for the load cells, and re-measuring the #1777 arms with it, stays the admitted session's decision (#1881's own parity procedure).",
+    "The live half delegates to scripts/otel_runtime_smoke.py and adds no stack machinery of its own; if that check's offline contract half fails, this harness reports it as its own failure rather than continuing.",
+    "This harness starts nothing in its default mode: no container, no network, no load. Its verdict on overhead is deliberately 'pending', and the only green it can produce is the green of a contract that still agrees with the sources it reuses."
+  ]
+}

@@ -67,7 +67,12 @@ class GraphFixtures(DcatFixtures):
 
     def dcat_record(self, **kwargs):
         kwargs.setdefault("date_stamp", STAMP)
-        return self.record(**kwargs)
+        record = self.record(**kwargs)
+        # the graph reads the persisted identity: resource_identifier is
+        # a database generated field, so the exporter only ever sees it
+        # filled -- reload it the way the selection queryset delivers it
+        record.refresh_from_db()
+        return record
 
     def rich_record(self, **kwargs):
         """A record which can answer every mandatory term of the profile."""
@@ -131,9 +136,11 @@ class CatalogueStructureTests(GraphFixtures, TestCase):
 
     def test_records_of_one_dataset_identity_share_the_dataset_node(self):
         """The Prüm situation: two services deliver one dataset."""
+        # one dataset identity (code_space + code) answered by two
+        # persisted records -- the database keeps file_identifier unique
         delivered = self.rich_record(
-            code="pruem-via-wfs",
-            file_identifier=self.record_a.file_identifier)
+            code=self.record_a.code,
+            file_identifier="de.mrmap.alpha-via-wfs")
         self.published(delivered, curated=False)
 
         graph, _ = build_catalog_graph(
@@ -555,12 +562,12 @@ class RepresentativeCasesTests(GraphFixtures, TestCase):
                          {URIRef(f"{FREQ}ANNUAL")})
 
     def test_pruem_case_keeps_one_dataset_node_for_both_deliveries(self):
-        first = self.rich_record(code="pruem-wms")
+        # one dataset delivered by two services: one identity
+        # (code_space + code), two records with their own file identifiers
+        first = self.rich_record(
+            code="pruem", file_identifier="de.mrmap.pruem-wms")
         second = self.rich_record(
-            code="pruem-wfs",
-            file_identifier=f"de.mrmap.pruem-{first.code}")
-        first.file_identifier = second.file_identifier
-        first.save()
+            code="pruem", file_identifier="de.mrmap.pruem-wfs")
         self.published(first)
 
         graph, _ = build_catalog_graph([first, second], base_url=BASE)

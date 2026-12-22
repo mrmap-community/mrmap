@@ -53,10 +53,11 @@ IRI is ever invented beyond these rules:
 
 * ``dcat:Catalog`` --
   ``backend/api/registry/dcat/catalog/{MRMAP_DCAT_CATALOG_IDENTIFIER or host}``
-* ``dcat:Dataset`` -- ``backend/dataset/{file_identifier or pk}``. This is
-  the identity policy of :mod:`registry.querys.dcat`: several records of
-  one dataset share one node; the record's surrogate UUID is deliberately
-  *not* the identity.
+* ``dcat:Dataset`` --
+  ``backend/dataset/{resource_identifier or file_identifier or pk}``. This
+  is the identity policy of :mod:`registry.querys.dcat`: several records
+  of one dataset share one node; the record's surrogate UUID is
+  deliberately *not* the identity.
 * ``dcat:CatalogRecord`` -- ``backend/api/registry/dataset-metadata/{pk}``,
   the platform's own API detail route of the persisted record.
 * ``foaf:Organization`` -- ``backend/api/registry/organization/{pk}``

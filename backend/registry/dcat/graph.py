@@ -314,13 +314,16 @@ class DcatGraphBuilder:
     def dataset_uri(self, record):
         """The stable IRI identifying one dataset.
 
-        The identity is the persisted ``file_identifier`` when the record
-        carries one, else the primary key. The record's own surrogate
-        UUID is deliberately *not* the identity: several records of one
-        dataset must resolve to one dataset node, which is exactly the
-        identity policy of :mod:`registry.querys.dcat`.
+        The identity is the persisted ``resource_identifier`` -- the
+        concatenation of ``code_space`` and ``code``, the primary key of
+        the selection policy -- falling back to the persisted
+        ``file_identifier``, else the primary key. The record's own
+        surrogate UUID is deliberately *not* the identity: several
+        records of one dataset must resolve to one dataset node, which
+        is exactly the identity policy of :mod:`registry.querys.dcat`.
         """
-        identifier = (getattr(record, "file_identifier", None)
+        identifier = (getattr(record, "resource_identifier", None)
+                      or getattr(record, "file_identifier", None)
                       or str(record.pk))
         return self._uri("backend/dataset", identifier)
 
@@ -745,17 +748,21 @@ def assert_mapper_inventory():
     """Cross check the mapping table against the sole mapping authority.
 
     Every readable name of :data:`MAPPED_SOURCE_NAMES` must exist as a
-    field of the dataset model or as a value the ISO dataset mapper
-    writes. A rename in ``registry.mappers.configs.dataset`` or in the
+    field of the dataset model or as a name the ISO dataset mapper
+    persists. A rename in ``registry.mappers.configs.dataset`` or in the
     models raises :class:`DcatMappingError` instead of silently emptying
     a DCAT term.
     """
-    from registry.mappers.configs.dataset import DatasetMapperConfig
+    from registry.mappers.configs.dataset import XPATH_MAP
     from registry.models.metadata import DatasetMetadataRecord
 
     written = set()
-    for specs in DatasetMapperConfig.XPATH_MAP.values():
-        for spec in specs:
+    for node in XPATH_MAP.get(("ISO", "dataset"), {}).values():
+        # the node keys ``_namespaces`` etc. are configuration, not nodes
+        if not isinstance(node, dict):
+            continue
+        for field_name, spec in node.get("fields", {}).items():
+            written.add(field_name)
             name = _spec_name(spec)
             if name:
                 written.add(name)

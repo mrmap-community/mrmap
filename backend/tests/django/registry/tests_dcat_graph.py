@@ -57,11 +57,13 @@ class GraphFixtures(DcatFixtures):
         super().setUpTestData()
         # ``value`` is the numeric primary key of the choice models; the
         # codes are UpdateFrequencyChoices/LanguageChoices/CategoryChoices
-        # values, never the label text
-        cls.german = Language.objects.create(value=110)  # ger
-        cls.english = Language.objects.create(value=127)  # eng
-        cls.environment = IsoCategory.objects.create(value=7)  # environment
-        cls.boundaries = IsoCategory.objects.create(value=3)  # boundaries
+        # values, never the label text. The rows are seeded by the
+        # post_migrate sync of ``create_choice_model_entries``, so they are
+        # asked for - creating them again would collide with the key.
+        cls.german = Language.objects.get(value=110)  # ger
+        cls.english = Language.objects.get(value=127)  # eng
+        cls.environment = IsoCategory.objects.get(value=7)  # environment
+        cls.boundaries = IsoCategory.objects.get(value=3)  # boundaries
 
     def dcat_record(self, **kwargs):
         kwargs.setdefault("date_stamp", STAMP)
@@ -291,7 +293,7 @@ class LiteralTermTests(GraphFixtures, TestCase):
     def test_a_category_without_alignment_is_reported_not_invented(self):
         record = self.rich_record(code="unthemed")
         record.categories.clear()
-        record.categories.add(IsoCategory.objects.create(value=6))  # elevation
+        record.categories.add(IsoCategory.objects.get(value=6))  # elevation
         record.save()
         self.published(record)
 

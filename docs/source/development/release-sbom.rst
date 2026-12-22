@@ -163,23 +163,46 @@ Guards
 
 ``scripts/test_release_images.py`` gained the SBOM section of its offline suite
 (stdlib only, no network, discovered by ``scripts/check_repo_tooling.sh`` like
-the rest of the file). It reads the ``sbom:`` settings out of the workflow - the
-settings, not the prose, as everywhere else in that suite - and holds:
+the rest of the file). It reads the ``sbom:`` settings and the attestation
+predicates out of the workflow - the settings, not the prose, as everywhere else
+in that suite - and holds:
 
 * both builds state the setting explicitly and agree with each other;
 * this page exists, is in the development toctree, names both interchange
   formats, binds the SBOM to the digest rather than the tag, shows the
   ``gh attestation verify`` / ``gh attestation download`` retrieval, keeps PEP
   770 metadata below the file evidence, and says the SBOM never gates a release;
+* **in both states**, because it is the release contract of
+  :ref:`versioned-images` and not an SBOM-only rule: no command of the workflow
+  publishes an image name - no ``docker push``, ``oras push|cp|attach``,
+  ``crane cp|push`` or ``skopeo copy|sync``, and no ``buildx imagetools
+  create`` naming a tag - so a companion SBOM job cannot become a second writer
+  of a stable name;
 * **while generation is off** (the state today): the page carries its pending
-  notice out loud, and no build names an SBOM predicate or a generator it does
-  not run;
+  notice out loud, no build names an SBOM predicate or document it does not
+  produce, and neither :ref:`versioned-images` nor :ref:`release-promotion`
+  claims that SBOMs are published;
 * **once generation is on**: the pending notice must be gone in the same change,
-  each build attests its SBOM with ``subject-digest`` bound to the digest it
-  pushed and a CycloneDX/SPDX predicate, no build grows a second build-push or a
-  raw build command (no rebuild for the SBOM), there is still exactly one push
-  per image and no second publisher, and any generator line carries an exact
-  version or digest pin.
+  each build attests a CycloneDX/SPDX predicate with ``subject-digest`` bound to
+  the digest it pushed - the SLSA provenance attestation that is already there
+  does not satisfy this - no build grows a second build-push or a raw build
+  command (no rebuild for the SBOM), there is still exactly one push per image,
+  and any generator line carries an exact version or digest pin.
+
+Tool names do not activate that second block: ``trivy`` is pinned in
+``.github/workflows/vulnerability-monitoring.yml`` for *scanning*, so a scan of
+the candidate digest is not a generation claim. Activation comes from the
+``sbom:`` setting or from an SBOM predicate type.
+
+The activated block is code no build exercises today, so the suite runs it
+against mutated copies of the workflow. The violations that must go red:
+``sbom: true`` with no SBOM predicate, a companion job running ``oras push``,
+``crane cp`` onto ``:latest``, ``docker push`` or a tagged ``imagetools
+create``, a surviving pending notice, and a generator line that is pulled by a
+mutable tag or only says the word "digest". The allowed paths that must stay
+green: a pinned CLI generator plus a digest-bound predicate, the same predicate
+on the BuildKit native switch, an ``imagetools create`` that names no tag, and a
+Trivy scan of the candidate digest.
 
 The pairing of page and workflow is the point: the checks go red if either side
 flips without the other, so "we publish SBOMs" can only be true when the
@@ -190,7 +213,9 @@ What still needs the trusted maintainer path
 
 The functional half of #1973 is a change to the protected
 ``.github/workflows/release-images.yml``, and per this repository's rules it is
-a maintainer-path change, not an agent edit. The patch has to:
+a maintainer-path change, not an agent edit. It is also blocked by #1971, which
+owns the inventory and grading tool decision the generator has to satisfy. The
+patch has to:
 
 1. generate the SBOM of each pushed candidate digest with a version-pinned
    maintained generator satisfying `Which generator`_, in both image jobs;

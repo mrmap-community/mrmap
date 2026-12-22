@@ -84,21 +84,33 @@ def code_only(text: str) -> str:
 
 
 class CheckRecorder:
-    """A check whose failure cannot abort the run, so a review sees every gap."""
+    """A check whose failure cannot abort the run, so a review sees every gap.
 
-    def __init__(self) -> None:
+    `quiet` is for the fixtures of `sbom_guard_selftests`: a fixture judges the
+    guard, it is not a check of the repository, so its own PASS and FAIL lines
+    would report a mutated workflow as if it were the real one.
+    """
+
+    def __init__(self, quiet: bool = False) -> None:
         self.failed = 0
         self.total = 0
+        self.failures: list = []
+        self.quiet = quiet
 
     def __call__(self, name: str, passed: bool, detail: str = "") -> None:
         self.total += 1
         if passed:
-            print(f"PASS  {name}")
+            self.log(f"PASS  {name}")
             return
         self.failed += 1
-        print(f"FAIL  {name}")
+        self.failures.append(name)
+        self.log(f"FAIL  {name}")
         if detail:
-            print(f"      {detail}")
+            self.log(f"      {detail}")
+
+    def log(self, line: str) -> None:
+        if not self.quiet:
+            print(line)
 
 
 check = CheckRecorder()
@@ -1014,8 +1026,76 @@ def handover_checks() -> None:
 # that runs none of them has not passed the tool decision of the doc page.
 SBOM_GENERATORS = ("syft", "sbom-tool", "cdxgen", "trivy")
 
+# A generator word is vocabulary, not a claim: `.github/workflows/vulnerability-
+# monitoring.yml` pins aquasec/trivy for SCANNING, so a tool name says nothing
+# about who publishes SBOMs. Activation is keyed on the pairing signal — the
+# `sbom:` settings and an SBOM predicate — and these words only drive the
+# pinning heuristic below (#1973 review, P3).
+GENERATOR_WORD = re.compile(r"\b(%s)\b" % "|".join(SBOM_GENERATORS), re.I)
 
-def sbom_checks() -> None:
+# What makes a line CLAIM an SBOM: the document formats and the attestation
+# predicate, never a tool name — a Trivy scan is not a claim, an unwired
+# "generate the SBOM" step is one. While generation is off no line of the
+# workflow may match this (#1973 review, P3).
+SBOM_CLAIM = re.compile(r"\bsbom\b|\bcdx\b|cyclonedx|spdx|predicate-type|predicate-path",
+                        re.I)
+
+# The predicate is what distinguishes an SBOM attestation from the SLSA
+# provenance attestation the build already signs. Requiring it unconditionally
+# is the point: `sbom: true` alone leaves the digest carrying provenance only,
+# while the page promises a CycloneDX/SPDX document to retrieve (review, P2).
+SBOM_PREDICATE = re.compile(
+    r"predicate-type:\s*\S*(?:cyclonedx|spdx)"
+    r"|predicate-path:\s*\S*(?:cyclonedx|spdx|\bsbom\b|\bcdx\b)", re.I)
+SUBJECT_DIGEST = "subject-digest: ${{ steps.push.outputs.digest }}"
+DIGEST_REFERENCE = re.compile(r"steps\.push\.outputs\.digest|sha256:[0-9a-f]{64}")
+
+# Every command that publishes an image NAME. The stable tag is written by the
+# one `publish` job of the promotion, behind the protected `release-stable`
+# environment, so a tag-writing pusher appearing in this workflow — a companion
+# SBOM job included — moves a published name outside that approval (review, P2).
+TAG_PUSHER = re.compile(
+    r"\bdocker\s+push\b"
+    r"|\boras\s+(?:push|cp|attach)\b|\bcrane\s+(?:cp|push)\b"
+    r"|\bskopeo\s+(?:copy|sync)\b", re.I)
+IMAGETOOLS_CREATE = re.compile(r"\bbuildx\s+imagetools\s+create\b", re.I)
+TAGGED_REFERENCE = re.compile(r"[\w.-]+/[\w./-]+:(?!sha256:)[\w][\w.-]*")
+TAG_FLAG = re.compile(r"(?:^|\s)(?:--tag|-t)(?:\s|=)")
+
+# The claim forms that state, un-negated, that a release carries an SBOM.
+# "no SBOM is published yet" is the honest sentence of #1973's current state and
+# stays (review, P1: the unfinished half may not be invisible outside the page).
+PUBLISHED_SBOM = re.compile(
+    r"(?<!no )\bsboms? (?:is|are|was|were|will be) published\b"
+    r"|\bpublished sboms?\b|\bsboms? published\b"
+    r"|\bpublish(?:es|ed|ing) (?:an? |the )?sbom\b", re.I)
+
+# The pages that describe a released artifact to an operator, and that a reader
+# trusts to be true of the artifact. CHANGELOG.md is not among them: it is
+# release-please's generated output, and hand-editing it is forbidden.
+# release-sbom.rst itself is excluded — it is bound to its pending notice by the
+# checks above.
+SBOM_NEIGHBOUR_DOCS = (
+    ROOT / "docs" / "source" / "development" / "versioned-images.rst",
+    ROOT / "docs" / "source" / "development" / "release-promotion.rst",
+)
+
+
+def tag_writing_lines(code: str) -> list:
+    """The lines of a workflow that publish a name rather than address bytes."""
+    lines = []
+    for line in code.splitlines():
+        stripped = line.strip()
+        if TAG_PUSHER.search(stripped):
+            lines.append(stripped)
+        elif IMAGETOOLS_CREATE.search(stripped) and (
+                TAG_FLAG.search(stripped) or TAGGED_REFERENCE.search(stripped)):
+            lines.append(stripped)
+    return lines
+
+
+def sbom_checks(recorder=check, workflow_text: str | None = None,
+                page: str | None = None) -> bool:
     """The SBOM pairing of workflow and documentation (#1973, epic #1959).
 
     The generating half of this feature lives in the protected workflow and
@@ -1025,93 +1105,298 @@ def sbom_checks() -> None:
     pending notice. Today both builds state `sbom: false`, so the generating
     contract runs as a loud skip — the honest-skip convention of
     scripts/check_repo_tooling.sh — and activates as full assertions the moment
-    any build starts generating.
+    a build starts generating. `sbom_guard_selftests` runs that activated
+    branch against mutated fixtures, because nothing in the repository exercises
+    it today.
+
+    `workflow_text` and `page` are the fixture seam; `recorder` lets a caller
+    judge the guard without reporting a synthetic workflow as the real one.
     """
-    print("\n--- release SBOMs (#1973) ---")
-    text = read(WORKFLOW)
+    recorder.log("\n--- release SBOMs (#1973) ---")
+    text = read(WORKFLOW) if workflow_text is None else workflow_text
     code = code_only(text)
     blocks = {job: workflow_steps.job_block(text, job)
               for job in ("build-backend", "build-frontend")}
 
     settings = [line.strip() for line in code.splitlines()
                 if line.strip().startswith("sbom:")]
-    check("both builds state the SBOM setting explicitly and agree with each other",
-          len(settings) == 2 and len(set(settings)) == 1, str(settings))
+    recorder("both builds state the SBOM setting explicitly and agree with each other",
+             len(settings) == 2 and len(set(settings)) == 1, str(settings))
 
-    generating = any(s != "sbom: false" for s in settings) or bool(
-        re.search(r"predicate-type:\s*\S*(cyclonedx|spdx)", code, re.I)
-        or any(re.search(rf"\b{tool}\b", code, re.I) for tool in SBOM_GENERATORS))
+    # Activation is the pairing signal, not the tool vocabulary: a setting that
+    # is not `false`, or a step that attests an SBOM predicate.
+    generating = any(s != "sbom: false" for s in settings) or any(
+        SBOM_PREDICATE.search(line) for line in code.splitlines())
 
-    page = read(SBOM_DOC) if SBOM_DOC.is_file() else ""
-    check("the release SBOM page exists", bool(page), str(SBOM_DOC))
-    check("the page is reachable from the development toctree",
-          any(line.strip() == "release-sbom"
-              for line in read(SBOM_DOCS_INDEX).splitlines()),
-          str(SBOM_DOC))
+    if page is None:
+        page = read(SBOM_DOC) if SBOM_DOC.is_file() else ""
+    recorder("the release SBOM page exists", bool(page), str(SBOM_DOC))
+    recorder("the page is reachable from the development toctree",
+             any(line.strip() == "release-sbom"
+                 for line in read(SBOM_DOCS_INDEX).splitlines()),
+             str(SBOM_DOC))
     if not page:
-        return
+        return generating
 
     lowered = page.lower()
-    check("the page names both machine-readable interchange formats",
-          "cyclonedx" in lowered and "spdx" in lowered)
-    check("the page binds the SBOM to the digest and refuses the tag as an anchor",
-          "subject-digest" in lowered
-          and "by digest and never by tag" in lowered)
-    check("the page shows retrieval and verification with native tooling",
-          "gh attestation verify" in page and "gh attestation download" in page)
-    check("the page keeps embedded SBOM metadata below the file evidence",
-          "PEP 770" in page and "never overrules the files" in page)
-    check("the page states the SBOM never gates a release",
-          "never a release gate" in lowered)
+    recorder("the page names both machine-readable interchange formats",
+             "cyclonedx" in lowered and "spdx" in lowered)
+    recorder("the page binds the SBOM to the digest and refuses the tag as an anchor",
+             "subject-digest" in lowered
+             and "by digest and never by tag" in lowered)
+    recorder("the page shows retrieval and verification with native tooling",
+             "gh attestation verify" in page and "gh attestation download" in page)
+    recorder("the page keeps embedded SBOM metadata below the file evidence",
+             "PEP 770" in page and "never overrules the files" in page)
+    recorder("the page states the SBOM never gates a release",
+             "never a release gate" in lowered)
+
+    # The contract that holds in BOTH states: no command of this workflow may
+    # write an image name. It is the release contract of versioned-images.rst,
+    # not an SBOM-only rule, so it is not waited on by activation.
+    pushers = tag_writing_lines(code)
+    recorder("no command of this workflow publishes an image name — one publisher only",
+             not pushers, str(pushers[:3]))
 
     if not generating:
-        print("      SKIP  generating contract (both builds state sbom: false; "
-              "these checks activate when a build starts generating)")
-        check("while generation is off the page carries its pending notice",
-              "not yet wired" in lowered and "sbom: false" in page)
+        recorder.log("      SKIP  generating contract (no build generates yet; "
+                     "these checks activate with the sbom: setting or an SBOM "
+                     "predicate)")
+        recorder("while generation is off the page carries its pending notice",
+                 "not yet wired" in lowered and "sbom: false" in page)
         claimed = [line.strip() for line in code.splitlines()
-                   if (re.search(r"cyclonedx|spdx|\bsbom\b", line, re.I)
-                       and not line.strip().startswith("sbom:"))
-                   or any(re.search(rf"\b{tool}\b", line, re.I)
-                          for tool in SBOM_GENERATORS)]
-        check("no build names a predicate, a generator or an SBOM it does not run",
-              not claimed, str(claimed[:3]))
-        return
+                   if SBOM_CLAIM.search(line)
+                   and not line.strip().startswith("sbom:")]
+        recorder("no build names an SBOM document or predicate it does not produce",
+                 not claimed, str(claimed[:3]))
+        claims = []
+        for doc in SBOM_NEIGHBOUR_DOCS:
+            if doc.is_file():
+                claims += [f"{doc.name}: {line.strip()}" for line in read(doc).splitlines()
+                           if PUBLISHED_SBOM.search(line)]
+        recorder("while generation is off no development page claims published SBOMs",
+                 not claims, str(claims[:3]))
+        return False
 
     # Activated contract: a build has started generating, so the whole pairing
-    # is enforced — the notice is gone, every document is digest-bound, and
-    # nothing rebuilt on the way.
-    check("the pending notice left in the same change that enabled generation",
-          "not yet wired" not in lowered)
+    # is enforced — the notice is gone, every document is a digest-bound SBOM
+    # predicate, nothing rebuilt on the way, and no second publisher.
+    recorder("the pending notice left in the same change that enabled generation",
+             "not yet wired" not in lowered)
     native = any(re.fullmatch(r"sbom:\s*true", s) for s in settings)
     for job, block in blocks.items():
-        attested = (re.search(r"predicate-type:\s*\S*(cyclonedx|spdx)", block, re.I)
-                    and "subject-digest: ${{ steps.push.outputs.digest }}" in block)
-        check(f"{job} attaches its SBOM to the digest it pushed, not to a tag",
-              attested or re.search(r"sbom:\s*true", block) is not None,
-              [l.strip() for l in block.splitlines() if "predicate" in l.lower()])
-    check("the SBOM is of the pushed candidate, not of a rebuild",
-          all(block.count("uses: docker/build-push-action@") == 1
-              and block.count("push: true") == 1
-              and "steps.push.outputs.digest" in block
-              for block in blocks.values())
-          and not re.search(r"docker\s+(?:buildx\s+)?build\b", code))
-    generator_lines = [
-        line.strip() for line in code.splitlines()
-        if any(re.search(rf"\b{tool}\b", line, re.I) for tool in SBOM_GENERATORS)]
-    check("generation comes from a recognized maintained generator or BuildKit itself",
-          native or bool(generator_lines), str(settings))
+        # Unconditional, and not satisfiable by the provenance attestation that
+        # is already there: without a named predicate the digest carries no SBOM,
+        # however the document was produced (review, P2).
+        bound = bool(SBOM_PREDICATE.search(code_only(block))) and SUBJECT_DIGEST in block
+        recorder(f"{job} attests a CycloneDX/SPDX predicate bound to the digest it pushed",
+                 bound,
+                 [l.strip() for l in block.splitlines() if "predicate" in l.lower()])
+    recorder("the SBOM is of the pushed candidate, not of a rebuild",
+             all(block.count("uses: docker/build-push-action@") == 1
+                 and block.count("push: true") == 1
+                 and "steps.push.outputs.digest" in block
+                 for block in blocks.values())
+             and not re.search(r"docker\s+(?:buildx\s+)?build\b", code))
+    generator_lines = [line.strip() for line in code.splitlines()
+                       if GENERATOR_WORD.search(line)]
+    recorder("generation comes from a recognized maintained generator or BuildKit itself",
+             native or bool(generator_lines), str(settings))
     # A generator line decides itself: an exact pin (@sha256:, @40-hex, @vX.Y.Z)
     # is pinned, a mutable tag (`syft:latest`) is not, and a bare reference
-    # through `${{ env.X }}` is CI's to pin — offline the guard only forbids the
-    # mutable tag and demands the line say which digest it catalogs.
+    # through `${{ env.X }}` is CI's to pin. Offline the guard forbids the
+    # mutable tag and demands the line name the digest it catalogs — an actual
+    # digest reference, not the word "digest", which a step name supplies too
+    # (review, P3).
     mutable = re.compile(
         r"(?:%s):(?![0-9a-f]{40,64}\b|sha256:|v?\d+\.\d+\.\d+)"
         % "|".join(SBOM_GENERATORS))
     unpinned = [line for line in generator_lines
-                if mutable.search(line) or "digest" not in line.lower()]
-    check("every generator invocation is pinned exactly and names the digest",
-          not unpinned, str(unpinned))
+                if mutable.search(line) or not DIGEST_REFERENCE.search(line)]
+    recorder("every generator invocation is pinned exactly and names the digest",
+             not unpinned, str(unpinned))
+    return True
+
+
+# --------------------------------------------------------------------------
+# 9b. the SBOM guard, guarded (#1973 review)
+# --------------------------------------------------------------------------
+
+# Satisfies every page-level check of sbom_checks() and carries no pending
+# notice, so a fixture decides only about the workflow side.
+COMPLIANT_PAGE = """Release SBOMs
+=============
+
+CycloneDX and SPDX documents, attached with ``subject-digest`` and verified
+by digest and never by tag.
+
+.. code:: console
+
+    $ gh attestation verify "oci://ghcr.io/mrmap-community/mrmap-backend@${digest}"
+    $ gh attestation download "oci://ghcr.io/mrmap-community/mrmap-backend@${digest}"
+
+The PEP 770 documents a wheel carries are input data, and SBOM metadata
+never overrules the files. The SBOM is advisory evidence, never a release gate.
+"""
+
+# The step pair a compliant maintainer patch adds to BOTH build jobs, inserted
+# before the step that reports the digest, which is the one line both build jobs
+# share and each fixture therefore reaches in one replace().
+GENERATOR_STEP = """      - name: generate the SBOM of the pushed candidate
+        id: generate
+        run: |
+          syft packages "registry:${{ steps.plan.outputs.repository }}@${{ steps.push.outputs.digest }}" \\
+            --platform linux/amd64 -o cyclonedx-json=sbom.cdx.json
+          echo "sbom=sbom.cdx.json" >> "$GITHUB_OUTPUT"
+
+"""
+ATTEST_STEP = """      - name: attest the SBOM of the candidate
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.plan.outputs.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          predicate-type: https://cyclonedx.org/spec
+          predicate-path: ${{ steps.generate.outputs.sbom }}
+
+"""
+REPORT_STEP = "      - name: report the digest"
+
+# The same attestation for the BuildKit native path, where no generator step
+# produced the file: the predicate is bound to the pushed digest either way.
+ATTEST_NATIVE = ATTEST_STEP.replace("${{ steps.generate.outputs.sbom }}",
+                                    "./sbom.cdx.json")
+
+
+def companion_job(name: str, command: str) -> str:
+    """A third job that would publish something alongside the two builds."""
+    return f"""
+  {name}:
+    needs: [build-backend]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: publish it
+        run: |
+          set -euo pipefail
+          {command}
+"""
+
+
+def sbom_guard_selftests() -> None:
+    """The activated branch, exercised against mutated workflows (#1973 review).
+
+    No build generates today, so the generating contract is code that has never
+    run — and mutation testing of it showed it green-lighting exactly the two
+    violations it exists to prevent: a companion job that pushes a tag, and a
+    workflow whose only attestation on the candidate is provenance. A fixture
+    here is one such mutation plus the verdict the guard owes it.
+    """
+    print("\n--- the SBOM guard, against mutated workflows ---")
+    base = read(WORKFLOW)
+    # The compliant activated state: a pinned CLI generator plus a digest-bound
+    # SBOM predicate in both build jobs, with the notice gone.
+    compliant = base.replace(REPORT_STEP, GENERATOR_STEP + ATTEST_STEP + REPORT_STEP)
+    native_and_cli = compliant.replace("sbom: false", "sbom: true")
+    native_only = base.replace("sbom: false", "sbom: true")
+    native_attested = base.replace(
+        REPORT_STEP, ATTEST_NATIVE + REPORT_STEP).replace("sbom: false", "sbom: true")
+    unpinned_cli = compliant.replace(
+        REPORT_STEP,
+        """      - name: generate the SBOM with a mutable image tag
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \\
+            anchore/syft:latest packages \\
+            "registry:${{ steps.plan.outputs.repository }}@${{ steps.push.outputs.digest }}"
+
+""" + REPORT_STEP)
+    trivy_scan = base.replace(
+        REPORT_STEP,
+        """      - name: scan the candidate before promotion decides anything
+        run: |
+          set -euo pipefail
+          trivy image --severity HIGH --format json \\
+            "registry:${{ steps.plan.outputs.repository }}@${{ steps.push.outputs.digest }}"
+
+""" + REPORT_STEP)
+    named_digest = compliant.replace(
+        REPORT_STEP,
+        """      - name: syft catalogs the digest
+        run: |
+          set -euo pipefail
+          echo "the digest is the anchor"
+
+""" + REPORT_STEP)
+
+    fixtures = [
+        # label, workflow, page, activates, expected failing check substrings
+        ("a pinned generator plus a digest-bound predicate passes",
+         compliant, COMPLIANT_PAGE, True, []),
+        ("BuildKit native plus a predicate still passes (the switch is allowed)",
+         native_and_cli, COMPLIANT_PAGE, True, []),
+        ("BuildKit native with no generator step still needs the predicate bound",
+         native_attested, COMPLIANT_PAGE, True, []),
+        ("sbom: true alone attests provenance only, so it must go red",
+         native_only, COMPLIANT_PAGE, True,
+         ["attests a CycloneDX/SPDX predicate"]),
+        ("a companion SBOM job that runs `oras push` is a second publisher",
+         compliant + companion_job(
+             "publish-sbom",
+             "oras push ghcr.io/mrmap-community/mrmap-backend:sbom-$TAG ./sbom.cdx.json"),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("a companion job that runs `crane cp` onto :latest moves the stable tag",
+         compliant + companion_job(
+             "publish-sbom",
+             "crane cp ghcr.io/mrmap-community/mrmap-backend@" + DIGEST
+             + " ghcr.io/mrmap-community/mrmap-backend:latest"),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("a companion job that runs `skopeo copy` onto a version tag writes a name",
+         compliant + companion_job(
+             "publish-sbom",
+             "skopeo copy docker://ghcr.io/mrmap-community/mrmap-backend@" + DIGEST
+             + " docker://ghcr.io/mrmap-community/mrmap-backend:1.0.0-rc1"),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("a companion job that runs `docker push` is a second publisher",
+         compliant + companion_job(
+             "publish-sbom",
+             "docker push ghcr.io/mrmap-community/mrmap-backend:sbom-$TAG"),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("`imagetools create` naming a tag writes a name",
+         compliant + companion_job(
+             "publish-sbom",
+             "docker buildx imagetools create --tag "
+             "ghcr.io/mrmap-community/mrmap-backend:latest "
+             "ghcr.io/mrmap-community/mrmap-backend@" + DIGEST),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("`imagetools create` that names no tag writes no name",
+         compliant + companion_job(
+             "publish-sbom",
+             "docker buildx imagetools create --annotation idx:0=note=reviewed "
+             "ghcr.io/mrmap-community/mrmap-backend@" + DIGEST),
+         COMPLIANT_PAGE, True, []),
+        ("the notice may not survive the patch that starts generating",
+         compliant, None, True, ["pending notice left"]),
+        ("a Trivy scan of the digest is a scan, not a generation, and does not "
+         "activate the contract",
+         trivy_scan, None, False, []),
+        ("a generator line that only says the word digest does not name one",
+         named_digest, COMPLIANT_PAGE, True, ["pinned exactly and names the digest"]),
+        ("a generator pulled by a mutable tag is not an exact pin",
+         unpinned_cli, COMPLIANT_PAGE, True, ["pinned exactly and names the digest"]),
+    ]
+    for label, workflow_text, page, activates, expected in fixtures:
+        recorder = CheckRecorder(quiet=True)
+        generating = sbom_checks(recorder, workflow_text=workflow_text, page=page)
+        # Every expected verdict must appear and nothing else may fail. A check
+        # reported per build job names both jobs, so it counts as one verdict.
+        missed = [needle for needle in expected
+                  if not any(needle in name for name in recorder.failures)]
+        extra = [name for name in recorder.failures
+                 if not any(needle in name for needle in expected)]
+        check(label,
+              generating == activates and not missed and not extra,
+              f"activates={generating} expected={expected} "
+              f"missed={missed} unexpected={extra}")
 
 
 def main() -> int:
@@ -1128,6 +1413,7 @@ def main() -> int:
     override_checks()
     handover_checks()
     sbom_checks()
+    sbom_guard_selftests()
     print(f"\n{'FAILED' if check.failed else 'OK'} "
           f"({check.total - check.failed}/{check.total} checks passed)")
     return 1 if check.failed else 0

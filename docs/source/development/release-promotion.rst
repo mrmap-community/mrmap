@@ -217,9 +217,11 @@ update workflow. The CodeQL action is used only for SARIF upload, not for
 CodeQL analysis. This monitoring workflow does not modify release artifacts,
 tags or deployments and does not yet gate release promotion.
 
-SBOMs published with the promoted digests have their own page —
-:ref:`release-sbom` covers retrieval, interpretation and limits — and take over
-no part of the monitoring above.
+The SBOMs of the promoted digests have their own page — :ref:`release-sbom`
+covers retrieval, interpretation and limits — and take over no part of the
+monitoring above. As of #1973 the release publishes none: both builds state
+``sbom: false``, so the candidate digest carries signed provenance only, and
+that page holds the contract for the day that setting changes.
 
 The protected environment
 =========================

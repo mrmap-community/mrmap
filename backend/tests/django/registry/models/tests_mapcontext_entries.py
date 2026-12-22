@@ -10,6 +10,8 @@ anew, a payload key dropped - would silently corrupt what an importer read
 in and an exporter must answer unchanged, so these tests push the whole
 shape of the model through the database and ask it back.
 """
+import uuid
+
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 from django.db.models.deletion import ProtectedError
@@ -161,7 +163,8 @@ class MapContextEntryRoundTripTests(TestCase):
 
         reopened = MapContextEntry.objects.select_related(
             'layer').prefetch_related('offerings__operations').get(pk=entry.pk)
-        self.assertEqual(reopened.layer_id, LAYER,
+        # a UUIDField reads back a UUID, not the string it was stored from
+        self.assertEqual(reopened.layer_id, uuid.UUID(LAYER),
                          "the stable id of the imported record did not "
                          "survive save/reopen")
         self.assertIsNone(reopened.feature_type_id)

@@ -11,6 +11,8 @@ travels the real ``MigrationExecutor`` back to the schema revision, loads the
 legacy snapshot the way the map context tests seed it and migrates the
 backfill again - which is the upgrade itself.
 """
+import uuid
+
 from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
@@ -142,10 +144,12 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
                 entry.mptt_tree_id,
                 "one legacy tree was mirrored into more than one entry tree")
         # the widened rows name the registered records the legacy row bound
+        # the UUIDField of a backfilled entry reads back a UUID, not the
+        # string the legacy row stored
         self.assertEqual(self.entry_of(legacy_rows[1]).layer_id,
-                         RENDERED_LAYER)
+                         uuid.UUID(RENDERED_LAYER))
         self.assertEqual(self.entry_of(legacy_rows[3]).layer_id,
-                         SELECTED_LAYER)
+                         uuid.UUID(SELECTED_LAYER))
 
     def test_offerings_and_operations_carry_the_legacy_bindings(self):
         """A row which rendered or selected something gets its WMS offering
@@ -239,7 +243,7 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
                       'registry_historicalmapcontextentry'):
             self.assertIn(
                 table, tables,
-                f"the reverse dropped a table which {MIGRATE_FROM[1]} owns")
+                f"the reverse dropped a table which {MIGRATE_FROM[0]} owns")
         self.assertEqual(MapContextEntry.objects.count(), 0,
                          "the reverse left entries of its own behind")
         self.assertEqual(MapContextOffering.objects.count(), 0,

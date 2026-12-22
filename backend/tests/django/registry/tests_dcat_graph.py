@@ -84,7 +84,7 @@ class GraphFixtures(DcatFixtures):
         record.keywords.add(self.keyword("Bergbau"))
         record.categories.add(self.environment)
         record.licence = self.open_licence
-        record.save()
+        record.save(mark_customized=False)
         return record
 
     def keyword(self, text):
@@ -99,7 +99,7 @@ class GraphFixtures(DcatFixtures):
         multipolygon = MultiPolygon(polygon, srid=4326)
         multipolygon.transform(3857)
         record.bounding_geometry = multipolygon
-        record.save()
+        record.save(mark_customized=False)
         return record
 
     def builder(self):
@@ -222,18 +222,19 @@ class LiteralTermTests(GraphFixtures, TestCase):
     """Literals, datatypes and URIs follow the profile, never a guess."""
 
     def setUp(self):
-        self.record = self.rich_record(
+        self.dataset_record = self.rich_record(
             code="lvermgeo", title="ALB NRW",
             abstract="Amtliches Liegenschaftsband.")
-        self.record.languages.set([self.german, self.english])
-        self.record.categories.add(self.boundaries)
-        self.record.keywords.add(self.keyword("Liegenschaftskataster"))
-        self.record.update_frequency_code = 6  # MONTHLY
-        self.record.save()
-        self.published(self.record)
+        self.dataset_record.languages.set([self.german, self.english])
+        self.dataset_record.categories.add(self.boundaries)
+        self.dataset_record.keywords.add(
+            self.keyword("Liegenschaftskataster"))
+        self.dataset_record.update_frequency_code = 6  # MONTHLY
+        self.dataset_record.save(mark_customized=False)
+        self.published(self.dataset_record)
         self.graph, self.diagnostics = build_catalog_graph(
-            [self.record], base_url=BASE)
-        self.dataset = self.builder().dataset_uri(self.record)
+            [self.dataset_record], base_url=BASE)
+        self.dataset = self.builder().dataset_uri(self.dataset_record)
 
     def test_title_and_description_are_plain_unlanguage_tagged_literals(self):
         title = self.graph.value(self.dataset, DCTERMS.title)
@@ -247,7 +248,7 @@ class LiteralTermTests(GraphFixtures, TestCase):
     def test_the_resource_identifier_is_the_dataset_identifier(self):
         identifier = self.graph.value(self.dataset, DCTERMS.identifier)
         self.assertEqual(identifier,
-                         Literal(str(self.record.resource_identifier)))
+                         Literal(str(self.dataset_record.resource_identifier)))
         self.assertIn("lvermgeo", str(identifier))
 
     def test_languages_are_the_eu_authority_uris_not_invented_tags(self):
@@ -266,7 +267,8 @@ class LiteralTermTests(GraphFixtures, TestCase):
         self.assertEqual(str(issued), STAMP.isoformat())
         self.assertEqual(self.graph.value(self.dataset, DCTERMS.modified),
                          issued)
-        catalog_record = self.builder().catalog_record_uri(self.record)
+        catalog_record = self.builder().catalog_record_uri(
+            self.dataset_record)
         self.assertEqual(
             self.graph.value(catalog_record, DCTERMS.modified), issued)
 
@@ -276,9 +278,9 @@ class LiteralTermTests(GraphFixtures, TestCase):
                          {URIRef(f"{FREQ}MONTHLY")})
 
     def test_an_unknown_frequency_code_emits_no_accrual_periodicity(self):
-        self.record.update_frequency_code = None
-        self.record.save()
-        graph, _ = build_catalog_graph([self.record], base_url=BASE)
+        self.dataset_record.update_frequency_code = None
+        self.dataset_record.save(mark_customized=False)
+        graph, _ = build_catalog_graph([self.dataset_record], base_url=BASE)
 
         self.assertEqual(self.objects_of(graph, self.dataset,
                                          DCTERMS.accrualPeriodicity), set())
@@ -304,7 +306,7 @@ class LiteralTermTests(GraphFixtures, TestCase):
         record = self.rich_record(code="unthemed")
         record.categories.clear()
         record.categories.add(IsoCategory.objects.get(value=6))  # elevation
-        record.save()
+        record.save(mark_customized=False)
         self.published(record)
 
         graph, diagnostics = build_catalog_graph([record], base_url=BASE)
@@ -385,7 +387,8 @@ class LiteralTermTests(GraphFixtures, TestCase):
         self.assertIsNone(graph.value(catalog_record, DCTERMS.modified))
 
     def test_the_catalogue_reports_an_unconfigured_publisher(self):
-        _, diagnostics = build_catalog_graph([self.record], base_url=BASE)
+        _, diagnostics = build_catalog_graph(
+            [self.dataset_record], base_url=BASE)
         catalogue_defects = [
             diagnostic for diagnostic in diagnostics
             if diagnostic.defect
@@ -547,7 +550,7 @@ class RepresentativeCasesTests(GraphFixtures, TestCase):
             code="lvermgeo-alkis", title="ALKIS",
             abstract="Amtliches Liegenschaftsinformationssystem.")
         record.update_frequency_code = 9  # ANNUALLY
-        record.save()
+        record.save(mark_customized=False)
         self.with_extent(record, west=6.0, south=50.7, east=7.7, north=51.5)
 
         graph, diagnostics = self.build_case(record)
@@ -587,7 +590,7 @@ class RepresentativeCasesTests(GraphFixtures, TestCase):
     def test_mainz_case_reports_the_missing_publisher_and_license(self):
         record = self.rich_record(code="mainz")
         record.licence = None
-        record.save()
+        record.save(mark_customized=False)
         # delivered by a service without an owner: no evidence names a
         # publisher
         service = self.wms(organization=None)
@@ -609,7 +612,7 @@ class RepresentativeCasesTests(GraphFixtures, TestCase):
         record = self.rich_record(code="landesforsten-wald",
                                   title="Waldzustand")
         record.update_frequency_code = 10  # AS NEEDED
-        record.save()
+        record.save(mark_customized=False)
 
         graph, diagnostics = self.build_case(record)
         dataset = self.builder().dataset_uri(record)

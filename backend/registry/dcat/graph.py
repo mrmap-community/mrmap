@@ -732,7 +732,8 @@ class DcatGraphBuilder:
             return None
         try:
             if geometry.srid != 4326:
-                geometry = geometry.transform(4326, clone=True)
+                geometry = geometry.clone()
+                geometry.transform(4326)
         except Exception:
             return None
         if geometry.empty:

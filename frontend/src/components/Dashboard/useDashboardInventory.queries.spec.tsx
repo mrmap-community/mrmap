@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import {
   type AuthProvider,
+  type DeleteResult,
   type I18nProvider,
+  type UpdateResult,
   CoreAdminContext,
   ListBase,
   ResourceDefinitionContextProvider,
@@ -577,34 +579,37 @@ describe("the header answers the keyboard like the pointer", () => {
     fireEvent.keyUp(element, { key: "Enter" });
   };
 
-  it("re-asks every shared read when the refresh answers the keyboard", async () => {
-    const getList = await askEveryKind(TOTALS);
-    const button = screen.getByRole("button", {
-      name: "dashboard.header.refresh",
-    });
-    button.focus();
-    // a keyboard user reaches this control with the tab key alone
-    expect(document.activeElement).toBe(button);
-    pressEnter(button);
-    button.click();
-    await waitFor(() => {
-      for (const kind of inventoryKpiResources) {
-        expect(askedOf(getList, kind), `the count read of ${kind}`).toBe(2);
-      }
-      for (const kind of VERIFIED_KINDS) {
-        expect(askedOf(getList, `Statistical${kind}`)).toBe(2);
-      }
-    });
-    expect(getList).toHaveBeenCalledTimes(
-      2 * (inventoryKpiResources.length + VERIFIED_KINDS.length),
-    );
-    // the header names the moment of the key as honestly as the moment of the click
-    await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "dashboard.header.refreshed",
-      ),
-    );
-  });
+  it(
+    "re-asks every shared read when the focused refresh button is activated, as jsdom lets the test trigger it",
+    async () => {
+      const getList = await askEveryKind(TOTALS);
+      const button = screen.getByRole("button", {
+        name: "dashboard.header.refresh",
+      });
+      button.focus();
+      // a keyboard user reaches this control with the tab key alone
+      expect(document.activeElement).toBe(button);
+      pressEnter(button);
+      button.click();
+      await waitFor(() => {
+        for (const kind of inventoryKpiResources) {
+          expect(askedOf(getList, kind), `the count read of ${kind}`).toBe(2);
+        }
+        for (const kind of VERIFIED_KINDS) {
+          expect(askedOf(getList, `Statistical${kind}`)).toBe(2);
+        }
+      });
+      expect(getList).toHaveBeenCalledTimes(
+        2 * (inventoryKpiResources.length + VERIFIED_KINDS.length),
+      );
+      // the header names the moment of the key as honestly as the moment of the click
+      await waitFor(() =>
+        expect(screen.getByRole("status")).toHaveTextContent(
+          "dashboard.header.refreshed",
+        ),
+      );
+    },
+  );
 
   it("chooses every window of the selector with focus and keys alone", async () => {
     const getList = await askEveryKind(TOTALS);
@@ -694,8 +699,8 @@ describe("a mutation reaches the shared reads of its kind alone", () => {
     const getList = await askEveryKind(TOTALS, {
       children: <Mutate kind={kind} action="delete" />,
       dataProvider: {
-        update: (async () => ({ data: { id: "one" } })) as never,
-        delete: (async () => ({ data: { id: "one" } })) as never,
+        update: async (): Promise<UpdateResult> => ({ data: { id: "one" } }),
+        delete: async (): Promise<DeleteResult> => ({ data: { id: "one" } }),
       },
     });
     const askedBefore = getList.mock.calls.length;
@@ -743,8 +748,8 @@ describe("a mutation reaches the shared reads of its kind alone", () => {
     const getList = await askEveryKind(TOTALS, {
       children: <Mutate kind="CatalogueService" action="update" />,
       dataProvider: {
-        update: (async () => ({ data: { id: "one" } })) as never,
-        delete: (async () => ({ data: { id: "one" } })) as never,
+        update: async (): Promise<UpdateResult> => ({ data: { id: "one" } }),
+        delete: async (): Promise<DeleteResult> => ({ data: { id: "one" } }),
       },
     });
     const askedBefore = getList.mock.calls.length;

@@ -12,8 +12,10 @@ automated acceptance for the dashboard is implemented _and_ verified, and its
 criteria 1–3 and 5–8 require a browser against a seeded full-stack stack that
 this runner cannot provide.
 
-Accordingly the PR description uses a non-closing reference (`Refs #2000 …`),
-never `Closes #2000` / `Fixes #2000`.
+Accordingly the PR description must use a non-closing reference
+(`Refs #2000 …`), never `Closes #2000` / `Fixes #2000`. That body edit is an
+open pre-merge item, not a satisfied fact — see "PR closure: required before
+merge" below.
 
 ## What this PR delivers
 

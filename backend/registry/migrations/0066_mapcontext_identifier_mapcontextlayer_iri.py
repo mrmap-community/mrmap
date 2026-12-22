@@ -16,6 +16,7 @@
 import uuid
 
 from django.db import migrations, models
+from django.db.models import OuterRef, Subquery
 
 
 def backfill_map_context_identifier(apps, schema_editor):
@@ -27,10 +28,16 @@ def backfill_map_context_identifier(apps, schema_editor):
                .order_by('pk')
                .values_list('pk', flat=True)):
         MapContext.objects.filter(pk=pk).update(identifier=uuid.uuid4())
+    # an audit row reads the identity of the row it reports; a joined field
+    # cannot travel in an F() of an update(), so the row's value is answered
+    # by a subquery
     HistoricalMapContext.objects.filter(
-        identifier__isnull=True).exclude(
-            history_relation__isnull=True).update(
-                identifier=models.F('history_relation__identifier'))
+        identifier__isnull=True,
+        history_relation__isnull=False).update(
+            identifier=Subquery(
+                MapContext.objects
+                .filter(pk=OuterRef('history_relation_id'))
+                .values('identifier')[:1]))
     # the history of an already deleted context keeps its audit row without a
     # row to read the identity from; it answers with an identity of its own
     for pk in (HistoricalMapContext.objects
@@ -50,10 +57,15 @@ def backfill_map_context_layer_iri(apps, schema_editor):
                .order_by('pk')
                .values_list('pk', flat=True)):
         MapContextLayer.objects.filter(pk=pk).update(iri=f'urn:uuid:{uuid.uuid4()}')
+    # the same for the entry identities; an entry whose row is already
+    # deleted keeps no identity to read and stays without one
     HistoricalMapContextLayer.objects.filter(
-        iri__isnull=True).exclude(
-            history_relation__isnull=True).update(
-                iri=models.F('history_relation__iri'))
+        iri__isnull=True,
+        history_relation__isnull=False).update(
+            iri=Subquery(
+                MapContextLayer.objects
+                .filter(pk=OuterRef('history_relation_id'))
+                .values('iri')[:1]))
 
 
 class Migration(migrations.Migration):

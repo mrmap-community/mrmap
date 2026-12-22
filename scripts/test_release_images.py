@@ -49,6 +49,8 @@ PROMOTION = ROOT / ".github" / "workflows" / "release-promotion.yml"
 COMPOSE = ROOT / "docker-compose.yml"
 BACKEND_DOCKERFILE = ROOT / "docker" / "backend" / "alpine.Dockerfile"
 NGINX_DOCKERFILE = ROOT / "docker" / "nginx" / "nginx.Dockerfile"
+SBOM_DOC = ROOT / "docs" / "source" / "development" / "release-sbom.rst"
+SBOM_DOCS_INDEX = ROOT / "docs" / "source" / "development" / "index.rst"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_steps  # noqa: E402  (same directory, same stdlib-only rule)
@@ -1004,6 +1006,114 @@ def handover_checks() -> None:
           "workflow_run" not in workflow and "workflow_dispatch: {}" not in workflow)
 
 
+# --------------------------------------------------------------------------
+# 9. release SBOMs (#1973)
+# --------------------------------------------------------------------------
+
+# Recognized maintained generators for the publishing contract; a generation
+# that runs none of them has not passed the tool decision of the doc page.
+SBOM_GENERATORS = ("syft", "sbom-tool", "cdxgen", "trivy")
+
+
+def sbom_checks() -> None:
+    """The SBOM pairing of workflow and documentation (#1973, epic #1959).
+
+    The generating half of this feature lives in the protected workflow and
+    travels only through the trusted maintainer path. What this section pins is
+    the PAIRING: the page cannot claim an SBOM the workflow does not publish,
+    and a workflow patch cannot publish one while the page still carries its
+    pending notice. Today both builds state `sbom: false`, so the generating
+    contract runs as a loud skip — the honest-skip convention of
+    scripts/check_repo_tooling.sh — and activates as full assertions the moment
+    any build starts generating.
+    """
+    print("\n--- release SBOMs (#1973) ---")
+    text = read(WORKFLOW)
+    code = code_only(text)
+    blocks = {job: workflow_steps.job_block(text, job)
+              for job in ("build-backend", "build-frontend")}
+
+    settings = [line.strip() for line in code.splitlines()
+                if line.strip().startswith("sbom:")]
+    check("both builds state the SBOM setting explicitly and agree with each other",
+          len(settings) == 2 and len(set(settings)) == 1, str(settings))
+
+    generating = any(s != "sbom: false" for s in settings) or bool(
+        re.search(r"predicate-type:\s*\S*(cyclonedx|spdx)", code, re.I)
+        or any(re.search(rf"\b{tool}\b", code, re.I) for tool in SBOM_GENERATORS))
+
+    page = read(SBOM_DOC) if SBOM_DOC.is_file() else ""
+    check("the release SBOM page exists", bool(page), str(SBOM_DOC))
+    check("the page is reachable from the development toctree",
+          any(line.strip() == "release-sbom"
+              for line in read(SBOM_DOCS_INDEX).splitlines()),
+          str(SBOM_DOC))
+    if not page:
+        return
+
+    lowered = page.lower()
+    check("the page names both machine-readable interchange formats",
+          "cyclonedx" in lowered and "spdx" in lowered)
+    check("the page binds the SBOM to the digest and refuses the tag as an anchor",
+          "subject-digest" in lowered
+          and "by digest and never by tag" in lowered)
+    check("the page shows retrieval and verification with native tooling",
+          "gh attestation verify" in page and "gh attestation download" in page)
+    check("the page keeps embedded SBOM metadata below the file evidence",
+          "PEP 770" in page and "never overrules the files" in page)
+    check("the page states the SBOM never gates a release",
+          "never a release gate" in lowered)
+
+    if not generating:
+        print("      SKIP  generating contract (both builds state sbom: false; "
+              "these checks activate when a build starts generating)")
+        check("while generation is off the page carries its pending notice",
+              "not yet wired" in lowered and "sbom: false" in page)
+        claimed = [line.strip() for line in code.splitlines()
+                   if (re.search(r"cyclonedx|spdx|\bsbom\b", line, re.I)
+                       and not line.strip().startswith("sbom:"))
+                   or any(re.search(rf"\b{tool}\b", line, re.I)
+                          for tool in SBOM_GENERATORS)]
+        check("no build names a predicate, a generator or an SBOM it does not run",
+              not claimed, str(claimed[:3]))
+        return
+
+    # Activated contract: a build has started generating, so the whole pairing
+    # is enforced — the notice is gone, every document is digest-bound, and
+    # nothing rebuilt on the way.
+    check("the pending notice left in the same change that enabled generation",
+          "not yet wired" not in lowered)
+    native = any(re.fullmatch(r"sbom:\s*true", s) for s in settings)
+    for job, block in blocks.items():
+        attested = (re.search(r"predicate-type:\s*\S*(cyclonedx|spdx)", block, re.I)
+                    and "subject-digest: ${{ steps.push.outputs.digest }}" in block)
+        check(f"{job} attaches its SBOM to the digest it pushed, not to a tag",
+              attested or re.search(r"sbom:\s*true", block) is not None,
+              [l.strip() for l in block.splitlines() if "predicate" in l.lower()])
+    check("the SBOM is of the pushed candidate, not of a rebuild",
+          all(block.count("uses: docker/build-push-action@") == 1
+              and block.count("push: true") == 1
+              and "steps.push.outputs.digest" in block
+              for block in blocks.values())
+          and not re.search(r"docker\s+(?:buildx\s+)?build\b", code))
+    generator_lines = [
+        line.strip() for line in code.splitlines()
+        if any(re.search(rf"\b{tool}\b", line, re.I) for tool in SBOM_GENERATORS)]
+    check("generation comes from a recognized maintained generator or BuildKit itself",
+          native or bool(generator_lines), str(settings))
+    # A generator line decides itself: an exact pin (@sha256:, @40-hex, @vX.Y.Z)
+    # is pinned, a mutable tag (`syft:latest`) is not, and a bare reference
+    # through `${{ env.X }}` is CI's to pin — offline the guard only forbids the
+    # mutable tag and demands the line say which digest it catalogs.
+    mutable = re.compile(
+        r"(?:%s):(?![0-9a-f]{40,64}\b|sha256:|v?\d+\.\d+\.\d+)"
+        % "|".join(SBOM_GENERATORS))
+    unpinned = [line for line in generator_lines
+                if mutable.search(line) or "digest" not in line.lower()]
+    check("every generator invocation is pinned exactly and names the digest",
+          not unpinned, str(unpinned))
+
+
 def main() -> int:
     if not WORKFLOW.is_file():
         print(f"FAIL  {WORKFLOW} does not exist")
@@ -1017,6 +1127,7 @@ def main() -> int:
     alpine_package_checks()
     override_checks()
     handover_checks()
+    sbom_checks()
     print(f"\n{'FAILED' if check.failed else 'OK'} "
           f"({check.total - check.failed}/{check.total} checks passed)")
     return 1 if check.failed else 0

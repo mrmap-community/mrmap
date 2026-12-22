@@ -182,6 +182,21 @@ Keep the failed volume for diagnosis and restore the pre-upgrade backup into a
 fresh PostgreSQL 18 volume using the previous PostGIS image. Verify the
 restored database before returning it to service.
 
+A change of the PostgreSQL **major** version (``18`` to ``19``, for example)
+is not an image change in this sense: the new major cannot open the old data
+directory at all, so the volume is replaced and the data moves by
+dump/restore. The scripted way is
+``python3 scripts/pg_major_upgrade.py run``, which performs preflight (source
+volume really on the old major, target volume empty, no extension installed
+that the target image dropped), backup (``pg_dumpall --globals-only`` plus
+``pg_dump -Fc`` per database, with digests and exact per-table row counts),
+restore into the target volume, and verification - writing ``evidence.json``
+and ``EVIDENCE.md`` next to the dumps. Keep that report with the upgrade
+record: it is what shows the data arrived intact. The source volume is never
+written to; ``rollback-plan`` prints the way back, and the failed target
+volume stays available for diagnosis. The manual equivalent is the migration
+guide comment on the ``postgis`` service in ``docker-compose.yml``.
+
 Backup obligations
 ==================
 

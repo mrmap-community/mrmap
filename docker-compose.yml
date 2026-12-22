@@ -125,7 +125,13 @@ services:
       timeout: 3s
       retries: 3
       start_period: 20s
-  # migration guide:
+  # migration guide (major version changes, e.g. PostgreSQL 18 -> 19):
+  # The scripted way is `python3 scripts/pg_major_upgrade.py run` (issue #2313):
+  # preflight, backup with a sha256 manifest and per-table row counts, restore into
+  # the new major's fresh volume, and a verify phase that writes the evidence report
+  # (evidence.json / EVIDENCE.md) the release review asks for. The source volume is
+  # never written; `rollback-plan` prints the way back. The manual route below is the
+  # same sequence by hand, kept as the fallback when docker compose exec is awkward:
   # 1. backup current db => docker exec -it `container_id` pg_dumpall -U mrmap  > .upgrade_backup.sql
   # 2. call pg_extract script => backend/.bash_scripts/pg_extract.sh .upgrade_backup.sql mrmap >> upgrade_backup_mydb.sql
   # 3. change image definition to higher postgis; change volume source to new location; start container => docker compose up postgis --build

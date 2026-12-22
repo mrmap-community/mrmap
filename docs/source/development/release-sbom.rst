@@ -35,17 +35,35 @@ exactly what they judge today, and nothing may wait on an SBOM to pass or fail.
 What this change delivers
 =========================
 
-This page and its guard are the contract half of the issue: they **relate to
-#1973 and do not close** it, and the pull request that carries them links the
-issue with ``Related to`` rather than with the ``Closes`` keyword. The
-distinction is not decorum. GitHub closes an issue automatically when a linking
-pull request merges, so a closed #1973 would read to the next maintainer and to
-every later auditor as "release SBOMs ship with the candidates" - a claim no
-released digest supports, because the artifact itself is the half that is
-missing (`What still needs the trusted maintainer path`_). The change class
-follows from the same fact: under :ref:`commit-classification` this is a
-``docs(release)`` change, not a ``fix``, since nothing here alters what an
-image carries.
+What ships here is the contract half of the issue: this page and the guard under
+`release-sbom-guard`_. It changes no image and produces no document. The
+artifact half - a generator that reads the pushed candidate digest and a signed
+attestation bound to it - is the half no documentation change can deliver, and
+it is still missing (`What still needs the trusted maintainer path`_).
+
+Whether the issue closes is not this page's decision, and it is not one an agent
+edit can make either. GitHub closes an issue from the metadata of the pull
+request, which a maintainer owns: its title, the messages of its commits, the
+linking keyword of its description. None of that is readable from a checkout and
+none of it is correctable once a branch is open for review, so this page states
+nothing about the keyword the pull request carrying it uses and claims no change
+class for itself. An earlier revision asserted both about its own pull request;
+a sentence no reviewer can check is the very failure the guard below exists to
+catch, wherever it is written. What is verifiable offline - and therefore what
+the guard holds - is the record itself: while no build generates, no document an
+operator reads may state that a release carries an SBOM, the title of the
+change's own commit may not hand the issue to a closing keyword, and the closing
+decision is named here as a maintainer's instead of taken here:
+
+**Before a pull request carrying this page merges, a maintainer makes sure its
+description does not hand the issue to a closing keyword.** GitHub shuts the
+issue the moment a linking pull request merges, so an unchecked keyword leaves a
+closed security deliverable of epic #1959 whose only artifact is prose, and the
+next auditor reads SBOM coverage no released digest supports. Keeping the issue
+open until the artifact exists is a decision of that metadata, not of a file in
+this repository. The class of the change is chosen the same way, from
+:ref:`commit-classification`: a change whose artifact is missing has no claim on
+a class that asserts one.
 
 The criteria of the issue that stay open, in one place so the issue has a
 target while it stays open:
@@ -213,14 +231,19 @@ in that suite - and holds:
   create`` naming a tag - so a companion SBOM job cannot become a second writer
   of a stable name;
 * **while generation is off** (the state today): the page carries its pending
-  notice and its scope statement out loud - it relates to the issue and does not
-  close it - no build names an SBOM predicate or document it does not produce,
-  and no document an operator reads states that a release carries an SBOM or
-  records the issue as delivered. That scan is the whole documentation surface,
-  not two pages: every ``.rst`` and ``.md`` under ``docs/source`` plus
-  ``CHANGELOG.md``, which is the text the promotion turns into a release's
-  notes. A negated sentence of the honest kind - "no SBOM is published yet" -
-  is the state of the world and stays;
+  notice and hands the closing decision to a maintainer out loud, and it makes no
+  claim about the pull request metadata that decision lives in; no build names an
+  SBOM predicate or document it does not produce, no document an operator reads
+  states that a release carries an SBOM or records the issue as delivered, and no
+  commit message of the change hands the issue to a closing keyword. The
+  documentation scan is the whole documentation surface, not two pages: every
+  ``.rst`` and ``.md`` under ``docs/source`` plus ``CHANGELOG.md``, which is the
+  text the promotion turns into a release's notes. A negated sentence of the
+  honest kind - "no SBOM is published yet" - is the state of the world and stays.
+  The other half is read where it is actually written: the guard takes the head
+  commit's own subject from ``git log``, since that is the line GitHub turns into
+  a closing keyword, and it reports the check as not seen rather than as passed
+  on a checkout without git;
 * **once generation is on**: the pending notice must be gone in the same change,
   each build attests a CycloneDX/SPDX predicate with ``subject-digest`` bound to
   the digest it pushed - the SLSA provenance attestation that is already there
@@ -238,12 +261,14 @@ against mutated copies of the workflow. The violations that must go red:
 ``sbom: true`` with no SBOM predicate, a companion job running ``oras push``,
 ``crane cp`` onto ``:latest``, ``docker push`` or a tagged ``imagetools
 create``, a surviving pending notice, a generator line that is pulled by a
-mutable tag or only says the word "digest", a page that drops its scope
-statement, a documentation or release-notes page that states a release carries
-an SBOM, and one that reports the issue as delivered. The allowed paths that
+mutable tag or only says the word "digest", a page that drops its handoff of the
+closing decision to a maintainer, a page that states which linking keyword its
+own pull request carries, a commit message that hands the issue to a closing
+keyword, a documentation or release-notes page that states a release carries an
+SBOM, and one that reports the issue as delivered. The allowed paths that
 must stay green: a pinned CLI generator plus a digest-bound predicate, the same
 predicate on the BuildKit native switch, an ``imagetools create`` that names no
-tag, a Trivy scan of the candidate digest, the scope sentence itself, and the
+tag, a Trivy scan of the candidate digest, the handoff sentence itself, and the
 negated sentences the neighbouring pages carry today.
 
 The pairing of page and workflow is the point: the checks go red if either side
@@ -273,9 +298,11 @@ patch has to:
    ``gh attestation download`` with an SBOM document.
 
 Until 1 to 4 exist on a released digest, #1973 stays open with the criteria of
-`What this change delivers`_ listed on it. A page and a guard are not the
-artifact: no documentation change of any size can complete the issue, and the
-pull request that writes one relates to it instead.
+`What this change delivers`_ listed on it. The pull request that carries this
+page, or any part of it, keeps a closing keyword out of its description until
+then: the maintainer's step, and the mirror of 5, which no guard can take in
+someone else's place. A page and a guard are not the artifact - no documentation
+change of any size can complete the issue.
 
 Acceptance beyond the offline guard stays CI's, honestly: that the generator
 runs on the real candidate, that the attestation verifies against the pushed

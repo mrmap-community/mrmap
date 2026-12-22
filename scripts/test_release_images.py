@@ -1081,6 +1081,52 @@ ISSUE_DELIVERED = re.compile(
     r"(?:complete|completed|delivered|done|implemented|shipped|merged|live)\b",
     re.I)
 
+# GitHub's own closing keywords, applied to the head commit's subject — the line
+# GitHub obeys. The documentation scan above reaches every page an operator
+# reads, but the half of the record that closes an issue is written in commit
+# titles and pull request metadata, and a title of `fixes #1973` while no build
+# generates closes a security deliverable with no artifact behind it (#1973
+# review, P1). Deliberately narrow: the keyword has to sit directly in front of
+# the reference, so a conventional-commit type in front of a colon is not read as
+# a closing claim.
+CLOSING_KEYWORD = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#1973\b", re.I)
+
+# What the page owes instead of describing metadata it cannot read: the closing
+# decision named as the maintainer's, in the same breath as the keyword that
+# carries it (#1973 review, P1).
+CLOSING_HANDOFF = re.compile(
+    r"\bmaintainer\b[^.]{0,200}\b(?:closing|linking) keyword\b"
+    r"|\b(?:closing|linking) keyword\b[^.]{0,200}\bmaintainer\b", re.I)
+
+# The form that must not come back: a page that states which linking keyword or
+# change class the pull request carrying it uses. Title, commits and description
+# are human-owned metadata, no checkout can read them, and an unverified sentence
+# about them ships an untruth inside the deliverable it describes (#1973 reviews,
+# P1). The honest page hands that decision over instead of exercising it. The
+# class form deliberately ends at the closing markup: the page mentions the
+# classes it does not take, and only a sentence that claims one — "is a
+# ``docs(release)``" — is a statement about metadata nobody here can read.
+PR_LINK_CLAIM = re.compile(
+    r"\b(?:links?|linked|linking)\b[^.]{0,80}(?:``)?related to(?:``)?\b"
+    r"|\bis a\b[^.]{0,40}``(?:docs\(release\)|docs|fix)``", re.I)
+
+
+def head_commit_subject() -> str:
+    """The subject of the checked-out head commit, "" where there is no git.
+
+    Only the first line: that is the line whose closing keyword GitHub obeys, and
+    reading the whole body would let a quoted merge summary decide a check about
+    the change itself. A caller reports "" as not seen, never as passed.
+    """
+    try:
+        answer = subprocess.run(
+            ["git", "log", "-1", "--format=%s", "--no-show-signature"],
+            cwd=ROOT, capture_output=True, text=True, timeout=15)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    return answer.stdout.strip() if answer.returncode == 0 else ""
+
 
 def operator_docs() -> list:
     """Every document an operator or auditor reads about a release, as
@@ -1112,7 +1158,8 @@ def tag_writing_lines(code: str) -> list:
 
 
 def sbom_checks(recorder=check, workflow_text: str | None = None,
-                page: str | None = None, docs: list | None = None) -> bool:
+                page: str | None = None, docs: list | None = None,
+                commit_message: str | None = None) -> bool:
     """The SBOM pairing of workflow and documentation (#1973, epic #1959).
 
     The generating half of this feature lives in the protected workflow and
@@ -1126,9 +1173,9 @@ def sbom_checks(recorder=check, workflow_text: str | None = None,
     branch against mutated fixtures, because nothing in the repository exercises
     it today.
 
-    `workflow_text`, `page` and `docs` are the fixture seam; `recorder` lets a
-    caller judge the guard without reporting a synthetic workflow as the real
-    one.
+    `workflow_text`, `page`, `docs` and `commit_message` are the fixture seam;
+    `recorder` lets a caller judge the guard without reporting a synthetic
+    workflow as the real one.
     """
     recorder.log("\n--- release SBOMs (#1973) ---")
     text = read(WORKFLOW) if workflow_text is None else workflow_text
@@ -1185,13 +1232,20 @@ def sbom_checks(recorder=check, workflow_text: str | None = None,
                      "predicate)")
         recorder("while generation is off the page carries its pending notice",
                  "not yet wired" in lowered and "sbom: false" in page)
-        # The scope of the change that owns this page: it relates to the issue
-        # and says so. Without this the half-delivered issue is only honest
-        # inside the page's prose, while the pull request and the issue tracker
-        # can still record the deliverable as complete (review, P1).
-        recorder("while generation is off the page relates to #1973 instead of closing it",
-                 "relate to #1973" in flat and "do not close" in flat
-                 and "``Related to``" in page)
+        # The scope of the change that owns this page, stated as far as a checkout
+        # can verify it: the page hands the closing decision to the maintainer who
+        # owns the pull request's metadata, and it does not describe that metadata
+        # as though it had read it. A sentence naming the keyword or the class the
+        # carrying pull request uses is unverifiable from here and false the
+        # moment the metadata differs from it, while a page that says nothing about
+        # the closing at all leaves the half-delivered issue honest nowhere but in
+        # its own prose (review, P1).
+        recorder("while generation is off the page hands the closing decision"
+                 " to a maintainer", bool(CLOSING_HANDOFF.search(flat)))
+        asserted = PR_LINK_CLAIM.search(flat)
+        recorder("while generation is off the page describes no pull request"
+                 " metadata it cannot read", not asserted,
+                 asserted.group(0) if asserted else "")
         recorder("while generation is off the page lists what still stays open",
                  "stays open" in flat and "#1971" in page)
         claimed = [line.strip() for line in code.splitlines()
@@ -1209,6 +1263,21 @@ def sbom_checks(recorder=check, workflow_text: str | None = None,
                      for line in text.splitlines() if ISSUE_DELIVERED.search(line)]
         recorder("while generation is off no documentation or release note records"
                  " #1973 as delivered", not delivered, str(delivered[:3]))
+        # The other half of the same record is not written in a file: the head
+        # commit's subject is the line GitHub turns into a closing keyword, so a
+        # title that hands the issue over while the artifact is missing closes a
+        # security deliverable of the epic on the strength of prose alone. Where
+        # the checkout has no git to ask, the check says so instead of passing.
+        if commit_message is None:
+            commit_message = head_commit_subject()
+        if commit_message:
+            titles = [line.strip() for line in commit_message.splitlines()
+                      if CLOSING_KEYWORD.search(line)]
+            recorder("while generation is off no commit title hands #1973 to a"
+                     " closing keyword", not titles, str(titles))
+        else:
+            recorder.log("      SKIP  commit title check (no head commit subject:"
+                         " this checkout has no git history to read)")
         return False
 
     # Activated contract: a build has started generating, so the whole pairing
@@ -1316,18 +1385,21 @@ def companion_job(name: str, command: str) -> str:
 """
 
 
-# The page in the honest off state — pending notice and scope sentence — so a
-# documentation fixture decides only about the claim it adds itself.
+# The page in the honest off state — pending notice and the closing decision
+# handed to a maintainer — so a documentation fixture decides only about the
+# claim it adds itself.
 PENDING_PAGE = COMPLIANT_PAGE + """
 **Status of this page.** Both builds state ``sbom: false``, so the publishing
 half of this contract is **not yet wired** and no document travels with a
 released digest.
 
-These pages relate to #1973 and do not close it: the pull request links the
-issue with ``Related to``, never with a closing keyword. #1973 stays open until
-a digest answers ``gh attestation download`` with a document, with #1971's
-inventory decision outstanding.
+Before this pull request merges, a maintainer makes sure its description does not hand the issue to a closing keyword. #1973 stays open until a digest answers ``gh attestation download`` with a document, with #1971's inventory decision outstanding.
 """
+
+# What the head commit's subject looks like while the artifact is missing: the
+# issue is cited, never handed to a keyword GitHub would obey. The commit-title
+# fixtures need it, and so does every fixture that is not about the title itself.
+CLEAN_TITLE = "docs(release): state the SBOM contract of a released digest"
 
 # What an honest neighbour page says about the same digest. The negated forms
 # are the state of the world, so the scan may not report them (#1973 review, P1).
@@ -1440,7 +1512,8 @@ def sbom_guard_selftests() -> None:
     ]
     for label, workflow_text, page, activates, expected in fixtures:
         recorder = CheckRecorder(quiet=True)
-        generating = sbom_checks(recorder, workflow_text=workflow_text, page=page)
+        generating = sbom_checks(recorder, workflow_text=workflow_text,
+                                 page=page, commit_message=CLEAN_TITLE)
         # Every expected verdict must appear and nothing else may fail. A check
         # reported per build job names both jobs, so it counts as one verdict.
         missed = [needle for needle in expected
@@ -1454,10 +1527,11 @@ def sbom_guard_selftests() -> None:
 
     # The same for the documentation half: while no build generates, the record
     # a reader trusts — any page of the docs, and CHANGELOG.md as the source of
-    # a release's notes — may not describe the deliverable as shipped. These
-    # fixtures are the mutations that the last review found unguarded: a page
-    # that closes the issue in prose, and a page that loses the sentence saying
-    # this change only relates to it.
+    # a release's notes — may not describe the deliverable as shipped. And the
+    # page may not describe what it cannot read. These fixtures are the
+    # mutations the reviews found unguarded: a page that closes the issue in
+    # prose, one that drops the maintainer's closing decision, and one that
+    # states the linking keyword or class of its own pull request.
     doc_fixtures = [
         # label, docs, page, expected failing check substrings
         ("the honest off state of page and documentation stays green",
@@ -1481,20 +1555,59 @@ def sbom_guard_selftests() -> None:
            "As of this release #1973 is delivered: candidates carry the"
            " documents.\n")],
          PENDING_PAGE, ["records #1973 as delivered"]),
-        ("a page that drops its relate-not-close sentence goes red",
+        ("a page that drops the maintainer's closing decision goes red",
          [("docs/source/development/versioned-images.rst", HONEST_DOC)],
-         PENDING_PAGE.replace("relate to #1973 and do not close it",
-                              "extend the epic"),
-         ["relates to #1973 instead of closing it"]),
+         PENDING_PAGE.replace(
+             "a maintainer makes sure its description does not hand the issue"
+             " to a closing keyword", "the epic continues"),
+         ["hands the closing decision"]),
+        ("a page stating which linking keyword its own pull request uses goes"
+         " red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE + "\\nThe pull request links the issue with ``Related"
+         " to``, never with a closing keyword.\\n",
+         ["describes no pull request metadata"]),
+        ("a page claiming a change class for itself goes red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE + "\\nUnder commit classification this is a"
+         " ``docs(release)`` change, not a ``fix``.\\n",
+         ["describes no pull request metadata"]),
         ("a page that drops its open-criteria list goes red",
          [("docs/source/development/versioned-images.rst", HONEST_DOC)],
-         PENDING_PAGE.replace("#1973 stays open until\na digest answers",
+         PENDING_PAGE.replace("#1973 stays open until a digest answers",
                               "a digest answers"),
          ["lists what still stays open"]),
     ]
     for label, docs, page, expected in doc_fixtures:
         recorder = CheckRecorder(quiet=True)
-        sbom_checks(recorder, workflow_text=base, page=page, docs=docs)
+        sbom_checks(recorder, workflow_text=base, page=page, docs=docs,
+                    commit_message=CLEAN_TITLE)
+        missed = [needle for needle in expected
+                  if not any(needle in name for name in recorder.failures)]
+        extra = [name for name in recorder.failures
+                 if not any(needle in name for needle in expected)]
+        check(label, not missed and not extra,
+              f"expected={expected} missed={missed} unexpected={extra}")
+
+    # The half of the record that closes an issue is not in a file at all: the
+    # head commit's subject is the line GitHub turns into a closing keyword. It
+    # is decided like everything else here — by a fixture that mutates it — and
+    # a title that only cites the issue must stay green, so the guard cannot
+    # become a convention check on commit messages (#1973 review, P1).
+    title_fixtures = [
+        ("a commit title that hands #1973 to a closing keyword goes red",
+         "fix: address #1973 and closes #1973 in the docs",
+         ["hands #1973 to a closing keyword"]),
+        ("a commit title that fixes the issue by number goes red",
+         "Fixes #1973", ["hands #1973 to a closing keyword"]),
+        ("a commit title that only cites the issue stays green",
+         CLEAN_TITLE, []),
+    ]
+    for label, title, expected in title_fixtures:
+        recorder = CheckRecorder(quiet=True)
+        sbom_checks(recorder, workflow_text=base, page=PENDING_PAGE,
+                    docs=[("docs/source/development/versioned-images.rst",
+                           HONEST_DOC)], commit_message=title)
         missed = [needle for needle in expected
                   if not any(needle in name for name in recorder.failures)]
         extra = [name for name in recorder.failures

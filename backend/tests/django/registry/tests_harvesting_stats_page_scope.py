@@ -15,6 +15,7 @@ cluded - and the numbers stay the ones the unbounded aggregation answered, with
 the whole table read exactly once per request (#885) and the detail of a run
 untouched (#1037).
 """
+import re
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model

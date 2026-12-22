@@ -136,6 +136,7 @@ class Migration(migrations.Migration):
                 ('active', models.BooleanField(default=True, help_text='should a viewer offer this operation?', verbose_name='active')),
                 ('sort_order', models.IntegerField(default=0, help_text='the order of this operation within its offering.', verbose_name='sort order')),
                 ('offering', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='operations', related_query_name='operation', to='registry.mapcontextoffering')),
+                ('selection_layer', models.ForeignKey(blank=True, help_text='the registered layer whose records answer this operation, when the offering selects a layer other than the one the entry renders. Null when the operation selects nothing or repeats the entry\'s own layer.', null=True, on_delete=django.db.models.deletion.PROTECT, related_name='map_context_operations', related_query_name='map_context_operation', to='registry.layer', verbose_name='selection layer')),
             ],
             options={
                 'ordering': ['sort_order', 'pk'],
@@ -162,6 +163,7 @@ class Migration(migrations.Migration):
                 ('history_type', models.CharField(choices=[('+', 'Created'), ('~', 'Changed'), ('-', 'Deleted')], max_length=1)),
                 ('history_user', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='+', to=settings.AUTH_USER_MODEL)),
                 ('offering', models.ForeignKey(blank=True, db_constraint=False, null=True, on_delete=django.db.models.deletion.DO_NOTHING, related_name='+', related_query_name='operation', to='registry.mapcontextoffering')),
+                ('selection_layer', models.ForeignKey(blank=True, db_constraint=False, help_text='the registered layer whose records answer this operation, when the offering selects a layer other than the one the entry renders. Null when the operation selects nothing or repeats the entry\'s own layer.', null=True, on_delete=django.db.models.deletion.DO_NOTHING, related_name='+', related_query_name='map_context_operation', to='registry.layer', verbose_name='selection layer')),
                 ('history_relation', models.ForeignKey(db_constraint=False, on_delete=django.db.models.deletion.DO_NOTHING, related_name='change_logs', to='registry.mapcontextoperation')),
             ],
             options={

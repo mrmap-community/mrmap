@@ -4,11 +4,13 @@ One :class:`registry.MapContextEntry` per :class:`registry.MapContextLayer`
 row, mirroring the mptt tree of the map context, the registered records, the
 scale bounds and the style, plus one WMS :class:`registry.MapContextOffering`
 per row that carried a rendering or a selection layer and its ``GetMap`` and
-``GetFeatureInfo`` operations with the persisted ``active`` flags. The
-``href``s of those operations are not snapshotted: the urls of a registered
-record stay derived from the record itself, so the migration must not turn a
-point in time into an authoritative attribute. The audit chain travels with
-every entry by copying the historical rows of its legacy row.
+``GetFeatureInfo`` operations with the persisted ``active`` flags. The record
+a row selected is kept on the ``GetFeatureInfo`` operation which answers it,
+so a row which rendered one layer and selected another loses neither
+binding. The ``href``s of those operations are not snapshotted: the urls of a
+registered record stay derived from the record itself, so the migration must
+not turn a point in time into an authoritative attribute. The audit chain
+travels with every entry by copying the historical rows of its legacy row.
 """
 from django.db import migrations
 
@@ -109,6 +111,13 @@ def backfill_map_context_entries(apps, schema_editor):
                 operation_token=OGCOperationEnum.GET_FEATURE_INFO.label,
                 method=int(HttpMethodEnum.GET),
                 method_token=HttpMethodEnum.GET.label,
+                # the selected record is a binding of its own: it is kept on
+                # the operation which answers it and only dropped when it is
+                # the record the entry already names, so no reference is
+                # invented twice
+                selection_layer_id=(
+                    None if legacy.selection_layer_id == legacy.rendering_layer_id
+                    else legacy.selection_layer_id),
                 active=legacy.selection_active,
                 sort_order=sort_order,
             )

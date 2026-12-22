@@ -3026,22 +3026,37 @@ msgstr ""
 "Attribute dieses Angebots, die ein Importeur nicht erkannt hat, "
 "unverändert gespeichert, damit sie beim Export zurückgegeben werden."
 
-#: registry/models/mapcontext.py:697 registry/models/security.py:193
+#: registry/models/mapcontext.py:701
+msgid "selection layer"
+msgstr "Selektionsebene"
+
+#: registry/models/mapcontext.py:703
+msgid ""
+"the registered layer whose records answer this operation, when the offering "
+"selects a layer other than the one the entry renders. Null when the "
+"operation selects nothing or repeats the entry's own layer."
+msgstr ""
+"die registrierte Karte (Layer), deren Datensätze diese Operation "
+"beantwortet, wenn das Angebot eine andere Karte selektiert als die, die "
+"der Eintrag rendert. Null, wenn die Operation nichts selektiert oder "
+"dieselbe Karte wie der Eintrag selbst."
+
+#: registry/models/mapcontext.py:711 registry/models/security.py:193
 #: registry/models/security.py:205 registry/models/service.py:599
 #: registry/serializers/scheduling.py:108
 msgid "operation"
 msgstr "Erlaubte Bereiche"
 
 
-#: registry/models/mapcontext.py:698
+#: registry/models/mapcontext.py:712
 msgid "the recognized name of this operation, if any."
 msgstr "der erkannte Name dieser Operation, falls vorhanden."
 
-#: registry/models/mapcontext.py:701
+#: registry/models/mapcontext.py:715
 msgid "operation token"
 msgstr "Operationskennung"
 
-#: registry/models/mapcontext.py:703
+#: registry/models/mapcontext.py:717
 msgid ""
 "the exact operation name this operation was stored with, even when it is not "
 "a known OGC operation."
@@ -3049,28 +3064,28 @@ msgstr ""
 "der exakte Operationsname, mit dem diese Operation gespeichert wurde, "
 "auch wenn er keine bekannte OGC-Operation ist."
 
-#: registry/models/mapcontext.py:709
+#: registry/models/mapcontext.py:723
 msgid "method"
 msgstr "Methode"
 
-#: registry/models/mapcontext.py:710
+#: registry/models/mapcontext.py:724
 msgid "the recognized http method of this operation, if any."
 msgstr "die erkannte HTTP-Methode dieser Operation, falls vorhanden."
 
-#: registry/models/mapcontext.py:713
+#: registry/models/mapcontext.py:727
 msgid "method token"
 msgstr "Methodenkennung"
 
-#: registry/models/mapcontext.py:715
+#: registry/models/mapcontext.py:729
 msgid "the exact http method this operation was stored with."
 msgstr ""
 "die exakte HTTP-Methode, mit der diese Operation gespeichert wurde."
 
-#: registry/models/mapcontext.py:720
+#: registry/models/mapcontext.py:734
 msgid "href"
 msgstr "href"
 
-#: registry/models/mapcontext.py:722
+#: registry/models/mapcontext.py:736
 msgid ""
 "the operation url as the offering addresses it. Empty for operations of "
 "registered records, whose url is derived from the record at export time."
@@ -3079,38 +3094,38 @@ msgstr ""
 "Operationen registrierter Dokumente, deren URL beim Export aus dem "
 "Dokument abgeleitet wird."
 
-#: registry/models/mapcontext.py:729
+#: registry/models/mapcontext.py:743
 msgid "type"
 msgstr "Typ"
 
-#: registry/models/mapcontext.py:730
+#: registry/models/mapcontext.py:744
 msgid "the media type this operation answers with."
 msgstr "der Medientyp, mit dem diese Operation antwortet."
 
-#: registry/models/mapcontext.py:734
+#: registry/models/mapcontext.py:748
 msgid "params"
 msgstr "Parameter"
 
-#: registry/models/mapcontext.py:735
+#: registry/models/mapcontext.py:749
 msgid "additional query parameters of this operation."
 msgstr "zusätzliche Query-Parameter dieser Operation."
 
-#: registry/models/mapcontext.py:740
+#: registry/models/mapcontext.py:754
 msgid "headers"
 msgstr "Header"
 
-#: registry/models/mapcontext.py:742
+#: registry/models/mapcontext.py:756
 msgid ""
 "safe header attributes of this operation. Credential headers are rejected."
 msgstr ""
 "sichere Header-Attribute dieser Operation. Header mit Zugangsdaten "
 "werden abgelehnt."
 
-#: registry/models/mapcontext.py:747
+#: registry/models/mapcontext.py:761
 msgid "content"
 msgstr "Inhalt"
 
-#: registry/models/mapcontext.py:749
+#: registry/models/mapcontext.py:763
 msgid ""
 "the inline content of this operation or its reference as imported, e.g. the "
 "``via`` link of a by-reference content."
@@ -3119,19 +3134,19 @@ msgstr ""
 "importiert, z. B. der ``via``-Link eines extern referenzierten "
 "Inhalts."
 
-#: registry/models/mapcontext.py:753
+#: registry/models/mapcontext.py:767
 msgid "active"
 msgstr "aktiv"
 
-#: registry/models/mapcontext.py:754
+#: registry/models/mapcontext.py:768
 msgid "should a viewer offer this operation?"
 msgstr "Soll ein Viewer diese Operation anbieten?"
 
-#: registry/models/mapcontext.py:757
+#: registry/models/mapcontext.py:771
 msgid "sort order"
 msgstr "Sortierreihenfolge"
 
-#: registry/models/mapcontext.py:758
+#: registry/models/mapcontext.py:772
 msgid "the order of this operation within its offering."
 msgstr "die Reihenfolge dieser Operation innerhalb ihres Angebots."
 

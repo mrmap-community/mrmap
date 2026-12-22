@@ -4,7 +4,8 @@ Migration ``0067`` mirrors every ``MapContextLayer`` row into a generic
 :class:`registry.MapContextEntry` with its place in the mptt tree, the
 registered records, the scale bounds and the audit chain, and gives each row
 which rendered or selected something one WMS offering with its ``GetMap`` and
-``GetFeatureInfo`` operations and their ``active`` flags. A row lost on the
+``GetFeatureInfo`` operations, their ``active`` flags and, on the operation
+which answers a query, the record that was selected for it. A row lost on the
 way, a flag flipped or a historical row left behind is a silent loss of the
 map context a deployment published before the entries existed, so this test
 travels the real ``MigrationExecutor`` back to the schema revision, loads the
@@ -55,11 +56,13 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
 
     The snapshot is the fixture of the map context tests: two contexts with
     eleven rows in two trees, most of them folders, plus the history rows of
-    two of them. Before the forward migration two rows are widened over what
-    the fixture holds: row 1 renders one layer and selects another one whose
-    selection is switched off, and row 3 selects a layer alone - the shapes
-    the backfill must answer with an offering, with one operation and with the
-    flags the legacy row carries.
+    two of them. Before the forward migration three rows are widened over
+    what the fixture holds: row 1 renders one layer and selects another one
+    whose selection is switched off, row 2 renders and selects the same layer
+    and row 3 selects a layer alone - the shapes the backfill must answer
+    with an offering, with one operation, with the flags the legacy row
+    carries and with the selected record kept on the operation which answers
+    it.
     """
 
     def setUp(self):
@@ -84,6 +87,9 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
             layer_style_id=STYLE,
             layer_scale_min=1000.0,
             layer_scale_max=25000.0)
+        MapContextLayer.objects.filter(pk=2).update(
+            rendering_layer_id=RENDERED_LAYER,
+            selection_layer_id=RENDERED_LAYER)
         MapContextLayer.objects.filter(pk=3).update(
             selection_layer_id=SELECTED_LAYER,
             selection_active=True)
@@ -154,20 +160,23 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
     def test_offerings_and_operations_carry_the_legacy_bindings(self):
         """A row which rendered or selected something gets its WMS offering
         back with the operations of the legacy semantics, the ``active``
-        flags of the legacy row and no frozen ``href``; a folder stays
-        without an offering"""
+        flags of the legacy row and no frozen ``href``; the record the row
+        selected answers from the ``GetFeatureInfo`` operation which derives
+        its url from it, so a row which rendered one layer and selected
+        another loses neither binding; a folder stays without an offering"""
         legacy_rows = self.legacy_snapshot()
         self.migrate_forward()
 
         rendered = self.entry_of(legacy_rows[1])
+        same = self.entry_of(legacy_rows[2])
         selection_only = self.entry_of(legacy_rows[3])
         self.assertEqual(
-            MapContextOffering.objects.count(), 2,
+            MapContextOffering.objects.count(), 3,
             "a row without a bound record got an offering, or a row which "
             "rendered or selected lost its one")
 
         for entry in MapContextEntry.objects.all():
-            if entry.pk not in (rendered.pk, selection_only.pk):
+            if entry.pk not in (rendered.pk, same.pk, selection_only.pk):
                 self.assertEqual(list(entry.offerings.all()), [],
                                  f"the folder {entry.title} got an offering")
 
@@ -193,12 +202,37 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
         self.assertEqual(operations[0].operation, int(OGCOperationEnum.GET_MAP))
         self.assertEqual(operations[1].operation,
                          int(OGCOperationEnum.GET_FEATURE_INFO))
+        # the row rendered one layer and selected another: the entry keeps
+        # the rendering record and the selected one travels on the operation
+        # which answers the query - both bindings are recoverable
+        self.assertEqual(rendered.layer_id, uuid.UUID(RENDERED_LAYER))
+        self.assertIsNone(
+            operations[0].selection_layer_id,
+            "the rendering operation invented a selection binding")
+        self.assertEqual(
+            operations[1].selection_layer_id, uuid.UUID(SELECTED_LAYER),
+            "the selected record of the widened row was lost on the way "
+            "into the GetFeatureInfo operation")
+
+        # rendering and selection bound the same record: the entry already
+        # names it, so exactly one reference is stored and no duplicate
+        self.assertEqual(same.layer_id, uuid.UUID(RENDERED_LAYER))
+        self.assertEqual(
+            [(op.operation_token, op.selection_layer_id)
+             for op in same.offerings.get().operations.all()],
+            [('GetMap', None), ('GetFeatureInfo', None)],
+            "the record bound for rendering and selection alike was "
+            "referenced twice")
 
         offering = selection_only.offerings.get()
         self.assertEqual(offering.style_id, None)
         operation = offering.operations.get()
         self.assertEqual(operation.operation_token, 'GetFeatureInfo')
         self.assertTrue(operation.active)
+        self.assertEqual(
+            operation.selection_layer_id, uuid.UUID(SELECTED_LAYER),
+            "the selected record of the selection-only row was lost on the "
+            "way into the GetFeatureInfo operation")
 
     def test_the_audit_chain_travels_with_the_entry(self):
         """The historical rows of a legacy row answer from the entry which

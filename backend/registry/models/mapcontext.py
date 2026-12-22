@@ -683,13 +683,27 @@ class MapContextOperation(models.Model):
     The recognized operation and method are persisted through the shared
     service enums; the original protocol tokens travel in ``operation_token``
     and ``method_token``, so values the enums do not know survive a round
-    trip. ``headers`` is validated to never persist credential material.
+    trip. ``headers`` is validated to never persist credential material, on
+    the ordinary write path as well as through ``full_clean()``.
     """
     offering = models.ForeignKey(
         to=MapContextOffering,
         on_delete=models.CASCADE,
         related_name="operations",
         related_query_name="operation")
+    selection_layer = models.ForeignKey(
+        to=Layer,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="map_context_operations",
+        related_query_name="map_context_operation",
+        verbose_name=_("selection layer"),
+        help_text=_(
+            "the registered layer whose records answer this operation, when "
+            "the offering selects a layer other than the one the entry "
+            "renders. Null when the operation selects nothing or repeats "
+            "the entry's own layer."))
     operation = models.IntegerField(
         choices=OGCOperationEnum.choices,
         null=True,
@@ -767,3 +781,9 @@ class MapContextOperation(models.Model):
 
     def __str__(self):
         return f"{self.operation_token} ({self.method_token})"
+
+    def save(self, *args, **kwargs):
+        # the header redaction rule must hold on the plain ORM write path,
+        # not only where a form calls full_clean() (#1283)
+        self.full_clean()
+        return super(MapContextOperation, self).save(*args, **kwargs)

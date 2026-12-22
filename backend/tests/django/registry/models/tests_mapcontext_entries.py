@@ -17,6 +17,8 @@ from django.db import DatabaseError, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 
+from mptt2.models import Tree
+
 from registry.enums.mapcontext import OWSOfferingTypeEnum
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
 from registry.models.mapcontext import (
@@ -25,8 +27,8 @@ from registry.models.mapcontext import (
     MapContextOffering,
     MapContextOperation,
 )
-from registry.models.metadata import Style
-from registry.models.service import Layer
+from registry.models.metadata import MetadataContact, Style
+from registry.models.service import Layer, WebMapService
 
 # rows of test_wms.json this suite binds
 LAYER = '226e655b-b6cd-48a4-95e2-8bfe1c933790'
@@ -183,6 +185,41 @@ class MapContextEntryRoundTripTests(TestCase):
              for op in reopened_wfs.operations.all()],
             [('GetFeature', 'Post', {'count': 1000})])
 
+    def test_the_selection_layer_of_an_operation_is_bound_and_protected(self):
+        """The record a ``GetFeatureInfo`` operation answers from is a
+        registered record of its own: it survives save/reopen with its stable
+        id, cannot be deleted while the operation names it, and nothing else
+        about the operation row is lost on the way (#1283). The record is
+        created for this test alone, so it is the operation's own binding -
+        not a fixture reference - which refuses the deletion."""
+        contact = MetadataContact.objects.create(name='selection contact')
+        service = WebMapService.objects.create(
+            title='selection wms', version=130, origin=1,
+            service_url='https://example.org/wms/selection',
+            metadata_contact=contact, service_contact=contact)
+        queried = Layer.objects.create(
+            service=service, title='queried', identifier='queried-layer',
+            mptt_tree=Tree.objects.create(), mptt_lft=1, mptt_rgt=2,
+            mptt_depth=0)
+        entry = self.add_entry(title='selected', layer_id=LAYER)
+        offering = MapContextOffering.objects.create(
+            entry=entry,
+            offering_type=int(OWSOfferingTypeEnum.WMS),
+            offering_type_token=OWSOfferingTypeEnum.WMS.label)
+        operation = MapContextOperation.objects.create(
+            offering=offering,
+            operation=int(OGCOperationEnum.GET_FEATURE_INFO),
+            operation_token='GetFeatureInfo',
+            method=int(HttpMethodEnum.GET),
+            method_token='Get',
+            selection_layer_id=queried.pk)
+
+        reopened = MapContextOperation.objects.get(pk=operation.pk)
+        self.assertEqual(reopened.selection_layer_id, queried.pk)
+        self.assertEqual(reopened.operation_token, 'GetFeatureInfo')
+        with self.assertRaises(ProtectedError):
+            queried.delete()
+
     def test_a_folder_entry_needs_no_source(self):
         """A group of the hierarchy binds no record and names no resource -
         the legacy map contexts are full of these rows and the backfill must
@@ -201,23 +238,47 @@ class MapContextEntryRoundTripTests(TestCase):
     def test_a_credential_header_is_refused(self):
         """No header naming credentials or a proxy hop is persisted with an
         operation (#1281 must not leak secret material through the model),
-        whatever the casing or padding of its name; a safe header passes"""
+        whatever the casing or padding of its name and whatever the write
+        path: ``objects.create`` and ``save()`` refuse it as well as an
+        explicit ``full_clean()``; a safe header passes unchanged"""
+        def sealed_offering():
+            return MapContextOffering.objects.create(
+                entry=self.add_entry(title='sealed'),
+                offering_type=int(OWSOfferingTypeEnum.EXTENSION),
+                offering_type_token='extension')
+
         for name in ('Authorization', 'authorization', ' AuthorIzation ',
                      'Cookie', 'Proxy-Authorization', 'Set-Cookie',
                      'X-Api-Key', 'apikey', 'Proxy-Connection'):
-            operation = MapContextOperation(
-                offering=MapContextOffering.objects.create(
-                    entry=self.add_entry(title='sealed'),
-                    offering_type=int(OWSOfferingTypeEnum.EXTENSION),
-                    offering_type_token='extension'),
-                operation_token='GetMap',
-                method_token='Get',
-                headers={name: 'Bearer super-secret'})
+            offering = sealed_offering()
+            headers = {name: 'Bearer super-secret'}
             with self.subTest(header=name):
                 with self.assertRaises(ValidationError):
-                    operation.full_clean()
+                    MapContextOperation(
+                        offering=offering,
+                        operation_token='GetMap',
+                        method_token='Get',
+                        headers=headers).full_clean()
+                with self.assertRaises(ValidationError):
+                    MapContextOperation.objects.create(
+                        offering=offering,
+                        operation_token='GetMap',
+                        method_token='Get',
+                        headers=headers)
+                operation = MapContextOperation(
+                    offering=offering,
+                    operation_token='GetMap',
+                    method_token='Get')
+                operation.headers = headers
+                with self.assertRaises(ValidationError):
+                    operation.save()
+                # the invariant is enforced before the row reaches the
+                # database, so no credential material is stored on the way
+                self.assertFalse(
+                    MapContextOperation.objects.filter(
+                        offering=offering).exists())
 
-        safe = MapContextOperation(
+        safe = MapContextOperation.objects.create(
             offering=MapContextOffering.objects.create(
                 entry=self.add_entry(title='open'),
                 offering_type=int(OWSOfferingTypeEnum.EXTENSION),
@@ -225,7 +286,8 @@ class MapContextEntryRoundTripTests(TestCase):
             operation_token='GetMap',
             method_token='Get',
             headers={'Accept-Language': 'de'})
-        safe.full_clean()
+        safe.refresh_from_db()
+        self.assertEqual(safe.headers, {'Accept-Language': 'de'})
 
     def test_a_known_code_demands_its_own_token(self):
         """The database itself refuses a row which claims a known profile

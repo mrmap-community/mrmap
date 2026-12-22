@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ReadyState } from 'react-use-websocket';
 
-import axios, { AxiosError, AxiosHeaders } from 'axios';
+import axios, { AxiosError, AxiosHeaders, type AxiosRequestConfig } from 'axios';
 import OpenAPIClientAxios, { OpenAPIV3, OpenAPIV3_1 } from 'openapi-client-axios';
 
 import { JsonApiMimeType } from '../jsonapi/types/jsonapi';
@@ -73,8 +73,8 @@ export const API_BASE_URL = apiBaseUrlFrom(
   VITE_API_SCHEMA, VITE_API_BASE_URL, VITE_API_PORT, window.location.origin)
 
 
-const AXIOS_DEFAULTS = {
-  baseURL: API_BASE_URL,  
+export const axiosDefaultsFor = (baseURL: string): AxiosRequestConfig => ({
+  baseURL,
   headers: new AxiosHeaders(
     {
       Accept: JsonApiMimeType,
@@ -87,9 +87,13 @@ const AXIOS_DEFAULTS = {
   // Django reads for state-changing verbs. The names are the backend's
   // `CSRF_COOKIE_NAME`/`CSRF_HEADER_NAME`, so they are spelled once, here.
   withCredentials: true,
+  // Axios passes the resolved request URL here. Trust the configured API
+  // origin even when Vite serves the page from a different port.
+  withXSRFToken: ({ url }) => url !== undefined &&
+    new URL(url, window.location.href).origin === new URL(baseURL).origin,
   xsrfCookieName: 'csrftoken',
   xsrfHeaderName: 'X-CSRFToken',
-}
+})
 
 
 
@@ -196,7 +200,7 @@ export const HttpClientBase = ({ children }: import("react").PropsWithChildren):
 
     new OpenAPIClientAxios({ 
       definition: document, 
-      axiosConfigDefaults: AXIOS_DEFAULTS
+      axiosConfigDefaults: axiosDefaultsFor(API_BASE_URL)
     })
     .init()
     .then((client) => {

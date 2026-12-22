@@ -52,7 +52,7 @@ const WfsMapViewerButton = ({
 }: WfsMapViewerButtonProps): ReactNode => {
   const navigate = useNavigate();
   const { addWFSByUrl, resetContext, owsContext } = useOwsContextBase()
-  const record = useRecordContext(wfsRecord)
+  const record = useRecordContext({ record: wfsRecord })
   const translate = useTranslate()
 
   const [clicked, setClicked] = useState(false)

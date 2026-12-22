@@ -751,3 +751,20 @@ single command is the one above, so the workflow cannot drift from the check.
 There is no second probe script: what a probe once collected is asserted by the
 focused decoded-payload tests of ``backend/tests/django/system/test_telemetry.py``
 and by this stack run, not by a parallel harness.
+
+Integration verification (#1780)
+--------------------------------
+
+``scripts/otel_integration_verification.py`` verifies the integration around those
+checks without reinventing any of them: it inherits the matched protocol, budgets
+and arm content of the #1777 record, defines the off, enabled, unavailable and
+legacy arms as phases and environment of ``scripts/otel_runtime_smoke.py``, reuses
+the privacy proofs of #1779 by name, scans the hot path of ``system/telemetry.py``
+and the install points for synchronous work, and answers the safe default against
+the shipped module. It runs no load and measures nothing itself; the matched
+off/enabled comparison and the live halves belong to an admitted uncontended host
+and to the commands above. Its offline half runs in CI through
+``scripts/check_repo_tooling.sh`` with its own suite
+``scripts/test_otel_verification_1780.py``, and
+``docs/source/development/evidence/observability-1780-verification.json`` records
+what has and has not been verified on the revision it was written on.

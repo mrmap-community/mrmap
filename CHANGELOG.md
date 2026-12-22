@@ -170,6 +170,9 @@ look like one.
 - Removed pycharm run configurations, cause there are outdated and the common development environment is vscode.
 - migrate to docker compose cli plugin v2.x.x
 
+### Migration notes
+- `registry.0066_mapcontext_identifier_mapcontextlayer_iri` (#1282) adds the stable identities of the exported map contexts: `MapContext.identifier`, a uuid4 generated on save and unique over all contexts, and `MapContextLayer.iri`, the entry's identity `<mapcontext identifier>/<group slug>/<entry slug>` unique over all entries, plus the matching columns on the audit tables. Existing rows are backfilled in one transaction, contexts before their entries so an entry reads the identifier its context just got; each audit row copies the identity of the row it reports over `history_relation`, and an audit row whose row was already deleted keeps no identity - the column stays empty for it, since no identity existed when that state was recorded. The audit columns carry no unique constraint on purpose: the audit rows of one row repeat its identity. Nothing to do before the upgrade; a context created before it receives its identifier from the backfill rather than at save time.
+
 ## [0.3.0](https://github.com/mrmap-community/mrmap/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 

@@ -7,7 +7,9 @@ structural facts a build depends on - reachability, include targets,
 cross-references, the pin the build installs from - without running Sphinx, so it
 costs milliseconds and needs neither the docs environment nor network access.
 Building is the docs job's business; this is the part that fails a pull request
-instead of a documentation deployment.
+instead of a documentation deployment. The developer reference of #1599 is held to
+the same standard: its ``autosummary`` targets and its entity relationship
+diagram are claims about the code, and the code is read here to confirm them.
 
 Three of these checks earned their place while #1597 was implemented: an
 ``{include}`` one directory level off, which MyST reports as *file not found*
@@ -25,6 +27,14 @@ with ``-W`` and exits 0 without it, having written its HTML either way. Those
 checks skip out loud when Sphinx is not installed and fail when
 ``MRMAP_DOCS_PYTHON`` names an interpreter that cannot import it.
 
+Two checks came from the #1537 docs job failing while this suite stayed green:
+a relative Markdown link inside an included note, which MyST resolves against
+the *wrapper document's* directory rather than the note's own, and a code fence
+naming a language Pygments has no lexer for, which ``-W`` turns into a build
+failure. Both ask the portal what the build will make of it, so the first is
+about where a link lands and the second runs the pinned toolchain's own
+Pygments over the fences when ``MRMAP_DOCS_PYTHON`` names its interpreter.
+
 Run from the repository root: ``python3 scripts/test_docs_build.py``.
 Exit 0 when every check passes, 1 with the failed ones listed.
 """
@@ -33,11 +43,12 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import posixpath
 import re
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,7 +119,13 @@ def entries_in(block: str) -> list[str]:
         if not stripped or stripped.startswith(":") \
                 or re.match(r"\.\.(\s|$)", stripped):
             continue
-        entries.append(stripped.split(" #")[0].split("<<")[0].strip())
+        entry = stripped.split(" #")[0].split("<<")[0].strip()
+        # Sphinx and MyST accept the ``Title <document>`` spelling, where the
+        # title is decoration and the bracketed target names the page; an
+        # entry read through its title hides the page it links and reports
+        # that page as an orphan.
+        titled = re.fullmatch(r".*\s<([^<>]+)>", entry)
+        entries.append(titled.group(1) if titled else entry)
     return entries
 
 
@@ -122,6 +139,66 @@ def resolve(from_page: Path, entry: str) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+FENCE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<fence>`{3,}|~{3,})[ \t]*"
+                      r"(?P<info>[^\n:]*)$", re.MULTILINE)
+
+
+def fenced(text: str) -> list[tuple[int, int]]:
+    """``(start, end)`` offsets of every fenced code block, fences included.
+
+    A fence opens with the shortest run of backticks or tildes that closes it
+    again at the same indent, so a four-backtick ```` {include} ```` wrapper and
+    the three-backtick blocks nested in it both end where the parser ends them.
+    """
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while True:
+        open_ = FENCE_RE.search(text, pos)
+        if not open_:
+            return spans
+        indent, marks, info = open_.groups()
+        close = re.compile(
+            "^" + "[ ]{%d}" % len(indent) + marks[0] + "{" + str(len(marks)) + "}[ \t]*$",
+            re.MULTILINE)
+        close_ = close.search(text, open_.end())
+        end = close_.end() if close_ else len(text)
+        if info.strip():  # a closing fence carries no language
+            spans.append((open_.start(), end))
+        pos = end if close_ else len(text)
+
+
+def prose(text: str) -> str:
+    """The text with every fenced block's content blanked to newlines."""
+    spans = fenced(text)
+    if not spans:
+        return text
+    out, pos = [], 0
+    for start, end in spans:
+        out.append(text[pos:start])
+        out.append("\n" * text.count("\n", start, end))
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def myst_directive_headings(text: str) -> list[tuple[int, str, str]]:
+    """``(line_number, name, options)`` of every top-level MyST directive.
+
+    Only a heading at column zero counts: the directive parser gives no indent
+    to the state that checks ``name`` after ``{``, so an indented one is literal
+    text - which is what makes a nested ```` ```{eval-rst} ```` inside an
+    include's four-backtick body invisible here, as it is to MyST itself.
+    """
+    headings = []
+    for match in re.finditer(r"^```\s*\{\s*([a-zA-Z][a-zA-Z0-9_-]*)\s*\}"
+                             r"([^\n]*)$", text, re.MULTILINE):
+        if FENCE_RE.match(text, match.start()) is None:
+            continue  # a longer fence - it opens a block this directive lives in
+        headings.append((text.count("\n", 0, match.start()) + 1,
+                         match.group(1), match.group(2)))
+    return headings
 
 
 # ---------------------------------------------------------------- generator ---
@@ -246,6 +323,27 @@ def test_markdown_toctree_entries_are_flush_left() -> None:
           "; ".join(indented))
 
 
+def test_toctree_entries_survive_the_title_url_spelling() -> None:
+    """A ``Title <document>`` entry names the page behind its title.
+
+    Sphinx and MyST accept that spelling, so the extraction the reachability
+    walk is built on has to read the bracketed target through the title and
+    survive the indent the entry may carry with it - an entry read whole
+    resolves to nothing and its page is reported as an orphan.
+    """
+    text = ("```{toctree}\n"
+            ":hidden:\n"
+            "\n"
+            "plain-page\n"
+            "The Titled Page <titled-page>\n"
+            "    An Indented Title <nested/indented-page>\n"
+            "```\n")
+    got = entries_in(blocks(text, "toctree")[0])
+    check("toctree entries read the target through a 'Title <URL>' title",
+          got == ["plain-page", "titled-page", "nested/indented-page"],
+          repr(got))
+
+
 def test_title_adornments_are_long_enough() -> None:
     """A title is adorned by a rule at least as long as the title itself.
 
@@ -316,11 +414,13 @@ def test_doc_references_resolve() -> None:
 
 
 def test_ref_targets_have_a_label() -> None:
-    """Every ``:ref:`` names a label some document defines.
+    """Every ``:ref:`` and ``{ref}`` names a label some document defines.
 
     Labels are written explicitly rather than generated from section titles, so a
     renamed heading cannot break a cross-reference - and a reference to a label
-    that was never written is caught here rather than by a reader.
+    that was never written is caught here rather than by a reader. The MyST
+    spelling of the role arrived with the notes, whose fenced examples quote it
+    as syntax, so fenced blocks are blanked before the scan.
     """
     labels: set[str] = set()
     for page in documents():
@@ -328,9 +428,9 @@ def test_ref_targets_have_a_label() -> None:
         labels |= set(re.findall(r"^\.\.\s+_([^:\s]+):", text, re.MULTILINE))
         labels |= set(re.findall(r"^\(([^)\s]+)\)=$", text, re.MULTILINE))
     broken = []
+    roles = re.compile(r"(?::ref|\{ref\})`([^`<]*)(?:<([^>]*)>)?`")
     for page in documents():
-        for explicit, shorthand in re.findall(
-                r":ref:`([^`<]*)(?:<([^>]*)>)?`", read(page)):
+        for explicit, shorthand in roles.findall(prose(read(page))):
             target = (shorthand or explicit).strip()
             if target and target not in labels:
                 broken.append(f"{page.relative_to(ROOT)} -> {target}")
@@ -381,6 +481,68 @@ def test_local_links_of_the_authored_corpus_resolve() -> None:
           "; ".join(broken))
 
 
+LINK_TARGET_RE = re.compile(r"(?<!!)\[[^][\n]*\]\((?!https?://|mailto:|#)([^)\s]+)")
+
+
+def included_relative_links() -> list[tuple[Path, int, str, Path]]:
+    """``(wrapper, line, target, candidate)`` for every relative link in a note.
+
+    A relative Markdown link inside an included note resolves, in the portal,
+    against the *wrapper document's* directory: MyST hands the link through with
+    the body and Sphinx's std domain resolves it relative to the document being
+    read - which is why ``docs/architecture.md`` may link ``metadata-identity.md``
+    flatly through ``design/architecture.md`` while the same relative form aimed
+    at the agent reference warned in the #1537 build. ``:relative-docs:`` steers
+    only ``{doc}``-style targets, not these links.
+    """
+    found = []
+    for wrapper in documents(SOURCE):
+        for line, name, options in myst_directive_headings(read(wrapper)):
+            if name != "include" or "parser=md" in options:
+                continue  # included RST resolves relative to itself
+            target = options.strip().split("#", 1)[0]
+            if not target:
+                continue
+            note = (wrapper.parent / target).resolve()
+            if not note.is_file() or SOURCE in note.parents:
+                continue  # generated portal content already resolves in place
+            masked = prose(read(note))  # keeps line numbers: spans blank to newlines
+            for number, link_line in enumerate(masked.splitlines(), start=1):
+                for link in LINK_TARGET_RE.findall(link_line):
+                    relative, _, _ = link.partition("#")
+                    relative = relative.strip()
+                    if relative:
+                        found.append((wrapper, number, link,
+                                      Path(posixpath.normpath(
+                                          str(PurePosixPath(
+                                              wrapper.relative_to(SOURCE).parent,
+                                              relative))))))
+    return found
+
+
+def test_relative_links_of_included_notes_resolve_in_the_portal() -> None:
+    """A relative link in an included note lands on a portal document, not a 404.
+
+    The authored-corpus check asks whether a link points at a file; this asks
+    the build's own question, because the two disagree exactly where #1537 broke:
+    the target exists next to the note on GitHub, so the corpus check passes,
+    while the wrapper-relative resolution the build performs lands outside the
+    source tree. A candidate is sound when it stays inside ``docs/source`` and
+    names a document; anything else is a link Sphinx publishes unresolved.
+    """
+    broken = []
+    for wrapper, number, link, candidate in included_relative_links():
+        if candidate.parts and candidate.parts[0] == "..":
+            broken.append(f"{wrapper.relative_to(ROOT)}:{number} -> {link}"
+                          f" (leaves the source tree)")
+        elif candidate.suffix not in {".md", ".rst"} \
+                or not (SOURCE / candidate).is_file():
+            broken.append(f"{wrapper.relative_to(ROOT)}:{number} -> {link}"
+                          f" (resolves to {candidate})")
+    check("relative links of included notes resolve in the portal", not broken,
+          "; ".join(broken))
+
+
 # ------------------------------------------------------------------- config ---
 def test_configuration_holds_the_contracts_the_pages_depend_on() -> None:
     conf = read(CONF)
@@ -402,9 +564,25 @@ def test_configuration_holds_the_contracts_the_pages_depend_on() -> None:
           "VERSION" in conf and "release" in conf)
     check("autodoc failure is a decision and not a surprise",
           "MRMAP_DOCS_AUTODOC" in conf)
+    # The stub pages an autosummary block generates are the reference itself in the
+    # generated mode, so their exclusion cannot be a constant of the configuration:
+    # conf.py excluding them made the documented opt-in fail its own strict build,
+    # which the placeholder-only builds of CI could not see (#1599 review).
+    check("the stub directory is not excluded from the sources unconditionally",
+          '"**/_autosummary"' not in conf)
     extension = read(EXTENSION)
+    check("only the placeholder branches exclude the stub directory",
+          extension.count("_exclude_stale_stubs(app)\n") == 2
+          and 'AUTOSUMMARY_DIR_PATTERN = "**/_autosummary"' in extension
+          and "app.config.exclude_patterns" in extension)
     check("real autodoc directives are registered before being reported effective",
           'app.setup_extension("sphinx.ext.autodoc")' in extension)
+    check("autosummary follows the autodoc decision instead of deciding again",
+          'app.setup_extension("sphinx.ext.autosummary")' in extension
+          and 'placeholders["autosummary"] = _ReferencePlaceholder' in extension)
+    check("the placeholder accepts the autosummary options the pages use",
+          all(f'"{option}"' in extension
+              for option in ("toctree", "recursive", "template", "caption")))
     check("diagram blocks degrade to their source rather than to nothing",
           "MermaidSourceDiagram" in extension
           and "GraphvizSourceDiagram" in extension)
@@ -417,6 +595,211 @@ def test_configuration_holds_the_contracts_the_pages_depend_on() -> None:
           "provenance.json" in extension
           and all(key in extension for key in
                   ('"builder"', '"documented_commit"', '"autodoc"', '"diagrams"')))
+
+
+# ------------------------------------------------------- developer reference ---
+#: The backend package a dotted autosummary target or an ERD node id resolves in.
+BACKEND = ROOT / "backend"
+
+
+def _class_defined(module_file: Path, name: str) -> bool:
+    """Whether ``module_file`` defines ``name`` as a class or a top-level function."""
+    if not module_file.is_file():
+        return False
+    return bool(re.search(r"^(?:class|def)\s+" + re.escape(name) + r"\b",
+                          read(module_file), re.MULTILINE))
+
+
+#: Every module the backend declares models in, plus the shared mixins of
+#: ``extras/models.py``. A column the ERD attributes to a model is often declared
+#: on one of its abstract bases, and those live here.
+MODEL_MODULES = sorted(set(BACKEND.glob("*/models/*.py"))
+                       | set(BACKEND.glob("*/models.py")))
+
+#: One row of a ``graph_models`` table: the name in the ported cell and the field
+#: type next to it. ``_attr`` rows are a model's columns; the rows of an edge label
+#: are the relation the edge is drawn for.
+_ATTR_ROW = re.compile(r'port="_attr">([^<]+)</td>\s*<td[^>]*>([^<]+)</td>')
+_RELATION_ROW = re.compile(
+    r"<tr><td align=\"left\">([a-z_][a-z0-9_]*)</td>"
+    r"\s*<td[^>]*>([A-Za-z][A-Za-z0-9_]*)</td></tr>")
+_NODE_TABLE = re.compile(
+    r"\b([a-z][a-z0-9_]*)_models_([a-z][a-z0-9_]*)_([A-Z]\w*)\s*\[label=<\s*"
+    r"(.*?)>\s*[,\]]",
+    re.DOTALL)
+_EDGE_TABLE = re.compile(
+    r"\b([a-z][a-z0-9_]*)_models_([a-z][a-z0-9_]*)_([A-Z]\w*)\s*->\s*"
+    r"([a-z][a-z0-9_]*)_models_([a-z][a-z0-9_]*)_([A-Z]\w*)"
+    r"\s*\[label=<\s*(.*?)>\s*[,\]]",
+    re.DOTALL)
+
+_texts: dict[Path, str] = {}
+
+
+def _module_text(module: Path) -> str:
+    if module not in _texts:
+        _texts[module] = read(module) if module.is_file() else ""
+    return _texts[module]
+
+
+def _class_block(text: str, name: str) -> str:
+    """The body of the top-level class ``name``, up to the next top-level statement."""
+    header = re.search(r"^class " + re.escape(name) + r"\([^\n]*\):\s*\n",
+                       text, re.MULTILINE)
+    if not header:
+        return ""
+    body = []
+    for line in text[header.end():].splitlines():
+        if line.strip() and not line[:1].isspace():
+            break
+        body.append(line)
+    return "\n".join(body)
+
+
+def _class_bases(text: str, name: str) -> list[str]:
+    """The names in the base list of the top-level class ``name``.
+
+    Qualified bases (``models.Model``) and keyword arguments are left out: they name
+    something outside the model modules, so there is nothing to follow here.
+    """
+    header = re.search(r"^class " + re.escape(name) + r"\(([^)]*)\)",
+                       text, re.MULTILINE)
+    if not header:
+        return []
+    return [part.strip() for part in header.group(1).split(",")
+            if part.strip() and "=" not in part and "." not in part]
+
+
+def _class_chain(module: Path, name: str,
+                 seen: set[tuple[str, str]] | None = None) -> tuple[list[str], list[str]]:
+    """The class bodies a model's columns come from, and the bases it could not follow.
+
+    The ERD claims a column belongs to a model; ``graph_models`` gets it from the
+    whole inheritance, abstract bases and mixins included. Following it here is what
+    makes the claim verifiable instead of merely plausible: the metadata columns are
+    declared once, in ``registry/models/metadata.py``, and a check that looked only
+    in ``registry/models/service.py`` would reject them.
+    """
+    seen = seen if seen is not None else set()
+    if (str(module), name) in seen:
+        return [], []
+    seen.add((str(module), name))
+    text = _module_text(module)
+    block = _class_block(text, name)
+    if not block:
+        return [], [name]
+    blocks, unresolved = [block], []
+    for base in _class_bases(text, name):
+        bases = [m for m in MODEL_MODULES
+                 if re.search(r"^class " + re.escape(base) + r"\b",
+                              _module_text(m), re.MULTILINE)]
+        if not bases:
+            unresolved.append(base)
+            continue
+        base_blocks, base_unresolved = _class_chain(bases[0], base, seen)
+        blocks.extend(base_blocks)
+        unresolved.extend(base_unresolved)
+    return blocks, unresolved
+
+
+def _model_has_column(package: str, module: str, name: str,
+                      column: str, field_type: str) -> bool:
+    """Whether the model declares ``column`` as ``models.<field_type>`` on itself.
+
+    A column the backend does not declare anywhere in the model modules is not on
+    the model either, so the third-party bases this cannot follow (treebeard's
+    ``Node``, Django's ``Group``) are not a reason to let an invented column
+    through: a diagram that depicts one has to pick a column it can show.
+    """
+    blocks, _unresolved = _class_chain(
+        BACKEND / package / "models" / f"{module}.py", name)
+    declared = re.compile(
+        r"^\s+" + re.escape(column) + r"\s*(?::[^=\n]+)?=\s*models\."
+        + re.escape(field_type) + r"\b", re.MULTILINE)
+    return any(declared.search(block) for block in blocks)
+
+
+def test_developer_reference_pages_tie_to_the_code() -> None:
+    """The generated-reference surfaces (#1599) name things that exist.
+
+    An ``autosummary`` entry, an ERD node and an ERD column are all claims about the
+    code, and all are cheap to verify offline: the entry's module has to be a file
+    and its attribute has to be defined there, and a depicted column has to be a
+    field of that model. Without this the reference rots silently in the direction
+    that matters most - a summary whose stub was never generated, or a diagram of a
+    renamed model or column - because a placeholder build reports none of them as an
+    error, and the page sends the reader to the model reference as the authority for
+    every column it draws.
+    """
+    targets = 0
+    for page in documents():
+        for block in blocks(read(page), "autosummary"):
+            body = block.splitlines()
+            check(f"autosummary of {page.relative_to(SOURCE)} writes its stubs "
+                  "beside itself, which the placeholder mode then excludes",
+                  any(line.strip().startswith(":toctree:")
+                      and "_autosummary" in line for line in body),
+                  " ".join(line for line in body if line.strip())[:80])
+            for entry in entries_in(block):
+                module, _, attribute = entry.rpartition(".")
+                targets += 1
+                check(f"autosummary target {entry} of "
+                      f"{page.relative_to(SOURCE)} is defined",
+                      _class_defined(BACKEND / (module.replace(".", "/") + ".py"),
+                                     attribute))
+    check("the standard reference surfaces are actually used", targets >= 8,
+          f"{targets} autosummary entries across the tree")
+
+    erd = SOURCE / "models" / "erd.rst"
+    check("the entity relationship diagram is part of the model reference",
+          erd.is_file())
+    if erd.is_file():
+        text = read(erd)
+        check("the ERD is an explicit target the model index can link to",
+              ".. _erd:" in text)
+        check("the ERD is a Graphviz block, so it renders where dot exists "
+              "and shows its source where it does not",
+              any("digraph" in block for block in blocks(text, "graphviz")))
+        check("the ERD names the upstream generator rather than a bespoke one",
+              "graph_models" in text and "django_extensions" in text)
+        check("the ERD says how to regenerate it",
+              "manage.py graph_models" in text)
+        # A node table is the one with the model's own rows in it; the table of an
+        # edge label has relation rows only, and its node id is the edge's target.
+        nodes = [(package, module, name)
+                 for package, module, name, table in _NODE_TABLE.findall(text)
+                 if "port=\"_attr\"" in table or "port=\"_base\"" in table]
+        check("the ERD depicts models, so there is something to hold it to",
+              len(set(nodes)) >= 5, str(sorted(set(nodes))))
+        for package, module, name in sorted(set(nodes)):
+            check(f"the ERD node {name} is a model of {package}.{module}",
+                  _class_defined(BACKEND / package / "models" / f"{module}.py", name))
+
+        # The rows are the part a rename moves: a column that is no longer a field
+        # of the model is a picture of software that does not exist, and the page
+        # itself points at the model reference as the authority for every one of
+        # them. Inherited columns count as the model's - that is what graph_models
+        # draws - so the inheritance is followed into the abstract bases.
+        columns = 0
+        for package, module, name, table in _NODE_TABLE.findall(text):
+            for column, field_type in _ATTR_ROW.findall(table):
+                columns += 1
+                check(f"the ERD column {name}.{column} ({field_type}) is a field "
+                      f"of {package}.{module}.{name}",
+                      _model_has_column(package, module, name, column, field_type))
+        check("the ERD draws columns, so there are columns to hold to",
+              columns >= 15, str(columns))
+
+        relations = 0
+        for edge in _EDGE_TABLE.findall(text):
+            package, module, name = edge[:3]
+            for field, kind in _RELATION_ROW.findall(edge[6]):
+                relations += 1
+                check(f"the ERD relation {name}.{field} ({kind}) is a field of "
+                      f"{package}.{module}.{name}",
+                      _model_has_column(package, module, name, field, kind))
+        check("the ERD draws relations, so there are relations to hold to",
+              relations >= 5, str(relations))
 
 
 # ------------------------------------------- the optional generated openapi reference ---
@@ -741,6 +1124,179 @@ def test_the_strict_build_is_the_gate() -> None:
           f"exit {lenient_code}, {len(lenient_pages)} page(s) written")
 
 
+def code_fence_languages() -> dict[str, Path]:
+    """Every fence language in the portal, each paired with its largest sample.
+
+    Directive fences are not languages and are skipped; the option after a
+    ``{code-block}`` is. The largest sample per language is the one most likely
+    to hold whatever input makes that lexer raise.
+    """
+    samples: dict[str, tuple[int, Path]] = {}
+    for page in documents():
+        for match in FENCE_RE.finditer(read(page)):
+            info = match.group("info").strip()
+            if not info or info.startswith("{"):
+                continue
+            language = info.split(maxsplit=1)[0]
+            if page.stat().st_size >= samples.get(language, (-1, page))[0]:
+                samples[language] = (page.stat().st_size, page)
+    return {language: page for language, (_size, page) in samples.items()}
+
+
+_LEXER_PROBE = """
+import sys
+from pygments.lexers import get_lexer_by_name
+from pygments.util import ClassNotFound
+
+for pair in sys.argv[1:]:
+    name, path = pair.split("=", 1)
+    try:
+        lexer = get_lexer_by_name(name)
+        list(lexer.get_tokens(open(path, encoding="utf-8").read()))
+    except ClassNotFound:
+        print(f"no lexer is registered for '{name}'")
+    except Exception as error:
+        print(f"lexer '{name}' fails on {path}: "
+              f"{type(error).__name__}: {error}")
+"""
+
+
+def test_code_fence_languages_have_a_lexer() -> None:
+    """Every language a fence names tokenises under the pinned toolchain.
+
+    A fence whose language Pygments does not know, or whose content makes the
+    lexer raise, emits a highlighting-failure warning that the docs job's ``-W``
+    turns red. That is how the #1537 fences failed: ``http`` request lines with
+    no protocol version, which Pygments' HTTP lexer refuses mid-token. Asking the
+    interpreter that builds the portal - not this process's - is what makes the
+    answer the build's own.
+    """
+    samples = code_fence_languages()
+    interpreter, why_unavailable, is_defect = _sphinx_interpreter()
+    if interpreter is None:
+        check("the lexer probe can run where it was asked to run", not is_defect,
+              why_unavailable)
+        if not is_defect:
+            print(f"SKIP  every fence language tokenises ({why_unavailable})")
+        return
+
+    arguments = [f"{language}={page}" for language, page in sorted(samples.items())]
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = Path(tmp) / "probe.py"
+        probe.write_text(_LEXER_PROBE, encoding="utf-8")
+        answer = subprocess.run([interpreter, str(probe), *arguments],
+                                capture_output=True, text=True, cwd=str(ROOT))
+    if answer.returncode != 0:
+        tail = answer.stderr.strip().splitlines()
+        check("every fence language tokenises", False,
+              f"the probe exited {answer.returncode}: "
+              f"{tail[-1] if tail else 'no output'}")
+        return
+    problems = [line for line in answer.stdout.splitlines() if line.strip()]
+    check("every fence language tokenises", not problems, "; ".join(problems))
+
+
+def test_the_stub_directory_follows_the_autodoc_decision() -> None:
+    """The generated mode builds its stubs; the placeholder mode excludes them.
+
+    The #1599 review found that ``conf.py`` excluded ``**/_autosummary`` from the
+    sources unconditionally, and no CI build could see it: every gated build is a
+    placeholder one, where nothing generates stubs to exclude. In the documented
+    generated mode Sphinx reads the stubs back through the toctree the autosummary
+    directive itself emits, and an excluded reference is a warning - fatal under
+    the ``-W`` of the very gate the opt-in is advertised to survive. The exclusion
+    is therefore decided with the directives, in ``mrmap_docs``, and only where a
+    build cannot consume the stubs.
+
+    Three builds of one small tree with the portal's own extension, each one the
+    failure mode its check rules out:
+
+    1. ``on`` builds the stub page and the strict build is clean - the opt-in
+       satisfies the same gate a placeholder build is gated by;
+    2. the same tree with the old unconditional exclusion is refused, which is the
+       bug and its mechanism demonstrated rather than asserted;
+    3. ``off`` with a stub left beside the page by an earlier generated build is
+       clean and publishes nothing from it - the leftover of the *other* mode is
+       excluded by the decision that had to be made anyway.
+    """
+    interpreter, why_unavailable, is_defect = _sphinx_interpreter()
+    if interpreter is None:
+        check("the autodoc decision runs where it was asked to run", not is_defect,
+              why_unavailable)
+        if not is_defect:
+            print("SKIP  the stub directory follows the autodoc decision "
+                  f"({why_unavailable})")
+        return
+
+    def write_tree(name: str, mode: str, *, old_exclusion: bool = False,
+                   leftover: bool = False) -> Path:
+        tree = base / name
+        tree.mkdir(parents=True)
+        # The review finding reproduced: conf.py excluded the stubs
+        # *unconditionally*. Sphinx matches exclude patterns against source-relative
+        # document names, so an exclusion that really excludes them names the pages
+        # *under* the directory - the patterns _stub_exclude_patterns derives.
+        excluded = ("['_build', '_autosummary/**', '**/_autosummary/**']"
+                    if old_exclusion else "['_build']")
+        (tree / "conf.py").write_text(
+            "import os, sys\n"
+            "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"
+            f"sys.path.insert(0, {str(SOURCE / '_ext')!r})\n"
+            "extensions = ['mrmap_docs']\n"
+            f"exclude_patterns = {excluded}\n"
+            f"mrmap_autodoc = {mode!r}\n",
+            encoding="utf-8")
+        (tree / "samplemod.py").write_text(
+            "def sample():\n    \"\"\"A documented function to summarize.\"\"\"\n",
+            encoding="utf-8")
+        (tree / "index.rst").write_text(
+            "Stub\n====\n\n.. toctree::\n   :maxdepth: 2\n\n   page\n",
+            encoding="utf-8")
+        (tree / "page.rst").write_text(
+            "Page\n====\n\n.. autosummary::\n   :toctree: _autosummary\n\n"
+            "   samplemod.sample\n",
+            encoding="utf-8")
+        if leftover:
+            stubs = tree / "_autosummary"
+            stubs.mkdir()
+            (stubs / "samplemod.sample.rst").write_text(
+                "samplemod.sample\n==================\n\n"
+                "The leftover stub of an earlier generated build.\n",
+                encoding="utf-8")
+        return tree
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        generated = write_tree("generated", "on")
+        old_conf = write_tree("old-conf", "on", old_exclusion=True)
+        placeholder = write_tree("placeholder", "off", leftover=True)
+
+        clean_code, clean_out = _build(interpreter, generated,
+                                       base / "out-generated", STRICT_FLAGS)
+        stubs_built = list((base / "out-generated").glob(
+            "_autosummary/samplemod.sample*.html"))
+        old_code, old_out = _build(interpreter, old_conf,
+                                   base / "out-old-conf", STRICT_FLAGS)
+        placeholder_code, placeholder_out = _build(
+            interpreter, placeholder, base / "out-placeholder", STRICT_FLAGS)
+        leftover_published = list((base / "out-placeholder").rglob("leftover*.html")) \
+            + list((base / "out-placeholder").glob("_autosummary/**"))
+
+    check("the generated mode builds its stubs under the strict flags",
+          clean_code == 0 and bool(stubs_built),
+          f"exit {clean_code}, {len(stubs_built)} stub page(s): "
+          f"{clean_out[-200:]}")
+    check("excluding the stubs from the sources fails the generated build it is "
+          "advertised to survive - the #1599 review finding, kept fixed",
+          old_code != 0 and "excluded document 'samplemod.sample'" in old_out,
+          f"exit {old_code}: {old_out[-200:]}")
+    check("the placeholder mode excludes a leftover stub instead of publishing it",
+          placeholder_code == 0 and not leftover_published,
+          f"exit {placeholder_code}, "
+          f"{len(leftover_published)} leftover artifact(s): "
+          f"{placeholder_out[-200:]}")
+
+
 def test_ordinary_checks_stay_targeted_and_publish_nothing() -> None:
     """An ordinary pull request checks the documentation; it does not ship it.
 
@@ -884,17 +1440,22 @@ def main() -> int:
     test_every_document_is_reachable_from_the_root()
     test_no_directive_is_written_in_the_wrong_dialect()
     test_markdown_toctree_entries_are_flush_left()
+    test_toctree_entries_survive_the_title_url_spelling()
     test_title_adornments_are_long_enough()
     test_theme_assets_exist()
     test_doc_references_resolve()
     test_ref_targets_have_a_label()
     test_rst_explicit_links_resolve()
     test_local_links_of_the_authored_corpus_resolve()
+    test_relative_links_of_included_notes_resolve_in_the_portal()
     test_configuration_holds_the_contracts_the_pages_depend_on()
+    test_developer_reference_pages_tie_to_the_code()
     test_the_generated_openapi_reference_is_optional_and_honest()
     test_hosting_is_managed_and_the_force_push_publisher_stays_gone()
     test_requirements_are_pinned_and_isolated()
     test_the_strict_build_is_the_gate()
+    test_code_fence_languages_have_a_lexer()
+    test_the_stub_directory_follows_the_autodoc_decision()
     test_ordinary_checks_stay_targeted_and_publish_nothing()
     test_the_release_build_names_the_revision_it_builds()
     print(f"\n{len(failures)} failed of the checks above" if failures

@@ -1,4 +1,6 @@
 from django.utils.translation import gettext_lazy as _
+from os import environ
+
 from registry.enums.service import OGCOperationEnum
 
 MRMAP_CSW_PK = "650d436a-5837-4cc3-9cb5-6a0a5488ff09"
@@ -101,3 +103,37 @@ MONITORING_DEFAULT_UNKNOWN_MESSAGE = _(
     'The health state is unknown, cause no health checks runs for this resource.')
 
 METADATA_URL_BLACKLIST = ["request=GetMetadata"]
+
+# DCAT-AP.de publication (#1898)
+#
+# The public origin every resource IRI of the DCAT graph is derived from
+# (docs/source/development/dcat-ap-de-mapping.rst). It falls back to the
+# deployment's own EXTERNAL_BASE_URL, which already names the origin the
+# platform is served under. Like it, the value may be given with or
+# without a scheme; without one EXTERNAL_SCHEME completes it. A
+# deployment which sets neither answers a clear configuration error from
+# the graph builder -- stable identifiers are never invented.
+MRMAP_DCAT_BASE_URL = (environ.get("MRMAP_DCAT_BASE_URL", "")
+                       or environ.get("EXTERNAL_BASE_URL", ""))
+
+# The scheme which completes a schemeless DCAT base URL: the deployment's
+# own statement of its protocol, https as the last resort.
+MRMAP_DCAT_DEFAULT_SCHEME = environ.get("EXTERNAL_SCHEME", "https") or "https"
+
+# The identifier of the catalogue node itself; defaults to the host of
+# the base URL, which is the stable name the deployment is served under.
+MRMAP_DCAT_CATALOG_IDENTIFIER = environ.get("MRMAP_DCAT_CATALOG_IDENTIFIER",
+                                            "")
+
+# The name of the Organization which operates the catalogue and answers
+# as dcterms:publisher of the dcat:Catalog. The registry holds no platform
+# owner of its own, so the deployment names one; without it the catalogue
+# is published with a missing-publisher diagnostic, never a guess.
+MRMAP_DCAT_PUBLISHER_ORGANIZATION = environ.get(
+    "MRMAP_DCAT_PUBLISHER_ORGANIZATION", "")
+
+# The EU Vocabularies Named Authority Lists the code lists of the
+# registry crosswalk to (GeoDCAT-AP 3.1.0); the codes of a record are
+# appended to these URIs.
+MRMAP_DCAT_LANGUAGE_AUTHORITY = "http://publications.europa.eu/resource/authority/language/"
+MRMAP_DCAT_FREQUENCY_AUTHORITY = "http://publications.europa.eu/resource/authority/frequency/"

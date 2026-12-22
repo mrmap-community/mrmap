@@ -24,6 +24,8 @@ psycopg[pool]==3.3.10
 lxml==6.2.1
 # ISO 8601 date/time parser
 isodate==0.7.2
+# RDF graph model for the DCAT-AP.de serialisation of dataset records (#1898)
+rdflib==7.6.0
 # Python Imaging Library to create security images for example
 Pillow==13.0.0
 # http client lib

@@ -11,3 +11,6 @@ django-debug-toolbar==9.0.0
 xmldiff==3.0
 async-timeout==5.0.1
 types-lxml
+# SHACL validation of the DCAT graph in tests (#1898; rdflib itself is a
+# runtime dependency in base.txt)
+pyshacl==0.40.2

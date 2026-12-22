@@ -113,6 +113,17 @@ def _rectangle(west, south, east, north):
         (west, south), (east, south), (east, north), (west, north), (west, south))
 
 
+class _UnreadableExtent:
+    """A stored geometry whose extent cannot even be read."""
+
+    def __init__(self, error):
+        self._error = error
+
+    @property
+    def extent(self):
+        raise self._error
+
+
 class GetMapProbeRequestTest(SimpleTestCase):
     """What the probe actually asks the service for."""
 
@@ -287,3 +298,66 @@ class GetMapProbeRequestTest(SimpleTestCase):
 
         with self.assertRaises(ValueError):
             probe.build_request(_client())
+
+
+class ValidLatLonBboxTest(SimpleTestCase):
+    """What counts as a usable extent for the probe and its layers.
+
+    The geometries behind the probe's own extent and the inherited ones of the
+    layers come from the database and are only as trustworthy as the import
+    which wrote them; every shape the helper cannot turn into a finite, non
+    degenerate rectangle must be refused, not forwarded to the service.
+    """
+
+    def test_a_missing_polygon_is_no_extent(self):
+        self.assertIsNone(_valid_lat_lon_bbox(None))
+
+    def test_a_usable_polygon_gives_its_extent(self):
+        self.assertEqual(
+            _valid_lat_lon_bbox(_rectangle(4.0, 1.0, 6.0, 3.0)),
+            (4.0, 1.0, 6.0, 3.0))
+
+    def test_an_extent_through_the_origin_is_usable(self):
+        """0.0 is a coordinate, not a missing value."""
+        self.assertEqual(
+            _valid_lat_lon_bbox(SimpleNamespace(extent=(0.0, 0.0, 1.0, 2.0))),
+            (0.0, 0.0, 1.0, 2.0))
+
+    def test_a_polygon_without_a_readable_extent_is_no_extent(self):
+        """A geometry whose extent cannot even be read is refused."""
+        for error in (AttributeError, TypeError, ValueError, GDALException):
+            with self.subTest(error=error.__name__):
+                self.assertIsNone(
+                    _valid_lat_lon_bbox(_UnreadableExtent(error())))
+
+    def test_an_extent_with_a_non_numeric_ordinate_is_no_extent(self):
+        for extent in ((4.0, 1.0, 6.0, "east"), (None, 1.0, 6.0, 3.0)):
+            with self.subTest(extent=extent):
+                self.assertIsNone(
+                    _valid_lat_lon_bbox(SimpleNamespace(extent=extent)))
+
+    def test_an_extent_which_is_not_a_rectangle_is_no_extent(self):
+        for extent in ((), (4.0, 1.0, 6.0), (4.0, 1.0, 6.0, 3.0, 0.0)):
+            with self.subTest(extent=extent):
+                self.assertIsNone(
+                    _valid_lat_lon_bbox(SimpleNamespace(extent=extent)))
+
+    def test_an_extent_with_a_non_finite_ordinate_is_no_extent(self):
+        nan = float("nan")
+        infinity = float("inf")
+        for extent in (
+                (nan, 1.0, 6.0, 3.0), (4.0, nan, 6.0, 3.0),
+                (-infinity, 1.0, 6.0, 3.0), (4.0, 1.0, 6.0, infinity)):
+            with self.subTest(extent=extent):
+                self.assertIsNone(
+                    _valid_lat_lon_bbox(SimpleNamespace(extent=extent)))
+
+    def test_a_degenerate_or_inverted_rectangle_is_no_extent(self):
+        for extent in (
+                (4.0, 1.0, 4.0, 3.0),  # one and the same meridian twice
+                (4.0, 1.0, 6.0, 1.0),  # one and the same parallel twice
+                (6.0, 1.0, 4.0, 3.0),  # the east bound west of the west one
+                (4.0, 3.0, 6.0, 1.0)):  # the north bound south of the south one
+            with self.subTest(extent=extent):
+                self.assertIsNone(
+                    _valid_lat_lon_bbox(SimpleNamespace(extent=extent)))

@@ -155,7 +155,7 @@ class Migration(migrations.Migration):
     dependencies = [
         # the backfill writes mptt2 trees for the new node model
         ("mptt2", "0001_initial"),
-        ("registry", "0066_mapcontextentry_historicalmapcontextentry_and_more"),
+        ("registry", "0067_mapcontextentry_historicalmapcontextentry_and_more"),
     ]
 
     operations = [

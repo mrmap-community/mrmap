@@ -32,8 +32,8 @@ from registry.models.mapcontext import (
 
 # the schema revision which has the entry tables but not their content yet
 MIGRATE_FROM = [
-    ('registry', '0066_mapcontextentry_historicalmapcontextentry_and_more')]
-MIGRATE_TO = [('registry', '0067_backfill_map_context_entries')]
+    ('registry', '0067_mapcontextentry_historicalmapcontextentry_and_more')]
+MIGRATE_TO = [('registry', '0068_backfill_map_context_entries')]
 
 # rows of test_wms.json which the snapshot below binds
 RENDERED_LAYER = '226e655b-b6cd-48a4-95e2-8bfe1c933790'

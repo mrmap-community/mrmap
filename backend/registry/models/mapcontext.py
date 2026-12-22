@@ -1,5 +1,6 @@
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
+from uuid import UUID, uuid4
 
 from django.contrib.gis.db import models
 from django.contrib.gis.geos import Polygon
@@ -52,6 +53,36 @@ def resource_id(instance, view_name, request):
     return request.build_absolute_uri(path) if request else f"urn:mrmap:{instance._meta.model_name}:{instance.pk}"
 
 
+def context_iri(instance, request):
+    """The context's stable latest URI (#1282).
+
+    ``identifier`` is the immutable uuid4 identity of the row, so the export
+    answers the same ``id`` for a context whatever renaming, rebinding or
+    re-exporting happens to it; the JSON:API primary key is a transport
+    detail only. Without a request there is no host to build the absolute
+    URI from and the urn form of the identity is answered.
+    """
+    path = reverse("ows-context-identifier-detail", args=[instance.identifier])
+    return request.build_absolute_uri(path) if request else f"urn:uuid:{instance.identifier}"
+
+
+def entry_iri(instance, request):
+    """The persisted identity of one entry, answered verbatim (#1282).
+
+    A valid imported or once generated ``iri`` is never replaced by the row's
+    primary key, the bound service's URL or a freshly generated uuid; only a
+    relative stored value is made absolute against the exporting request. A
+    row which predates the persisted identity is answered with the route
+    based id it always had.
+    """
+    if not instance.iri:
+        return resource_id(instance, "registry:mapcontextlayer-detail", request)
+    iri = instance.iri
+    if request and not urlparse(iri).scheme:
+        return request.build_absolute_uri(iri)
+    return iri
+
+
 def preview_image_file_path(instance, filename):
     # file will be uploaded to MEDIA_ROOT/xml_documents/<id>/<filename>
     return 'preview_images/{0}/{1}'.format(instance.pk, filename)
@@ -91,6 +122,15 @@ class MapContext(models.Model):
         null=True,
         blank=True,
     )
+    # the persistent identity of the context (#1282): immutable from the first
+    # save on, the export answers with the URI built from it
+    identifier: UUID = models.UUIDField(
+        editable=False,
+        unique=True,
+        default=uuid4,
+        verbose_name=_("identifier"),
+        help_text=_("the immutable uuid4 identity of this map context; the "
+                    "OWS Context export answers with the URI built from it"))
     # Additional possible parameters:
     # specReference
     # language
@@ -146,7 +186,7 @@ class MapContext(models.Model):
         # mandatory attributes
         ows_context = {
             "type": "FeatureCollection",
-            "id": resource_id(self, "ows-context-detail", request),
+            "id": context_iri(self, request),
             "properties": {
                 "title": self.title,
                 "lang": self.language,
@@ -345,6 +385,16 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
         blank=True,
         verbose_name=_("description"),
         help_text=_("a short description for this map context layer"))
+    # the identity of the entry as the export answers it (#1282): generated
+    # once and never replaced by a rebinding of the offerings or the row's key
+    iri: str = models.CharField(
+        max_length=1000,
+        null=True,
+        unique=True,
+        editable=False,
+        verbose_name=_("iri"),
+        help_text=_("the persistent identity of this map context layer as it "
+                    "is answered by the OWS Context export"))
     dataset_metadata = models.ForeignKey(
         to=DatasetMetadataRecord,
         on_delete=models.PROTECT,
@@ -364,6 +414,29 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
     def save(self, *args, **kwargs):
         self.full_clean()
         return super(MapContextLayer, self).save(*args, **kwargs)
+
+    def clean(self):
+        """Give the entry its identity and refuse an invalid one (#1282).
+
+        The uniqueness of the ``iri`` is decided by ``full_clean`` like that
+        of any unique field; here a missing identity is generated before the
+        row is stored and only its shape is checked. Errors of the inherited
+        offerings' validations are collected into the one error document.
+        """
+        errors = {}
+        if not self.iri:
+            self.iri = f"urn:uuid:{uuid4()}"
+        elif not urlparse(self.iri).scheme:
+            errors.update({'iri': ValidationError(
+                "the identity of a map context layer must be an absolute URI or a urn.")})
+        try:
+            super().clean()
+        except ValidationError as exc:
+            errors.update(
+                exc.message_dict if hasattr(exc, "message_dict")
+                else {"__all__": exc.messages})
+        if errors:
+            raise ValidationError(errors)
 
     @property
     def folder_name(self) -> str:
@@ -419,7 +492,7 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
         ows_feature = {
             "type": "Feature",
             "geometry": None,
-            "id": resource_id(self, "registry:mapcontextlayer-detail", request),
+            "id": entry_iri(self, request),
             "properties": {
                 "title": self.title,
                 **history_properties(self),

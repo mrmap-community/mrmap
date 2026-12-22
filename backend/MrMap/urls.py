@@ -26,7 +26,8 @@ from registry.proxy.resource_capabilities import \
      WebMapServiceLayerCapabilities)
 from registry.proxy.wfs_proxy import WebFeatureServiceProxy
 from registry.proxy.wms_proxy import WebMapServiceProxy
-from registry.views_ows.mapcontext import OwsContextView
+from registry.views_ows.mapcontext import (OwsContextIdentifierView,
+                                           OwsContextView)
 from system.views import (MEDIA_PRIVATE_URL_PATTERN,
                           PrivateMediaNotFoundView, ProtectedServeView)
 
@@ -66,6 +67,9 @@ urlpatterns = [
     path("mrmap-proxy/ows/<int:pk>",
          OwsContextView.as_view(),
          name="ows-context-detail"),
+    path("mrmap-proxy/ows/<uuid:identifier>",
+         OwsContextIdentifierView.as_view(),
+         name="ows-context-identifier-detail"),
     # the machine/API token path (#835): Basic credentials in, a token the
     # caller keeps itself out; the browser uses the session endpoint below
     path('api/auth/login', LoginView.as_view()),

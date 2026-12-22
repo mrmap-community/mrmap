@@ -12,7 +12,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('mptt2', '0001_initial'),
-        ('registry', '0065_temporarymdmetadatafile_described_resource_cascade'),
+        ('registry', '0066_mapcontext_identifier_mapcontextlayer_iri'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

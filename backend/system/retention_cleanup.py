@@ -16,6 +16,15 @@ One fire of one policy walks one path, and the path is the safety guarantee:
     commits, and the next batch begins — so no fire holds a table or a long
     transaction.
 
+Step 4.5 belongs to the media lifecycle of #1501: inside the same transaction
+which deletes the confirmed rows, the ledger of `system.media_lifecycle` is
+given the name of every file those rows carry, and the storage is asked only
+after the commit. A policy which sweeps a file-bearing table therefore cannot
+leak its files — and because the intent commits with the row, a crash between
+the two halves leaves a durable promise which a later fire of the ledger
+keeps, rather than an orphan nobody remembers. Preview never registers or
+removes anything.
+
 The two paths of the issue
 ##########################
 
@@ -47,6 +56,9 @@ from collections import OrderedDict
 
 from django.db import DatabaseError, IntegrityError, transaction
 
+from system.media_lifecycle import (MediaLifecycleConfig,
+                                    delete_intents,
+                                    register_row_deletion_intents)
 from system.retention_policies import (RetentionPolicyError, get_policy,
                                        policies, resolve_cutoff,
                                        validate_registry)
@@ -168,6 +180,27 @@ def _summary(policy, cutoff, *, mode, totals, continuation, failures,
     }
 
 
+def _remove_files(intents, failures):
+    """Remove the files of just-committed intents — after the commit (#1501).
+
+    The on_commit half of the media lifecycle hook of :func:`_batch`. It runs
+    outside the row transaction, so a storage which hangs cannot hold row
+    locks and a storage which fails cannot roll back rows which are already
+    gone; a failure here is a report line, and the open ledger row is the
+    retry. Everything which may decide a file's fate — revalidating the name,
+    re-resolving the references, resolving the storage identity — is
+    :mod:`system.media_lifecycle`'s, not this function's decision.
+    """
+    try:
+        delete_intents(intents, config=MediaLifecycleConfig.from_settings())
+    except Exception as error:  # noqa: BLE001
+        # nothing an on_commit hook does may break the row sweep whose commit
+        # caused it: the intents stay open and a flush of the ledger retries
+        failures.append(
+            f"media removal after commit failed: "
+            f"{type(error).__name__}: {error}")
+
+
 def _batch(policy, *, cutoff, age_seconds, cap, floor, limit, scope_offset,
            execute, failures):
     """One bounded batch of one policy: choose, (lock, re-check), delete.
@@ -220,6 +253,16 @@ def _batch(policy, *, cutoff, age_seconds, cap, floor, limit, scope_offset,
                                  cap=cap, floor=floor, pks=locked)
             if not confirmed.eligible:
                 return confirmed, chosen
+            # the media lifecycle of #1501, inside this same transaction: the
+            # rows are locked and their columns still hold the names, so the
+            # intent of every file they name is written here and commits with
+            # the delete — never after it. The storage itself is only asked
+            # once the commit happened; a process which dies in that window
+            # leaves an open ledger row which a later fire finishes.
+            intents = register_row_deletion_intents(model, confirmed.eligible)
+            if intents:
+                transaction.on_commit(
+                    lambda i=intents, f=failures: _remove_files(i, f))
             deleted = model.objects.filter(
                 pk__in=list(confirmed.eligible)).delete()
             taken = deleted[1].get(model._meta.label, 0)

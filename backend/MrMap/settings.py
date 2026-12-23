@@ -1759,6 +1759,54 @@ RETENTION_CLEANUP_ENABLED = os.environ.get(
 RETENTION_CLEANUP_INTERVAL_MINUTES = int(
     os.getenv("MRMAP_RETENTION_CLEANUP_INTERVAL_MINUTES", "60"))
 
+# The opt-in switch of the media lifecycle of #1501 (epic #1497). OFF by
+# default and staying off on upgrade, for the same reason the switch above is:
+# removing a file from the media storage is the one thing in this area which
+# no query can undo. ``manage.py reconcile_media_lifecycle`` runs its preview
+# without it — a dry run names files and writes nothing — and the two paths
+# which remove a file (``--discover`` registering inferred orphans, ``--flush``
+# executing the ledger) require it together with ``--execute``.
+MEDIA_LIFECYCLE_ENABLED = os.environ.get(
+    "MRMAP_MEDIA_LIFECYCLE_ENABLED", "").strip().lower() in ("on", "1", "true")
+# How long a file discovery merely *inferred* to be an orphan — no row names
+# it, but no row deletion was observed either — must stand in the ledger before
+# the flush may take it. The window a save between the discovery's listing and
+# its commit needs: a writer which was mid-flight when the tree was walked is
+# not an orphan, it is a writer.
+MEDIA_ORPHAN_GRACE_SECONDS = int(
+    os.getenv("MRMAP_MEDIA_ORPHAN_GRACE_SECONDS", str(7 * 24 * 3600)))
+# How old the storage's own modification time of a file must be before a tree
+# walk may call it an orphan candidate at all. This is a *hold*, never a
+# verdict: an old file is still only a candidate whose references were checked,
+# and a file the storage will not time is held rather than taken.
+MEDIA_ORPHAN_MIN_AGE_SECONDS = int(
+    os.getenv("MRMAP_MEDIA_ORPHAN_MIN_AGE_SECONDS", str(30 * 24 * 3600)))
+# The rows one batch of the flush claims, and the candidates one discovery fire
+# registers at most — the bounds which keep a first run over a years-old media
+# storage to a bounded transaction instead of an unbounded one
+MEDIA_LIFECYCLE_BATCH_SIZE = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_BATCH_SIZE", "200"))
+MEDIA_LIFECYCLE_MAX_CANDIDATES_PER_RUN = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_MAX_CANDIDATES_PER_RUN", "2000"))
+# How deep and how wide one namespace may be walked, and how many referenced
+# names the reference sets may hold. All three are the fail-closed bounds of
+# the reads of #1501: hitting one stops the namespace with a report rather
+# than answering from a truncated set, because "unreferenced" read off a
+# truncated set is how a live file gets deleted.
+MEDIA_LIFECYCLE_MAX_LIST_ENTRIES = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_MAX_LIST_ENTRIES", "5000"))
+MEDIA_LIFECYCLE_MAX_REFERENCE_NAMES = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_MAX_REFERENCE_NAMES", "50000"))
+# How long a claimed intent may stay claimed before a later fire treats the
+# claim as left behind by a dead process and re-queues it — the crash window
+# between the commit of the claim and the delete (#1501)
+MEDIA_LIFECYCLE_CLAIM_LEASE_SECONDS = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_CLAIM_LEASE_SECONDS", "600"))
+# The base of the spaced retry against a storage which refuses; the ledger
+# doubles it per attempt up to its own ceiling
+MEDIA_LIFECYCLE_RETRY_BACKOFF_SECONDS = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_RETRY_BACKOFF_SECONDS", "300"))
+
 # how many stored metadata files a single import task takes. The fan-out which
 # writes harvested records to the database is one task per chunk instead of one per
 # record (#859): a harvest of 70,000 records publishes ~280 broker messages, task

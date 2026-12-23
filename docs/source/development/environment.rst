@@ -487,6 +487,36 @@ The deployment-wide opt-in of the retention executor of #1499 (epic #1497). Off 
 The interval of the beat row which fires the enabled retention policies (``system.tasks.run_retention_policies``), in minutes; the default is 60. The row is only created while ``MRMAP_RETENTION_CLEANUP_ENABLED`` is on, like the performance exporter of #1391. The cadence decides how fast a backlog drains, not how much one fire may take - that is the budget of the policy itself - and a cadence an operator chose over the API survives the next migrate. See :ref:`retention-policies`.
 
 
+``MRMAP_MEDIA_LIFECYCLE_ENABLED``
+*********************************
+
+The deployment-wide opt-in of the media lifecycle of #1501 (epic #1497), the file side of the row retention above. Off by default and staying off on upgrade. With it off, ``manage.py reconcile_media_lifecycle --execute`` refuses before touching the database or the storage; every subcommand without ``--execute`` is read-only whatever this says. There is deliberately no beat row: automatic media deletion is not shipped even when this is on. Anything but ``on``, ``1`` or ``true`` is off. See :ref:`media-lifecycle`.
+
+
+``MRMAP_MEDIA_ORPHAN_GRACE_SECONDS`` and ``MRMAP_MEDIA_ORPHAN_MIN_AGE_SECONDS``
+*******************************************************************************
+
+The two holds an orphan candidate must pass before it is eligible (defaults 7 days and 30 days). The grace is how long a discovered candidate waits between its discovery and its deletion being allowed; the minimum age is the youngest modification time a storage-sourced candidate may have - and a name whose modification time the storage cannot report is held back too, because an unknown timestamp is never read as "old". Neither is a verdict: the flush revalidation against the live rows is what decides. See :ref:`media-lifecycle`.
+
+
+``MRMAP_MEDIA_LIFECYCLE_BATCH_SIZE`` and ``MRMAP_MEDIA_LIFECYCLE_MAX_CANDIDATES_PER_RUN``
+******************************************************************************************
+
+The budgets of one fire (defaults 200 and 2000): how many due intents one flush batch claims under ``SKIP LOCKED``, and how many candidates one discover fire may register. Running out leaves the rest to the next fire.
+
+
+``MRMAP_MEDIA_LIFECYCLE_MAX_LIST_ENTRIES`` and ``MRMAP_MEDIA_LIFECYCLE_MAX_REFERENCE_NAMES``
+********************************************************************************************
+
+The ceilings of one look (defaults 5 000 and 50 000): entries per namespace storage walk, and names per reference set. Hitting either raises instead of truncating - deleting on a truncated reference set is the failure this feature exists to prevent, so a deployment with more media raises the ceiling rather than getting a partial answer.
+
+
+``MRMAP_MEDIA_LIFECYCLE_CLAIM_LEASE_SECONDS`` and ``MRMAP_MEDIA_LIFECYCLE_RETRY_BACKOFF_SECONDS``
+**************************************************************************************************
+
+The timing of the ledger (defaults 600 and 300 seconds). A ``processing`` claim older than the lease belongs to a fire which died, and is re-queued; a refused delete is retried no sooner than the backoff after its last attempt, so a broken storage is not hammered. See :ref:`media-lifecycle`.
+
+
 ``MRMAP_HARVEST_IMPORT_BATCH_SIZE``
 ***********************************
 

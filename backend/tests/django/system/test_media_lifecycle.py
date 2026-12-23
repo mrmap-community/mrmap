@@ -27,13 +27,17 @@ inside a PostgreSQL ``READ ONLY`` transaction, so the passing preview cannot
 be a pass because nothing was asked of the database.
 """
 
+import json
 import shutil
 import tempfile
 from datetime import timedelta
+from io import StringIO
 from unittest import mock
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import Storage, default_storage, storages
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -1067,3 +1071,199 @@ class RestartDurabilityTests(TransactionTestCase):
         counts = media_lifecycle.flush(execute=True, config=config())
         self.assertEqual(counts["claimed"], 0)
         self.assertTrue(default_storage.exists(name))
+
+
+
+# ---------------------------------------------------------------------------
+# the operator's command
+# ---------------------------------------------------------------------------
+
+
+COMMAND = "reconcile_media_lifecycle"
+
+
+class CommandGateTests(StorageTestCase):
+    """The command's own promises: the gate, the bounds, the modes.
+
+    Only the settings source is replaced here — the real command runs with
+    real parsing, so a typo in an option name is a failure, not a skipped
+    case.
+    """
+
+    def _run(self, *args):
+        """Run the command, capture its report text."""
+        out = StringIO()
+        call_command(COMMAND, *args, stdout=out)
+        return out.getvalue()
+
+    def test_execute_is_refused_while_the_gate_is_off(self):
+        # the flag default, read from settings: a deployment which never
+        # opted in cannot be executed into deleting by the operator alone.
+        for subcommand in ("discover", "flush", "missing"):
+            with self.subTest(subcommand=subcommand):
+                with self.assertRaises(CommandError) as ctx:
+                    call_command(COMMAND, subcommand, "--execute",
+                                 stdout=StringIO())
+                self.assertIn("MEDIA_LIFECYCLE_ENABLED", str(ctx.exception))
+
+    def test_preview_needs_no_opt_in(self):
+        # the preview is the safe half: it runs while the gate is off and
+        # says so, so an operator can look before the deployment commits.
+        out = StringIO()
+        call_command(COMMAND, "--json", stdout=out)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["mode"], "preview")
+        self.assertEqual(payload["flush"]["mode"], "preview")
+        self.assertEqual(payload["discover"]["registered"], 0)
+
+    def test_limit_below_one_is_refused(self):
+        with self.assertRaises(CommandError) as ctx:
+            call_command(COMMAND, "flush", "--limit", "0",
+                         stdout=StringIO())
+        self.assertIn("--limit", str(ctx.exception))
+
+    def test_unknown_subcommand_is_refused(self):
+        with self.assertRaises(CommandError):
+            call_command(COMMAND, "delete-everything", stdout=StringIO())
+
+    def test_limit_must_be_a_number(self):
+        # the parser's own bound: a non numeric --limit never reaches the
+        # command body.
+        with self.assertRaises(CommandError):
+            call_command(COMMAND, "flush", "--limit", "many",
+                         stdout=StringIO())
+
+
+class CommandTests(StorageTestCase):
+    """The command end to end, on the real storage.
+
+    The library behind it is tested on its own; these cases pin what the
+    operator experiences: the default is a preview, ``--execute`` needs the
+    opt-in, ``--namespace`` bounds the fire, ``--json`` is machine-readable
+    and the library's refusal arrives as a ``CommandError``.
+    """
+
+    def _patched_config(self, **overrides):
+        """Let the command build its bounds from the test's config."""
+        patcher = mock.patch(
+            "system.management.commands.reconcile_media_lifecycle."
+            "MediaLifecycleConfig")
+        mock_config = patcher.start()
+        self.addCleanup(patcher.stop)
+        mock_config.from_settings.return_value = config(**overrides)
+        return mock_config
+
+    def _intent(self, name, *, namespace="xml_documents"):
+        intent, _ = PendingMediaDeletion.register(
+            storage_backend=inventory.storage_class_path(live_storage()),
+            storage_name=name, namespace=namespace, origin="test")
+        return intent
+
+    def _json(self, *args):
+        out = StringIO()
+        call_command(COMMAND, *args, "--json", stdout=out)
+        return json.loads(out.getvalue())
+
+    def test_default_preview_is_read_only(self):
+        # no patched bounds here: the preview must be safe on the reviewed
+        # defaults of a deployment which never opted in.
+        name = save("xml_documents/1/doc.xml")
+        self._intent(name)
+        out = StringIO()
+        call_command(COMMAND, stdout=out)
+        text = out.getvalue()
+        # the report is the full one: both halves plus the missing report.
+        self.assertIn("media lifecycle (preview, not opted in)", text)
+        self.assertIn("flush", text)
+        self.assertIn("claimed: 1", text)
+        self.assertIn("deleted: 1", text)
+        self.assertTrue(default_storage.exists(name))
+        intent = PendingMediaDeletion.objects.get()
+        self.assertEqual(intent.state, PendingMediaDeletion.PENDING)
+
+    def test_execute_flush_deletes_under_the_opt_in(self):
+        self._patched_config()
+        name = save("xml_documents/1/doc.xml")
+        self._intent(name)
+        payload = self._json("flush", "--execute")
+        self.assertEqual(payload["subcommand"], "flush")
+        self.assertEqual(payload["mode"], "execute")
+        self.assertEqual(payload["result"]["deleted"], 1)
+        self.assertFalse(default_storage.exists(name))
+        intent = PendingMediaDeletion.objects.get()
+        self.assertEqual(intent.state, PendingMediaDeletion.DONE)
+
+    def test_execute_discover_registers_the_orphan(self):
+        # the file was written this second: only the minimum age is relaxed,
+        # the same bound the library's own discovery tests relax.
+        self._patched_config(min_age=timedelta(0))
+        save("xml_documents/9/loose.xml")
+        payload = self._json("discover", "--execute")
+        self.assertEqual(payload["subcommand"], "discover")
+        self.assertEqual(payload["result"]["registered"], 1)
+        self.assertEqual(PendingMediaDeletion.objects.count(), 1)
+
+    def test_discover_then_flush_execute_chain_removes_the_orphan(self):
+        # the operator's whole loop through the command: an unregistered
+        # file is discovered, then the fire takes it. No grace, no minimum
+        # age: the files are created this second, and the two bounds are
+        # what the command is asked to relax, not what this pins.
+        self._patched_config(grace=timedelta(0), min_age=timedelta(0))
+        discovered = save("xml_documents/7/new.xml")
+        adopted = save("xml_documents/8/taken.xml")
+        self._intent(adopted)
+        call_command(COMMAND, "discover", "--execute", stdout=StringIO())
+        payload = self._json("flush", "--execute")
+        self.assertEqual(payload["result"]["deleted"], 2)
+        self.assertFalse(default_storage.exists(discovered))
+        self.assertFalse(default_storage.exists(adopted))
+        intent = PendingMediaDeletion.objects.get(storage_name=adopted)
+        self.assertEqual(intent.state, PendingMediaDeletion.DONE)
+
+    def test_missing_reports_a_named_document_the_storage_lacks(self):
+        self._patched_config()
+        contact = MetadataContact.objects.create(name="command missing")
+        gone = "xml_documents/1/never-stored.xml"
+        kept = "xml_documents/1/stored.xml"
+        create_record(contact, "gone", gone)
+        create_record(contact, "kept", kept)
+        save(kept)
+        payload = self._json("missing")
+        names = [row["name"] for row in payload["result"]["missing"]]
+        self.assertIn(gone, names)
+        self.assertNotIn(kept, names)
+        # reporting is never a repair: nothing was registered, nothing deleted
+        self.assertEqual(PendingMediaDeletion.objects.count(), 0)
+        self.assertTrue(default_storage.exists(kept))
+
+    def test_namespace_scope_bounds_the_fire(self):
+        # a --namespace the intents do not live in takes nothing, even
+        # executed: the scope is a bound on the fire, not a suggestion.
+        self._patched_config()
+        other = save("xml_documents/1/doc.xml")
+        self._intent(other)
+        payload = self._json("flush", "--execute",
+                             "--namespace", "harvesting_logs")
+        self.assertEqual(payload["result"]["deleted"], 0)
+        self.assertTrue(default_storage.exists(other))
+
+    def test_limit_bounds_the_fire(self):
+        self._patched_config()
+        for index in range(3):
+            save(f"xml_documents/{index}/doc.xml")
+            self._intent(f"xml_documents/{index}/doc.xml")
+        payload = self._json("flush", "--execute", "--limit", "2")
+        self.assertEqual(payload["result"]["deleted"], 2)
+        self.assertEqual(PendingMediaDeletion.objects.filter(
+            state=PendingMediaDeletion.DONE).count(), 2)
+        self.assertEqual(PendingMediaDeletion.objects.count(), 3)
+
+    def test_a_library_refusal_arrives_as_a_command_error(self):
+        self._patched_config()
+        with mock.patch(
+                "system.management.commands.reconcile_media_lifecycle."
+                "discover",
+                side_effect=media_lifecycle.MediaLifecycleError("no walk")):
+            with self.assertRaises(CommandError) as ctx:
+                call_command(COMMAND, "discover", "--json", stdout=StringIO())
+        self.assertIn("no walk", str(ctx.exception))

@@ -397,6 +397,40 @@ def _reference_field_pairs():
     return list(seen)
 
 
+def _historical_referrers(model, column, name, max_reference_names):
+    """Historical rows naming ``name`` whose owner row still stands.
+
+    Args:
+        model (type): the concrete model whose history is asked.
+        column (dict): the file column filter naming the storage name.
+        name (str): the exact storage name to look for.
+        max_reference_names (int|None): cap on the owner candidates; when
+            exceeded the call fails closed with :class:`MediaInventoryError`.
+
+    Returns:
+        list: ``Reference`` rows for the living historical owners.
+    """
+    historical = _history_model_of(model)
+    if historical is None:
+        return []
+    pk_attr = model._meta.pk.attname
+    candidates = list(historical.objects.filter(
+        **column).values_list(pk_attr, flat=True))
+    if max_reference_names is not None \
+            and len(candidates) > max_reference_names:
+        raise MediaInventoryError(
+            f"{historical._meta.label} names {name} in more rows "
+            "than the cap — refusing to answer unreferenced")
+    if not candidates:
+        return []
+    alive = set(model._default_manager.filter(
+        **{f"{pk_attr}__in": candidates}
+    ).values_list(pk_attr, flat=True))
+    return [Reference(f"{model._meta.label}#{owner_pk}", True)
+            for owner_pk in sorted((c for c in candidates if c in alive),
+                                   key=str)]
+
+
 def find_references(name, *, max_reference_names=None):
     """Every row which still answers the stored name ``name``.
 
@@ -425,27 +459,59 @@ def find_references(name, *, max_reference_names=None):
                     **column).values_list("pk", flat=True):
                 references.current.append(
                     Reference(f"{model._meta.label}#{pk}", False))
-            historical = _history_model_of(model)
-            if historical is None:
-                continue
-            pk_attr = model._meta.pk.attname
-            candidates = list(historical.objects.filter(
-                **column).values_list(pk_attr, flat=True))
-            if max_reference_names is not None \
-                    and len(candidates) > max_reference_names:
-                raise MediaInventoryError(
-                    f"{historical._meta.label} names {name} in more rows "
-                    "than the cap — refusing to answer unreferenced")
-            if not candidates:
-                continue
-            alive = set(model._default_manager.filter(
-                **{f"{pk_attr}__in": candidates}
-            ).values_list(pk_attr, flat=True))
-            for owner_pk in sorted((c for c in candidates if c in alive),
-                                   key=str):
-                references.history_alive.append(
-                    Reference(f"{model._meta.label}#{owner_pk}", True))
+            references.history_alive.extend(_historical_referrers(
+                model, column, name, max_reference_names))
     return references
+
+
+def _collect_current_names(model, field_name, current, max_reference_names):
+    """Adds the names one model's inventoried column currently holds.
+
+    The bound is the *global* set, not this model's contribution: exceeding
+    it fails closed rather than answering from a truncated set.
+    """
+    names = model._default_manager.exclude(
+        **{field_name: ""}).exclude(
+        **{field_name: None}).values_list(field_name, flat=True)
+    for name in names.iterator():
+        if len(current) >= max_reference_names:
+            raise MediaInventoryError(
+                f"more than {max_reference_names} referenced names — "
+                "raise the cap, never run a sweep on a truncated set")
+        current.add(name)
+
+
+def _collect_protected_names(model, field_name, protected,
+                             max_reference_names):
+    """Adds the historical names of ``model``'s still-living owner rows.
+
+    Only the historical names of living owners protect; the big historical
+    table is asked exclusively inside that bounded set. The same global-bound
+    rule as :func:`_collect_current_names` applies.
+    """
+    historical = _history_model_of(model)
+    if historical is None:
+        return
+    pk_attr = model._meta.pk.attname
+    alive = set(model._default_manager.values_list(
+        pk_attr, flat=True))
+    if len(alive) >= max_reference_names:
+        raise MediaInventoryError(
+            f"more than {max_reference_names} owner rows in "
+            f"{model._meta.label} — raise the cap")
+    if not alive:
+        return
+    names = historical.objects.filter(
+        **{f"{pk_attr}__in": list(alive)}).exclude(
+        **{field_name: ""}).exclude(
+        **{field_name: None}).values_list(field_name, flat=True)
+    for name in names.iterator():
+        if len(protected) >= max_reference_names:
+            raise MediaInventoryError(
+                f"more than {max_reference_names} history-protected "
+                "names — raise the cap, never run a sweep on a "
+                "truncated set")
+        protected.add(name)
 
 
 def referenced_name_sets(*, max_reference_names):
@@ -463,40 +529,10 @@ def referenced_name_sets(*, max_reference_names):
     current, protected = set(), set()
     for app_label, field_name in _reference_field_pairs():
         for model in models_for(app_label, field_name):
-            names = model._default_manager.exclude(
-                **{field_name: ""}).exclude(
-                **{field_name: None}).values_list(field_name, flat=True)
-            for name in names.iterator():
-                if len(current) >= max_reference_names:
-                    raise MediaInventoryError(
-                        f"more than {max_reference_names} referenced names — "
-                        "raise the cap, never run a sweep on a truncated set")
-                current.add(name)
-            historical = _history_model_of(model)
-            if historical is None:
-                continue
-            pk_attr = model._meta.pk.attname
-            alive = set(model._default_manager.values_list(
-                pk_attr, flat=True))
-            if len(alive) >= max_reference_names:
-                raise MediaInventoryError(
-                    f"more than {max_reference_names} owner rows in "
-                    f"{model._meta.label} — raise the cap")
-            if not alive:
-                continue
-            # only the historical names of living owners protect; the big
-            # historical table is asked exclusively inside that bounded set
-            names = historical.objects.filter(
-                **{f"{pk_attr}__in": list(alive)}).exclude(
-                **{field_name: ""}).exclude(
-                **{field_name: None}).values_list(field_name, flat=True)
-            for name in names.iterator():
-                if len(protected) >= max_reference_names:
-                    raise MediaInventoryError(
-                        f"more than {max_reference_names} history-protected "
-                        "names — raise the cap, never run a sweep on a "
-                        "truncated set")
-                protected.add(name)
+            _collect_current_names(
+                model, field_name, current, max_reference_names)
+            _collect_protected_names(
+                model, field_name, protected, max_reference_names)
     return current, protected
 
 
@@ -584,7 +620,7 @@ def storage_mtime(storage, name):
     """
     try:
         return storage.get_modified_time(name)
-    except Exception:  # noqa: BLE001 - an unknown mtime holds, it never frees
+    except Exception:  # noqa: BLE001 - an unknown mtime holds and never frees
         return None
 
 
@@ -610,6 +646,39 @@ def delete_file(storage, name):
 # discovery
 # --------------------------------------------------------------------------
 
+def _walk_listing(storage, directory):
+    """One level's listing — or the refusal which bounds the whole walk."""
+    try:
+        return storage.listdir(directory)
+    except FileNotFoundError:
+        return [], []
+    except Exception as error:  # noqa: BLE001 - a refusal is reported and fatal
+        raise MediaInventoryError(
+            f"storage refused to list {directory}: "
+            f"{type(error).__name__}: {error}") from error
+
+
+def _collect_level_files(entries, directory, namespace, found, seen,
+                         max_entries):
+    """Counts one level's entries and collects its namespace files.
+
+    Returns:
+        int: the running entry count — the bound is the whole tree's, never
+        one directory's, so it is carried through the walk.
+    """
+    for entry in entries:
+        seen += 1
+        if seen > max_entries:
+            raise MediaInventoryError(
+                f"more than {max_entries} entries below "
+                f"{namespace.prefix} — raise the bound to walk it")
+        name = posixpath.join(directory, entry)
+        if validate_name(name) is None \
+                and _PATTERNS[namespace.id].match(name):
+            found.append(name)
+    return seen
+
+
 def walk_storage(storage, namespace, *, max_entries):
     """Every stored file name below ``namespace.prefix``, bounded.
 
@@ -629,24 +698,9 @@ def walk_storage(storage, namespace, *, max_entries):
             raise MediaInventoryError(
                 f"{namespace.prefix} is nested deeper than four levels — "
                 "refusing to walk further")
-        try:
-            directories, entries = storage.listdir(directory)
-        except FileNotFoundError:
-            continue
-        except Exception as error:  # noqa: BLE001 - refusal is reported, fatal here
-            raise MediaInventoryError(
-                f"storage refused to list {directory}: "
-                f"{type(error).__name__}: {error}") from error
-        for entry in entries:
-            seen += 1
-            if seen > max_entries:
-                raise MediaInventoryError(
-                    f"more than {max_entries} entries below "
-                    f"{namespace.prefix} — raise the bound to walk it")
-            name = posixpath.join(directory, entry)
-            if validate_name(name) is None \
-                    and _PATTERNS[namespace.id].match(name):
-                found.append(name)
+        directories, entries = _walk_listing(storage, directory)
+        seen = _collect_level_files(
+            entries, directory, namespace, found, seen, max_entries)
         queue.extend((posixpath.join(directory, d), depth + 1)
                      for d in directories)
     return found
@@ -659,6 +713,45 @@ class OrphanCandidate:
     name: str
     namespace: str
     source: str  # 'storage' (tree walk) or 'history' (owner row gone)
+
+
+def _collect_namespace_names(storage, ns, current, refused, *,
+                             max_list_entries, max_reference_names):
+    """Both evidence sources of one namespace — refusals go to ``refused``.
+
+    Returns:
+        dict: the candidate names seen, each mapped to its first source
+        (``'storage'`` or ``'history'``), the order the sources are asked in.
+    """
+    names = {}
+    try:
+        for name in walk_storage(storage, ns,
+                                 max_entries=max_list_entries):
+            names.setdefault(name, "storage")
+    except MediaInventoryError as error:
+        refused.append((ns.prefix, str(error)))
+    try:
+        for name in history_orphan_names(
+                ns, current, max_reference_names=max_reference_names):
+            names.setdefault(name, "history")
+    except MediaInventoryError as error:
+        refused.append((ns.id, str(error)))
+    return names
+
+
+def _candidate_or_refusal(name, source, ns, storage, current, protected,
+                          now, min_age):
+    """One name's verdict: a candidate, a refusal, or silence (still held)."""
+    if name in current or name in protected:
+        return None, None
+    reason = validate_deletable_name(name)
+    if reason is not None:
+        return None, (name, reason)
+    if source == "storage":
+        mtime = storage_mtime(storage, name)
+        if mtime is None or mtime > now - min_age:
+            return None, None  # in-flight writer hold — never a verdict
+    return OrphanCandidate(name, ns.id, source), None
 
 
 def orphan_candidates(*, storage, now, min_age, namespace_ids=None,
@@ -681,31 +774,18 @@ def orphan_candidates(*, storage, now, min_age, namespace_ids=None,
         max_reference_names=max_reference_names)
     candidates, refused = [], []
     for ns in deletable_namespaces(namespace_ids):
-        names = {}
-        try:
-            for name in walk_storage(storage, ns,
-                                     max_entries=max_list_entries):
-                names.setdefault(name, "storage")
-        except MediaInventoryError as error:
-            refused.append((ns.prefix, str(error)))
-        try:
-            for name in history_orphan_names(
-                    ns, current, max_reference_names=max_reference_names):
-                names.setdefault(name, "history")
-        except MediaInventoryError as error:
-            refused.append((ns.id, str(error)))
+        names = _collect_namespace_names(
+            storage, ns, current, refused,
+            max_list_entries=max_list_entries,
+            max_reference_names=max_reference_names)
         for name in sorted(names):
-            if name in current or name in protected:
-                continue
-            reason = validate_deletable_name(name)
-            if reason is not None:
-                refused.append((name, reason))
-                continue
-            if names[name] == "storage":
-                mtime = storage_mtime(storage, name)
-                if mtime is None or mtime > now - min_age:
-                    continue  # in-flight writer hold — never a verdict
-            candidates.append(OrphanCandidate(name, ns.id, names[name]))
+            candidate, refusal = _candidate_or_refusal(
+                name, names[name], ns, storage, current, protected,
+                now, min_age)
+            if refusal is not None:
+                refused.append(refusal)
+            if candidate is not None:
+                candidates.append(candidate)
     candidates.sort(key=lambda c: (c.namespace, c.name))
     if limit is not None:
         candidates = candidates[:limit]
@@ -715,6 +795,40 @@ def orphan_candidates(*, storage, now, min_age, namespace_ids=None,
 # --------------------------------------------------------------------------
 # the missing-reference report (rows naming files which are not there)
 # --------------------------------------------------------------------------
+
+def _missing_row(ns, model, pk, name, storage):
+    """One row's finding when its probe answers absence or refusal."""
+    status, error = probe(storage, name)
+    if status == ABSENT:
+        return {"namespace": ns.id, "model": model._meta.label,
+                "pk": str(pk), "name": name, "finding": "missing"}
+    if status == PROBE_ERROR:
+        return {"namespace": ns.id, "model": model._meta.label,
+                "pk": str(pk), "name": name, "finding": "refused",
+                "error": error}
+    return None
+
+
+def _scan_model_rows(ns, model, storage, rows, scanned, limit):
+    """Probes one model's rows, accumulating findings into ``rows``.
+
+    Returns:
+        tuple: ``(scanned, truncated)`` — the running count and whether the
+        limit cut the report short.
+    """
+    qs = model._default_manager.exclude(
+        **{ns.field_name: ""}).exclude(
+        **{ns.field_name: None}).values_list(
+        "pk", ns.field_name).order_by("pk")
+    for pk, name in qs.iterator():
+        scanned += 1
+        if limit is not None and scanned > limit:
+            return scanned - 1, True
+        row = _missing_row(ns, model, pk, name, storage)
+        if row is not None:
+            rows.append(row)
+    return scanned, False
+
 
 def missing_reference_report(*, storage, namespace_ids=None, limit=None):
     """Rows whose stored document is gone — reported, never touched (#1150).
@@ -735,22 +849,8 @@ def missing_reference_report(*, storage, namespace_ids=None, limit=None):
     rows, scanned = [], 0
     for ns in selected:
         for model in storage_models(ns):
-            qs = model._default_manager.exclude(
-                **{ns.field_name: ""}).exclude(
-                **{ns.field_name: None}).values_list(
-                "pk", ns.field_name).order_by("pk")
-            for pk, name in qs.iterator():
-                scanned += 1
-                if limit is not None and scanned > limit:
-                    return rows, scanned - 1, True
-                status, error = probe(storage, name)
-                if status == ABSENT:
-                    rows.append({"namespace": ns.id, "model":
-                                 model._meta.label, "pk": str(pk),
-                                 "name": name, "finding": "missing"})
-                elif status == PROBE_ERROR:
-                    rows.append({"namespace": ns.id, "model":
-                                 model._meta.label, "pk": str(pk),
-                                 "name": name, "finding": "refused",
-                                 "error": error})
+            scanned, truncated = _scan_model_rows(
+                ns, model, storage, rows, scanned, limit)
+            if truncated:
+                return rows, scanned, True
     return rows, scanned, False

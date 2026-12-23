@@ -222,6 +222,15 @@ def _empty_counts():
             "void": 0, "blocked": 0, "requeued": 0, "failures": []}
 
 
+def _undeletable_namespace(namespace):
+    """Why this name's namespace forbids deletion, or ``None`` if it allows it."""
+    if namespace is None:
+        return "no inventoried namespace for this name"
+    if not namespace.deletable:
+        return "not in a deletable namespace"
+    return None
+
+
 def _revalidate(intent, *, storage, config, counts, execute):
     """Whether ``intent``'s file may be taken *now*, or how it was decided.
 
@@ -239,13 +248,12 @@ def _revalidate(intent, *, storage, config, counts, execute):
         if execute:
             intent.mark_blocked(reason)
         return False
-    namespace = media_lifecycle.namespace_for_name(intent.storage_name)
-    if namespace is None or not namespace.deletable:
+    reason = _undeletable_namespace(
+        media_lifecycle.namespace_for_name(intent.storage_name))
+    if reason is not None:
         counts["blocked"] += 1
         if execute:
-            intent.mark_blocked(
-                "not in a deletable namespace" if namespace is not None
-                else "no inventoried namespace for this name")
+            intent.mark_blocked(reason)
         return False
     if intent.storage_backend != media_lifecycle.storage_class_path(storage):
         # the audit identity of the intent does not name the live default

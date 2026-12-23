@@ -591,10 +591,10 @@ def test_committed_baseline_and_ledger_are_valid():
               False, str(exc))
         return
     check("baseline: the committed manifest is a released baseline of the "
-          "published v0.3.0 release",
+          "published v0.4.0 release",
           manifest["mode"] == "released"
-          and manifest["version"] == "0.3.0"
-          and manifest["source"] == "v0.3.0",
+          and manifest["version"] == "0.4.0"
+          and manifest["source"] == "v0.4.0",
           json.dumps({k: manifest.get(k) for k in
                       ("mode", "version", "source")}))
     check("baseline: the reviewed 0.x reading is kept while the baseline is "

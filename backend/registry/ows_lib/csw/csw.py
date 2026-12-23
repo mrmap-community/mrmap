@@ -14,7 +14,7 @@ from requests.structures import CaseInsensitiveDict
 
 # the application profile the client asks answers in: the ISO 19139 schema of
 # the CSW-ISO-AP profile, the one outputSchema our records are stored under
-GMD_OUTPUT_SCHEMA = 'http://www.isotc211.org/2005/gmd'
+GMD_OUTPUT_SCHEMA = 'http://www.isotc211.org/2005/gmd'  # NOSONAR normative ISO 19139 gmd outputSchema identifier sent as an OGC parameter value - not a network endpoint
 
 
 def parse_filter_constraint(xml_constraint):

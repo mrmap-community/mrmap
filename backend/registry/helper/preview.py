@@ -497,18 +497,17 @@ def _catalogue_preview(service, caller, query):
             "pageSize": PAGE_SIZE, "fetchedAt": now().isoformat()}
 
 
-def _catalogue_request(service, client, query, start):
-    """The GetRecords request of the caller's search, on an advertised binding.
+def _catalogue_constraint(query):
+    """The ``Constraint`` of a caller's search with its advertised language.
 
-    The stored capabilities decide whether the operation may be attempted at
-    all; the persisted operation rows are the only addresses a request goes to.
-    A structured ``ogc:Filter`` constraint goes as the XML binding when the
-    document advertises ``Post`` for the operation, since the filter form is
-    what the binding carries; a CQL constraint keeps the KVP binding. The
-    constraint language is required with a constraint: an ambiguous request is
-    refused before anything is sent.
+    The language is required with a constraint: an ambiguous request is refused
+    before anything is sent. A structured constraint is validated once here, for
+    both bindings: the constraint of a FILTER search is an ``ogc:Filter``
+    document, whatever binding it then travels in.
+
+    :raises PreviewError: if the constraint comes with no usable language or is
+        no wellformed ``ogc:Filter``.
     """
-    type_names = query.get("typeNames") or "gmd:MD_Metadata"
     constraint = (query.get("Constraint") or "").strip()
     language = (query.get("CONSTRAINTLANGUAGE") or "").strip().upper()
     if constraint and language not in ("FILTER", "CQL_TEXT"):
@@ -516,28 +515,50 @@ def _catalogue_request(service, client, query, start):
             "malformed", 400,
             "CONSTRAINTLANGUAGE must be FILTER or CQL_TEXT with a Constraint.")
     if constraint and language == "FILTER":
-        # one validation for both bindings: the constraint of a FILTER search
-        # is an ogc:Filter document, whatever binding it then travels in
         from registry.ows_lib.csw.csw import parse_filter_constraint
         try:
             parse_filter_constraint(constraint)
         except ValueError as err:
             raise PreviewError("malformed", 400, str(err)) from err
+    return constraint, language
+
+
+def _catalogue_records_request(client, type_names, constraint, language, start):
+    """The GetRecords request of the search and whether it travels as ``Post``.
+
+    The XML binding is the one which carries the filter form structured, so it
+    is chosen for a FILTER constraint when the document advertises ``Post`` for
+    the operation; everything else, a CQL constraint above all, keeps the KVP
+    binding.
+    """
     post = bool(constraint) and language == "FILTER"
     if post:
         try:
             request = client.get_records_post_request(
                 type_names=type_names, xml_constraint=constraint,
                 max_records=PAGE_SIZE, start_position=start)
+            return request, True
         except InitialError:
             # Without an advertised Post the filter goes in the KVP binding.
             post = False
-    if not post:
-        request = client.get_records_request(
-            type_names=type_names, result_type="results", max_records=PAGE_SIZE,
-            start_position=start,
-            xml_constraint=constraint if language == "FILTER" else None,
-            cql_constraint=constraint if language == "CQL_TEXT" else None)
+    request = client.get_records_request(
+        type_names=type_names, result_type="results", max_records=PAGE_SIZE,
+        start_position=start,
+        xml_constraint=constraint if language == "FILTER" else None,
+        cql_constraint=constraint if language == "CQL_TEXT" else None)
+    return request, post
+
+
+def _catalogue_request(service, client, query, start):
+    """The GetRecords request of the caller's search, on an advertised binding.
+
+    The stored capabilities decide whether the operation may be attempted at
+    all; the persisted operation rows are the only addresses a request goes to.
+    """
+    type_names = query.get("typeNames") or "gmd:MD_Metadata"
+    constraint, language = _catalogue_constraint(query)
+    request, post = _catalogue_records_request(
+        client, type_names, constraint, language, start)
     method = HttpMethodEnum.POST if post else HttpMethodEnum.GET
     # The registry operation URL, not a caller-supplied distribution URL. The
     # binding of the row is the binding the capabilities advertised above.

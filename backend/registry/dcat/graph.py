@@ -605,12 +605,12 @@ class DcatGraphBuilder:
         # GeoSPARQL requires the CRS inside the literal itself, never in a
         # separate property: the URI prefix fixes longitude/latitude order
         graph.add((extent, LOCN.geometry,
-                   Literal(f"{CRS84} {wkt}",
+                   Literal(f"<{CRS84}> {wkt}",
                            datatype=GEOSPARQL.wktLiteral)))
         bbox = _bbox_wkt(wkt)
         if bbox is not None:
             graph.add((extent, DCAT.bbox,
-                       Literal(f"{CRS84} {bbox}",
+                       Literal(f"<{CRS84}> {bbox}",
                                datatype=GEOSPARQL.wktLiteral)))
 
     def _temporal(self, graph, record, dataset):

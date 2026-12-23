@@ -354,8 +354,10 @@ class LiteralTermTests(GraphFixtures, TestCase):
                          {Literal("DCAT contact")})
 
     def test_a_record_without_any_mandatory_answer_reports_never_invents(self):
-        bare = self.record(code="bare", title="   ", abstract="",
-                           date_stamp=None)
+        bare = self.record(code="bare", title="   ", abstract="")
+        # the column is NOT NULL, so the missing date stamp is answered on
+        # the in-memory instance the builder reads, never on the persisted row
+        bare.date_stamp = None
         self.published(bare)
         graph, diagnostics = build_catalog_graph([bare], base_url=BASE)
         dataset = self.builder().dataset_uri(bare)

@@ -16,9 +16,10 @@ this suite refuses is the old one: a second source that someone edits, a
 consumer that quietly disagrees, or a build that proceeds without a version.
 The QA containers cannot see both sides of the split at once - the backend
 container binds only ``./backend``, the frontend container only ``./frontend``
-- so the only place the projections can be compared with the canonical file
-is on the host, next to a full checkout, which is exactly where this suite
-runs (``scripts/check_repo_tooling.sh``, CI job script-tests).
+and read-only test fixtures - so the only place the projections can be
+compared with the canonical file is on the host, next to a full checkout,
+which is exactly where this suite runs (``scripts/check_repo_tooling.sh``, CI
+job script-tests).
 
 What it checks
 --------------

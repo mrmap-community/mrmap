@@ -119,9 +119,13 @@ class CswPreviewTests(TestCase):
 
     def setUp(self):
         User = get_user_model()
-        # guardian maps an anonymous request to the user named AnonymousUser;
-        # a TransactionTestCase run earlier in the process flushed the row
-        # post_migrate created (see tests/AGENTS.md)
+        # guardian maps an anonymous request to the database row of the user
+        # named AnonymousUser, which post_migrate created - a
+        # TransactionTestCase running earlier in the same shard process has
+        # flushed all tables and the deferred creation of that flush never
+        # fires, so the anonymous request below gets a row to be denied
+        # against, as backend/tests/AGENTS.md prescribes for every test
+        # asserting anonymous access
         User.objects.get_or_create(username="AnonymousUser")
         self.user = User.objects.create(username="previewer")
         contact = MetadataContact.objects.create(name="Preview catalogue contact")

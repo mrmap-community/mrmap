@@ -163,6 +163,15 @@ Backend paths are relative to `backend/`, frontend paths to `frontend/src/`.
   that adds a migration and it names both leaves, the file of each and the number to renumber to.
   Its offline checks are `python3 scripts/test_migration_graph_smoke.py` (synthetic graphs plus
   one throw-away git repository; needs neither docker nor the network).
+   `scripts/pg_major_upgrade.py` drives a PostgreSQL **major** upgrade of a compose deployment
+   (issue #2313): preflight (source volume on the old major, target volume empty, no extension the
+   target image dropped), backup with digests and exact per-table row counts, restore into the
+   target volume, verification against the manifest, and `rollback-plan` (`python3
+   scripts/pg_major_upgrade.py <phase>`; it drives the deployment's own `docker` and `docker
+   compose` CLIs and writes nothing but the evidence directory - the source volume is only ever
+   mounted read-only and no destructive docker verb can leave its runner). Its offline checks are
+   `python3 scripts/test_pg_major_upgrade.py` (stubbed command runner; needs neither docker nor
+   the network).
   `scripts/otlp_storage_smoke.py` asserts the optional metrics/traces stores of #1778 against
   ADR-0003: the pinned images and flags, the volume, retention and byte bounds, that neither
   store publishes a host port, that Grafana's two datasources and their pinned plugins are the

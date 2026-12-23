@@ -158,15 +158,18 @@ class Command(BaseCommand):
     def _print_section(self, key, section):
         self.stdout.write(self.style.MIGRATE_HEADING(f"  {key}"))
         for name, value in section.items():
-            if name in ("candidates", "missing", "refused", "not_walked"):
+            # the name alone does not tell a finding from a count: "refused"
+            # is a list of rows in the missing report and a counter in the
+            # flush. The value answers which.
+            if name == "failures":
+                for failure in value:
+                    self.stdout.write(self.style.ERROR(f"    {failure}"))
+            elif isinstance(value, (list, tuple)):
                 for entry in value:
                     self.stdout.write(f"    {name}: {_line(entry)}")
                 self.stdout.write(f"    {name}: {len(value)} entries")
-            elif name == "failures":
-                for failure in value:
-                    self.stdout.write(self.style.ERROR(f"    {failure}"))
             elif name == "protected":
-                for reason, count in sorted(section["protected"].items()):
+                for reason, count in sorted(value.items()):
                     self.stdout.write(f"    protected {count} by {reason}")
             else:
                 self.stdout.write(f"    {name}: {value}")

@@ -1177,9 +1177,27 @@ class CommandTests(StorageTestCase):
         self.assertIn("flush", text)
         self.assertIn("claimed: 1", text)
         self.assertIn("deleted: 1", text)
+        # a tally is a tally even when it is zero, and it is one line — the
+        # line of a finding of the same name reads "refused: N entries"
+        self.assertIn("refused: 0\n", text)
         self.assertTrue(default_storage.exists(name))
         intent = PendingMediaDeletion.objects.get()
         self.assertEqual(intent.state, PendingMediaDeletion.PENDING)
+
+    def test_text_output_names_the_documents_it_found(self):
+        # the other half of the same key name: in the missing report the
+        # findings are rows, so the text has to name the file the storage
+        # lacks — a counter alone would hide which document is broken
+        self._patched_config()
+        contact = MetadataContact.objects.create(name="command text")
+        gone = "xml_documents/1/never-stored.xml"
+        create_record(contact, "gone", gone)
+        out = StringIO()
+        call_command(COMMAND, "missing", stdout=out)
+        text = out.getvalue()
+        self.assertIn("missing", text)
+        self.assertIn(gone, text)
+        self.assertIn("missing: 1 entries", text)
 
     def test_execute_flush_deletes_under_the_opt_in(self):
         self._patched_config()

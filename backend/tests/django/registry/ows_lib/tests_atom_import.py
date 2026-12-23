@@ -38,6 +38,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase
 from django.urls import reverse
+from django.utils import translation
 from rest_framework.test import APIClient
 
 from registry.ows_lib import atom
@@ -188,7 +189,9 @@ class FeedShapeTests(SimpleTestCase):
                 "code": "GetMap", "method": "GET", "active": True,
                 "type": "image/png",
                 "href": "https://ows.example/wms?SERVICE=WMS&REQUEST=GetMap"
-                        "&FORMAT=image/png&LAYERS=a"}]}])
+                        "&FORMAT=image/png&LAYERS=a"}],
+            # the formats of the references which built this offering
+            "outputFormats": ["image/png"]}])
         self.assertEqual(feature["properties"]["crs"], "EPSG:4258")
         self.assertEqual(feature["properties"]["crs_alternatives"],
                          ["EPSG:25832"])
@@ -256,7 +259,8 @@ class OfferingMappingTests(SimpleTestCase):
                  for group in feature["properties"].get("offerings", [])
                  for operation in group["operations"]}
         self.assertEqual(codes, {"GetFeature"})  # the wfs one only
-        hrefs = {link["href"] for link in feature["properties"]["links"]}
+        hrefs = {link["href"]
+                 for link in feature["properties"]["links"]["data"]}
         self.assertIn("https://x.example/svc?SERVICE=WMS&REQUEST=DoBad", hrefs)
         self.assertIn("https://m.example/meta", hrefs)
 
@@ -271,6 +275,126 @@ class OfferingMappingTests(SimpleTestCase):
         self.assertEqual(
             feature["properties"]["offerings"][0]["operations"][0]["code"],
             "GetFeature")
+
+    def test_plain_references_travel_as_the_data_of_one_links_object(self):
+        """Resource links are a links object, as ``validation.ts`` demands.
+
+        A bare list is no cardinality the validator of the viewer accepts: it
+        answers no normalized context for such a document, which would reject
+        an entire import over the shape of one member.
+        """
+        content = feed("<title>F</title>"
+                       "<updated>2026-01-01T00:00:00Z</updated>"
+                       + entry("E", """
+<link rel="describedby" href="https://m.example/meta" type="text/html"/>
+<link rel="alternate" href="https://x.example/inspire/pdfs/view.pdf"/>
+<link rel="alternate" href="https://x.example/wfs?SERVICE=WFS&amp;REQUEST=GetFeature"/>
+"""))
+        payload, _ = run(content)
+        feature, = payload["context"]["features"]
+        links = feature["properties"]["links"]
+        self.assertIsInstance(links, dict)
+        self.assertEqual(list(links), ["data"])
+        self.assertIsInstance(links["data"], list)
+        self.assertEqual([link["href"] for link in links["data"]],
+                         ["https://m.example/meta",
+                          "https://x.example/inspire/pdfs/view.pdf"])
+        self.assertEqual(links["data"][0]["type"], "text/html")
+        # the declared service reference is an offering, never also a link
+        self.assertEqual([offering["code"]
+                          for offering in feature["properties"]["offerings"]],
+                         [atom.WFS_OFFERING_CODE])
+
+    def test_the_wfs_offering_carries_the_extensions_the_viewer_reads(self):
+        """The viewer negotiates GetFeature over the offering, not the resource.
+
+        ``capabilities.ts`` reads ``outputFormats``, ``defaultCrs`` and
+        ``otherCrs`` of the offering; a WFS offering without them can never
+        render, however much the resource describes itself. The formats are
+        those the references which built this offering declare, the CRS the
+        ones the entry (or its feed without any) declares.
+        """
+        content = feed('<category term="http://www.opengis.net/def/crs/'
+                       'EPSG/0/4258"/>'
+                       "<title>F</title>"
+                       "<updated>2026-01-01T00:00:00Z</updated>"
+                       + entry("Own", """
+<category term="http://www.opengis.net/def/crs/EPSG/0/4326"/>
+<category term="http://www.opengis.net/def/crs/EPSG/25833"/>
+<link rel="alternate" href="https://x.example/wfs?SERVICE=WFS&amp;REQUEST=GetFeature&amp;typename=p:ps&amp;OUTPUTFORMAT=application/json"/>
+""")
+                       + entry("FromFeed", """
+<link rel="alternate" href="https://x.example/wfs?SERVICE=WFS&amp;REQUEST=GetFeature"/>
+"""))
+        payload, _ = run(content)
+        features = {feature["properties"]["title"]: feature
+                    for feature in payload["context"]["features"]}
+        offering, = features["Own"]["properties"]["offerings"]
+        self.assertEqual(offering["code"], atom.WFS_OFFERING_CODE)
+        # OUTPUTFORMAT is the GetFeature spelling of a declared format
+        self.assertEqual(offering["outputFormats"], ["application/json"])
+        # both normative spellings of a CRS term answer the same token
+        self.assertEqual(offering["defaultCrs"], "EPSG:4326")
+        self.assertEqual(offering["otherCrs"], ["EPSG:25833"])
+        self.assertEqual(
+            offering["operations"][0]["type"], "application/json")
+        # the descriptive properties of the resource stay what they always were
+        self.assertEqual(features["Own"]["properties"]["crs"], "EPSG:4326")
+        self.assertEqual(features["Own"]["properties"]["crs_alternatives"],
+                         ["EPSG:25833"])
+        self.assertEqual(features["Own"]["properties"]["formats"],
+                         ["application/json"])
+        # an entry without own CRS references arrives with those of its feed
+        inherited, = features["FromFeed"]["properties"]["offerings"]
+        self.assertEqual(inherited["defaultCrs"], "EPSG:4258")
+        self.assertNotIn("otherCrs", inherited)
+
+    def test_the_wms_offering_answers_its_formats_and_no_crs(self):
+        """Extensions are what a GetMap needs: no CRS is claimed for a map."""
+        content = feed("<title>F</title>"
+                       "<updated>2026-01-01T00:00:00Z</updated>"
+                       + entry("E", """
+<category term="http://www.opengis.net/def/crs/EPSG/0/4326"/>
+<link rel="alternate" type="image/png" href="https://x.example/wms?SERVICE=WMS&amp;REQUEST=GetMap"/>
+<link rel="alternate" href="https://x.example/wms?SERVICE=WMS&amp;REQUEST=GetMap&amp;FORMAT=image/jpeg"/>
+"""))
+        payload, _ = run(content)
+        feature, = payload["context"]["features"]
+        offering, = feature["properties"]["offerings"]
+        self.assertEqual(offering["code"], atom.WMS_OFFERING_CODE)
+        self.assertEqual(offering["outputFormats"], ["image/png",
+                                                     "image/jpeg"])
+        self.assertNotIn("defaultCrs", offering)
+        self.assertNotIn("otherCrs", offering)
+        # the declared CRS stays where it was always answered
+        self.assertEqual(feature["properties"]["crs"], "EPSG:4326")
+
+    def test_an_offering_never_collects_the_formats_of_another(self):
+        """One format list per offering, not the union of the whole entry.
+
+        A viewer which offered ``image/png`` for a ``GetFeature`` would send a
+        request no service can answer, so each offering carries only the
+        formats its own references declare.
+        """
+        content = feed("<title>F</title>"
+                       "<updated>2026-01-01T00:00:00Z</updated>"
+                       + entry("E", """
+<link rel="alternate" href="https://x.example/wms?SERVICE=WMS&amp;REQUEST=GetMap&amp;FORMAT=image/png"/>
+<link rel="alternate" href="https://x.example/wfs?SERVICE=WFS&amp;REQUEST=GetFeature&amp;OUTPUTFORMAT=application/gml+xml"/>
+<link rel="section" href="https://x.example/s0.tif" type="image/tiff"/>
+"""))
+        payload, _ = run(content)
+        feature, = payload["context"]["features"]
+        offerings = {offering["code"]: offering
+                     for offering in feature["properties"]["offerings"]}
+        self.assertEqual(offerings[atom.WMS_OFFERING_CODE]["outputFormats"],
+                         ["image/png"])
+        self.assertEqual(offerings[atom.WFS_OFFERING_CODE]["outputFormats"],
+                         ["application/gml+xml"])
+        # the format of a section part belongs to neither offering, but it is
+        # what the feature is reachable in
+        self.assertEqual(feature["properties"]["formats"],
+                         ["image/png", "application/gml+xml", "image/tiff"])
 
 
 class UrlSafetyTests(SimpleTestCase):
@@ -322,7 +446,7 @@ class UrlSafetyTests(SimpleTestCase):
         payload, _ = run(content)
         feature, = payload["context"]["features"]
         self.assertEqual(
-            {link["href"] for link in feature["properties"]["links"]}, {
+            {link["href"] for link in feature["properties"]["links"]["data"]}, {
                 # no own xml:base: the feed level one is the base
                 "https://feeds.example/atom/tiles/data.tif",
                 # the nearest declared base wins, an absolute one is used raw
@@ -340,9 +464,9 @@ class UrlSafetyTests(SimpleTestCase):
 <link rel="alternate" href="rel/data.tif"/>
 """))
         payload, _ = run(content, url="https://h.example/a/b/feed.php?id=1")
-        self.assertEqual(
-            payload["context"]["features"][0]["properties"]["links"][0]["href"],
-            "https://h.example/a/b/rel/data.tif")
+        links = payload["context"]["features"][0]["properties"]["links"]["data"]
+        self.assertEqual(links[0]["href"],
+                         "https://h.example/a/b/rel/data.tif")
 
 
 class GeometryHonestyTests(SimpleTestCase):
@@ -389,6 +513,86 @@ class GeometryHonestyTests(SimpleTestCase):
         # the legacy per-link bbox: lat/lon to the GeoJSON [w, s, e, n]
         self.assertEqual(features["LinkBBox"].get("bbox"),
                          [7.1, 47.1, 8.2, 48.2])
+
+    def test_an_unusable_element_never_costs_the_geometry_declared_beside_it(self):
+        """The priority search continues past an element carrying nothing.
+
+        The legacy generator of #1886 writes a blank ``<georss:polygon/>``
+        placeholder beside the ``<georss:box>`` which carries the extent: an
+        adapter which stops at the first element it finds answers such an
+        entry without geometry, though the feed did say where it is.
+        """
+        content = feed("<title>F</title>"
+                       "<updated>2026-01-01T00:00:00Z</updated>"
+                       + entry("BlankThenBox", """
+<georss:polygon>   </georss:polygon>
+<georss:box>51 7 52 8</georss:box>
+<link rel="alternate" href="https://x.example/wms?SERVICE=WMS&amp;REQUEST=GetMap"/>
+""")
+                       + entry("EmptyPointThenPolygon", """
+<georss:point></georss:point>
+<georss:polygon>51 7 51 8 52 8 52 7</georss:polygon>
+<link rel="alternate" href="https://x.example/wms?SERVICE=WMS&amp;REQUEST=GetMap"/>
+""")
+                       + entry("PolygonThenBox", """
+<georss:box>51 7 52 8</georss:box>
+<georss:polygon>51 7 51 8 52 8 52 7</georss:polygon>
+<link rel="alternate" href="https://x.example/wms?SERVICE=WMS&amp;REQUEST=GetMap"/>
+"""))
+        payload, _ = run(content)
+        features = {feature["properties"]["title"]: feature
+                    for feature in payload["context"]["features"]}
+        warnings = payload["warnings"]
+        # the placeholder of the polygon does not hide the box of the entry
+        self.assertEqual(features["BlankThenBox"].get("bbox"),
+                         [7.0, 51.0, 8.0, 52.0])
+        self.assertNotIn("geometry", features["BlankThenBox"])
+        self.assertTrue(any("georss:polygon discarded" in warning
+                            for warning in warnings))
+        # ... and neither does an empty point hide the polygon of the entry
+        self.assertEqual(features["EmptyPointThenPolygon"]["geometry"]["type"],
+                         "Polygon")
+        self.assertTrue(any("georss:point discarded" in warning
+                            for warning in warnings))
+        # one entry answers one geometry: the higher priority one wins and the
+        # other is named, never silently dropped
+        self.assertEqual(features["PolygonThenBox"]["geometry"]["type"],
+                         "Polygon")
+        self.assertNotIn("bbox", features["PolygonThenBox"])
+        self.assertTrue(any("georss:box discarded" in warning
+                            for warning in warnings))
+
+    def test_an_unusable_element_and_an_unsupported_one_are_both_answered(self):
+        """Nothing which was found and not used leaves without its reason.
+
+        The blank placeholder is answered by the priority search, the line by
+        the search for an unsupported shape - while the element the priority
+        search already answered is never called unsupported besides.
+        """
+        content = feed("<title>F</title>"
+                       "<updated>2026-01-01T00:00:00Z</updated>"
+                       + entry("BlankPolygonThenLine", """
+<georss:polygon>   </georss:polygon>
+<georss:line>45 -110 45 -111 46 -111</georss:line>
+<link rel="alternate" href="https://x.example/wms?SERVICE=WMS&amp;REQUEST=GetMap"/>
+""")
+                       + entry("BlankPolygon", """
+<georss:polygon>   </georss:polygon>
+<link rel="alternate" href="https://x.example/wms?SERVICE=WMS&amp;REQUEST=GetMap"/>
+"""))
+        payload, _ = run(content)
+        features = {feature["properties"]["title"]: feature
+                    for feature in payload["context"]["features"]}
+        warnings = payload["warnings"]
+        self.assertNotIn("geometry", features["BlankPolygonThenLine"])
+        self.assertNotIn("bbox", features["BlankPolygonThenLine"])
+        self.assertTrue(any("georss:polygon discarded" in warning
+                            for warning in warnings))
+        self.assertTrue(any("line is no supported GeoRSS geometry" in warning
+                            for warning in warnings))
+        # the element the priority search answered is no unsupported shape
+        self.assertFalse(any("polygon is no supported" in warning
+                             for warning in warnings))
 
     def test_section_links_shape_the_feature_without_becoming_references(self):
         content = feed("<title>F</title>"
@@ -702,6 +906,27 @@ class AtomImportViewTests(SimpleTestCase):
                 self.assertEqual(response["Content-Type"], "application/json")
                 self.assertEqual(response.json()["error"]["code"],
                                  "invalid_url")
+
+    def test_the_answer_of_a_refused_body_is_translated(self):
+        """The reason of a refusal is a sentence for a person, not a constant.
+
+        ``LANGUAGE_CODE`` of the deployment is ``en``, so the German answer can
+        only come from the catalog: the message is looked up when the answer is
+        made, which is what lets a deployment serving ``de`` answer its users
+        in their own language. The code stays machine data either way.
+        """
+        self.client.force_authenticate(user=User(username="importer"))
+        with translation.override("en"):
+            english = self.post_feed({"url": ""}).json()["error"]
+        with translation.override("de"):
+            german = self.post_feed({"url": ""}).json()["error"]
+        self.assertEqual(english, {
+            "code": "invalid_url",
+            "message": 'a non empty string member "url" is required'})
+        self.assertEqual(german, {
+            "code": "invalid_url",
+            "message": 'ein nicht leerer Textwert als Member "url" ist '
+                       'erforderlich'})
 
     def test_the_import_answer_is_answered_as_plain_json(self):
         self.client.force_authenticate(user=User(username="importer"))

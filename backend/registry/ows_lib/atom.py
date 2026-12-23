@@ -45,6 +45,7 @@ from lxml import etree
 import requests
 
 from django.conf import settings
+from django.utils.translation import gettext, gettext_lazy
 
 from extras.ssrf import GuardedSession
 from registry.enums.mapcontext import OWC_GEOJSON_REQ
@@ -159,21 +160,25 @@ class FeedSession(GuardedSession):
                     if 300 <= response.status_code < 400:
                         raise AtomImportError(
                             "redirect",
-                            "the feed refused to be fetched at its own "
-                            "address: a redirect is not followed", 502)
+                            gettext("the feed refused to be fetched at its "
+                                    "own address: a redirect is not followed"),
+                            502)
                     if response.status_code in (401, 403):
                         raise AtomImportError(
-                            "denied", "the feed denied the request", 403)
+                            "denied", gettext("the feed denied the request"),
+                            403)
                     raise AtomImportError(
                         "unavailable",
-                        f"the feed answered http {response.status_code}", 502)
+                        gettext("the feed answered http %(status)s")
+                        % {"status": response.status_code}, 502)
                 return self._buffer(response)
         except requests.exceptions.RequestException as error:
             # the exception of requests quotes the url of the attempt; the
             # answer of an import never repeats a url it did not check
             raise AtomImportError(
                 "unreachable",
-                f"the feed could not be fetched ({type(error).__name__})",
+                gettext("the feed could not be fetched (%(failure)s)")
+                % {"failure": type(error).__name__},
                 502)
 
     def _drain(self, response):
@@ -211,12 +216,13 @@ class FeedSession(GuardedSession):
             if size > self.max_bytes:
                 raise AtomImportError(
                     "too_large",
-                    f"the feed exceeds the {self.max_bytes} byte limit of "
-                    f"one import", 413)
+                    gettext("the feed exceeds the %(limit)s byte limit of "
+                            "one import") % {"limit": self.max_bytes}, 413)
             if time.monotonic() - self._started_at > self.time_limit:
                 raise AtomImportError(
                     "unreachable",
-                    "the feed exceeded the time limit of one fetch", 504)
+                    gettext("the feed exceeded the time limit of one fetch"),
+                    504)
             chunks.append(chunk)
         response._content = b"".join(chunks)
         response._content_consumed = True
@@ -305,19 +311,20 @@ def _checked_href(raw, base_url) -> tuple[str | None, str | None]:
     """
     href = (raw or "").strip()
     if not href:
-        return None, "blank href"
+        return None, gettext("blank href")
     try:
         joined = urljoin(base_url, href)
         parts = urlsplit(joined)
         scheme = parts.scheme.lower()
         if scheme not in FETCH_SCHEMES:
-            return None, f"scheme {scheme or 'none'} is not fetched"
+            return None, gettext("scheme %(scheme)s is not fetched") % {
+                "scheme": scheme or "none"}
         if not parts.netloc:
-            return None, "url without a host"
+            return None, gettext("url without a host")
         if parts.username or parts.password:
-            return None, "url carries credentials"
+            return None, gettext("url carries credentials")
     except ValueError:
-        return None, "malformed url"
+        return None, gettext("malformed url")
     return joined, None
 
 
@@ -389,13 +396,19 @@ def _point_of(numbers) -> dict | None:
 
 #: the supported GeoRSS geometry children: the element name, the parser of
 #: its numbers, the entry attribute it lands on and the complaint it leaves
-#: behind when its value is unusable
+#: behind when its value is unusable; the order is the priority one entry may
+#: answer with, since one entry is one feature
 _GEOMETRY_CHILDREN = (
     ("polygon", _polygon_of, "geometry",
-     "not a usable lat/lon pair sequence"),
-    ("box", _bbox_of, "bbox", "not a usable lat/lon box"),
-    ("point", _point_of, "geometry", "not a usable lat/lon pair"),
+     gettext_lazy("not a usable lat/lon pair sequence")),
+    ("box", _bbox_of, "bbox", gettext_lazy("not a usable lat/lon box")),
+    ("point", _point_of, "geometry",
+     gettext_lazy("not a usable lat/lon pair")),
 )
+
+#: the GeoRSS elements the adapter answers a geometry with, so the search for
+#: an unsupported shape never re-reports one the priority search answered
+_GEOMETRY_NAMES = frozenset(name for name, *_rest in _GEOMETRY_CHILDREN)
 
 
 def _geometry_of(entry_element, entry: FeedEntry):
@@ -404,23 +417,52 @@ def _geometry_of(entry_element, entry: FeedEntry):
     Anything else - a line, a value out of range, a blank placeholder -
     leaves the feature without geometry plus its warning; a missing geometry
     is honest, an invented one is not.
+
+    One entry answers one geometry, so the children are tried in the priority
+    order of ``_GEOMETRY_CHILDREN`` and the search continues past an element
+    which carries nothing usable: the blank ``<georss:polygon/>`` placeholder
+    of the legacy generator must not cost the feature the ``<georss:box/>``
+    its feed declares beside it. Every element which was found and not used
+    is answered as a warning, never dropped in silence.
     """
+    used = None
     for name, values_of, attribute, complaint in _GEOMETRY_CHILDREN:
         element = entry_element.find(f"{{{GEORSS}}}{name}")
         if element is None:
             continue
         text = _text(element)
         values = values_of(_numbers(text)) if text else None
+        if values is None:
+            entry.warnings.append(
+                gettext("%(element)s discarded: %(reason)s") % {
+                    "element": f"georss:{name}",
+                    "reason": gettext("carries no value")
+                    if not text else complaint})
+            continue
+        if used is not None:
+            entry.warnings.append(
+                gettext("%(element)s discarded: georss:%(used)s already "
+                        "answers the geometry of the entry")
+                % {"element": f"georss:{name}", "used": used})
+            continue
         setattr(entry, attribute, values)
-        if values is None and text:
-            entry.warnings.append(f"georss:{name} discarded: {complaint}")
+        used = name
+    if used is not None:
         return
     for other in entry_element:
-        if isinstance(other.tag, str) and other.tag.startswith(f"{{{GEORSS}}}"):
-            entry.warnings.append(
-                f"{etree.QName(other).localname} is no supported GeoRSS "
-                f"geometry: the feature stays without geometry")
-            return
+        if not isinstance(other.tag, str) \
+                or not other.tag.startswith(f"{{{GEORSS}}}"):
+            continue
+        localname = etree.QName(other).localname
+        if localname in _GEOMETRY_NAMES:
+            # the priority search was the one to answer this element, and it
+            # did: saying the element is unsupported besides would be a lie
+            continue
+        entry.warnings.append(
+            gettext("%(element)s is no supported GeoRSS geometry: the "
+                    "feature stays without geometry")
+            % {"element": localname})
+        return
 
 
 def _crs_code_of_term(term) -> str | None:
@@ -485,7 +527,7 @@ def _link_of(link_element, base_url) -> FeedLink:
         if link.bbox is None:
             link.drop_reason = (link.drop_reason + "; "
                                 if link.drop_reason else "") \
-                + "bbox is not a usable lat/lon box"
+                + gettext("bbox is not a usable lat/lon box")
     return link
 
 
@@ -576,15 +618,17 @@ def parse_feed(content: bytes, base_url: str, *,
             if time.monotonic() - started > time_limit:
                 raise AtomImportError(
                     "unreachable",
-                    "the feed exceeded the time limit of one parse", 504)
+                    gettext("the feed exceeded the time limit of one parse"),
+                    504)
             stream.handle(event, element)
     except etree.XMLSyntaxError as error:
         raise AtomImportError(
             "malformed",
-            f"the feed is not a well-formed XML document ({error.msg})", 422)
+            gettext("the feed is not a well-formed XML document (%(error)s)")
+            % {"error": error.msg}, 422)
     if stream.root is None:
         raise AtomImportError(
-            "malformed", "the feed holds no root element", 422)
+            "malformed", gettext("the feed holds no root element"), 422)
     return stream.feed
 
 
@@ -616,13 +660,15 @@ class _FeedStream:
         if parent is None:
             if element.tag != f"{{{ATOM}}}feed":
                 raise AtomImportError(
-                    "not_a_feed", "the document is not an Atom feed", 422)
+                    "not_a_feed", gettext("the document is not an Atom feed"),
+                    422)
             self.root = element
             self.feed.lang = (element.get(XML_LANG) or "").strip() or None
         elif _depth_of(element) > self.max_depth:
             raise AtomImportError(
                 "malformed",
-                f"the feed nests deeper than {self.max_depth} levels", 422)
+                gettext("the feed nests deeper than %(levels)s levels")
+                % {"levels": self.max_depth}, 422)
         elif parent is self.root and element.tag == f"{{{ATOM}}}entry":
             self.entry_element = element
             self.entry_links = []
@@ -691,9 +737,18 @@ def _consume_entry(feed, element, links, sections, overflow, max_entries):
 
 
 def _query_params(href: str) -> dict:
-    """The case-insensitive key value pairs of a reference's query."""
+    """The case-insensitive key value pairs of a reference's query.
+
+    A literal ``+`` is escaped before the parse. An OGC KVP reference is a
+    URL, and RFC 3986 makes a plus of a query a plus, not the space of form
+    encoding: reading it as a space would corrupt exactly the values which
+    answer a service - the media types ``application/gml+xml`` and
+    ``image/svg+xml`` are written literally by the publishers of download
+    services, while an already escaped ``%2B`` still decodes to the same one.
+    """
     try:
-        query = parse_qs(urlsplit(href).query, keep_blank_values=True)
+        query = parse_qs(urlsplit(href).query.replace("+", "%2B"),
+                         keep_blank_values=True)
     except ValueError:
         return {}
     return {key.upper(): values for key, values in query.items()}
@@ -723,10 +778,16 @@ def _declared_service_operation(params: dict) -> tuple[str | None, str | None]:
 
 
 def _format_of(params: dict, link: FeedLink) -> str | None:
-    """The format a reference declares for itself: ``type``, then ``FORMAT``."""
+    """The format a reference declares for itself: ``type``, then its query.
+
+    The query keys are the spellings the OGC KVP bindings write a format
+    with: ``FORMAT`` of WMS, ``INFO_FORMAT`` of GetFeatureInfo and
+    ``OUTPUTFORMAT`` of WFS GetFeature - the same parameter the capabilities
+    parser of the frontend writes when it builds a GetFeature itself.
+    """
     if link.type:
         return link.type
-    for key in ("FORMAT", "INFO_FORMAT"):
+    for key in ("FORMAT", "INFO_FORMAT", "OUTPUTFORMAT"):
         value = (params.get(key) or [""])[0].strip()
         if value:
             return value
@@ -764,15 +825,19 @@ def _resource_of(entry: FeedEntry, feed: FeedDocument) \
         or _rfc3339_or_none(feed.updated) or _now(),
     }
     operations, plain_links, formats = _answer_links(usable)
-    properties.update(_entry_answer_of(entry, feed))
+    crs_codes = _declared_crs_codes_of(entry, feed)
+    properties.update(_entry_answer_of(entry, feed, crs_codes))
     if formats:
         properties["formats"] = formats
     if plain_links:
-        properties["links"] = plain_links
+        # the references of a resource are the members of one ``links``
+        # object, never a bare list: what an entry references besides its
+        # declared operations is the data of the feature
+        properties["links"] = {"data": plain_links}
     if operations:
         properties["offerings"] = [
-            {"code": code, "operations": bucket}
-            for code, bucket in operations.items()]
+            _offering_of(code, offering, crs_codes)
+            for code, offering in operations.items()]
 
     feature: dict = {"type": "Feature", "properties": properties}
     if entry.entry_id:
@@ -793,7 +858,7 @@ def _resource_of(entry: FeedEntry, feed: FeedDocument) \
 def _usable_links_of(entry: FeedEntry, feed: FeedDocument):
     """The references an entry arrives with, or ``(None, skip reason)``."""
     if not entry.title:
-        return None, "the entry declares no title"
+        return None, gettext("the entry declares no title")
     links = entry.links or [
         link for link in feed.links if link.rel not in ("self", "edit")]
     # a self or edit reference points back at the feed machinery, not at
@@ -806,14 +871,21 @@ def _usable_links_of(entry: FeedEntry, feed: FeedDocument):
     if links and not usable:
         dropped = sorted({link.drop_reason for link in links
                           if link.drop_reason})
-        return None, ("no usable reference"
+        return None, (gettext("no usable reference")
                       + (f" ({'; '.join(dropped)})" if dropped else ""))
     return usable, None
 
 
 def _answer_links(links):
-    """The ``(operations, plain links, formats)`` the references answer with."""
-    operations: dict[str, list] = {}
+    """The ``(operations, plain links, formats)`` the references answer with.
+
+    The operations are bucketed per offering, and an offering remembers the
+    formats the very references which built it declare: the viewer negotiates
+    the response format of an offering over the references of that offering,
+    so a format of a section part or of another service is never counted as a
+    format this offering answers with.
+    """
+    operations: dict[str, dict] = {}
     plain_links = []
     formats = []
     for link in links:
@@ -836,6 +908,26 @@ def _answer_links(links):
     return operations, plain_links, formats
 
 
+def _offering_of(code: str, offering: dict, crs_codes: list) -> dict:
+    """One offering of a resource, with the extensions the viewer reads.
+
+    ``outputFormats``, ``defaultCrs`` and ``otherCrs`` are the offering
+    extensions ``wfsToOWSResources`` of the frontend capabilities parser gives
+    a parsed WFS: the viewer negotiates a renderable GetFeature over these
+    members of the offering - never over the descriptive ``crs`` and
+    ``formats`` of the resource, which stay what they always were: what the
+    entry declared, answered as itself.
+    """
+    built: dict = {"code": code, "operations": offering["operations"]}
+    if offering["formats"]:
+        built["outputFormats"] = list(offering["formats"])
+    if code == WFS_OFFERING_CODE and crs_codes:
+        built["defaultCrs"] = f"EPSG:{crs_codes[0]}"
+        if len(crs_codes) > 1:
+            built["otherCrs"] = [f"EPSG:{other}" for other in crs_codes[1:]]
+    return built
+
+
 def _reference_of(link: FeedLink) -> dict:
     """One download reference of an entry, as it travels in the properties."""
     reference = {"rel": link.rel, "href": link.href}
@@ -850,18 +942,27 @@ def _add_operation(operations, service, operation, link, declared_format):
     """Records one declared operation of its offering, once per reference."""
     offering_code = (WMS_OFFERING_CODE if service == "wms"
                      else WFS_OFFERING_CODE)
-    bucket = operations.setdefault(offering_code, [])
+    offering = operations.setdefault(
+        offering_code, {"operations": [], "formats": []})
+    if declared_format and declared_format not in offering["formats"]:
+        offering["formats"].append(declared_format)
     if any(existing["code"] == operation and existing["href"] == link.href
-           for existing in bucket):
+           for existing in offering["operations"]):
         return
     built = {"code": operation, "method": "GET", "href": link.href,
              "active": True}
     if declared_format:
         built["type"] = declared_format
-    bucket.append(built)
+    offering["operations"].append(built)
 
 
-def _entry_answer_of(entry: FeedEntry, feed: FeedDocument) -> dict:
+def _declared_crs_codes_of(entry: FeedEntry, feed: FeedDocument) -> list:
+    """The EPSG codes an entry declares, or those of its feed without any."""
+    return entry.crs_codes or feed.crs_codes
+
+
+def _entry_answer_of(entry: FeedEntry, feed: FeedDocument, crs_codes: list) \
+        -> dict:
     """The descriptive properties the entry and its feed answer with."""
     properties: dict = {}
     if entry.entry_id:
@@ -871,7 +972,6 @@ def _entry_answer_of(entry: FeedEntry, feed: FeedDocument) -> dict:
         properties["rights"] = rights
     if feed.author:
         properties["provider"] = feed.author
-    crs_codes = entry.crs_codes or feed.crs_codes
     if crs_codes:
         properties["crs"] = f"EPSG:{crs_codes[0]}"
         if len(crs_codes) > 1:
@@ -965,8 +1065,8 @@ def _require_checked_url(url) -> str:
             or not parts.netloc or parts.username or parts.password:
         raise AtomImportError(
             "invalid_url",
-            "the feed url must be an http(s) url with a host and without "
-            "credentials", 400)
+            gettext("the feed url must be an http(s) url with a host and "
+                    "without credentials"), 400)
     return url
 
 
@@ -989,8 +1089,10 @@ def import_atom_feed(url: str, *, session=None) -> dict:
     if content_type not in ACCEPTED_CONTENT_TYPES:
         raise AtomImportError(
             "content_type",
-            f"the address answered {content_type or 'no content type'}, "
-            f"which is not a feed", 415)
+            gettext("the address answered %(content_type)s, which is not a "
+                    "feed")
+            % {"content_type": content_type
+               or gettext("no content type")}, 415)
 
     feed = parse_feed(response.content, response.url or url)
     context, skipped, warnings = build_ows_context(feed, url)

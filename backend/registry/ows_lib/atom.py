@@ -194,7 +194,10 @@ class FeedSession(GuardedSession):
                 if size > self.max_bytes or \
                         time.monotonic() - self._started_at > self.time_limit:
                     break
-        except (requests.exceptions.RequestException, OSError):
+        except OSError:
+            # every ``requests`` transport exception is an ``OSError``, so the
+            # parent covers the failures of a read-away which is beside the
+            # point anyway: the refusal status already is the answer
             pass
         # requests releases the pooled connection on a consumed response;
         # an abandoned read leaves one less reason to keep it
@@ -384,6 +387,17 @@ def _point_of(numbers) -> dict | None:
     return {"type": "Point", "coordinates": [lon, lat]}
 
 
+#: the supported GeoRSS geometry children: the element name, the parser of
+#: its numbers, the entry attribute it lands on and the complaint it leaves
+#: behind when its value is unusable
+_GEOMETRY_CHILDREN = (
+    ("polygon", _polygon_of, "geometry",
+     "not a usable lat/lon pair sequence"),
+    ("box", _bbox_of, "bbox", "not a usable lat/lon box"),
+    ("point", _point_of, "geometry", "not a usable lat/lon pair"),
+)
+
+
 def _geometry_of(entry_element, entry: FeedEntry):
     """Maps the GeoRSS geometry of an entry: polygon, box or point.
 
@@ -391,30 +405,15 @@ def _geometry_of(entry_element, entry: FeedEntry):
     leaves the feature without geometry plus its warning; a missing geometry
     is honest, an invented one is not.
     """
-    polygon = entry_element.find(f"{{{GEORSS}}}polygon")
-    if polygon is not None:
-        text = _text(polygon)
-        entry.geometry = _polygon_of(_numbers(text)) if text else None
-        if entry.geometry is None and text:
-            entry.warnings.append(
-                "georss:polygon discarded: not a usable lat/lon pair "
-                "sequence")
-        return
-    box = entry_element.find(f"{{{GEORSS}}}box")
-    if box is not None:
-        text = _text(box)
-        entry.bbox = _bbox_of(_numbers(text)) if text else None
-        if entry.bbox is None and text:
-            entry.warnings.append(
-                "georss:box discarded: not a usable lat/lon box")
-        return
-    point = entry_element.find(f"{{{GEORSS}}}point")
-    if point is not None:
-        text = _text(point)
-        entry.geometry = _point_of(_numbers(text)) if text else None
-        if entry.geometry is None and text:
-            entry.warnings.append(
-                "georss:point discarded: not a usable lat/lon pair")
+    for name, values_of, attribute, complaint in _GEOMETRY_CHILDREN:
+        element = entry_element.find(f"{{{GEORSS}}}{name}")
+        if element is None:
+            continue
+        text = _text(element)
+        values = values_of(_numbers(text)) if text else None
+        setattr(entry, attribute, values)
+        if values is None and text:
+            entry.warnings.append(f"georss:{name} discarded: {complaint}")
         return
     for other in entry_element:
         if isinstance(other.tag, str) and other.tag.startswith(f"{{{GEORSS}}}"):
@@ -498,33 +497,57 @@ def _depth_of(element) -> int:
     return depth
 
 
+#: the single valued non-entry children of the feed element: the element name,
+#: the document attribute it fills and the sub element to read (``None`` being
+#: the text of the child itself)
+_FEED_TEXT_CHILDREN = (
+    ("author", "author", f"{{{ATOM}}}name"),
+    ("title", "title", None),
+    ("subtitle", "subtitle", None),
+    ("rights", "rights", None),
+    ("updated", "updated", None),
+    ("id", "feed_id", None),
+)
+
+
 def _feed_child_of(feed: FeedDocument, element, base_url, max_links):
     """Records one finished non-entry child of the feed element."""
     local = etree.QName(element).localname
     if local == "link":
-        if len(feed.links) >= max_links:
-            feed.truncated = True
-        else:
-            link = _link_of(element, base_url)
-            feed.links.append(link)
-            if feed.lang is None:
-                feed.lang = link.hreflang
+        _feed_link_of(feed, element, base_url, max_links)
     elif local == "category":
-        code = _crs_code_of_term(element.get("term"))
-        if code and code not in feed.crs_codes:
-            feed.crs_codes.append(code)
-    elif local == "author" and feed.author is None:
-        feed.author = _text(element.find(f"{{{ATOM}}}name"))
-    elif local == "title" and feed.title is None:
-        feed.title = _text(element)
-    elif local == "subtitle" and feed.subtitle is None:
-        feed.subtitle = _text(element)
-    elif local == "rights" and feed.rights is None:
-        feed.rights = _text(element)
-    elif local == "updated" and feed.updated is None:
-        feed.updated = _text(element)
-    elif local == "id" and feed.feed_id is None:
-        feed.feed_id = _text(element)
+        _feed_crs_of(feed, element)
+    else:
+        _feed_text_of(feed, element, local)
+
+
+def _feed_link_of(feed: FeedDocument, element, base_url, max_links):
+    """The one ``atom:link`` child of the feed, bounded in count."""
+    if len(feed.links) >= max_links:
+        feed.truncated = True
+        return
+    link = _link_of(element, base_url)
+    feed.links.append(link)
+    if feed.lang is None:
+        feed.lang = link.hreflang
+
+
+def _feed_crs_of(feed: FeedDocument, element):
+    """The EPSG code of one ``atom:category`` child of the feed."""
+    code = _crs_code_of_term(element.get("term"))
+    if code and code not in feed.crs_codes:
+        feed.crs_codes.append(code)
+
+
+def _feed_text_of(feed: FeedDocument, element, local):
+    """The first value of a single valued feed child, the first one wins."""
+    for name, attribute, query in _FEED_TEXT_CHILDREN:
+        if local != name:
+            continue
+        if getattr(feed, attribute) is None:
+            setattr(feed, attribute,
+                    _text(element if query is None else element.find(query)))
+        return
 
 
 def parse_feed(content: bytes, base_url: str, *,
@@ -544,72 +567,103 @@ def parse_feed(content: bytes, base_url: str, *,
     never its elements.
     """
     started = time.monotonic()
-    feed = FeedDocument()
-    root = None
-    entry_element = None
-    entry_links: list[FeedLink] = []
-    entry_sections = 0
-    entry_overflow = False
+    stream = _FeedStream(FeedDocument(), base_url, max_entries, max_links,
+                         max_depth)
     try:
-        stream = etree.iterparse(
+        events = etree.iterparse(
             BytesIO(content), events=("start", "end"), **HARDENED_OPTIONS)
-        for event, element in stream:
+        for event, element in events:
             if time.monotonic() - started > time_limit:
                 raise AtomImportError(
                     "unreachable",
                     "the feed exceeded the time limit of one parse", 504)
-            parent = element.getparent()
-            if event == "start":
-                if parent is None:
-                    if element.tag != f"{{{ATOM}}}feed":
-                        raise AtomImportError(
-                            "not_a_feed",
-                            "the document is not an Atom feed", 422)
-                    root = element
-                    feed.lang = (element.get(XML_LANG) or "").strip() or None
-                elif _depth_of(element) > max_depth:
-                    raise AtomImportError(
-                        "malformed",
-                        f"the feed nests deeper than {max_depth} levels", 422)
-                elif parent is root and element.tag == f"{{{ATOM}}}entry":
-                    entry_element = element
-                    entry_links = []
-                    entry_sections = 0
-                    entry_overflow = False
-                continue
-            # end events; comments and processing instructions carry no data
-            if not isinstance(element.tag, str):
-                continue
-            if parent is root:
-                if element.tag == f"{{{ATOM}}}entry":
-                    _consume_entry(
-                        feed, element, entry_links, entry_sections,
-                        entry_overflow, max_entries)
-                    entry_element = None
-                else:
-                    _feed_child_of(feed, element, base_url, max_links)
-                    element.clear()
-            elif entry_element is not None \
-                    and element.tag == f"{{{ATOM}}}link" \
-                    and element.getparent() is entry_element:
-                # the link is consumed into its reference or its count here,
-                # its elements never outlive this iteration
-                link = _link_of(element, base_url)
-                entry_sections += link.rel == "section"
-                if len(entry_links) < max_links:
-                    entry_links.append(link)
-                else:
-                    feed.truncated = True
-                    entry_overflow = True
-                element.clear()
+            stream.handle(event, element)
     except etree.XMLSyntaxError as error:
         raise AtomImportError(
             "malformed",
             f"the feed is not a well-formed XML document ({error.msg})", 422)
-    if root is None:
+    if stream.root is None:
         raise AtomImportError(
             "malformed", "the feed holds no root element", 422)
-    return feed
+    return stream.feed
+
+
+class _FeedStream:
+    """The answer of the stream so far: the document, its open entry and
+    the tally of the links the entry has already given up."""
+
+    def __init__(self, feed, base_url, max_entries, max_links, max_depth):
+        self.feed = feed
+        self.base_url = base_url
+        self.max_entries = max_entries
+        self.max_links = max_links
+        self.max_depth = max_depth
+        self.root = None
+        self.entry_element = None
+        self.entry_links: list[FeedLink] = []
+        self.entry_sections = 0
+        self.entry_overflow = False
+
+    def handle(self, event, element):
+        """Records one finished element of the stream and releases it."""
+        if event == "start":
+            self._start(element)
+        else:
+            self._end(element)
+
+    def _start(self, element):
+        parent = element.getparent()
+        if parent is None:
+            if element.tag != f"{{{ATOM}}}feed":
+                raise AtomImportError(
+                    "not_a_feed", "the document is not an Atom feed", 422)
+            self.root = element
+            self.feed.lang = (element.get(XML_LANG) or "").strip() or None
+        elif _depth_of(element) > self.max_depth:
+            raise AtomImportError(
+                "malformed",
+                f"the feed nests deeper than {self.max_depth} levels", 422)
+        elif parent is self.root and element.tag == f"{{{ATOM}}}entry":
+            self.entry_element = element
+            self.entry_links = []
+            self.entry_sections = 0
+            self.entry_overflow = False
+
+    def _end(self, element):
+        # comments and processing instructions carry no data
+        if not isinstance(element.tag, str):
+            return
+        if element.getparent() is self.root:
+            self._feed_child(element)
+        elif self._is_entry_link(element):
+            self._entry_link(element)
+
+    def _feed_child(self, element):
+        if element.tag == f"{{{ATOM}}}entry":
+            _consume_entry(
+                self.feed, element, self.entry_links, self.entry_sections,
+                self.entry_overflow, self.max_entries)
+            self.entry_element = None
+        else:
+            _feed_child_of(self.feed, element, self.base_url, self.max_links)
+            element.clear()
+
+    def _is_entry_link(self, element) -> bool:
+        return self.entry_element is not None \
+            and element.tag == f"{{{ATOM}}}link" \
+            and element.getparent() is self.entry_element
+
+    def _entry_link(self, element):
+        # the link is consumed into its reference or its count here,
+        # its elements never outlive this iteration
+        link = _link_of(element, self.base_url)
+        self.entry_sections += link.rel == "section"
+        if len(self.entry_links) < self.max_links:
+            self.entry_links.append(link)
+        else:
+            self.feed.truncated = True
+            self.entry_overflow = True
+        element.clear()
 
 
 def _consume_entry(feed, element, links, sections, overflow, max_entries):
@@ -700,76 +754,17 @@ def _resource_of(entry: FeedEntry, feed: FeedDocument) \
     to an entry which carries none of its own - which is the shape of the WFS
     variant feeds of #1886, where the download reference lives at the feed.
     """
-    if not entry.title:
-        return None, "the entry declares no title"
-    links = entry.links or [
-        link for link in feed.links if link.rel not in ("self", "edit")]
-    # a self or edit reference points back at the feed machinery, not at
-    # data: an entry which references nothing besides it references nothing
-    usable = [link for link in links
-              if link.href and link.rel not in ("self", "edit")]
-    # an entry which declares no reference at all is content in its own
-    # right and arrives as a bare feature; only an entry whose references
-    # were named and none of them usable is an honest skip
-    if links and not usable:
-        dropped = sorted({link.drop_reason for link in links
-                          if link.drop_reason})
-        return None, ("no usable reference"
-                      + (f" ({'; '.join(dropped)})" if dropped else ""))
+    usable, reason = _usable_links_of(entry, feed)
+    if usable is None:
+        return None, reason
 
     properties: dict = {
         "title": entry.title,
         "updated": _rfc3339_or_none(entry.updated)
         or _rfc3339_or_none(feed.updated) or _now(),
     }
-    operations: dict[str, list] = {}
-    plain_links = []
-    formats = []
-    for link in usable:
-        params = _query_params(link.href)
-        declared_format = _format_of(params, link)
-        if link.rel == "section":
-            # the parts are the lazy retrieval of whoever opens the reference,
-            # they travel in the section summary and as the bbox source of the
-            # feature, never as links or operations of it
-            if declared_format and declared_format not in formats:
-                formats.append(declared_format)
-            continue
-        service, operation = _declared_service_operation(params)
-        if declared_format and declared_format not in formats:
-            formats.append(declared_format)
-        if service is None:
-            reference = {"rel": link.rel, "href": link.href}
-            if link.type:
-                reference["type"] = link.type
-            if link.title:
-                reference["title"] = link.title
-            plain_links.append(reference)
-            continue
-        offering_code = (WMS_OFFERING_CODE if service == "wms"
-                         else WFS_OFFERING_CODE)
-        built = {"code": operation, "method": "GET", "href": link.href,
-                 "active": True}
-        if declared_format:
-            built["type"] = declared_format
-        bucket = operations.setdefault(offering_code, [])
-        if not any(existing["code"] == operation
-                   and existing["href"] == link.href for existing in bucket):
-            bucket.append(built)
-
-    if entry.entry_id:
-        properties["identifier"] = entry.entry_id
-    rights = _rights_of(entry.rights, feed.rights)
-    if rights:
-        properties["rights"] = rights
-    if feed.author:
-        properties["provider"] = feed.author
-    crs_codes = entry.crs_codes or feed.crs_codes
-    if crs_codes:
-        properties["crs"] = f"EPSG:{crs_codes[0]}"
-        if len(crs_codes) > 1:
-            properties["crs_alternatives"] = [
-                f"EPSG:{code}" for code in crs_codes[1:]]
+    operations, plain_links, formats = _answer_links(usable)
+    properties.update(_entry_answer_of(entry, feed))
     if formats:
         properties["formats"] = formats
     if plain_links:
@@ -795,6 +790,96 @@ def _resource_of(entry: FeedEntry, feed: FeedDocument) \
     return feature, None
 
 
+def _usable_links_of(entry: FeedEntry, feed: FeedDocument):
+    """The references an entry arrives with, or ``(None, skip reason)``."""
+    if not entry.title:
+        return None, "the entry declares no title"
+    links = entry.links or [
+        link for link in feed.links if link.rel not in ("self", "edit")]
+    # a self or edit reference points back at the feed machinery, not at
+    # data: an entry which references nothing besides it references nothing
+    usable = [link for link in links
+              if link.href and link.rel not in ("self", "edit")]
+    # an entry which declares no reference at all is content in its own
+    # right and arrives as a bare feature; only an entry whose references
+    # were named and none of them usable is an honest skip
+    if links and not usable:
+        dropped = sorted({link.drop_reason for link in links
+                          if link.drop_reason})
+        return None, ("no usable reference"
+                      + (f" ({'; '.join(dropped)})" if dropped else ""))
+    return usable, None
+
+
+def _answer_links(links):
+    """The ``(operations, plain links, formats)`` the references answer with."""
+    operations: dict[str, list] = {}
+    plain_links = []
+    formats = []
+    for link in links:
+        params = _query_params(link.href)
+        declared_format = _format_of(params, link)
+        if link.rel == "section":
+            # the parts are the lazy retrieval of whoever opens the reference,
+            # they travel in the section summary and as the bbox source of the
+            # feature, never as links or operations of it
+            if declared_format and declared_format not in formats:
+                formats.append(declared_format)
+            continue
+        service, operation = _declared_service_operation(params)
+        if declared_format and declared_format not in formats:
+            formats.append(declared_format)
+        if service is None:
+            plain_links.append(_reference_of(link))
+            continue
+        _add_operation(operations, service, operation, link, declared_format)
+    return operations, plain_links, formats
+
+
+def _reference_of(link: FeedLink) -> dict:
+    """One download reference of an entry, as it travels in the properties."""
+    reference = {"rel": link.rel, "href": link.href}
+    if link.type:
+        reference["type"] = link.type
+    if link.title:
+        reference["title"] = link.title
+    return reference
+
+
+def _add_operation(operations, service, operation, link, declared_format):
+    """Records one declared operation of its offering, once per reference."""
+    offering_code = (WMS_OFFERING_CODE if service == "wms"
+                     else WFS_OFFERING_CODE)
+    bucket = operations.setdefault(offering_code, [])
+    if any(existing["code"] == operation and existing["href"] == link.href
+           for existing in bucket):
+        return
+    built = {"code": operation, "method": "GET", "href": link.href,
+             "active": True}
+    if declared_format:
+        built["type"] = declared_format
+    bucket.append(built)
+
+
+def _entry_answer_of(entry: FeedEntry, feed: FeedDocument) -> dict:
+    """The descriptive properties the entry and its feed answer with."""
+    properties: dict = {}
+    if entry.entry_id:
+        properties["identifier"] = entry.entry_id
+    rights = _rights_of(entry.rights, feed.rights)
+    if rights:
+        properties["rights"] = rights
+    if feed.author:
+        properties["provider"] = feed.author
+    crs_codes = entry.crs_codes or feed.crs_codes
+    if crs_codes:
+        properties["crs"] = f"EPSG:{crs_codes[0]}"
+        if len(crs_codes) > 1:
+            properties["crs_alternatives"] = [
+                f"EPSG:{code}" for code in crs_codes[1:]]
+    return properties
+
+
 def sections_summary(feed: FeedDocument) -> dict:
     """What the section links of the feed are, without being them.
 
@@ -804,20 +889,30 @@ def sections_summary(feed: FeedDocument) -> dict:
     opens it, never of the import.
     """
     samples = []
-    for entry in feed.entries:
-        for link in entry.links:
-            if len(samples) >= MAX_SECTION_SAMPLES:
-                break
-            if link.rel != "section" or not link.href:
-                continue
-            sample = {"href": link.href}
-            if link.type:
-                sample["type"] = link.type
-            if link.bbox:
-                sample["bbox"] = link.bbox
-            samples.append(sample)
+    for link in _section_links_of(feed):
+        if len(samples) >= MAX_SECTION_SAMPLES:
+            break
+        samples.append(_section_sample_of(link))
     return {"total": feed.sections_total, "returned": len(samples),
             "truncated": feed.sections_total > len(samples), "links": samples}
+
+
+def _section_links_of(feed: FeedDocument):
+    """The usable section links of the feed, entry by entry, in stream order."""
+    for entry in feed.entries:
+        for link in entry.links:
+            if link.rel == "section" and link.href:
+                yield link
+
+
+def _section_sample_of(link: FeedLink) -> dict:
+    """One section reference, as the summary hands it out."""
+    sample = {"href": link.href}
+    if link.type:
+        sample["type"] = link.type
+    if link.bbox:
+        sample["bbox"] = link.bbox
+    return sample
 
 
 def build_ows_context(feed: FeedDocument, source_uri: str) \

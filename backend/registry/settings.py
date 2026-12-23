@@ -135,5 +135,5 @@ MRMAP_DCAT_PUBLISHER_ORGANIZATION = environ.get(
 # The EU Vocabularies Named Authority Lists the code lists of the
 # registry crosswalk to (GeoDCAT-AP 3.1.0); the codes of a record are
 # appended to these URIs.
-MRMAP_DCAT_LANGUAGE_AUTHORITY = "http://publications.europa.eu/resource/authority/language/"
-MRMAP_DCAT_FREQUENCY_AUTHORITY = "http://publications.europa.eu/resource/authority/frequency/"
+MRMAP_DCAT_LANGUAGE_AUTHORITY = "http://publications.europa.eu/resource/authority/language/"  # NOSONAR normative EU Vocabularies Named Authority List identifier of the linked data platform - not a network endpoint
+MRMAP_DCAT_FREQUENCY_AUTHORITY = "http://publications.europa.eu/resource/authority/frequency/"  # NOSONAR normative EU Vocabularies Named Authority List identifier of the linked data platform - not a network endpoint

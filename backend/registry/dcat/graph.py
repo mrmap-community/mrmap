@@ -51,19 +51,25 @@ from registry.settings import (
 )
 
 #: the vCard RDF vocabulary GeoDCAT-AP 3.1.0 uses for contact points
-VCARD = Namespace("http://www.w3.org/2006/vcard/ns#")
+VCARD = Namespace("http://www.w3.org/2006/vcard/ns#")  # NOSONAR normative vCard RDF vocabulary identifier of the linked data platform - not a network endpoint
 #: the GeoDCAT-AP geometry datatypes (WKT and GML literals)
-GEOSPARQL = Namespace("http://www.opengis.net/ont/geosparql#")
+GEOSPARQL = Namespace("http://www.opengis.net/ont/geosparql#")  # NOSONAR normative GeoSPARQL RDF vocabulary identifier of the linked data platform - not a network endpoint
 #: the coordinate reference system of every emitted geometry: longitude /
 #: latitude order, as GeoSPARQL demands it in the literal's CRS prefix
-CRS84 = URIRef("http://www.opengis.net/def/crs/OGC/1.3/CRS84")
-GML = Namespace("http://www.opengis.net/ont/gml#")
-LOCN = Namespace("http://www.w3.org/ns/locn#")
-DCATAP = Namespace("http://data.europa.eu/aod/namespace#")
+CRS84 = URIRef("http://www.opengis.net/def/crs/OGC/1.3/CRS84")  # NOSONAR normative OGC CRS84 identifier of the linked data platform - not a network endpoint
+GML = Namespace("http://www.opengis.net/ont/gml#")  # NOSONAR normative GML RDF vocabulary identifier of the linked data platform - not a network endpoint
+LOCN = Namespace("http://www.w3.org/ns/locn#")  # NOSONAR normative LOCN RDF vocabulary identifier of the linked data platform - not a network endpoint
+DCATAP = Namespace(
+    "http://data.europa.eu/aod/namespace#")  # NOSONAR normative DCAT-AP RDF vocabulary identifier of the linked data platform - not a network endpoint
 #: the EU Vocabularies data-theme authority GeoDCAT-AP 3.1.0 mandates for
-#: ``dcat:theme``
+#: ``dcat:theme``. Every data-theme concept of the graph is this URI plus
+#: the bare NAL code of the crosswalk below -- the authority is named once.
 MDR_DATA_THEME = Namespace(
-    "http://publications.europa.eu/resource/authority/data-theme/")
+    "http://publications.europa.eu/resource/authority/data-theme/")  # NOSONAR normative EU Vocabularies Named Authority List identifier of the linked data platform - not a network endpoint
+#: the INSPIRE data-theme authority of the same SEMIC alignment, named once
+#: for the same reason
+INSPIRE_THEME = Namespace(
+    "http://inspire.ec.europa.eu/theme/")  # NOSONAR normative INSPIRE Data Specification theme identifier - not a network endpoint
 
 #: the crosswalk of the ISO 19115 topic categories -- kept in the labels
 #: of ``registry.enums.iso.CategoryChoices`` -- onto the EU Vocabularies
@@ -77,116 +83,47 @@ MDR_DATA_THEME = Namespace(
 #: as pinned by the accepted spike of
 #: docs/source/development/evidence/dcat_spike_1896_mapping.py. Five
 #: categories have no counterpart in the alignments and deliberately
-#: carry no theme rather than an invented one.
+#: carry no theme rather than an invented one. The values are the bare NAL
+#: codes; the concepts are derived from ``MDR_DATA_THEME``, the one
+#: authority constant above.
 MDR_THEME_CROSSWALK = {
-    "farming": (
-        "http://publications.europa.eu/resource/authority/data-theme/AGRI",
-    ),
-    "biota": (
-        "http://publications.europa.eu/resource/authority/data-theme/ENVI",
-    ),
-    "boundaries": (
-        "http://publications.europa.eu/resource/authority/data-theme/GOVE",
-        "http://publications.europa.eu/resource/authority/data-theme/SOCI",
-    ),
-    "climatologyMeteorologyAtmosphere": (
-        "http://publications.europa.eu/resource/authority/data-theme/ENVI",
-        "http://publications.europa.eu/resource/authority/data-theme/TECH",
-    ),
-    "environment": (
-        "http://publications.europa.eu/resource/authority/data-theme/ENVI",
-    ),
-    "geoscientificInformation": (
-        "http://publications.europa.eu/resource/authority/data-theme/ENVI",
-        "http://publications.europa.eu/resource/authority/data-theme/REGI",
-        "http://publications.europa.eu/resource/authority/data-theme/TECH",
-    ),
-    "health": (
-        "http://publications.europa.eu/resource/authority/data-theme/HEAL",
-    ),
-    "imageryBaseMapsEarthCover": (
-        "http://publications.europa.eu/resource/authority/data-theme/ENVI",
-        "http://publications.europa.eu/resource/authority/data-theme/REGI",
-        "http://publications.europa.eu/resource/authority/data-theme/TECH",
-    ),
-    "location": (
-        "http://publications.europa.eu/resource/authority/data-theme/REGI",
-    ),
-    "oceans": (
-        "http://publications.europa.eu/resource/authority/data-theme/ENVI",
-    ),
-    "planningCadastre": (
-        "http://publications.europa.eu/resource/authority/data-theme/ECON",
-        "http://publications.europa.eu/resource/authority/data-theme/REGI",
-    ),
-    "society": (
-        "http://publications.europa.eu/resource/authority/data-theme/SOCI",
-    ),
-    "structure": (
-        "http://publications.europa.eu/resource/authority/data-theme/ECON",
-        "http://publications.europa.eu/resource/authority/data-theme/ENVI",
-        "http://publications.europa.eu/resource/authority/data-theme/REGI",
-    ),
-    "transportation": (
-        "http://publications.europa.eu/resource/authority/data-theme/TRAN",
-    ),
+    "farming": ("AGRI",),
+    "biota": ("ENVI",),
+    "boundaries": ("GOVE", "SOCI"),
+    "climatologyMeteorologyAtmosphere": ("ENVI", "TECH"),
+    "environment": ("ENVI",),
+    "geoscientificInformation": ("ENVI", "REGI", "TECH"),
+    "health": ("HEAL",),
+    "imageryBaseMapsEarthCover": ("ENVI", "REGI", "TECH"),
+    "location": ("REGI",),
+    "oceans": ("ENVI",),
+    "planningCadastre": ("ECON", "REGI"),
+    "society": ("SOCI",),
+    "structure": ("ECON", "ENVI", "REGI"),
+    "transportation": ("TRAN",),
 }
 
 #: the INSPIRE data themes of the same alignment, emitted alongside the
 #: mandatory data-theme concept: every exportable record is a spatial
 #: dataset coupled to a live service, for which the INSPIRE Metadata
-#: Regulation names these themes
+#: Regulation names these themes. The values are the bare theme names; the
+#: concepts are derived from ``INSPIRE_THEME``, the one authority constant
+#: above.
 INSPIRE_THEME_CROSSWALK = {
-    "farming": (
-        "http://inspire.ec.europa.eu/theme/af",
-    ),
-    "biota": (
-        "http://inspire.ec.europa.eu/theme/sd",
-    ),
-    "boundaries": (
-        "http://inspire.ec.europa.eu/theme/au",
-        "http://inspire.ec.europa.eu/theme/su",
-    ),
-    "climatologyMeteorologyAtmosphere": (
-        "http://inspire.ec.europa.eu/theme/ac",
-        "http://inspire.ec.europa.eu/theme/mf",
-    ),
-    "environment": (
-        "http://inspire.ec.europa.eu/theme/ps",
-    ),
-    "geoscientificInformation": (
-        "http://inspire.ec.europa.eu/theme/ge",
-        "http://inspire.ec.europa.eu/theme/so",
-    ),
-    "health": (
-        "http://inspire.ec.europa.eu/theme/hh",
-    ),
-    "imageryBaseMapsEarthCover": (
-        "http://inspire.ec.europa.eu/theme/lc",
-        "http://inspire.ec.europa.eu/theme/oi",
-    ),
-    "location": (
-        "http://inspire.ec.europa.eu/theme/ad",
-        "http://inspire.ec.europa.eu/theme/gn",
-    ),
-    "oceans": (
-        "http://inspire.ec.europa.eu/theme/of",
-        "http://inspire.ec.europa.eu/theme/sr",
-    ),
-    "planningCadastre": (
-        "http://inspire.ec.europa.eu/theme/cp",
-    ),
-    "society": (
-        "http://inspire.ec.europa.eu/theme/pd",
-    ),
-    "structure": (
-        "http://inspire.ec.europa.eu/theme/bu",
-        "http://inspire.ec.europa.eu/theme/ef",
-        "http://inspire.ec.europa.eu/theme/pf",
-    ),
-    "transportation": (
-        "http://inspire.ec.europa.eu/theme/tn",
-    ),
+    "farming": ("af",),
+    "biota": ("sd",),
+    "boundaries": ("au", "su"),
+    "climatologyMeteorologyAtmosphere": ("ac", "mf"),
+    "environment": ("ps",),
+    "geoscientificInformation": ("ge", "so"),
+    "health": ("hh",),
+    "imageryBaseMapsEarthCover": ("lc", "oi"),
+    "location": ("ad", "gn"),
+    "oceans": ("of", "sr"),
+    "planningCadastre": ("cp",),
+    "society": ("pd",),
+    "structure": ("bu", "ef", "pf"),
+    "transportation": ("tn",),
 }
 
 #: the crosswalk of GeoDCAT-AP 3.1.0 ("maintenance and update
@@ -504,21 +441,7 @@ class DcatGraphBuilder:
         # authoritative answer of the model. Title and abstract stay
         # untagged: the model keeps no language for them and a fabricated
         # tag would assert a fact the registry does not hold.
-        languages = list(record.languages.order_by("value"))
-        for language in languages:
-            # ``value`` is the numeric primary key of the choice model; the
-            # MDR authority is named by the uppercase ISO 639-2/B code,
-            # which is the choice label -- never the number
-            code = _text(language.get_label())
-            if code is None:
-                continue
-            uri = URIRef(f"{MRMAP_DCAT_LANGUAGE_AUTHORITY}{code.upper()}")
-            graph.add((dataset, DCTERMS.language, uri))
-            graph.add((uri, RDFS.label, Literal(code)))
-        if not languages:
-            diagnostics.append(DcatTermDiagnostic(
-                record.pk, dataset, "dcterms:language",
-                DcatTermDiagnostic.MISSING_LANGUAGE))
+        self._languages(graph, record, dataset, diagnostics)
 
         if stamp is not None:
             graph.add((dataset, DCTERMS.issued, stamp))
@@ -528,13 +451,7 @@ class DcatGraphBuilder:
                 record.pk, dataset, "dcterms:issued",
                 DcatTermDiagnostic.MISSING_DATE_STAMP))
 
-        keywords = sorted(
-            (keyword for keyword
-             in record.keywords.values_list("keyword", flat=True)
-             if _text(keyword)),
-            key=lambda keyword: keyword.casefold())
-        for keyword in keywords:
-            graph.add((dataset, DCAT.keyword, Literal(_text(keyword))))
+        keywords = self._keywords(graph, record, dataset)
         themes = self._themes(graph, record, dataset, diagnostics)
         if not keywords and not themes:
             diagnostics.append(DcatTermDiagnostic(
@@ -556,6 +473,37 @@ class DcatGraphBuilder:
         self._publisher(graph, record, dataset, diagnostics)
         self._license(graph, record, dataset, diagnostics)
 
+    def _languages(self, graph, record, dataset, diagnostics):
+        """``dcterms:language`` from the persisted languages of the model.
+
+        ``value`` is the numeric primary key of the choice model; the MDR
+        authority is named by the uppercase ISO 639-2/B code, which is the
+        choice label -- never the number.
+        """
+        languages = list(record.languages.order_by("value"))
+        for language in languages:
+            code = _text(language.get_label())
+            if code is None:
+                continue
+            uri = URIRef(f"{MRMAP_DCAT_LANGUAGE_AUTHORITY}{code.upper()}")
+            graph.add((dataset, DCTERMS.language, uri))
+            graph.add((uri, RDFS.label, Literal(code)))
+        if not languages:
+            diagnostics.append(DcatTermDiagnostic(
+                record.pk, dataset, "dcterms:language",
+                DcatTermDiagnostic.MISSING_LANGUAGE))
+
+    def _keywords(self, graph, record, dataset):
+        """``dcat:keyword`` from the persisted keywords of the model."""
+        keywords = sorted(
+            (keyword for keyword
+             in record.keywords.values_list("keyword", flat=True)
+             if _text(keyword)),
+            key=lambda keyword: keyword.casefold())
+        for keyword in keywords:
+            graph.add((dataset, DCAT.keyword, Literal(_text(keyword))))
+        return keywords
+
     def _themes(self, graph, record, dataset, diagnostics):
         """``dcat:theme`` from the persisted ISO topic categories.
 
@@ -568,19 +516,16 @@ class DcatGraphBuilder:
         themes = []
         for category in record.categories.order_by("value"):
             label = _text(category.get_label())
-            mapped = (MDR_THEME_CROSSWALK.get(label, ())
-                      + INSPIRE_THEME_CROSSWALK.get(label, ()))
-            if not mapped:
+            concepts = _theme_concepts(label)
+            if not concepts:
                 diagnostics.append(DcatTermDiagnostic(
                     record.pk, dataset, "dcat:theme",
                     DcatTermDiagnostic.THEME_UNMAPPED))
                 continue
-            for uri in mapped:
-                theme = URIRef(uri)
+            for theme, code in concepts:
                 themes.append(theme)
                 graph.add((dataset, DCAT.theme, theme))
-                graph.add((theme, SKOS.prefLabel,
-                           Literal(uri.rsplit("/", 1)[-1])))
+                graph.add((theme, SKOS.prefLabel, Literal(code)))
         if not themes:
             # GeoDCAT-AP demands at least one theme; a record without any
             # usable category cannot answer it and says so
@@ -851,6 +796,21 @@ def _frequency_uri(record):
     if mdr is None:
         return None
     return URIRef(f"{MRMAP_DCAT_FREQUENCY_AUTHORITY}{mdr}")
+
+
+def _theme_concepts(label):
+    """The theme concepts of one persisted ISO topic category label.
+
+    Both crosswalks hold the bare concept codes; a concept is the one
+    authority constant of its vocabulary plus the code, so the pair of
+    URI and code is what the graph adds as ``dcat:theme`` and
+    ``skos:prefLabel`` of it.
+    """
+    mdr = [(URIRef(f"{MDR_DATA_THEME}{code}"), code)
+           for code in MDR_THEME_CROSSWALK.get(label, ())]
+    inspire = [(URIRef(f"{INSPIRE_THEME}{code}"), code)
+               for code in INSPIRE_THEME_CROSSWALK.get(label, ())]
+    return mdr + inspire
 
 
 def _bbox_wkt(wkt):

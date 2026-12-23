@@ -124,7 +124,7 @@ class WebMapServiceQuerySet(ServiceAlertQuerySetMixin,
             "service_contact",
             "metadata_contact"
         ).prefetch_related(
-            "operation_urls",
+            "operation_urls__mime_types",
             "keywords",
             layer_prefetch
         )

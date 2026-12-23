@@ -185,14 +185,20 @@ class Upgrade:
         return rc == 0
 
     def volume_empty(self, name, image):
-        """Empty means: no PG_VERSION under data/. A data directory written by
-        the image's entrypoint always carries one, so this is the honest
-        freshness probe, and the mount is read-only."""
-        rc, out, err = self.runner.run([
-            "docker", "run", "--rm", "--entrypoint", "cat",
-            "-v", f"{name}:/pgsrc:ro", image, "/pgsrc/data/PG_VERSION",
-        ])
-        return rc != 0, text(out).strip()
+        """Empty means: no PG_VERSION at either cluster location. The Debian
+        postgres images keep the cluster under data/, the alpine derivative
+        of the postgis image sets PGDATA=/var/lib/postgresql and keeps it at
+        the volume root; a data directory written by either entrypoint always
+        carries a PG_VERSION, so this is the honest freshness probe, and the
+        mount is read-only."""
+        for candidate in ("PG_VERSION", "data/PG_VERSION"):
+            rc, out, err = self.runner.run([
+                "docker", "run", "--rm", "--entrypoint", "cat",
+                "-v", f"{name}:/pgsrc:ro", image, f"/pgsrc/{candidate}",
+            ])
+            if rc == 0 and text(out).strip().isdigit():
+                return False, text(out).strip()
+        return True, ""
 
     def image_major(self, image):
         rc, out, err = self.runner.run(

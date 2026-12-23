@@ -411,19 +411,21 @@ _GEOMETRY_CHILDREN = (
 _GEOMETRY_NAMES = frozenset(name for name, *_rest in _GEOMETRY_CHILDREN)
 
 
-def _geometry_of(entry_element, entry: FeedEntry):
-    """Maps the GeoRSS geometry of an entry: polygon, box or point.
+def _discard_reason(text, complaint) -> str:
+    """Why a found geometry element could not be used: blank or unusable."""
+    return gettext("carries no value") if not text else complaint
 
-    Anything else - a line, a value out of range, a blank placeholder -
-    leaves the feature without geometry plus its warning; a missing geometry
-    is honest, an invented one is not.
+
+def _answer_geometry(entry_element, entry: FeedEntry) -> str | None:
+    """Maps the GeoRSS geometry of an entry in priority order.
 
     One entry answers one geometry, so the children are tried in the priority
     order of ``_GEOMETRY_CHILDREN`` and the search continues past an element
     which carries nothing usable: the blank ``<georss:polygon/>`` placeholder
     of the legacy generator must not cost the feature the ``<georss:box/>``
     its feed declares beside it. Every element which was found and not used
-    is answered as a warning, never dropped in silence.
+    is answered as a warning, never dropped in silence. The name of the
+    geometry which was set, or ``None``, is returned.
     """
     used = None
     for name, values_of, attribute, complaint in _GEOMETRY_CHILDREN:
@@ -436,8 +438,7 @@ def _geometry_of(entry_element, entry: FeedEntry):
             entry.warnings.append(
                 gettext("%(element)s discarded: %(reason)s") % {
                     "element": f"georss:{name}",
-                    "reason": gettext("carries no value")
-                    if not text else complaint})
+                    "reason": _discard_reason(text, complaint)})
             continue
         if used is not None:
             entry.warnings.append(
@@ -447,8 +448,11 @@ def _geometry_of(entry_element, entry: FeedEntry):
             continue
         setattr(entry, attribute, values)
         used = name
-    if used is not None:
-        return
+    return used
+
+
+def _warn_unanswered_geometry(entry_element, entry: FeedEntry):
+    """Answers a GeoRSS child the priority search left without geometry."""
     for other in entry_element:
         if not isinstance(other.tag, str) \
                 or not other.tag.startswith(f"{{{GEORSS}}}"):
@@ -463,6 +467,18 @@ def _geometry_of(entry_element, entry: FeedEntry):
                     "feature stays without geometry")
             % {"element": localname})
         return
+
+
+def _geometry_of(entry_element, entry: FeedEntry):
+    """Maps the GeoRSS geometry of an entry: polygon, box or point.
+
+    Anything else - a line, a value out of range, a blank placeholder -
+    leaves the feature without geometry plus its warning; a missing geometry
+    is honest, an invented one is not.
+    """
+    if _answer_geometry(entry_element, entry) is not None:
+        return
+    _warn_unanswered_geometry(entry_element, entry)
 
 
 def _crs_code_of_term(term) -> str | None:

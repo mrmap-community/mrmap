@@ -176,6 +176,12 @@ const collectConstraint = (constraint: Element, target: MetadataAdvertisement): 
   }
 };
 
+/** the mutable accumulation of the whole document scan */
+interface DocumentAdvertisement extends MetadataAdvertisement {
+  readonly operations: Map<string, AdvertisedOperation>;
+  readonly versions: Set<string>;
+}
+
 /**
  * the supported service versions are advertised as the `version`
  * parameter of OperationsMetadata (ows:Parameter name="version"); some
@@ -193,15 +199,40 @@ const collectVersions = (section: Element, target: Set<string>): void => {
   }
 };
 
+const collectOperationsMetadata = (
+  section: Element,
+  target: DocumentAdvertisement,
+): void => {
+  for (const operation of directChildren(section, "Operation")) {
+    const parsed = parseOperation(operation);
+    if (parsed.name) target.operations.set(parsed.name, parsed);
+  }
+  for (const constraint of descendants(section, "Constraint")) {
+    collectConstraint(constraint, target);
+  }
+  collectVersions(section, target.versions);
+};
+
 /**
- * parse a GetCapabilities document; returns null when the text carries no
- * `Capabilities` root, so the caller can tell "no capabilities" apart from a
- * capabilities which advertises nothing
+ * the collector per top level section the builder conditions itself on;
+ * a section which is not listed carries nothing the builder asks about
  */
-export const parseCapabilities = (
-  xml: string | undefined | null,
-): CswCapabilities | null => {
-  if (!xml || xml.trim() === "") return null;
+const sectionCollectors = new Map<
+  string,
+  (section: Element, target: DocumentAdvertisement) => void
+>([
+  ["OperationsMetadata", collectOperationsMetadata],
+  ["Filter_Capabilities", parseFilterCapabilities],
+]);
+
+const collectSections = (root: Element, target: DocumentAdvertisement): void => {
+  for (const section of Array.from(root.children)) {
+    sectionCollectors.get(local(section))?.(section, target);
+  }
+};
+
+/** the `Capabilities` root of the text or null when it carries none */
+const capabilitiesRoot = (xml: string): Element | null => {
   let document: Document;
   try {
     document = new DOMParser().parseFromString(xml, "text/xml");
@@ -215,10 +246,24 @@ export const parseCapabilities = (
   ) {
     return null;
   }
+  return document.documentElement;
+};
 
-  const operations = new Map<string, AdvertisedOperation>();
-  const versions = new Set<string>();
-  const advertisement: MetadataAdvertisement = {
+/**
+ * parse a GetCapabilities document; returns null when the text carries no
+ * `Capabilities` root, so the caller can tell "no capabilities" apart from a
+ * capabilities which advertises nothing
+ */
+export const parseCapabilities = (
+  xml: string | undefined | null,
+): CswCapabilities | null => {
+  if (!xml || xml.trim() === "") return null;
+  const root = capabilitiesRoot(xml);
+  if (!root) return null;
+
+  const advertisement: DocumentAdvertisement = {
+    operations: new Map<string, AdvertisedOperation>(),
+    versions: new Set<string>(),
     constraintNames: new Set<string>(),
     isoQueryables: new Set<string>(),
     dcQueryables: new Set<string>(),
@@ -227,26 +272,11 @@ export const parseCapabilities = (
     bboxCrs: new Set<string>(),
     xpathQueryablesAllowed: false,
   };
-
-  for (const section of Array.from(document.documentElement.children)) {
-    const name = local(section);
-    if (name === "OperationsMetadata") {
-      for (const operation of directChildren(section, "Operation")) {
-        const parsed = parseOperation(operation);
-        if (parsed.name) operations.set(parsed.name, parsed);
-      }
-      for (const constraint of descendants(section, "Constraint")) {
-        collectConstraint(constraint, advertisement);
-      }
-      collectVersions(section, versions);
-    } else if (name === "Filter_Capabilities") {
-      parseFilterCapabilities(section, advertisement);
-    }
-  }
+  collectSections(root, advertisement);
 
   const capabilities: CswCapabilities = {
-    versions,
-    operations,
+    versions: advertisement.versions,
+    operations: advertisement.operations,
     constraintNames: advertisement.constraintNames,
     isoQueryables: advertisement.isoQueryables,
     dcQueryables: advertisement.dcQueryables,

@@ -471,6 +471,18 @@ class Upgrade:
         user = svc["user"]
 
         globals_sql = (directory / "globals.sql").read_bytes()
+        rc, out, _ = self.psql(cid, user, "postgres",
+                               "SELECT 1 FROM pg_roles WHERE rolname = '%s'"
+                               % user.replace("'", "''"))
+        if text(out).strip():
+            # The target's entrypoint just created the deployment's own login
+            # role from POSTGRES_USER on this fresh cluster; its CREATE ROLE
+            # would abort the whole import under ON_ERROR_STOP, while the
+            # following ALTER ROLE still applies the source attributes.
+            globals_sql = b"\n".join(
+                line for line in globals_sql.split(b"\n")
+                if line not in (f"CREATE ROLE {user};".encode(),
+                                f'CREATE ROLE "{user}";'.encode()))
         rc, _, err = self.runner.run([
             "docker", "exec", "-i", cid, "psql", "-U", user, "-d", "postgres",
             "-v", "ON_ERROR_STOP=1", "-f", "-"], stdin=globals_sql)
@@ -482,6 +494,19 @@ class Upgrade:
             rc, out, _ = self.psql(cid, user, "postgres",
                                    "SELECT 1 FROM pg_database WHERE datname = '%s'"
                                    % database.replace("'", "''"))
+            if text(out).strip() and database != "postgres":
+                # A target the tool itself started carries the entrypoint's own
+                # POSTGRES_DB (with extensions, in the postgis image); restoring
+                # into it would layer up objects the dump never wrote, so it is
+                # recreated. postgres is the maintenance database every
+                # administrative call connects through and is never dropped.
+                rc, _, err = self.runner.run(
+                    ["docker", "exec", "-i", cid, "dropdb", "-U", user,
+                     "--if-exists", database])
+                if rc != 0:
+                    log(f"CANNOT  dropdb {database} failed: {text(err).strip()}")
+                    return EXIT_CANNOT
+                out = b""
             if not text(out).strip():
                 rc, _, err = self.runner.run(
                     ["docker", "exec", "-i", cid, "createdb", "-U", user, database])

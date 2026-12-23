@@ -55,10 +55,12 @@ class Stub:
         self.table = list(table)[::-1]
         self.default = default
         self.calls = []
+        self.inputs = []
         self.misses = []
 
     def __call__(self, argv, input=None, capture_output=True):
         self.calls.append(list(argv))
+        self.inputs.append((list(argv), input))
         for key, value in self.table:
             if len(key) != len(argv):
                 continue
@@ -163,6 +165,11 @@ def base_target_table(extra=()):
     table = CONFIG_CALLS + [
         VOLUME_LS_OLD, INSPECT_OLD, INSPECT_NEW_ABSENT,
         PGVERSION_OLD, PGVERSION_NEW_EMPTY, IMAGE_MAJOR,
+        # the entrypoint of a freshly started target pre-provisions all three
+        psql(NEW_CID, "postgres", "SELECT 1 FROM pg_roles", b"1\n"),
+        psql(NEW_CID, "postgres", "SELECT 1 FROM pg_database", b"1\n"),
+        (("docker", "exec", "-i", NEW_CID, "dropdb", "-U", "mrmap", "--if-exists", DB),
+         (0, b"", b"")),
         ps_ids(NEW_CID), ps_writers(0),
         psql(NEW_CID, "postgres", "SHOW server_version", b"19.2\n"),
         psql(NEW_CID, DB, "SELECT extname", EXT_NEW),
@@ -248,7 +255,7 @@ with tempfile.TemporaryDirectory() as tmp:
     outdir = str(Path(tmp) / "run")
     rc, out, _ = run_phase("backup", Stub(base_source_table(extra=[
         (("docker", "exec", "-i", OLD_CID, "pg_dumpall", "-U", "mrmap", "--globals-only"),
-         (0, b"CREATE ROLE mrmap;\n", b"")),
+         (0, b"CREATE ROLE mrmap;\nALTER ROLE mrmap WITH SUPERUSER;\n", b"")),
         (("docker", "exec", "-i", OLD_CID, "pg_dump", "-U", "mrmap", "-Fc", DB),
          (0, b"DUMPBYTES", b"")),
     ])), outdir=outdir)
@@ -271,7 +278,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     stub = Stub(base_source_table(extra=[
         (("docker", "exec", "-i", OLD_CID, "pg_dumpall", "-U", "mrmap", "--globals-only"),
-         (0, b"CREATE ROLE mrmap;\n", b"")),
+         (0, b"CREATE ROLE mrmap;\nALTER ROLE mrmap WITH SUPERUSER;\n", b"")),
         (("docker", "exec", "-i", OLD_CID, "pg_dump", "-U", "mrmap", "-Fc", DB),
          (0, b"DUMPBYTES", b"")),
     ]))
@@ -309,10 +316,12 @@ with tempfile.TemporaryDirectory() as tmp:
 
 with tempfile.TemporaryDirectory() as tmp:
     outdir = str(Path(tmp) / "run")
-    # a completed backup to restore from
+    # a completed backup to restore from, over both dump databases
     run_phase("backup", Stub(base_source_table(extra=[
+        psql(OLD_CID, "postgres", "SELECT datname FROM pg_database",
+             f"{DB}\npostgres\n".encode()),
         (("docker", "exec", "-i", OLD_CID, "pg_dumpall", "-U", "mrmap", "--globals-only"),
-         (0, b"CREATE ROLE mrmap;\n", b"")),
+         (0, b"CREATE ROLE mrmap;\nALTER ROLE mrmap WITH SUPERUSER;\n", b"")),
         (("docker", "exec", "-i", OLD_CID, "pg_dump", "-U", "mrmap", "-Fc", DB),
          (0, b"DUMPBYTES", b"")),
     ])), outdir=outdir)
@@ -321,16 +330,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check("restore exits 2 without a manifest", rc == tool.EXIT_CANNOT
           and "--dir" in out, out.strip()[:200])
 
-    stub = Stub(base_target_table(extra=[
+    restore_extras = [
         (("docker", "compose", "-p", "proj", "up", "-d", "--build", "--wait", "postgis"),
          (0, b"", b"")),
         (("docker", "exec", "-i", NEW_CID, "psql", "-U", "mrmap", "-d", "postgres",
           "-v", "ON_ERROR_STOP=1", "-f", "-"), (0, b"", b"")),
-        psql(NEW_CID, "postgres", "SELECT 1 FROM pg_database", b""),
         (("docker", "exec", "-i", NEW_CID, "createdb", "-U", "mrmap", DB), (0, b"", b"")),
-        (("docker", "exec", "-i", NEW_CID, "pg_restore", "-U", "mrmap", "-d", DB),
+        (("docker", "exec", "-i", NEW_CID, "pg_restore", "-U", "mrmap", "-d", ANY),
          (0, b"", b"")),
-    ]))
+    ]
+    stub = Stub(base_target_table(extra=restore_extras))
     rc, out, _ = run_phase("restore", stub, outdir=outdir)
     check("restore exits 0 on the happy path", rc == tool.EXIT_OK,
           out.strip()[:300] + f" misses={stub.misses[:6]}")
@@ -339,15 +348,37 @@ with tempfile.TemporaryDirectory() as tmp:
         return next((i for i, a in enumerate(stub.calls) if contains(a)), -1)
     up_i = first_index(lambda a: "up" in a and "--wait" in a)
     globals_i = first_index(lambda a: "psql" in a and "-f" in a and a[-1] == "-")
+    dropdb_i = first_index(lambda a: "dropdb" in a)
     createdb_i = first_index(lambda a: "createdb" in a)
     restore_i = first_index(lambda a: "pg_restore" in a)
     check("restore builds the target via the compose healthcheck, then globals, "
-          "createdb and pg_restore in that order",
+          "dropdb, createdb and pg_restore in that order",
           up_i >= 0 and "--build" in stub.calls[up_i] and "--wait" in stub.calls[up_i]
-          and up_i < globals_i < createdb_i < restore_i, " | ".join(joined[:8])[:250])
+          and up_i < globals_i < dropdb_i < createdb_i < restore_i,
+          " | ".join(joined[:8])[:250])
     check("restore never names the source volume: it only ever writes the target",
           all(OLD_VOL not in " ".join(a) for a in stub.calls),
           " | ".join(joined)[:250])
+
+    # the target's entrypoint provisioned this cluster: pre-created role and
+    # POSTGRES_DB must not break the import nor survive it (issue #2328)
+    imports = [i for (a, i) in stub.inputs if "-f" in a and a[-1] == "-"]
+    check("globals import omits the entrypoint's own CREATE ROLE and keeps ALTER ROLE",
+          len(imports) == 1 and imports[0] is not None
+          and b"CREATE ROLE mrmap;" not in imports[0]
+          and b"ALTER ROLE mrmap" in imports[0], repr(imports)[:200])
+    dropped = [a[-1] for a in stub.calls if "dropdb" in a]
+    check("restore recreates the application database but never the maintenance one",
+          dropped == [DB] and [a[-1] for a in stub.calls if "createdb" in a] == [DB],
+          " | ".join(" ".join(a) for a in stub.calls if "dropdb" in a)[:200])
+
+    stub_plain = Stub(base_target_table(extra=restore_extras + [
+        psql(NEW_CID, "postgres", "SELECT 1 FROM pg_roles", b"")]))
+    run_phase("restore", stub_plain, outdir=outdir)
+    plain_imports = [i for (a, i) in stub_plain.inputs if "-f" in a and a[-1] == "-"]
+    check("globals import keeps CREATE ROLE when the target does not pre-create the role",
+          len(plain_imports) == 1 and plain_imports[0] is not None
+          and b"CREATE ROLE mrmap;" in plain_imports[0], repr(plain_imports)[:200])
 
     rc, out, _ = run_phase("restore", Stub(base_target_table(extra=[
         PGVERSION_NEW_FILLED,
@@ -383,7 +414,7 @@ with tempfile.TemporaryDirectory() as tmp:
     outdir = str(Path(tmp) / "run")
     run_phase("backup", Stub(base_source_table(extra=[
         (("docker", "exec", "-i", OLD_CID, "pg_dumpall", "-U", "mrmap", "--globals-only"),
-         (0, b"CREATE ROLE mrmap;\n", b"")),
+         (0, b"CREATE ROLE mrmap;\nALTER ROLE mrmap WITH SUPERUSER;\n", b"")),
         (("docker", "exec", "-i", OLD_CID, "pg_dump", "-U", "mrmap", "-Fc", DB),
          (0, b"DUMPBYTES", b"")),
     ])), outdir=outdir)

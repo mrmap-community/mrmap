@@ -189,6 +189,20 @@ class CswPreviewTests(TestCase):
         self.assertIsNone(payload["records"][1]["abstract"])
         self.assertEqual(payload["records"][0]["previews"], [])
 
+    def test_record_without_an_identifier_has_no_preview_links(self):
+        # registered link services are keyed by the record identifier; without
+        # one the record is still listed, but nothing can point into the registry
+        node = md_metadata("id-gone", title="Drifting buoy")
+        for field in node.findall(f"{{{GMD}}}fileIdentifier"):
+            node.remove(field)
+        with send(document([node])):
+            response = self.get()
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertIsNone(payload["records"][0]["identifier"])
+        self.assertEqual(payload["records"][0]["title"], "Drifting buoy")
+        self.assertEqual(payload["records"][0]["previews"], [])
+
     def test_real_record_is_parsed(self):
         """A harvested ISO document yields identifier, title and abstract."""
         record = etree.fromstring(ISO_RECORD)
@@ -271,6 +285,14 @@ class CswPreviewTests(TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertEqual(json.loads(response.content), {"error": "limit"})
 
+    def test_a_start_beyond_the_upper_bound_is_refused(self):
+        # the bound which keeps the paging of a search inside an advertised
+        # index window; a client cannot ask for an offset deeper than that
+        with send(document([md_metadata("id-1")])):
+            response = self.get(start=1_000_001)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content), {"error": "limit"})
+
     def test_paging_mismatch_is_malformed(self):
         # numberOfRecordsReturned does not agree with the records read
         with send(document([md_metadata("id-1")], returned=3, matched=3)):
@@ -280,6 +302,13 @@ class CswPreviewTests(TestCase):
 
     def test_next_record_not_ahead_of_the_page_is_malformed(self):
         with send(document([md_metadata("id-1")], next_record=1, matched=5)):
+            response = self.get()
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(json.loads(response.content), {"error": "malformed"})
+
+    def test_matched_below_returned_is_malformed(self):
+        """A page claiming fewer matches than it returned cannot be paged."""
+        with send(document([md_metadata("m1")], next_record=11, matched=0, returned=1)):
             response = self.get()
         self.assertEqual(response.status_code, 422)
         self.assertEqual(json.loads(response.content), {"error": "malformed"})
@@ -680,3 +709,25 @@ class CswLiveExecutionTests(TestCase):
                 self.ask_domain("type")
         self.assertEqual(failure.exception.code, "schema")
         self.assertEqual(failure.exception.status, 422)
+
+    def test_a_domain_without_a_value_list_answers_an_empty_list(self):
+        """A DomainValues carrying no ListOfValues is an empty advertisement,
+        not a malformed answer: the property stays supported without values."""
+        root = etree.Element(f"{{{CSW}}}GetDomainResponse", nsmap={"csw": CSW})
+        domain = etree.SubElement(root, f"{{{CSW}}}DomainValues")
+        domain.set("name", "type")
+        with send(etree.tostring(root, xml_declaration=True, encoding="UTF-8")):
+            answer = self.ask_domain("type")
+        self.assertEqual(answer, {"property": "type", "supported": True, "values": []})
+
+    def test_a_value_list_at_the_limit_is_answered(self):
+        """The bound refuses beyond the limit and answers exactly at it; value
+        entries without a text carry no contract and are left out."""
+        answer = values_answer(
+            "type",
+            *(f"value-{number}" for number in range(DOMAIN_VALUE_LIMIT)),
+            "")
+        with send(answer):
+            values = self.ask_domain("type")
+        self.assertEqual(len(values["values"]), DOMAIN_VALUE_LIMIT)
+        self.assertTrue(values["supported"])

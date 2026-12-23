@@ -1,0 +1,161 @@
+@prefix cnt: <http://www.w3.org/2011/content#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix geodcatap: <http://data.europa.eu/930/> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+geodcatap: a dcterms:Standard .
+
+<https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13004000> a dcterms:Location .
+
+<https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13006000> a dcterms:Location .
+
+<https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13054000> a dcterms:Location .
+
+<https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13058000> a dcterms:Location .
+
+<https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13060000> a dcterms:Location .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> a dcat:Role .
+
+<http://publications.europa.eu/resource/authority/language/GER> a dcterms:LinguisticSystem .
+
+[] a dcat:Dataset ;
+    geodcatap:purpose "Daten liegen als dBase-Datenbanken vor."@de ;
+    geodcatap:resourceType <http://inspire.ec.europa.eu/metadata-codelist/ResourceType/dataset> ;
+    dcterms:description "Daten der nach dem Bundes- Immissionsschutzgesetz genehmigungsbedürftigen Anlagen."@de ;
+    dcterms:issued "2011-01-03T00:00:00+01:00"^^xsd:dateTime ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            skos:prefLabel "Nordwestmecklenburg (13058000)"@de ],
+        [ a dcterms:Location ;
+            skos:prefLabel "Parchim (13060000)"@de ],
+        [ a dcterms:Location ;
+            skos:prefLabel "Ludwigslust (13054000)"@de ],
+        [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[10.593673,53.65325],[11.85377,53.65325],[11.85377,53.11003],[10.593673,53.11003],[10.593673,53.65325]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>10.593673 53.11003</gml:lowerCorner><gml:upperCorner>11.85377 53.65325</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((10.593673 53.65325,11.85377 53.65325,11.85377 53.11003,10.593673 53.11003,10.593673 53.65325))"^^geo:wktLiteral ],
+        [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[11.391164,53.94405],[11.53354,53.94405],[11.53354,53.864788],[11.391164,53.864788],[11.391164,53.94405]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>11.391164 53.864788</gml:lowerCorner><gml:upperCorner>11.53354 53.94405</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((11.391164 53.94405,11.53354 53.94405,11.53354 53.864788,11.391164 53.864788,11.391164 53.94405))"^^geo:wktLiteral ],
+        [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[11.295836,53.687523],[11.505556,53.687523],[11.505556,53.54441],[11.295836,53.54441],[11.295836,53.687523]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>11.295836 53.54441</gml:lowerCorner><gml:upperCorner>11.505556 53.687523</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((11.295836 53.687523,11.505556 53.687523,11.505556 53.54441,11.295836 53.54441,11.295836 53.687523))"^^geo:wktLiteral ],
+        [ a dcterms:Location ;
+            skos:prefLabel "Wismar (13006000)"@de ],
+        [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[10.747711,54.033928],[11.810316,54.033928],[11.810316,53.56645],[10.747711,53.56645],[10.747711,54.033928]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>10.747711 53.56645</gml:lowerCorner><gml:upperCorner>11.810316 54.033928</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((10.747711 54.033928,11.810316 54.033928,11.810316 53.56645,10.747711 53.56645,10.747711 54.033928))"^^geo:wktLiteral ],
+        [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[11.449474,53.79753],[12.363561,53.79753],[12.363561,53.24872],[11.449474,53.24872],[11.449474,53.79753]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>11.449474 53.24872</gml:lowerCorner><gml:upperCorner>12.363561 53.79753</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((11.449474 53.79753,12.363561 53.79753,12.363561 53.24872,11.449474 53.24872,11.449474 53.79753))"^^geo:wktLiteral ],
+        [ a dcterms:Location ;
+            skos:prefLabel "Schwerin (13004000)"@de ],
+        <https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13004000>,
+        <https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13006000>,
+        <https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13054000>,
+        <https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13058000>,
+        <https://registry.gdi-de.org/id/de.bund.bkg.regschluessel/13060000> ;
+    dcterms:temporal [ a dcterms:PeriodOfTime ;
+            dcat:startDate "1990-07-01"^^xsd:date ] ;
+    dcterms:title "Daten genehmigungsbedürfiger Anlagen (StALU WM Schwerin)"@de ;
+    dcat:contactPoint [ a vcard:Individual ;
+            vcard:fn "Neuwirth, Edgar, Herr"@de ;
+            vcard:hasAddress [ a vcard:Address ;
+                    vcard:country-name "DEU" ;
+                    vcard:locality "Schwerin" ;
+                    vcard:postal-code "D-19053" ;
+                    vcard:region "Mecklenburg-Vorpommern" ;
+                    vcard:street-address "Bleicherufer 13" ] ;
+            vcard:hasEmail <mailto:edgar.neuwirth@staunsn.mv-regierung.de> ;
+            vcard:hasTelephone <tel:+038559586-400> ;
+            vcard:hasURL <http://www.mv-regierung.de/staeun/schwerin/> ;
+            vcard:organization-name "Staatliches Amt für Landwirtschaft und Umwelt Westmecklenburg, Dienststelle Schwerin (StALU WM SN)"@de ] ;
+    dcat:theme [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2020-05-05"^^xsd:date ;
+                    dcterms:title "Further legal basis"@de ] ;
+            skos:prefLabel "4. Bundesimmissionsschutzverordnung (BImSchV)"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2020-05-05"^^xsd:date ;
+                    dcterms:title "Further legal basis"@de ] ;
+            skos:prefLabel "Bundesimmissionsschutzgesetz (BImSchG)"@de ],
+        [ a skos:Concept ;
+            skos:inScheme [ a skos:ConceptScheme ;
+                    dcterms:issued "2008-06-01"^^xsd:date ;
+                    dcterms:title "GEMET - INSPIRE themes, version 1.0"@de ] ;
+            skos:prefLabel "Produktions- und Industrieanlagen"@de ],
+        <https://sns.uba.de/umthes/TH_00010884>,
+        <https://sns.uba.de/umthes/TH_00010885>,
+        <https://sns.uba.de/umthes/TH_00010887>,
+        <https://sns.uba.de/umthes/TH_00024969>,
+        <https://sns.uba.de/umthes/TH_00028741> ;
+    prov:qualifiedAttribution [ a prov:Attribution ;
+            dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+            prov:agent [ a prov:Agent,
+                        foaf:Person ;
+                    locn:address [ a locn:Address ;
+                            locn:adminUnitL1 "DEU" ;
+                            locn:adminUnitL2 "Mecklenburg-Vorpommern" ;
+                            locn:postCode "D-19053" ;
+                            locn:postName "Schwerin" ;
+                            locn:thoroughfare "Bleicherufer 13" ] ;
+                    org:memberOf [ a foaf:Organization ;
+                            foaf:name "Staatliches Amt für Landwirtschaft und Umwelt Westmecklenburg, Dienststelle Schwerin (StALU WM SN)"@de ] ;
+                    foaf:mbox <mailto:edgar.neuwirth@staunsn.mv-regierung.de> ;
+                    foaf:name "Neuwirth, Edgar, Herr"@de ;
+                    foaf:phone <tel:+038559586-400> ;
+                    foaf:workplaceHomepage <http://www.mv-regierung.de/staeun/schwerin/> ] ] ;
+    foaf:isPrimaryTopicOf [ a dcat:CatalogRecord ;
+            dcterms:conformsTo geodcatap: ;
+            dcterms:identifier "18923033-6CCD-11D3-98D2-0060086FDABA"^^xsd:string ;
+            dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+            dcterms:modified "2025-01-28"^^xsd:date ;
+            dcterms:source [ a dcat:CatalogRecord ;
+                    dcterms:conformsTo [ a dcterms:Standard ;
+                            dcterms:title "ISO19115"@de ;
+                            owl:versionInfo "2003/Cor.1:2006"@de ] ;
+                    dcterms:modified "2025-01-28"^^xsd:date ;
+                    cnt:characterEncoding "UTF-8"^^xsd:string ] ;
+            dcat:contactPoint [ a vcard:Individual ;
+                    vcard:fn "Lange, Christian, Herr"@de ;
+                    vcard:hasAddress [ a vcard:Address ;
+                            vcard:country-name "DEU" ;
+                            vcard:locality "Schwerin" ;
+                            vcard:postal-code "D-19053" ;
+                            vcard:region "Mecklenburg-Vorpommern" ;
+                            vcard:street-address "Bleicherufer 13" ] ;
+                    vcard:hasEmail <mailto:christian.lange@staunsn.mv-regierung.de> ;
+                    vcard:hasTelephone <tel:+038559586-201> ;
+                    vcard:hasURL <http://www.mv-regierung.de/staeun/schwerin/> ;
+                    vcard:organization-name "Staatliches Amt für Landwirtschaft und Umwelt Westmecklenburg, Dienststelle Schwerin (StALU WM SN)"@de ] ;
+            prov:qualifiedAttribution [ a prov:Attribution ;
+                    dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+                    prov:agent [ a prov:Agent,
+                                foaf:Person ;
+                            locn:address [ a locn:Address ;
+                                    locn:adminUnitL1 "DEU" ;
+                                    locn:adminUnitL2 "Mecklenburg-Vorpommern" ;
+                                    locn:postCode "D-19053" ;
+                                    locn:postName "Schwerin" ;
+                                    locn:thoroughfare "Bleicherufer 13" ] ;
+                            org:memberOf [ a foaf:Organization ;
+                                    foaf:name "Staatliches Amt für Landwirtschaft und Umwelt Westmecklenburg, Dienststelle Schwerin (StALU WM SN)"@de ] ;
+                            foaf:mbox <mailto:christian.lange@staunsn.mv-regierung.de> ;
+                            foaf:name "Lange, Christian, Herr"@de ;
+                            foaf:phone <tel:+038559586-201> ;
+                            foaf:workplaceHomepage <http://www.mv-regierung.de/staeun/schwerin/> ] ] ] .

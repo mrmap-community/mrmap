@@ -1,0 +1,1863 @@
+{
+  "dataset_fixture_count": 11,
+  "fixtures": [
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:description": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:language": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:title": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "distribution/function": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "securityConstraints": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "useLimitation": {
+          "nodes": 0,
+          "state": "absent"
+        }
+      },
+      "record": "dataset.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 3,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 12,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 3,
+          "state": "persisted"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 3,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "securityConstraints": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "useLimitation": {
+          "nodes": 0,
+          "state": "absent"
+        }
+      },
+      "record": "gdi-bw-01.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 3,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 4,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 2,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 4,
+          "state": "persisted"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 2,
+          "state": "raw-only"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 3,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "securityConstraints": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "useLimitation": {
+          "nodes": 0,
+          "state": "absent"
+        }
+      },
+      "record": "gdi-bw-02.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 33,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 7,
+          "state": "persisted"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 7,
+          "state": "persisted"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "distribution/protocol": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "securityConstraints": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "useLimitation": {
+          "nodes": 1,
+          "state": "raw-only"
+        }
+      },
+      "record": "gdi-bw-04.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 24,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 2,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 3,
+          "state": "persisted"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "securityConstraints": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "useLimitation": {
+          "nodes": 1,
+          "state": "raw-only"
+        }
+      },
+      "record": "gdi-de-01.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 8,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 10,
+          "state": "raw-only"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 5,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "securityConstraints": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "useLimitation": {
+          "nodes": 1,
+          "state": "raw-only"
+        }
+      },
+      "record": "gdi-de-03.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 3,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 2,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "securityConstraints": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "useLimitation": {
+          "nodes": 2,
+          "state": "raw-only"
+        }
+      },
+      "record": "gdi-de-04.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 9,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 3,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "securityConstraints": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "useLimitation": {
+          "nodes": 0,
+          "state": "absent"
+        }
+      },
+      "record": "gdi-de-05.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:description": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:title": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "distribution/function": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "distribution/protocol": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "securityConstraints": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "useLimitation": {
+          "nodes": 0,
+          "state": "absent"
+        }
+      },
+      "record": "geocat-01.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 9,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 2,
+          "state": "persisted"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "securityConstraints": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "useLimitation": {
+          "nodes": 0,
+          "state": "absent"
+        }
+      },
+      "record": "hessen-01.xml"
+    },
+    {
+      "properties": {
+        "accessConstraints (restriction code)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcat:accrualPeriodicity (maintenance frequency)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:byteSize": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:distribution (distributor onLine)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:distribution (transferOptions onLine)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:geoGeometry (EX_BoundingPolygon)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:inSeries (citation series)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:keyword": {
+          "nodes": 35,
+          "state": "persisted"
+        },
+        "dcat:landingPage (overview/onlineResource to portal)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:mediaType / dcat:format (MD_Format)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:spatialResolutionInMeters (ground_res)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcat:theme": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:description": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:identifier (fileIdentifier)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "dcterms:language": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:license (machine-readable URL)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:modified (dateStamp)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:publisher": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:rights (otherConstraints free text)": {
+          "nodes": 3,
+          "state": "persisted"
+        },
+        "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "dcterms:temporal (EX_TemporalExtent)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "dcterms:title": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "distribution/function": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "distribution/protocol": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "foaf/organization via dataset_contact (no role distinction)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "graphicOverview (dcat:thumbnail candidate)": {
+          "nodes": 1,
+          "state": "raw-only"
+        },
+        "hierarchyLevel / qualifiedRelation": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "lineage (prov:qualifiedDerivation candidate)": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "locn:boundingBox (EX_GeographicBoundingBox)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+          "nodes": 1,
+          "state": "persisted"
+        },
+        "securityConstraints": {
+          "nodes": 0,
+          "state": "absent"
+        },
+        "useLimitation": {
+          "nodes": 0,
+          "state": "absent"
+        }
+      },
+      "record": "hessen-03.xml"
+    }
+  ],
+  "note": "persisted = source element is mapped by registry/mappers/configs/dataset.py into the Django model; raw-only = present in stored XML but no model field; absent = no such element in any probed record.",
+  "per_property": {
+    "accessConstraints (restriction code)": {
+      "absent_records": 4,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 7
+    },
+    "dcat:Dataset series/type (MD_DataIdentification/gmd:spatialRepresentationType)": {
+      "absent_records": 8,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 3
+    },
+    "dcat:accrualPeriodicity (maintenance frequency)": {
+      "absent_records": 5,
+      "persisted_by_mapper": true,
+      "persisted_records": 6,
+      "raw_only_records": 0
+    },
+    "dcat:byteSize": {
+      "absent_records": 11,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 0
+    },
+    "dcat:contactPoint (CI_ResponsibleParty contactInfo)": {
+      "absent_records": 2,
+      "persisted_by_mapper": true,
+      "persisted_records": 9,
+      "raw_only_records": 0
+    },
+    "dcat:distribution (distributor onLine)": {
+      "absent_records": 11,
+      "persisted_by_mapper": true,
+      "persisted_records": 0,
+      "raw_only_records": 0
+    },
+    "dcat:distribution (transferOptions onLine)": {
+      "absent_records": 2,
+      "persisted_by_mapper": true,
+      "persisted_records": 9,
+      "raw_only_records": 0
+    },
+    "dcat:geoGeometry (EX_BoundingPolygon)": {
+      "absent_records": 11,
+      "persisted_by_mapper": true,
+      "persisted_records": 0,
+      "raw_only_records": 0
+    },
+    "dcat:inSeries (citation series)": {
+      "absent_records": 11,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 0
+    },
+    "dcat:keyword": {
+      "absent_records": 2,
+      "persisted_by_mapper": true,
+      "persisted_records": 9,
+      "raw_only_records": 0
+    },
+    "dcat:landingPage (overview/onlineResource to portal)": {
+      "absent_records": 6,
+      "persisted_by_mapper": true,
+      "persisted_records": 5,
+      "raw_only_records": 0
+    },
+    "dcat:mediaType / dcat:format (MD_Format)": {
+      "absent_records": 11,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 0
+    },
+    "dcat:spatialResolutionInMeters (ground_res)": {
+      "absent_records": 11,
+      "persisted_by_mapper": true,
+      "persisted_records": 0,
+      "raw_only_records": 0
+    },
+    "dcat:theme": {
+      "absent_records": 5,
+      "persisted_by_mapper": true,
+      "persisted_records": 6,
+      "raw_only_records": 0
+    },
+    "dcat:theme crosswalk needed (ISO topicCategory code count)": {
+      "absent_records": 5,
+      "persisted_by_mapper": true,
+      "persisted_records": 6,
+      "raw_only_records": 0
+    },
+    "dcterms:description": {
+      "absent_records": 2,
+      "persisted_by_mapper": true,
+      "persisted_records": 9,
+      "raw_only_records": 0
+    },
+    "dcterms:identifier (fileIdentifier)": {
+      "absent_records": 1,
+      "persisted_by_mapper": true,
+      "persisted_records": 10,
+      "raw_only_records": 0
+    },
+    "dcterms:issued (CI_Citation date 'revision'/'publication'/'creation')": {
+      "absent_records": 2,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 9
+    },
+    "dcterms:language": {
+      "absent_records": 1,
+      "persisted_by_mapper": true,
+      "persisted_records": 10,
+      "raw_only_records": 0
+    },
+    "dcterms:license (machine-readable URL)": {
+      "absent_records": 11,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 0
+    },
+    "dcterms:modified (dateStamp)": {
+      "absent_records": 1,
+      "persisted_by_mapper": true,
+      "persisted_records": 10,
+      "raw_only_records": 0
+    },
+    "dcterms:publisher": {
+      "absent_records": 10,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 1
+    },
+    "dcterms:rights (otherConstraints free text)": {
+      "absent_records": 4,
+      "persisted_by_mapper": true,
+      "persisted_records": 7,
+      "raw_only_records": 0
+    },
+    "dcterms:spatial (gml:EX_GeographicDescription/placeName code)": {
+      "absent_records": 7,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 4
+    },
+    "dcterms:temporal (EX_TemporalExtent)": {
+      "absent_records": 7,
+      "persisted_by_mapper": true,
+      "persisted_records": 4,
+      "raw_only_records": 0
+    },
+    "dcterms:title": {
+      "absent_records": 2,
+      "persisted_by_mapper": true,
+      "persisted_records": 9,
+      "raw_only_records": 0
+    },
+    "distribution/function": {
+      "absent_records": 6,
+      "persisted_by_mapper": true,
+      "persisted_records": 5,
+      "raw_only_records": 0
+    },
+    "distribution/protocol": {
+      "absent_records": 9,
+      "persisted_by_mapper": true,
+      "persisted_records": 2,
+      "raw_only_records": 0
+    },
+    "foaf/organization via dataset_contact (no role distinction)": {
+      "absent_records": 2,
+      "persisted_by_mapper": true,
+      "persisted_records": 9,
+      "raw_only_records": 0
+    },
+    "graphicOverview (dcat:thumbnail candidate)": {
+      "absent_records": 6,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 5
+    },
+    "hierarchyLevel / qualifiedRelation": {
+      "absent_records": 1,
+      "persisted_by_mapper": true,
+      "persisted_records": 10,
+      "raw_only_records": 0
+    },
+    "lineage (prov:qualifiedDerivation candidate)": {
+      "absent_records": 11,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 0
+    },
+    "locn:boundingBox (EX_GeographicBoundingBox)": {
+      "absent_records": 2,
+      "persisted_by_mapper": true,
+      "persisted_records": 9,
+      "raw_only_records": 0
+    },
+    "referenceSystemInfo (dcat:spatialResolution/CRS)": {
+      "absent_records": 6,
+      "persisted_by_mapper": true,
+      "persisted_records": 5,
+      "raw_only_records": 0
+    },
+    "securityConstraints": {
+      "absent_records": 8,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 3
+    },
+    "useLimitation": {
+      "absent_records": 7,
+      "persisted_by_mapper": false,
+      "persisted_records": 0,
+      "raw_only_records": 4
+    }
+  }
+}

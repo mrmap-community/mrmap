@@ -169,8 +169,8 @@ The version policy, which needs a released baseline
 ===================================================
 
 The bump question - patch, minor, major - is decidable only from a released
-baseline, and this checkout has one: #1940 committed the manifest of the
-published ``v0.2.0`` release, so ``scripts/release_contract_baseline.json`` is in
+baseline, and this checkout has one: #1980 advanced the manifest to the
+published ``v0.3.0`` release, so ``scripts/release_contract_baseline.json`` is in
 ``released`` mode and the committed reading is what a promotion of this range is
 judged by. The suite asserts that committed reading first, then runs the same
 tools against a copy of the manifest in ``released`` mode at the baseline version

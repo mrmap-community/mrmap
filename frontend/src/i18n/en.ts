@@ -280,7 +280,7 @@ const en = lodashMerge(
     },
     livePreview: {
       "title": "Live preview",
-      "storedDiscovery": "Layer and feature-type choices come from stored capabilities. Images, features and catalogue records are fetched live.",
+      "storedDiscovery": "Layer and feature-type choices come from the registry. Each preview is rendered from the capabilities document the api generates for the selected element.",
       "source": "Source: %{source} · Last successful fetch: %{time}",
       "loading": "Loading live preview",
       "search": "Search registered selections",
@@ -323,7 +323,8 @@ const en = lodashMerge(
             "stale": "The selected layer or feature type is missing from the stored service definition.",
             "discovery": "Unable to read the stored service definition or selections.",
             "operation": "The required registered operation endpoint is unavailable.",
-            "spatialVersion": "This spatially restricted WFS cannot be previewed with its registered version or geometry definition."
+            "spatialVersion": "This spatially restricted WFS cannot be previewed with its registered version or geometry definition.",
+            "notAdvertised": "The capabilities document does not advertise the selected layer or feature type. The preview cannot render it."
       }
 },
     layerInspection: {
@@ -1125,6 +1126,7 @@ const en = lodashMerge(
       selectedService: "Latest 10 changes to %{service}",
       selectedElement: "Latest 10 changes to %{element}",
       allServices: "Latest 10 changes across all services",
+      allElements: "Latest 10 changes across all elements",
       created: "Created",
       updated: "Updated",
       deleted: "Deleted",
@@ -1207,6 +1209,45 @@ const en = lodashMerge(
       copiedId: "Identifier copied.",
       recentEvents: "Recent updates",
       noRecentEvents: "No update has run for this service yet.",
+    },
+    elementList: {
+      columns: {
+        id: "ID",
+        title: "Title",
+        abstract: "Abstract",
+        service: "Service",
+        status: "Status",
+        hits: "Hits",
+        dateStamp: "Last modified",
+      },
+      tiles: {
+        total: "Elements in this view",
+        parentServices: "Parent services in this view",
+        broken: "Broken",
+        inactive: "Not active",
+        countUnavailable: "The parent service count could not be loaded.",
+        hints: {
+          total: "The elements this view answers - the same number as the rows of the list.",
+          parentServices: "Distinct services which own elements matching the current search and filters.",
+          broken: "Elements of this view which the registry stores as broken, because their service answered them in a form which could not be imported.",
+          inactive: "Elements of this view which the registry does not serve, because their service is deactivated or the element was withdrawn.",
+        },
+      },
+      status: {
+        active: "Active",
+        broken: "Broken",
+        inactive: "Not active",
+      },
+      details: {
+        title: "Details of the selected element",
+        select: "Select an element to see its details.",
+        id: "Identifier: %{id}",
+        identifier: "Name in the service: %{identifier}",
+        service: "Service",
+        keywords: "Keywords",
+        referenceSystems: "Reference systems",
+        bbox: "Bounding box",
+      },
     },
     serviceAlerts: {
       title: "Attention required",
@@ -1717,6 +1758,16 @@ const en = lodashMerge(
         singular: "Web Feature Service",
         plural: "Web Feature Services",
         listSubheader: "Manage registered Web Feature Services (WFS)",
+      },
+      Layer: {
+        singular: "Layer",
+        plural: "Layers",
+        listSubheader: "Manage the registered layers of the web map services",
+      },
+      FeatureType: {
+        singular: "Feature Type",
+        plural: "Feature Types",
+        listSubheader: "Manage the registered feature types of the web feature services",
       },
       CatalogueService: {
         singular: "Catalogue Service",

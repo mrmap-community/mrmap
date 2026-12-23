@@ -26,8 +26,10 @@ const resources = vi.hoisted(() => {
         menu: { group: "System", order: 5 },
       },
     },
-    // A resource no resources block names keeps its name as it does today.
+    // The resources block names these two, so the menu shows their plural.
     Layer: menuEntry("Layer", "WMS", 20),
+    // A resource no resources block names keeps its name as it does today.
+    WebMapServiceProxySetting: menuEntry("WebMapServiceProxySetting", "WMS", 90),
     // #833: the public list - a granted entry an anonymous visitor keeps.
     WebMapService: menuEntry("WebMapService", "WMS", 10),
     // The Accounts group #836 gates: an administration user opens it, a
@@ -69,6 +71,7 @@ describe.each([
     harvesting: "Datenübernahmen",
     updateJobs: "Aktualisierungsläufe der Katalogdienste",
     alerts: "Handlungsbedarf",
+    layers: "Ebenen",
   },
   {
     locale: "en",
@@ -76,6 +79,7 @@ describe.each([
     harvesting: "Harvesting runs",
     updateJobs: "Catalogue service update jobs",
     alerts: "Attention required",
+    layers: "Layers",
   },
 ])("menu in locale $locale", ({ locale, ...labels }) => {
   beforeEach(async () => {
@@ -105,7 +109,10 @@ describe.each([
     expect(
       screen.queryByText("serviceAlerts.title"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Layer")).toBeInTheDocument();
+    expect(screen.getByText(labels.layers)).toBeInTheDocument();
+    expect(
+      screen.getByText("WebMapServiceProxySetting"),
+    ).toBeInTheDocument();
   });
 });
 
@@ -137,7 +144,7 @@ describe("menu entries gated by canAccess", () => {
     expect(screen.queryByText("Organization")).not.toBeInTheDocument();
     expect(screen.queryByText("Accounts")).not.toBeInTheDocument();
     // granted groups are untouched
-    expect(screen.getByText("Layer")).toBeInTheDocument();
+    expect(screen.getByText("Layers")).toBeInTheDocument();
   });
 
   it("keeps the group as long as one entry is granted", () => {
@@ -161,7 +168,7 @@ describe("menu entries gated by canAccess", () => {
     access.pending = true;
     render(<CustomMenu />);
 
-    expect(screen.queryByText("Layer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Layers")).not.toBeInTheDocument();
     expect(screen.queryByText("Accounts")).not.toBeInTheDocument();
   });
 
@@ -177,7 +184,7 @@ describe("menu entries gated by canAccess", () => {
     render(<CustomMenu />);
 
     expect(screen.getByText("Web Map Services")).toBeInTheDocument();
-    expect(screen.queryByText("Layer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Layers")).not.toBeInTheDocument();
     expect(screen.queryByText("Accounts")).not.toBeInTheDocument();
     expect(screen.queryByText("MapViewer")).not.toBeInTheDocument();
     expect(screen.queryByText("Service explorer")).not.toBeInTheDocument();

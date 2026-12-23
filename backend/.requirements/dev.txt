@@ -5,7 +5,7 @@ behave-django==2.0.0
 tblib==3.2.2
 flake8==7.5.0
 watchdog[watchmedo]==7.1.1
-debugpy==1.8.22
+debugpy==1.8.23
 autopep8==2.3.2
 django-debug-toolbar==9.0.0
 xmldiff==3.0

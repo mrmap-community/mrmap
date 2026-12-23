@@ -277,7 +277,7 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
   },
   livePreview: {
     title: "Live-Vorschau",
-    storedDiscovery: "Auswahl aus gespeicherten Capabilities. Bilder, Features und Katalogeinträge werden live abgerufen.",
+    storedDiscovery: "Die Auswahl der Layer und Feature-Types kommt aus dem Register. Jede Vorschau wird aus dem Capabilities-Dokument gerendert, das die api für das gewählte Element erzeugt.",
     source: "Quelle: %{source} · Letzter erfolgreicher Abruf: %{time}",
     loading: "Live-Vorschau wird geladen", search: "Registrierte Auswahl durchsuchen",
     layer: "Layer", featureType: "Feature-Type", select: "Layer oder Feature-Type auswählen",
@@ -303,7 +303,8 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       stale: "Der gewählte Layer oder Feature-Type fehlt in der gespeicherten Dienstdefinition.",
       discovery: "Gespeicherte Dienstdefinition oder Auswahl konnte nicht geladen werden.",
       operation: "Der benötigte registrierte Operationsendpunkt ist nicht verfügbar.",
-      spatialVersion: "Dieser räumlich eingeschränkte WFS kann mit seiner registrierten Version oder Geometriedefinition nicht angezeigt werden."
+      spatialVersion: "Dieser räumlich eingeschränkte WFS kann mit seiner registrierten Version oder Geometriedefinition nicht angezeigt werden.",
+      notAdvertised: "Das Capabilities-Dokument bietet den gewählten Layer oder Feature-Type nicht an. Die Vorschau kann ihn nicht rendern."
     }
   },
   layerInspection: {
@@ -1112,6 +1113,7 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     selectedService: "Die letzten 10 Änderungen an %{service}",
     selectedElement: "Die letzten 10 Änderungen an %{element}",
     allServices: "Die letzten 10 Änderungen aller Dienste",
+    allElements: "Die letzten 10 Änderungen aller Elemente",
     created: "Erstellt",
     updated: "Aktualisiert",
     deleted: "Gelöscht",
@@ -1253,6 +1255,16 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       plural: "Web Feature Services",
       listSubheader: "Registrierte Web Feature Services (WFS) verwalten",
     },
+    Layer: {
+      singular: "Ebene",
+      plural: "Ebenen",
+      listSubheader: "Die registrierten Ebenen der Web Map Services verwalten",
+    },
+    FeatureType: {
+      singular: "Feature-Type",
+      plural: "Feature-Types",
+      listSubheader: "Die registrierten Feature-Types der Web Feature Services verwalten",
+    },
     CatalogueService: {
       singular: "Katalogdienst",
       plural: "Katalogdienste",
@@ -1346,6 +1358,45 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
         collectingState: "Sammlungsstatus",
         downloadDuration: "Download-Dauer",
       },
+    },
+  },
+  elementList: {
+    columns: {
+      id: "ID",
+      title: "Titel",
+      abstract: "Kurzbeschreibung",
+      service: "Dienst",
+      status: "Status",
+      hits: "Aufrufe",
+      dateStamp: "Zuletzt geändert",
+    },
+    tiles: {
+      total: "Elemente in dieser Ansicht",
+      parentServices: "Übergeordnete Dienste in dieser Ansicht",
+      broken: "Defekt",
+      inactive: "Nicht aktiv",
+      countUnavailable: "Die Anzahl der übergeordneten Dienste konnte nicht geladen werden.",
+      hints: {
+        total: "Die Elemente, die diese Ansicht beantwortet – dieselbe Anzahl wie die Zeilen der Liste.",
+        parentServices: "Eindeutige Dienste mit Elementen, die zur aktuellen Suche und Filterung passen.",
+        broken: "Elemente dieser Ansicht, die das Register als defekt führt, weil ihr Dienst sie in einer Form beantwortet hat, die nicht importiert werden konnte.",
+        inactive: "Elemente dieser Ansicht, die das Register nicht bereitstellt, weil ihr Dienst deaktiviert oder das Element zurückgezogen ist.",
+      },
+    },
+    status: {
+      active: "Aktiv",
+      broken: "Defekt",
+      inactive: "Nicht aktiv",
+    },
+    details: {
+      title: "Details des ausgewählten Elements",
+      select: "Wählen Sie ein Element aus, um seine Details zu sehen.",
+      id: "Kennung: %{id}",
+      identifier: "Name im Dienst: %{identifier}",
+      service: "Dienst",
+      keywords: "Schlagworte",
+      referenceSystems: "Bezugssysteme",
+      bbox: "Rahmen",
     },
   },
   serviceAlerts: {

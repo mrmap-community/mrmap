@@ -100,12 +100,12 @@ answer, it never re-asks it and never accepts an answer at the command line.
     version, its source tag and the committed snapshot of its OpenAPI
     document; cutting the first stable release replaces the manifest in its
     own reviewed pull request, and from that moment ``api`` is a full contract
-    diff with no mode switch of its own. ``v0.2.0`` is that baseline (#1940):
+    diff with no mode switch of its own. The current baseline is ``v0.3.0`` (#1980):
     the manifest names the version, the tag it was published under and the
     snapshot the promotion of that release produced, together with the
     provenance that names where the snapshot came from. The snapshot lives at
-    the path the manifest's ``document`` names — for ``v0.2.0`` that is
-    ``scripts/release-baselines/v0.2.0-openapi.json`` — and is the published
+    the path the manifest's ``document`` names — for ``v0.3.0`` that is
+    ``scripts/release-baselines/v0.3.0-openapi.json`` — and is the published
     artifact and never a document regenerated from a branch — a
     regenerated one would grade the next candidate against what this checkout
     happens to expose today, which is the opposite of a baseline.

@@ -7,7 +7,7 @@ django-simple-history==3.13.0
 # adds filtersets for use in views
 django-filter==26.2
 # adds object permissions
-django-guardian==3.5.2
+django-guardian==3.5.3
 # adds mptt tree model
 django-mptt2==0.3.0
 # adds redis cache backend for django
@@ -31,7 +31,7 @@ requests==2.34.2
 # wsgi application server
 gunicorn==27.0.1
 # asgi application server
-uvicorn==0.56.0
+uvicorn==0.58.0
 # adds rest based views
 djangorestframework==3.18.3
 # adds geojson filters
@@ -40,7 +40,7 @@ djangorestframework-gis==1.3.0
 djangorestframework-jsonapi==9.0.0
 # adds redis cache backed
 # BLOCKING: websockets (channels) are timedout
-redis==8.2.0
+redis==8.2.1
 # adds background task processing 
 celery==5.7.0
 # BLOCKING: django-celery-beat 2.9.0 depends on Django<6.1 and >=2.2

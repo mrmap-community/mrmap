@@ -150,11 +150,47 @@ class DevelopmentAllowanceTest(SimpleTestCase):
 
 @CLOSED
 class TargetCheckTest(SimpleTestCase):
-    """`judge_targets`, the judgment one connection undergoes"""
+    """`judge_targets`, the judgment one connection undergoes
+
+    The lookup of a name is answered by a mock, so these tests judge the policy and not the
+    resolver of the runner: an assertion here must not pass or fail depending on whether the
+    environment has DNS, and it must not depend on what a name answers from the outside.
+    """
 
     def test_an_unresolvable_host_is_refused_rather_than_allowed(self):
-        with self.assertRaises(ConnectionError):
-            judge_targets('does-not-exist.invalid', 80)
+        # the error of a dead lookup is an unreachable target, never a judged one
+        with patch('extras.ssrf.socket.getaddrinfo',
+                   side_effect=socket.gaierror('Name or service not known')) as resolving:
+            with self.assertRaisesRegex(ConnectionError, 'does not resolve'):
+                judge_targets('does-not-exist.invalid', 80)
+        resolving.assert_called_once()
+
+    def test_a_name_which_resolves_to_nothing_is_refused_rather_than_allowed(self):
+        # an empty answer is not an empty set of refused addresses: what cannot be judged
+        # is not let through, or a name with a dropped record would reach the socket blind
+        with patch('extras.ssrf.socket.getaddrinfo', return_value=[]) as resolving:
+            with self.assertRaisesRegex(ConnectionError, 'does not resolve'):
+                judge_targets('empty.example', 80)
+        resolving.assert_called_once()
+
+    def test_the_repeated_answers_of_a_name_are_judged_once_each_in_the_order_answered(self):
+        # one endpoint multi-homed and load balanced: the caller is given every distinct
+        # address exactly once, in the order of the very lookup the socket goes on - a second
+        # question would be a second answer, which is the rebinding this module exists for
+        answers = [(socket.AF_INET, 1, 6, '', (PUBLIC, 80)),
+                   (socket.AF_INET6, 1, 6, '', ('2001:4860:4860::8888', 80)),
+                   (socket.AF_INET, 1, 6, '', (PUBLIC, 80))]
+        with patch('extras.ssrf.socket.getaddrinfo', return_value=answers) as resolving:
+            self.assertEqual(judge_targets('multi.example', 80),
+                             [PUBLIC, '2001:4860:4860::8888'])
+        resolving.assert_called_once_with('multi.example', 80, 0, socket.SOCK_STREAM)
+
+    def test_an_allowed_ip_literal_is_judged_without_asking_the_resolver(self):
+        # an address which is spelled out is not a name to ask about: whoever resolved it
+        # anyway could be answered something else than the address which was judged
+        with patch('extras.ssrf.socket.getaddrinfo') as resolving:
+            self.assertEqual(judge_targets(PUBLIC, 80), [PUBLIC])
+        resolving.assert_not_called()
 
     def test_every_answer_of_a_name_is_judged(self):
         # one public, one internal: the rebinding setup the policy exists for

@@ -65,6 +65,15 @@ export interface GetListJsonApiParams extends GetListParams {
   }
 }
 
+export type ElementListResource = 'Layer' | 'FeatureType'
+
+export interface MrMapDataProvider extends DataProvider {
+  countParentServices: (
+    resource: ElementListResource,
+    filter: Record<string, unknown>,
+  ) => Promise<number>
+}
+
 export interface CreateJsonApiParams extends CreateParams {
   meta?: {
     /** Post into the related collection, e.g. `POST /organizations/{id}/members`. */
@@ -139,6 +148,25 @@ const sendSubscriptionFrame = (topic: string, action: 'subscribe' | 'unsubscribe
   }
 }
 
+const buildFilterParams = (filter: Record<string, unknown>): ParamsArray =>
+  Object.entries(filter).map(([filterName, filterValue]) => {
+    const name = filterName.includes('_filter_lookup_')
+      ? filterName.replace('_filter_lookup_', '.')
+      : filterName
+    if (Array.isArray(filterValue)) {
+      return {
+        name: `filter[${name}.in]`,
+        value: filterValue.map((value: RaRecord) => value.id).join(','),
+      }
+    }
+    if (filterValue === null) {
+      return { name: `filter[${name}]`, value: 'null' }
+    }
+    if (typeof filterValue === 'object') {
+      return { name: `filter[${name}]`, value: JSON.stringify(filterValue) }
+    }
+    return { name: `filter[${name}]`, value: filterValue as string }
+  })
 
 const buildQueryParams = (params: GetListParams | GetManyParams | GetManyReferenceParams) => {
   const parameters: ParamsArray = []
@@ -156,17 +184,7 @@ const buildQueryParams = (params: GetListParams | GetManyParams | GetManyReferen
   hasPagination && params.pagination !== undefined && parameters.push({ name: 'page[size]', value: params.pagination.perPage })
   hasSort && params.sort !== undefined && parameters.push({ name: 'sort', value: `${params.sort.order === 'ASC' ? '' : '-'}${params.sort.field}` })
 
-  hasFilter && params.filter !== undefined && Object.entries(params.filter ?? {}).forEach(([filterName, filterValue]) => {
-    const _filterName = filterName.includes('_filter_lookup_') ? filterName.replace('_filter_lookup_', '.') : filterName
-    if (Array.isArray(filterValue)){
-      parameters.push({ name: `filter[${_filterName}.in]`, value: filterValue.map((f: RaRecord) => f.id).join(',') })
-    } else if (typeof filterValue === 'object'){
-      // in case of geojson filter possible...
-      parameters.push({ name: `filter[${_filterName}]`, value: JSON.stringify(filterValue) })
-    } else {
-      parameters.push({ name: `filter[${_filterName}]`, value: filterValue as string})
-    }
-  })
+  hasFilter && params.filter !== undefined && parameters.push(...buildFilterParams(params.filter))
 
   // json:api specific stuff like 'include' or 'fields[Resource]'
   Object.entries(params.meta?.jsonApiParams ?? {}).forEach(([key, value]) => { 
@@ -381,7 +399,7 @@ const dataProvider = ({
   total = '/meta/pagination/count',
   systemTime = '/meta/systemTime',
   httpClient,
-}: JsonApiDataProviderOptions): DataProvider => {  
+}: JsonApiDataProviderOptions): MrMapDataProvider => {
 
   
   const updateResource = async (resource: string, params: UpdateParams, systemTimePath: string): Promise<UpdateResult> => {
@@ -453,6 +471,24 @@ const dataProvider = ({
     })
   }
   return {
+    countParentServices: async (resource, filter) => {
+      const operationId = `count_parent_services_${resource}`
+      checkOperationExists(httpClient, operationId)
+      const conf = httpClient.getAxiosConfigForOperation(operationId, [
+        buildFilterParams(filter),
+        undefined,
+        attachHeaders(httpClient.axiosConfigDefaults),
+      ])
+      const response = await httpClient.client.request(conf)
+      const count = typeof response.data === 'object' && response.data !== null
+        ? (response.data as { count?: unknown }).count
+        : undefined
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+        throw new Error(`Invalid parent service count returned for '${resource}'.`)
+      }
+      return count
+    },
+
     getList: async (resource: string, params: GetListJsonApiParams) => {
       const relatedResource = params.meta?.relatedResource
       if (relatedResource !== undefined && relatedResource.id === undefined){

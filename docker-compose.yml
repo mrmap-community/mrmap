@@ -65,7 +65,15 @@ x-otel-env: &otel-env
 services:
 
   postgis:
-    image: postgis/postgis:18-3.6-alpine
+    # Derivative of postgis/postgis:19-3.7-alpine: docker/postgis/Dockerfile
+    # replaces the vendored gosu binary, whose embedded Go standard library
+    # carries the bulk of this image's open findings (crypto/tls class,
+    # CVSS 10.0) with a build on a fixed toolchain. Like backend and frontend
+    # this is "build from a checkout"; the deployment builds it, and the daily
+    # monitoring scans the same build as its develop-wrapper-postgis target.
+    build:
+      context: ./docker/postgis
+    image: mrmap-postgis:19-3.7-w1
     # Every service in this file declares the same restart policy (#901): after
     # a host reboot the docker engine brings the whole stack back and the
     # backend's readiness wait plus the healthcheck-gated depends_on converge
@@ -99,7 +107,7 @@ services:
         tag: "{{.Name}}"
     volumes:
       - type: volume
-        source: db-data-18
+        source: db-data-19
         target: /var/lib/postgresql
       - type: tmpfs
         target: /dev/shm
@@ -117,7 +125,13 @@ services:
       timeout: 3s
       retries: 3
       start_period: 20s
-  # migration guide:
+  # migration guide (major version changes, e.g. PostgreSQL 18 -> 19):
+  # The scripted way is `python3 scripts/pg_major_upgrade.py run` (issue #2313):
+  # preflight, backup with a sha256 manifest and per-table row counts, restore into
+  # the new major's fresh volume, and a verify phase that writes the evidence report
+  # (evidence.json / EVIDENCE.md) the release review asks for. The source volume is
+  # never written; `rollback-plan` prints the way back. The manual route below is the
+  # same sequence by hand, kept as the fallback when docker compose exec is awkward:
   # 1. backup current db => docker exec -it `container_id` pg_dumpall -U mrmap  > .upgrade_backup.sql
   # 2. call pg_extract script => backend/.bash_scripts/pg_extract.sh .upgrade_backup.sql mrmap >> upgrade_backup_mydb.sql
   # 3. change image definition to higher postgis; change volume source to new location; start container => docker compose up postgis --build
@@ -628,7 +642,7 @@ services:
   # structured-data parameters into queryable fields. The HTTP API and the vmui
   # stay network-internal; Grafana is the only web entry point.
   victoria-logs:
-    image: victoriametrics/victoria-logs:v1.55.0
+    image: victoriametrics/victoria-logs:v1.56.0
     restart: unless-stopped
     hostname: "victoria-logs"
     command:
@@ -727,7 +741,7 @@ services:
 
   # Log UI with login/RBAC in front of victoria-logs (which stays network-internal)
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.0-slim
     restart: unless-stopped
     hostname: "grafana"
     environment:
@@ -756,7 +770,7 @@ services:
       - mrmap-internal
 
   pgadmin:
-    image: dpage/pgadmin4:9.19
+    image: dpage/pgadmin4:9.20
     restart: unless-stopped
     hostname: "pgadmin"
     environment:
@@ -797,6 +811,7 @@ volumes:
   db-data: null
   db-data-17: null
   db-data-18: null
+  db-data-19: null
   mem-db-data: null
   vlogs-data: null
   # the two stores of the optional OpenTelemetry path (#1778): one volume per

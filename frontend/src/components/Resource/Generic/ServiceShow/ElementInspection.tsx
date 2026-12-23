@@ -7,7 +7,12 @@ import { Alert, Button, Chip, Divider, Stack, Table, TableBody, TableCell, Table
 
 import FeatureGroupEditor from "../../../Input/FeatureGroupEditor";
 import GeoJsonMap from "../../../MapContainer/GeoJsonMap";
-import { getCoverageBounds } from "../../DatasetMetadataRecord/coverage";
+import {
+  coverageOf,
+  referenceSystemsOf,
+  relatedName as readableName,
+  relatedRecords,
+} from "../ElementList/elementDetails";
 import { IncludedRecordFields } from "../RecordShow/RecordFields";
 
 // Expand the relationships needed to display the selected element's details.
@@ -15,15 +20,6 @@ const INCLUDE_OF_RESOURCE: Record<string, string> = {
   Layer: "styles,referenceSystems,timeExtents",
   FeatureType: "referenceSystems,defaultReferenceSystem,outputFormats",
 };
-
-const relatedRecords = (value: unknown): RaRecord[] =>
-  Array.isArray(value) ? (value as RaRecord[]) : [];
-
-const readableName = (item: RaRecord): string =>
-  (item.stringRepresentation as string) ??
-  (item.name as string) ??
-  (item.title as string) ??
-  `#${String(item.id)}`;
 
 const Chips = ({ items }: { items: RaRecord[] }) => {
   const translate = useTranslate();
@@ -67,24 +63,6 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
     {children}
   </Stack>
 );
-
-/** the layer's or feature type's coverage as a geometry, when one is stated */
-const coverageOf = (record: RaRecord): Feature["geometry"] | undefined => {
-  const geometry = (record.bboxLatLon ?? record.bbox) as Feature["geometry"] | string | undefined;
-  if (typeof geometry !== "object") return undefined;
-  return getCoverageBounds(geometry) ? geometry : undefined;
-};
-
-/** the reference systems to name: a feature type leads with its default */
-const referenceSystemsOf = (record: RaRecord, isLayer: boolean): RaRecord[] => {
-  const referenceSystems = relatedRecords(record.referenceSystems);
-  const fallback = record.defaultReferenceSystem as RaRecord | null | undefined;
-  if (isLayer || !fallback) return referenceSystems;
-  return [
-    fallback,
-    ...referenceSystems.filter((item) => String(item.id) !== String(fallback.id)),
-  ];
-};
 
 /** the scale limits text of a layer: the stated pair, or that none is known */
 const scaleLimitsLabel = (record: RaRecord, message: (key: string) => string): string => {

@@ -259,6 +259,126 @@ SonarCloud issue history, where it is lost as soon as the file is analyzed again
 comment when the annotated code changes. Suppressions that hide a genuine finding are a quality
 gate failure, not a fix: resolve those in the report or change the code.
 
+Vulnerability monitoring
+------------------------
+
+The ``Vulnerability monitoring`` workflow runs on ``develop`` and for manual dispatch.
+It scans the latest stable published backend and frontend digests, the external images in
+the stable release Compose configuration (including optional profiles), and both npm lockfiles
+under ``frontend/``. Stable image scans use ``linux/amd64`` archives and do not execute the
+image or mount the Docker socket. Dependency findings use the separate
+``trivy-develop-dependencies`` category.
+
+The workflow uploads SARIF to GitHub Code Scanning only after the complete Trivy command
+succeeded. Missing npm lockfiles, unknown targets and conversion failures stop the run and
+must not be treated as a clean result. A report with at least one analyzed target is uploaded
+even when that target has zero vulnerabilities, so GitHub can close findings that disappeared
+for the same logical target. Empty or missing Results inventories and failed scans do not
+produce an empty or misleading SARIF upload.
+
+Maintainers should triage open findings at the repository's Code Scanning alerts page. The
+matching workflow run and ``trivy-<category>`` artifact provide the target, installed/fixed
+versions and full JSON/SARIF/table evidence. Triage data is not a reason to add blanket CVE
+ignores or duplicate per-CVE issues; remediate the package/image and rerun the workflow.
+
+Closing a ledger issue is not a tool action: the triage workflow never closes anything, and a
+one-shot glance at the alert list is not enough evidence either - a manual cleanup in
+December 2026 closed 33 issues from a stale snapshot while their alerts were open the whole
+time, and the next triage run legitimately recreated them. Cleanup therefore runs through
+``scripts/vuln_ledger_cleanup.py``, which encodes the evidence rules: the open-alert list is
+read twice and must agree; the newest successful monitoring run is cross-checked against its
+uploaded artifacts and any disagreement aborts the run; an issue may close as fixed only when
+its findings are absent from the artifacts of two consecutive successful runs, or as moved
+only when another ledger issue demonstrably tracks each still-open finding; everything
+undecidable is deferred to a human. The summary issue is never cleaned, and nothing mutates
+without ``--apply``. The monitoring prefixes every scan result's location with its category,
+which keeps each Code Scanning alert owned by exactly one scanned target (GitHub identifies
+alerts by tool, rule and location rather than by category, so without the prefix identical
+rules in different images shared one alert whose reported lane flipped with the scan order).
+When a lane retires, the plan also uploads an empty SARIF under the retired category (a
+tombstone): GitHub closes alerts per tool and upload category only when that category uploads
+again, and a category that simply disappears would otherwise leave its alerts open forever.
+
+Dependency Graph, Dependabot alerts and automated security fixes are repository settings which
+a maintainer owns. Renovate remains the update bot; monitoring does not change that strategy.
+The pinned Trivy FS result currently detects both npm lockfiles. Python coverage is separate:
+``backend/requirements.txt`` includes ``.requirements/base.txt``, ``dev.txt`` and ``docs.txt``;
+these requirements are not demonstrated coverage targets of the current Trivy FS report.
+Python dependency-file coverage is unsupported until an exported lock or compatible scanner
+is verified. This does not mean binary scanning or a release gate
+has been implemented.
+
+Derivative images of third-party bases
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A Compose service that declares both ``build:`` and ``image:`` is a derivative
+of a third-party base. The daily monitoring builds it from its Dockerfile and
+scans the result as one target (``develop-wrapper-<service>``), which covers
+the base layers and the patched layers together and therefore replaces the
+upstream pull scan instead of duplicating it. The stable lane keeps scanning
+the published release's upstream pins, because that is what operators run.
+
+``docker/postgis/Dockerfile`` is the first derivative: it replaces the
+vendored ``gosu`` binary of ``postgis/postgis:19-3.7-alpine``. Upstream builds
+gosu as a copied-in Go binary on a toolchain whose embedded standard library
+carries the open crypto/tls findings (CVE-2025-68121, CVSS 10.0) that the
+monitoring reported against ``develop-compose-postgis``. gosu only execve's a
+command after dropping privileges and never speaks TLS, the upstream
+maintainer does not consider the class reachable, and the newest gosu release
+is still built on the affected toolchain - so no vendor update resolves it.
+Building the same gosu release on a fixed toolchain takes that binary from 66
+findings to one LOW (verified with the workflow's pinned Trivy); the
+``vuln-expires`` marker in the Dockerfile retires the replacement once
+upstream ships a fixed build.
+
+Alert lifecycle verification
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The maintainer's 2026-12-10 verification used the actual GitHub REST API alert and
+instance exports on ``refs/heads/develop`` and the retained reports from
+`monitoring run 48522677645 <https://github.com/mrmap-community/mrmap/actions/runs/48522677645>`_.
+The run scanned both published MrMap images, the nine external stable Compose
+services (PostGIS, Redis, HAProxy, VictoriaLogs, VictoriaMetrics, VictoriaTraces,
+Grafana, pgAdmin and Flower), and both npm lockfiles. Other architectures,
+unpublished candidate images and development-only images are outside this run's scope.
+
+GitHub may group findings with the same rule, package and location across
+categories. The most recent instance alone is therefore not a per-container
+inventory. The following actual alert instances demonstrate independent states
+under the same alert:
+
+* `Alert 146 (BusyBox) <https://github.com/mrmap-community/mrmap/security/code-scanning/146>`_:
+  ``trivy-stable-backend`` and ``trivy-stable-frontend`` were fixed; the PostGIS,
+  Redis, Grafana and pgAdmin categories remained open.
+* `Alert 136 (SQLite) <https://github.com/mrmap-community/mrmap/security/code-scanning/136>`_:
+  the backend category was fixed while PostGIS, pgAdmin and Flower remained open.
+* `Alert 211 (OpenFGA) <https://github.com/mrmap-community/mrmap/security/code-scanning/211>`_
+  and `alert 375 (Go x/net) <https://github.com/mrmap-community/mrmap/security/code-scanning/375>`_
+  showed fixed Grafana instances.
+
+The fixed instances report revision ``fae6278``, while the sampled open instances
+report ``4c462f9``. All sampled instances use the same workflow analysis key
+and develop ref. The evidence supports automatic per-category closure, not an
+exhaustive audit of every finding or a verification of individual SARIF
+fingerprint values.
+
+For a complete per-container assessment, inspect the raw JSON/SARIF artifacts
+and the alert's instances rather than counting only top-level alert records.
+For example, the following read-only command lists an alert's instances:
+
+.. code-block:: console
+
+   gh api --paginate 'repos/mrmap-community/mrmap/code-scanning/alerts/146/instances?per_page=100'
+
+The `failed dependency scan 148412095210 <https://github.com/mrmap-community/mrmap/actions/runs/48334584919/job/148412095210>`_
+shows that SARIF generation and publication were both skipped after the scan
+step failed. The offline regression suite (``python3 scripts/test_vulnerability_monitoring.py``)
+checks the inventory and lockfile guards, including complete zero-finding
+reports and missing or empty inventories. It runs in the existing Script tests
+workflow and requires ``jq``. These checks do not prove every possible scanner
+failure mode. Synthetic findings must not be published under stable monitoring
+categories; failed, empty or target-missing scans must not mark alerts resolved.
+
 Repository settings
 -------------------
 

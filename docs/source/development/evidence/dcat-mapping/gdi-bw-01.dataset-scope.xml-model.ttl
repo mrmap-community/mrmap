@@ -1,0 +1,78 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ns1: <http://www.w3.org/ns/adms#> .
+@prefix ns2: <http://www.w3.org/2006/vcard/ns#> .
+@prefix ns3: <http://www.w3.org/ns/locn#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<urn:mrmap-spike:gdi-bw-01.dataset-scope.xml> a dcat:Dataset ;
+    dcterms:description """Elektronisches Wasserstraßen-Informationssystem der WSV. ELWIS ist ein Online-Serviceangebot der Wasserstraßen- und Schifffahrtsverwaltung des Bundes (WSV) mit Informationen für alle Nutzer der Wasserstraßen- Schifffahrtstreibende, Gewerbe und Freizeit - und sonstige Interessierte an den Wasserstraßen.
+
+Mit Hilfe der Informationen in ELWIS soll den Schifffahrtstreibenden geholfen werden, ihre Fahrt besser planen zu können. Das wirkt sich u.a. positiv auf den Verkehrsfluss und somit auch auf die Sicherheit auf den Wasserstraßen aus. Mit ELWIS können aber auch andere Nutzer wichtige Informationen erhalten, z.B. über Wasserstände. Die WSV stellt hierfür wichtige Informationen zentral über ELWIS zur Verfügung.""" ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+    dcterms:spatial [ a dcterms:Location ;
+            ns3:geometry "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[6.098034,47.23942],[6.098034,55.054344],[15.578555,55.054344],[15.578555,47.23942],[6.098034,47.23942]]]}}"^^geo:asGeoJSON ] ;
+    dcterms:title "ELWIS - www.elwis.de - Website" ;
+    ns1:identifier [ a ns1:Identifier ;
+            skos:notation "270C4127-5EE3-477D-A3E4-2834649CD57C" ] ;
+    dcat:contactPoint [ a ns2:Organization ;
+            ns2:fn "GDWS - Generaldirektion Wasserstraßen und Schifffahrt" ;
+            ns2:hasEmail <mailto:info@elwis.de> ],
+        [ a ns2:Organization ;
+            ns2:fn "GDWS - Generaldirektion Wasserstraßen und Schifffahrt" ;
+            ns2:hasEmail <mailto:info@elwis.de> ],
+        [ a ns2:Organization ;
+            ns2:fn "GDWS - Generaldirektion Wasserstraßen und Schifffahrt" ;
+            ns2:hasEmail <mailto:info@elwis.de> ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcterms:title "Internetseite elwis.de - Startseite" ;
+            dcat:accessURL <https://elwis.de> ] ;
+    dcat:theme <urn:mrmap-spike:keyword:binnengew%C3%A4sser>,
+        <urn:mrmap-spike:keyword:binnenschifffahrt>,
+        <urn:mrmap-spike:keyword:karte>,
+        <urn:mrmap-spike:keyword:leitfaden>,
+        <urn:mrmap-spike:keyword:mittelrhein>,
+        <urn:mrmap-spike:keyword:niederrhein>,
+        <urn:mrmap-spike:keyword:pegelauswahl>,
+        <urn:mrmap-spike:keyword:schifffahrtsrecht>,
+        <urn:mrmap-spike:keyword:schweiz>,
+        <urn:mrmap-spike:keyword:verkehr>,
+        <urn:mrmap-spike:keyword:verkehrslenkung>,
+        <urn:mrmap-spike:keyword:wsv_topic_code%3Aapplication> .
+
+<urn:mrmap-spike:keyword:binnengew%C3%A4sser> a skos:Concept ;
+    skos:prefLabel "Binnengewässer" .
+
+<urn:mrmap-spike:keyword:binnenschifffahrt> a skos:Concept ;
+    skos:prefLabel "Binnenschifffahrt" .
+
+<urn:mrmap-spike:keyword:karte> a skos:Concept ;
+    skos:prefLabel "Karte" .
+
+<urn:mrmap-spike:keyword:leitfaden> a skos:Concept ;
+    skos:prefLabel "Leitfaden" .
+
+<urn:mrmap-spike:keyword:mittelrhein> a skos:Concept ;
+    skos:prefLabel "Mittelrhein" .
+
+<urn:mrmap-spike:keyword:niederrhein> a skos:Concept ;
+    skos:prefLabel "Niederrhein" .
+
+<urn:mrmap-spike:keyword:pegelauswahl> a skos:Concept ;
+    skos:prefLabel "Pegelauswahl" .
+
+<urn:mrmap-spike:keyword:schifffahrtsrecht> a skos:Concept ;
+    skos:prefLabel "Schifffahrtsrecht" .
+
+<urn:mrmap-spike:keyword:schweiz> a skos:Concept ;
+    skos:prefLabel "Schweiz" .
+
+<urn:mrmap-spike:keyword:verkehr> a skos:Concept ;
+    skos:prefLabel "Verkehr" .
+
+<urn:mrmap-spike:keyword:verkehrslenkung> a skos:Concept ;
+    skos:prefLabel "Verkehrslenkung" .
+
+<urn:mrmap-spike:keyword:wsv_topic_code%3Aapplication> a skos:Concept ;
+    skos:prefLabel "wsv_topic_code:application" .

@@ -3,17 +3,21 @@
   "private": true,
   "description": "Browser acceptance harness for the built SPA behind nginx (issue #1034). Runs in the mcr.microsoft.com/playwright image; not part of the application build.",
   "scripts": {
-    "test": "bddgen && playwright test --grep-invert @intentional-failure",
+    "test": "bddgen && playwright test --grep-invert \"@intentional-failure|@pilot\"",
     "type-check": "tsc --noEmit",
     "contract": "playwright test --project=contract",
     "bdd:gen": "bddgen",
     "bdd:test": "bddgen && playwright test --project=bdd",
-    "bdd:smoke": "bddgen && playwright test --project=bdd --grep-invert @intentional-failure",
+    "bdd:smoke": "bddgen && playwright test --project=bdd --grep-invert \"@intentional-failure|@pilot\"",
     "bdd:demonstrate": "bddgen && E2E_INTENTIONAL_FAILURE=1 playwright test --project=bdd --grep '@intentional-failure'",
-    "bdd:steps": "bddgen export"
+    "a11y:pilot": "bddgen && playwright test --grep '@pilot'",
+    "a11y:demonstrate": "bddgen && playwright test --grep '@intentional-failure' --project=contract --project=chromium",
+    "bdd:steps": "bddgen export",
+    "bdd:discovery": "node discovery/check.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
     "@types/node": "^26.2.0",
     "playwright-bdd": "9.2.1",
     "typescript": "^6.0.3"

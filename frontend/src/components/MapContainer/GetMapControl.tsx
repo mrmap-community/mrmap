@@ -31,8 +31,8 @@ import {
 } from "../../ows-lib/OwsContext/dimensions";
 import { updateOrAppendSearchParam } from "../../ows-lib/OwsContext/utils";
 import { useOwsContextBase } from "../../react-ows-lib/ContextProvider/OwsContextBase";
+import { FeatureInfoResult } from "../MapViewer/FeatureInfoResult";
 import { useMapViewerBase } from "../MapViewer/MapViewerBase";
-import { FeatureInfoResult } from "../Resource/Generic/ServiceShow/LivePreview/LivePreview";
 import { AuthImageOverlay } from "./AuthImageOverlay";
 
 const VIEWPORT_DEBOUNCE_MS = 300;

@@ -1,20 +1,23 @@
 import { test, expect } from "../support/fixtures";
 import { RESOURCE_SCREEN, type ResourceScreen } from "../support/paths";
 
-// The selector contract of #1690, isolated from the application.
+// The selector contract of #1690 and #1691, isolated from the application.
 //
 // What these tests prove is the *failure* behaviour of the adapter, which the
 // seeded SPA cannot show while its screens are healthy: a control that is
 // absent, of the wrong accessible role, of another row, outside the region of
-// the list, or of another record must be red — never a pass, never a silent
-// pick. Each case is driven against DOM shaped like the output of the pinned
+// the list, of another record, or a value which sits under the label of another
+// field must be red — never a pass, never a silent pick. Each case is driven
+// against DOM shaped like the output of the pinned
 // components the adapter is written against (`ListView`'s `RaList-main`,
 // `DatagridBody`'s `<tbody class="RaDatagrid-tbody">` and the `column-<source>`
 // cells of `DatagridRow`, the `<a>` with the action's `aria-label` that
 // react-admin 5.15's `ShowButton`/`EditButton` render through `LinkBase`, the
 // explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
 // `Mui-selected` state, the `ListWithDialogs` dialog whose `aria-labelledby`
-// names the title of `DialogHeader`) — and no
+// names the title of `DialogHeader`, and the `RaSimpleShowLayout-row` of
+// `SimpleShowLayout` with the `RaLabeled-label` of `Labeled` which carries the
+// field of an asserted value pair) — and no
 // assertion here runs against MrMap.
 //
 // The happy paths of these same locators are not duplicated here: they are the
@@ -113,6 +116,44 @@ const dialog = (id: string, title: string, body = "") => `
     <div class="MuiDialogTitle-root" id="${id}-title"><span>${title}</span><button aria-label="Close"></button></div>
     <div>${body}</div>
   </div>`;
+
+/**
+ * One field of a show screen as `SimpleShowLayout` + `Labeled` render it: the row
+ * class of `SimpleShowLayout` on the element which holds the label `Labeled`
+ * renders for the field (`RaLabeled-label`) beside the element which holds the
+ * record's answer. Only the two classes the adapter is written against are
+ * reproduced; the `Mui*` classes around them are the ones MUI puts on a styled
+ * `Stack` and a `Typography` and carry no meaning for the pair.
+ */
+const fieldRow = (field: string, value: string) => `
+  <div class="MuiStack-root RaSimpleShowLayout-row">
+    <span class="MuiTypography-root MuiTypography-body2 RaLabeled-label">${field}</span>
+    <span class="MuiTypography-root MuiTypography-body2"><span>${value}</span></span>
+  </div>`;
+
+/** The same row for a field which brings its own `Labeled` — what `RecordFields`
+ *  and `ServiceDetailsCard` hand to `SimpleShowLayout`: the outer `Labeled` of the
+ *  row skips its own label for such a child, so the label of the field sits two
+ *  levels below the row instead of beside the value (#1691 review). */
+const nestedFieldRow = (field: string, value: string) => `
+  <div class="MuiStack-root RaSimpleShowLayout-row">
+    <div class="MuiStack-root"><div class="MuiStack-root">
+      <span class="MuiTypography-root MuiTypography-body2 RaLabeled-label">${field}</span>
+      <span class="MuiTypography-root MuiTypography-body2"><span>${value}</span></span>
+    </div></div>
+  </div>`;
+
+/** A show screen: the rows inside `<main>`, which is the region the adapter
+ *  looks in, and — as `outside` — rows of the chrome around it, which must never
+ *  answer for the shown record. */
+const showScreen = (rows: string, outside = "") => `<!doctype html><html><body>
+  <header>${outside}</header>
+  <main class="RaLayout-contentWithSidebar">
+    <div id="main-content" class="RaLayout-content">
+      <div class="RaSimpleShowLayout-root">${rows}</div>
+    </div>
+  </main>
+</body></html>`;
 
 const wms = RESOURCE_SCREEN.wms;
 const keyword = RESOURCE_SCREEN.keyword;
@@ -400,4 +441,105 @@ test("an action word outside the vocabulary is a typo, reported as one", async (
   expect(() => world.ui.rowAction(wms, "WMS1", "deletes")).toThrow(/unknown row action "deletes"/);
   expect(() => world.ui.rowAction(dataset, "WMS1", "drop")).toThrow(/unknown row action/);
   expect(() => world.ui.dialogFor("remove", "WMS1")).toThrow(/unknown dialog action "remove"/);
+});
+
+test("the pair of a field is answered by the row which holds label and value together", async ({ world }) => {
+  // The defect #1691 review names: two independent text lookups on the screen
+  // are satisfied by any record which renders both strings, so the swapped
+  // record below — Title="Beta" beside Abstract="Alpha" — answered a table
+  // naming Title="Alpha". One element has to hold the pair.
+  await world.page.setContent(showScreen(fieldRow("Title", "Beta") + fieldRow("Abstract", "Alpha")));
+  await expect(world.ui.fieldValueRow("Title", "Beta"), "the pairing the record shows").toHaveCount(1);
+  await expect(world.ui.fieldValueRow("Abstract", "Alpha"), "the pairing the record shows").toHaveCount(1);
+  await expect(
+    world.ui.fieldValueRow("Title", "Alpha"),
+    "the value of another field may not answer for Title",
+  ).toHaveCount(0);
+  await expect(
+    world.ui.fieldValueRow("Abstract", "Beta"),
+    "the value of another field may not answer for Abstract",
+  ).toHaveCount(0);
+});
+
+test("neither half of a pair is read as a substring", async ({ world }) => {
+  // A prefix of the label would move the pair into the row of a longer-named
+  // field; a prefix of the value would let a shorter answer stand in for the
+  // one the scenario names. Both are matched exactly, and a step word keeps
+  // its regex characters as data (#1690 review, finding 3, same rule as the
+  // names of controls).
+  await world.page.setContent(
+    showScreen(fieldRow("Title", "WMS1") + fieldRow("Metadata title", "WMS10")),
+  );
+  await expect(world.ui.fieldValueRow("Title", "WMS1")).toHaveCount(1);
+  await expect(world.ui.fieldValueRow("Metadata title", "WMS10")).toHaveCount(1);
+  await expect(world.ui.fieldValueRow("Title", "WMS"), "a prefix of the value").toHaveCount(0);
+  await expect(world.ui.fieldValueRow("Metadata", "WMS10"), "a prefix of the field").toHaveCount(0);
+  await expect(world.ui.fieldValueRow("Title", "WM.1"), "a step word is data, not a pattern").toHaveCount(0);
+});
+
+test("a field which brings its own Labeled answers its pair", async ({ world }) => {
+  // `RecordFields` and `ServiceDetailsCard` hand `SimpleShowLayout` children
+  // which are themselves a `Labeled`; the outer one skips its label for such a
+  // child, so the label of the field is no direct child of the row. A locator
+  // which required it to be would be red on the screens of the only consumer of
+  // the step (#1691 review).
+  await world.page.setContent(
+    showScreen(nestedFieldRow("License", "CC0-1.0") + fieldRow("Title", "WMS1")),
+  );
+  await expect(world.ui.fieldValueRow("License", "CC0-1.0")).toHaveCount(1);
+  await expect(
+    world.ui.fieldValueRow("License", "WMS1"),
+    "the value of the row beside it",
+  ).toHaveCount(0);
+});
+
+test("the label does not read back as its own value's carrier", async ({ world }) => {
+  // The only element of a row whose text is the label *and* the answer is a
+  // container of both: accepting it would satisfy a pair whose value the record
+  // never gave, the same way the two independent text lookups did.
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar">
+      <div class="RaSimpleShowLayout-root">
+        <div class="MuiStack-root RaSimpleShowLayout-row">
+          <div class="MuiStack-root">
+            <span class="MuiTypography-root RaLabeled-label">Title</span>
+            <span class="MuiTypography-root">WMS1</span>
+          </div>
+        </div>
+      </div>
+    </main>
+  </body></html>`);
+  await expect(
+    world.ui.fieldValueRow("Title", "WMS1"),
+    "the value is the answer of the field, not text shared with its label",
+  ).toHaveCount(1);
+  await expect(world.ui.fieldValueRow("Title", "Title WMS1")).toHaveCount(0);
+});
+
+test("a row outside the region of the screen never answers for the shown record", async ({ world }) => {
+  // A same-labelled row of the chrome around the record — the app bar, a card
+  // of the layout — is not the shown record. The pair is looked for in the
+  // region of the screen alone, which is what `screenRegion()` is for (#1690
+  // review, finding 2).
+  await world.page.setContent(
+    showScreen(fieldRow("Title", "WMS1"), fieldRow("Title", "Another record")),
+  );
+  await expect(world.ui.fieldValueRow("Title", "WMS1")).toHaveCount(1);
+  await expect(
+    world.ui.fieldValueRow("Title", "Another record"),
+    "a row outside <main> is not a row of the shown record",
+  ).toHaveCount(0);
+});
+
+test("a field the screen renders twice is reported, never silently picked", async ({ world }) => {
+  // Two rows carry the same label and the same answer, so the association is no
+  // longer one the scenario can use. The adapter has no `first()` which could
+  // hide it: the locator answers both, and it is the count of `seesFieldValue`
+  // which turns that into the failure (#1691 review, same rule as a duplicate
+  // list row).
+  await world.page.setContent(showScreen(fieldRow("Title", "WMS1") + fieldRow("Title", "WMS1")));
+  await expect(
+    world.ui.fieldValueRow("Title", "WMS1"),
+    "a duplicate field row must not read as one",
+  ).toHaveCount(2);
 });

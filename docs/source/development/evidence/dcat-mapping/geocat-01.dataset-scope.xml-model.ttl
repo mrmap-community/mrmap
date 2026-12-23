@@ -1,0 +1,12 @@
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix ns1: <http://www.w3.org/ns/adms#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<urn:mrmap-spike:geocat-01.dataset-scope.xml> a dcat:Dataset ;
+    dcterms:language <http://publications.europa.eu/resource/authority/language/FRE> ;
+    ns1:identifier [ a ns1:Identifier ;
+            skos:notation "804bc4fd-a3d9-4b04-817b-c36bcf172617" ] ;
+    dcat:distribution [ a dcat:Distribution ;
+            dcterms:title "Carte interactive de la mensuration officielle" ;
+            dcat:accessURL <https://sitonline.vs.ch/urbanisation/mo/#/?lang=fr> ] .

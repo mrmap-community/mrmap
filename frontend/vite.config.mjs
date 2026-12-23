@@ -74,6 +74,11 @@ export default defineConfig({
         globals: true,
         environment: 'jsdom',
         setupFiles: './tests/setup.js',
+        // Matches the widened testing-library asyncUtilTimeout in
+        // tests/setup.js: a single coverage-loaded run may poll several
+        // extended waits per test and still pass, so the per-test budget
+        // must exceed one 5s wait, not the 5s vitest default.
+        testTimeout: 30000,
         // Keep the Playwright browser-acceptance harness out of this run
         // (#1034): frontend/e2e is not a vitest suite. It carries its own
         // pinned package.json and runs in the mcr.microsoft.com/playwright

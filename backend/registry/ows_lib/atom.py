@@ -1,0 +1,896 @@
+"""The ATOM source adapter of the OWS Context import (ATOM-6, #1891).
+
+An INSPIRE download feed is an Atom document whose entries reference data
+somewhere else; importing one means reading the references, never the data.
+The adapter fetches one feed over the network with the bounded, host-policy
+carrying session of the deployment, parses it with the hardened XML policy of
+``registry.helper.xml`` (entities unexpanded, no DTD network, #1468) and
+answers a compact OWS Context document of referenced resources in the shape
+the exporter of ``registry.models.mapcontext`` writes - so the validator and
+viewer of the frontend consume an import the same way they consume an export.
+
+What the adapter is not:
+
+*   no registry enrollment, no persistence, no download: the answer is a
+    transient document, its save/reopen/export path is #1280/#1284/#1285. The
+    referenced parts travel as a bounded summary only; a part is retrieved by
+    whoever opens it, lazily and never by this import.
+*   no inference: a blank href, a blank type, a placeholder rights
+    (``NONE``) or an empty CRS label is missing data, not data to invent. An
+    entry which references nothing usable is reported as skipped with its
+    reason instead of arriving as an empty feature.
+
+The limits of one import are all explicit, and hitting one is an answered
+state, never a silently truncated document: the fetched bytes and the fetch
+wall time are bounded in ``FeedSession``, the nesting depth and the parse
+wall time in ``parse_feed``, the materialized entries and the collected links
+of an entry in the document itself, which then carries ``truncated`` with its
+totals.
+
+The stress case of #1886 is the reason for the streaming parse: the legacy
+tile-grid feed of one entry carries 246,068 ``<link rel="section">`` children;
+they are counted and cleared as the parser meets them, so the import holds a
+bounded number of collected references and the totals, never the elements.
+"""
+import re
+import math
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from io import BytesIO
+from urllib.parse import parse_qs, urljoin, urlsplit
+from uuid import uuid4
+
+from lxml import etree
+import requests
+
+from django.conf import settings
+
+from extras.ssrf import GuardedSession
+from registry.enums.mapcontext import OWC_GEOJSON_REQ
+from registry.helper.xml import HARDENED_OPTIONS
+
+ATOM = "http://www.w3.org/2005/Atom"  # NOSONAR normative Atom XML namespace identifier, matched literally against parsed tags, never requested over the network
+GEORSS = "http://www.georss.org/georss"  # NOSONAR normative GeoRSS XML namespace identifier, matched literally against parsed tags, never requested over the network
+XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
+XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+#: the answer of the import references the core profile, like the export does
+OWS_CONTEXT_CORE_PROFILE = f"{OWC_GEOJSON_REQ}/core"
+#: the GeoJSON offering codes; an entry's operations land under one of these
+WMS_OFFERING_CODE = f"{OWC_GEOJSON_REQ}/wms"
+WFS_OFFERING_CODE = f"{OWC_GEOJSON_REQ}/wfs"
+#: the operations the viewer supports per service; the ``REQUEST`` parameter
+#: of a link may only declare one of these to become an operation
+WMS_OPERATIONS = ("GetCapabilities", "GetMap", "GetFeatureInfo")
+WFS_OPERATIONS = ("GetCapabilities", "DescribeFeatureType", "GetFeature")
+#: the operation a link of a service takes part in when it declares no
+#: ``REQUEST`` - the download spellings of the INSPIRE download encodings
+DEFAULT_OPERATIONS = {"wms": "GetMap", "wfs": "GetFeature"}
+DECLARED_OPERATIONS = {"wms": WMS_OPERATIONS, "wfs": WFS_OPERATIONS}
+EPSG_CRS_TERM_PREFIX = "http://www.opengis.net/def/crs/EPSG/"
+
+#: the content types a feed is served with; the legacy catalogue answers every
+#: feed as ``application/xhtml+xml`` (#1886), a conformant server answers
+#: ``application/atom+xml``, and xml types carry an Atom document too
+ACCEPTED_CONTENT_TYPES = frozenset({
+    "application/atom+xml", "application/xhtml+xml", "application/xml",
+    "text/xml"})
+ACCEPT_HEADER = ("application/atom+xml, application/xhtml+xml;q=0.9, "
+                 "application/xml;q=0.8, text/xml;q=0.7")
+
+FETCH_SCHEMES = frozenset({"http", "https"})
+
+# the limits of one import; hitting any of them is an answered state
+MAX_FEED_BYTES = 20 * 1024 * 1024
+CONNECT_TIMEOUT = 3.0
+READ_TIMEOUT = 10.0
+FETCH_TIME_LIMIT = 15.0
+PARSE_TIME_LIMIT = 10.0
+MAX_DEPTH = 30
+MAX_ENTRIES = 200
+MAX_LINKS_PER_ENTRY = 200
+MAX_SECTION_SAMPLES = 25
+MAX_TEXT_LENGTH = 10_000
+
+# the placeholders the legacy generator writes instead of data (#1886); they
+# say "no value" and are never mapped into the context
+RIGHTS_PLACEHOLDERS = frozenset({"none"})
+RIGHTS_PLACEHOLDER_PREFIXES = ("no information",)
+
+#: mirrors RFC_3339_TIME_SUFFIX_PATTERN of the frontend context validator; a
+#: timestamp which does not match is missing data, never an invalid document
+RFC_3339_PATTERN = re.compile(
+    r"^\d{4}-\d{2}-\d{2}([Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?"
+    r"([Zz]|[+-]\d{2}:\d{2})?)?$")
+
+
+class AtomImportError(Exception):
+    """Why one import failed, in the codes the import endpoint answers with.
+
+    The message is safe to answer: it never carries the fetched content, and
+    url-bearing messages are built from the checked request address only.
+    """
+
+    def __init__(self, code, message, status=400):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+        self.status = status
+
+
+class FeedSession(GuardedSession):
+    """The bounded read of one external feed.
+
+    The host policy of ``GuardedSession`` is inherited, not re-implemented: a
+    feed on an internal address is refused the same way as a preview or a
+    probe (SEC-16). On top of it sit the bounds of one import: no redirect is
+    followed (a feed is fetched at its own address or not at all), the body is
+    bounded in bytes and wall time while streamed, and a transport failure is
+    an answered ``AtomImportError`` rather than whatever ``requests``
+    exception carries the url of the attempt.
+    """
+
+    def __init__(self, *args, max_bytes=MAX_FEED_BYTES,
+                 connect_timeout=CONNECT_TIMEOUT, read_timeout=READ_TIMEOUT,
+                 time_limit=FETCH_TIME_LIMIT, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.max_bytes = max_bytes
+        self.connect_timeout = connect_timeout
+        self.read_timeout = read_timeout
+        self.time_limit = time_limit
+        self.headers.update({
+            "Accept": ACCEPT_HEADER,
+            "User-Agent": "mrmap-ows-context-import/1.0",
+        })
+
+    def send(self, request, **kwargs):
+        """The one GET of one feed, bounded and mapped onto import errors."""
+        self._started_at = time.monotonic()
+        kwargs.update(timeout=(self.connect_timeout, self.read_timeout),
+                      stream=True, allow_redirects=False)
+        try:
+            with super().send(request, **kwargs) as response:
+                if 300 <= response.status_code < 400:
+                    raise AtomImportError(
+                        "redirect",
+                        "the feed refused to be fetched at its own address: "
+                        "a redirect is not followed", 502)
+                if response.status_code in (401, 403):
+                    raise AtomImportError(
+                        "denied", "the feed denied the request", 403)
+                if response.status_code >= 400:
+                    raise AtomImportError(
+                        "unavailable",
+                        f"the feed answered http {response.status_code}", 502)
+                return self._buffer(response)
+        except requests.exceptions.RequestException as error:
+            # the exception of requests quotes the url of the attempt; the
+            # answer of an import never repeats a url it did not check
+            raise AtomImportError(
+                "unreachable",
+                f"the feed could not be fetched ({type(error).__name__})",
+                502)
+
+    def _buffer(self, response):
+        """The streamed body under the byte and time bounds of one import."""
+        chunks, size = [], 0
+        for chunk in response.iter_content(64 * 1024):
+            size += len(chunk)
+            if size > self.max_bytes:
+                raise AtomImportError(
+                    "too_large",
+                    f"the feed exceeds the {self.max_bytes} byte limit of "
+                    f"one import", 413)
+            if time.monotonic() - self._started_at > self.time_limit:
+                raise AtomImportError(
+                    "unreachable",
+                    "the feed exceeded the time limit of one fetch", 504)
+            chunks.append(chunk)
+        response._content = b"".join(chunks)
+        response._content_consumed = True
+        return response
+
+
+@dataclass
+class FeedLink:
+    """One ``atom:link`` with its href checked, or with its drop reason."""
+    rel: str
+    href: str | None = None
+    type: str | None = None
+    title: str | None = None
+    hreflang: str | None = None
+    #: the legacy per-link bbox, already in the GeoJSON [w, s, e, n] order
+    bbox: list | None = None
+    drop_reason: str | None = None
+
+
+@dataclass
+class FeedEntry:
+    title: str | None = None
+    entry_id: str | None = None
+    rights: str | None = None
+    updated: str | None = None
+    links: list[FeedLink] = field(default_factory=list)
+    geometry: dict | None = None
+    bbox: list | None = None
+    #: the valid EPSG codes of the entry's ``atom:category`` terms, in order
+    crs_codes: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    #: the ``rel="section"`` children of the entry, collected or not
+    sections_total: int = 0
+    links_truncated: bool = False
+
+
+@dataclass
+class FeedDocument:
+    feed_id: str | None = None
+    title: str | None = None
+    subtitle: str | None = None
+    rights: str | None = None
+    updated: str | None = None
+    author: str | None = None
+    lang: str | None = None
+    links: list[FeedLink] = field(default_factory=list)
+    crs_codes: list[str] = field(default_factory=list)
+    entries: list[FeedEntry] = field(default_factory=list)
+    #: every ``link`` child of every entry, collected or not
+    sections_total: int = 0
+    truncated: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+
+def _text(element) -> str | None:
+    """The stripped text of an element, blank being no value."""
+    if element is None:
+        return None
+    text = (element.text or "").strip()
+    if not text:
+        return None
+    return text[:MAX_TEXT_LENGTH]
+
+
+def _rfc3339_or_none(value) -> str | None:
+    """The value when it reads as a RFC 3339 timestamp, else no value."""
+    if value and RFC_3339_PATTERN.match(value):
+        return value
+    return None
+
+
+def _now() -> str:
+    """The fallback timestamp of a feed which declares none, like the export
+    which answers the export time rather than an invalid empty timestamp."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _checked_href(raw, base_url) -> tuple[str | None, str | None]:
+    """The absolute URL of one link, or the reason it is not usable.
+
+    A relative href resolves against the nearest ``xml:base``, falling back to
+    the address the feed was fetched at - which is what "safely resolve" means
+    here: only ``http`` and ``https`` survive, a url without a host is
+    refused, and a url carrying credentials is dropped rather than redacted,
+    so no secret of a foreign document ever enters the answered context.
+    """
+    href = (raw or "").strip()
+    if not href:
+        return None, "blank href"
+    try:
+        joined = urljoin(base_url, href)
+        parts = urlsplit(joined)
+        scheme = parts.scheme.lower()
+        if scheme not in FETCH_SCHEMES:
+            return None, f"scheme {scheme or 'none'} is not fetched"
+        if not parts.netloc:
+            return None, "url without a host"
+        if parts.username or parts.password:
+            return None, "url carries credentials"
+    except ValueError:
+        return None, "malformed url"
+    return joined, None
+
+
+def _numbers(text) -> list | None:
+    """The finite floats of a whitespace separated value, or ``None``."""
+    if not text:
+        return None
+    values = []
+    for token in text.split():
+        try:
+            value = float(token)
+        except ValueError:
+            return None
+        if not math.isfinite(value):
+            return None
+        values.append(value)
+    return values or None
+
+
+def _bbox_of(numbers) -> list | None:
+    """The GeoJSON ``[w, s, e, n]`` of a lat/lon box in ``[s, w, n, e]``.
+
+    Both legacy spellings - ``georss:box`` and the per-link ``bbox``
+    attribute - are latitude/longitude first; GeoJSON and the OWS Context are
+    longitude-first, and a value outside the WGS 84 ranges discards the
+    geometry instead of relocating it: validate, never fix up.
+    """
+    if not numbers or len(numbers) != 4:
+        return None
+    south, west, north, east = numbers
+    if not (-90 <= south <= 90 and -90 <= north <= 90
+            and -180 <= west <= 180 and -180 <= east <= 180):
+        return None
+    if not (south < north and west < east):
+        return None
+    return [west, south, east, north]
+
+
+def _polygon_of(numbers) -> dict | None:
+    """The GeoJSON polygon of a lat/lon pair sequence, or ``None``.
+
+    A whitespace-only polygon of the legacy generator has no numbers and is
+    missing data; a ring of fewer than three distinct corners is refused
+    rather than closed by guesswork.
+    """
+    if not numbers or len(numbers) < 4 or len(numbers) % 2:
+        return None
+    coordinates = []
+    for lat, lon in zip(numbers[0::2], numbers[1::2], strict=True):
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return None
+        coordinates.append([lon, lat])
+    if coordinates[0] != coordinates[-1]:
+        coordinates.append(list(coordinates[0]))
+    if len({tuple(point) for point in coordinates}) < 3:
+        return None
+    return {"type": "Polygon", "coordinates": [coordinates]}
+
+
+def _point_of(numbers) -> dict | None:
+    """The GeoJSON point of a lat/lon pair, or ``None``."""
+    if not numbers or len(numbers) != 2:
+        return None
+    lat, lon = numbers
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return {"type": "Point", "coordinates": [lon, lat]}
+
+
+def _geometry_of(entry_element, entry: FeedEntry):
+    """Maps the GeoRSS geometry of an entry: polygon, box or point.
+
+    Anything else - a line, a value out of range, a blank placeholder -
+    leaves the feature without geometry plus its warning; a missing geometry
+    is honest, an invented one is not.
+    """
+    polygon = entry_element.find(f"{{{GEORSS}}}polygon")
+    if polygon is not None:
+        text = _text(polygon)
+        entry.geometry = _polygon_of(_numbers(text)) if text else None
+        if entry.geometry is None and text:
+            entry.warnings.append(
+                "georss:polygon discarded: not a usable lat/lon pair "
+                "sequence")
+        return
+    box = entry_element.find(f"{{{GEORSS}}}box")
+    if box is not None:
+        text = _text(box)
+        entry.bbox = _bbox_of(_numbers(text)) if text else None
+        if entry.bbox is None and text:
+            entry.warnings.append(
+                "georss:box discarded: not a usable lat/lon box")
+        return
+    point = entry_element.find(f"{{{GEORSS}}}point")
+    if point is not None:
+        text = _text(point)
+        entry.geometry = _point_of(_numbers(text)) if text else None
+        if entry.geometry is None and text:
+            entry.warnings.append(
+                "georss:point discarded: not a usable lat/lon pair")
+        return
+    for other in entry_element:
+        if isinstance(other.tag, str) and other.tag.startswith(f"{{{GEORSS}}}"):
+            entry.warnings.append(
+                f"{etree.QName(other).localname} is no supported GeoRSS "
+                f"geometry: the feature stays without geometry")
+            return
+
+
+def _crs_code_of_term(term) -> str | None:
+    """The EPSG code of a CRS term url, or ``None``.
+
+    Both normative spellings are read - ``.../def/crs/EPSG/<code>`` and the
+    authority-versioned ``.../def/crs/EPSG/0/<code>``. The legacy placeholder
+    term ending in a bare ``EPSG/`` declares nothing and is dropped.
+    """
+    term = (term or "").strip()
+    if not term.startswith(EPSG_CRS_TERM_PREFIX):
+        return None
+    code = term[len(EPSG_CRS_TERM_PREFIX):]
+    if code.startswith("0/"):
+        code = code[2:]
+    return code if code.isdigit() and int(code) > 0 else None
+
+
+def _crs_codes_of(element) -> list[str]:
+    """The valid EPSG codes the ``atom:category`` children declare."""
+    codes = []
+    for category in element.findall(f"{{{ATOM}}}category"):
+        code = _crs_code_of_term(category.get("term"))
+        if code and code not in codes:
+            codes.append(code)
+    return codes
+
+
+def _base_of(element, fallback) -> str:
+    """The base url of an element: its ``xml:base``, resolved over the chain.
+
+    lxml answers the nearest declared ``xml:base`` in ``.base`` and ``None``
+    without one, where the address the feed was fetched at is the base. A
+    relative ``xml:base`` is resolved over that address, never used raw.
+    """
+    base = element.base
+    if not base:
+        return fallback
+    try:
+        scheme = urlsplit(base).scheme.lower()
+    except ValueError:
+        return fallback
+    if scheme in FETCH_SCHEMES:
+        return base
+    return urljoin(fallback, base)
+
+
+def _link_of(link_element, base_url) -> FeedLink:
+    rel = (link_element.get("rel") or "alternate").strip().lower() or "alternate"
+    link = FeedLink(
+        rel=rel,
+        type=(link_element.get("type") or "").strip() or None,
+        title=_text(link_element),
+        hreflang=(link_element.get("hreflang") or "").strip() or None,
+    )
+    # lxml resolves xml:base over the ancestor chain into `.base`; the
+    # fetched address is the fallback of a document which declares none
+    link.href, link.drop_reason = _checked_href(
+        link_element.get("href"), _base_of(link_element, base_url))
+    if link.href and (link_element.get("bbox") or "").strip():
+        link.bbox = _bbox_of(_numbers(link_element.get("bbox").strip()))
+        if link.bbox is None:
+            link.drop_reason = (link.drop_reason + "; "
+                                if link.drop_reason else "") \
+                + "bbox is not a usable lat/lon box"
+    return link
+
+
+def _depth_of(element) -> int:
+    depth = 0
+    while element is not None:
+        depth += 1
+        element = element.getparent()
+    return depth
+
+
+def _feed_child_of(feed: FeedDocument, element, base_url, max_links):
+    """Records one finished non-entry child of the feed element."""
+    local = etree.QName(element).localname
+    if local == "link":
+        if len(feed.links) >= max_links:
+            feed.truncated = True
+        else:
+            link = _link_of(element, base_url)
+            feed.links.append(link)
+            if feed.lang is None:
+                feed.lang = link.hreflang
+    elif local == "category":
+        code = _crs_code_of_term(element.get("term"))
+        if code and code not in feed.crs_codes:
+            feed.crs_codes.append(code)
+    elif local == "author" and feed.author is None:
+        feed.author = _text(element.find(f"{{{ATOM}}}name"))
+    elif local == "title" and feed.title is None:
+        feed.title = _text(element)
+    elif local == "subtitle" and feed.subtitle is None:
+        feed.subtitle = _text(element)
+    elif local == "rights" and feed.rights is None:
+        feed.rights = _text(element)
+    elif local == "updated" and feed.updated is None:
+        feed.updated = _text(element)
+    elif local == "id" and feed.feed_id is None:
+        feed.feed_id = _text(element)
+
+
+def parse_feed(content: bytes, base_url: str, *,
+               max_entries=MAX_ENTRIES, max_links=MAX_LINKS_PER_ENTRY,
+               max_depth=MAX_DEPTH,
+               time_limit=PARSE_TIME_LIMIT) -> FeedDocument:
+    """The streamed reading of one Atom document into a `FeedDocument`.
+
+    ``base_url`` is the address the feed was fetched at, the fallback of the
+    ``xml:base`` resolution. The document is read with the hardened option
+    set of ``registry.helper.xml`` - an entity stays unexpanded and no
+    declared system literal is fetched - and, because of the 246,068 link
+    stress case of #1886, element by element: a link of an entry is consumed
+    into its collected reference or counted and released while the stream
+    advances, and a finished entry is released once recorded, so one entry of
+    a hundred thousand links holds its bounded references and its totals,
+    never its elements.
+    """
+    started = time.monotonic()
+    feed = FeedDocument()
+    root = None
+    entry_element = None
+    entry_links: list[FeedLink] = []
+    entry_sections = 0
+    entry_overflow = False
+    try:
+        stream = etree.iterparse(
+            BytesIO(content), events=("start", "end"), **HARDENED_OPTIONS)
+        for event, element in stream:
+            if time.monotonic() - started > time_limit:
+                raise AtomImportError(
+                    "unreachable",
+                    "the feed exceeded the time limit of one parse", 504)
+            parent = element.getparent()
+            if event == "start":
+                if parent is None:
+                    if element.tag != f"{{{ATOM}}}feed":
+                        raise AtomImportError(
+                            "not_a_feed",
+                            "the document is not an Atom feed", 422)
+                    root = element
+                    feed.lang = (element.get(XML_LANG) or "").strip() or None
+                elif _depth_of(element) > max_depth:
+                    raise AtomImportError(
+                        "malformed",
+                        f"the feed nests deeper than {max_depth} levels", 422)
+                elif parent is root and element.tag == f"{{{ATOM}}}entry":
+                    entry_element = element
+                    entry_links = []
+                    entry_sections = 0
+                    entry_overflow = False
+                continue
+            # end events; comments and processing instructions carry no data
+            if not isinstance(element.tag, str):
+                continue
+            if parent is root:
+                if element.tag == f"{{{ATOM}}}entry":
+                    _consume_entry(
+                        feed, element, entry_links, entry_sections,
+                        entry_overflow, max_entries)
+                    entry_element = None
+                else:
+                    _feed_child_of(feed, element, base_url, max_links)
+                    element.clear()
+            elif entry_element is not None \
+                    and element.tag == f"{{{ATOM}}}link" \
+                    and element.getparent() is entry_element:
+                # the link is consumed into its reference or its count here,
+                # its elements never outlive this iteration
+                link = _link_of(element, base_url)
+                entry_sections += link.rel == "section"
+                if len(entry_links) < max_links:
+                    entry_links.append(link)
+                else:
+                    feed.truncated = True
+                    entry_overflow = True
+                element.clear()
+    except etree.XMLSyntaxError as error:
+        raise AtomImportError(
+            "malformed",
+            f"the feed is not a well-formed XML document ({error.msg})", 422)
+    if root is None:
+        raise AtomImportError(
+            "malformed", "the feed holds no root element", 422)
+    return feed
+
+
+def _consume_entry(feed, element, links, sections, overflow, max_entries):
+    """Records one finished entry and releases its elements again."""
+    if len(feed.entries) < max_entries:
+        entry = FeedEntry(
+            title=_text(element.find(f"{{{ATOM}}}title")),
+            entry_id=_text(element.find(f"{{{ATOM}}}id")),
+            rights=_text(element.find(f"{{{ATOM}}}rights")),
+            updated=_text(element.find(f"{{{ATOM}}}updated")),
+            links=links,
+            sections_total=sections,
+            links_truncated=overflow)
+        _geometry_of(element, entry)
+        entry.crs_codes = _crs_codes_of(element)
+        feed.entries.append(entry)
+        feed.sections_total += sections
+    else:
+        # an entry beyond the entry bound still counts what it carries
+        feed.truncated = True
+        feed.sections_total += sections
+    element.clear()
+    while element.getprevious() is not None:
+        del element.getparent()[0]
+
+
+def _query_params(href: str) -> dict:
+    """The case-insensitive key value pairs of a reference's query."""
+    try:
+        query = parse_qs(urlsplit(href).query, keep_blank_values=True)
+    except ValueError:
+        return {}
+    return {key.upper(): values for key, values in query.items()}
+
+
+def _declared_service_operation(params: dict) -> tuple[str | None, str | None]:
+    """The ``(service, operation)`` a link URL declares about itself.
+
+    An INSPIRE download link is an OGC KVP request: ``SERVICE`` and
+    ``REQUEST`` are written into the reference by the publisher, so reading
+    them is validation, not inference. A link which declares no known service
+    is a plain reference; it is kept as a link of its resource and never
+    dressed up as an operation, and a ``REQUEST`` the viewer does not support
+    keeps the reference as a link too.
+    """
+    service = (params.get("SERVICE") or [""])[0].strip().lower()
+    known = DECLARED_OPERATIONS.get(service)
+    if not known:
+        return None, None
+    request = (params.get("REQUEST") or [""])[0].strip()
+    if not request:
+        return service, DEFAULT_OPERATIONS[service]
+    for operation in known:
+        if request.lower() == operation.lower():
+            return service, operation
+    return None, None
+
+
+def _format_of(params: dict, link: FeedLink) -> str | None:
+    """The format a reference declares for itself: ``type``, then ``FORMAT``."""
+    if link.type:
+        return link.type
+    for key in ("FORMAT", "INFO_FORMAT"):
+        value = (params.get(key) or [""])[0].strip()
+        if value:
+            return value
+    return None
+
+
+def _rights_of(*values) -> str | None:
+    """The first value which is a real statement, legacy placeholders aside."""
+    for value in values:
+        if not value:
+            continue
+        lowered = value.strip().lower()
+        if not lowered or lowered in RIGHTS_PLACEHOLDERS \
+                or lowered.startswith(RIGHTS_PLACEHOLDER_PREFIXES):
+            continue
+        return value
+    return None
+
+
+def _resource_of(entry: FeedEntry, feed: FeedDocument) \
+        -> tuple[dict | None, str | None]:
+    """The OWS feature of one entry, or ``(None, skip reason)``.
+
+    Atom link inheritance (RFC 4287 s 4.2.6.1): the links of the feed apply
+    to an entry which carries none of its own - which is the shape of the WFS
+    variant feeds of #1886, where the download reference lives at the feed.
+    """
+    if not entry.title:
+        return None, "the entry declares no title"
+    links = entry.links or [
+        link for link in feed.links if link.rel not in ("self", "edit")]
+    # a self or edit reference points back at the feed machinery, not at
+    # data: an entry which references nothing besides it references nothing
+    usable = [link for link in links
+              if link.href and link.rel not in ("self", "edit")]
+    if not usable:
+        dropped = sorted({link.drop_reason for link in links
+                          if link.drop_reason})
+        return None, ("no usable reference"
+                      + (f" ({'; '.join(dropped)})" if dropped else ""))
+
+    properties: dict = {
+        "title": entry.title,
+        "updated": _rfc3339_or_none(entry.updated)
+        or _rfc3339_or_none(feed.updated) or _now(),
+    }
+    operations: dict[str, list] = {}
+    plain_links = []
+    formats = []
+    has_sections = False
+    for link in usable:
+        params = _query_params(link.href)
+        declared_format = _format_of(params, link)
+        if link.rel == "section":
+            # the parts are the lazy retrieval of whoever opens the reference,
+            # they travel in the section summary and as the bbox source of the
+            # feature, never as links or operations of it
+            has_sections = True
+            if declared_format and declared_format not in formats:
+                formats.append(declared_format)
+            continue
+        service, operation = _declared_service_operation(params)
+        if declared_format and declared_format not in formats:
+            formats.append(declared_format)
+        if service is None:
+            reference = {"rel": link.rel, "href": link.href}
+            if link.type:
+                reference["type"] = link.type
+            if link.title:
+                reference["title"] = link.title
+            plain_links.append(reference)
+            continue
+        offering_code = (WMS_OFFERING_CODE if service == "wms"
+                         else WFS_OFFERING_CODE)
+        built = {"code": operation, "method": "GET", "href": link.href,
+                 "active": True}
+        if declared_format:
+            built["type"] = declared_format
+        bucket = operations.setdefault(offering_code, [])
+        if not any(existing["code"] == operation
+                   and existing["href"] == link.href for existing in bucket):
+            bucket.append(built)
+
+    if not operations and not plain_links and not has_sections:
+        return None, "no usable reference"
+
+    if entry.entry_id:
+        properties["identifier"] = entry.entry_id
+    rights = _rights_of(entry.rights, feed.rights)
+    if rights:
+        properties["rights"] = rights
+    if feed.author:
+        properties["provider"] = feed.author
+    crs_codes = entry.crs_codes or feed.crs_codes
+    if crs_codes:
+        properties["crs"] = f"EPSG:{crs_codes[0]}"
+        if len(crs_codes) > 1:
+            properties["crs_alternatives"] = [
+                f"EPSG:{code}" for code in crs_codes[1:]]
+    if formats:
+        properties["formats"] = formats
+    if plain_links:
+        properties["links"] = plain_links
+    if operations:
+        properties["offerings"] = [
+            {"code": code, "operations": bucket}
+            for code, bucket in operations.items()]
+
+    feature: dict = {"type": "Feature", "properties": properties}
+    if entry.entry_id:
+        feature["id"] = entry.entry_id
+    if entry.geometry is not None:
+        feature["geometry"] = entry.geometry
+    else:
+        # the entry's own georss:box first, then the legacy per-link bbox
+        # variant: the section links of a tile grid carry the WGS 84 corner
+        # pair of their part
+        bbox = entry.bbox or next(
+            (link.bbox for link in usable if link.bbox), None)
+        if bbox is not None:
+            feature["bbox"] = bbox
+    return feature, None
+
+
+def sections_summary(feed: FeedDocument) -> dict:
+    """What the section links of the feed are, without being them.
+
+    The part retrieval of the import is lazy by construction: the summary
+    counts every section link the stream has seen and hands out a bounded
+    number of its references; retrieving one is the decision of whoever
+    opens it, never of the import.
+    """
+    samples = []
+    for entry in feed.entries:
+        for link in entry.links:
+            if len(samples) >= MAX_SECTION_SAMPLES:
+                break
+            if link.rel != "section" or not link.href:
+                continue
+            sample = {"href": link.href}
+            if link.type:
+                sample["type"] = link.type
+            if link.bbox:
+                sample["bbox"] = link.bbox
+            samples.append(sample)
+    return {"total": feed.sections_total, "returned": len(samples),
+            "truncated": feed.sections_total > len(samples), "links": samples}
+
+
+def build_ows_context(feed: FeedDocument, source_uri: str) \
+        -> tuple[dict, list, list]:
+    """The transient context document, its skipped entries and its warnings.
+
+    The document mirrors ``registry.models.mapcontext.as_ows_context`` - a
+    FeatureCollection with the core profile reference - so the frontend
+    validator and viewer read an import exactly like an export. Entries which
+    can not be referenced honestly are listed, with their reason, instead of
+    arriving as features.
+    """
+    features, skipped, warnings = [], [], list(feed.warnings)
+    for entry in feed.entries:
+        warnings.extend(entry.warnings)
+        feature, reason = _resource_of(entry, feed)
+        if reason is not None:
+            skipped.append({"title": entry.title, "reason": reason})
+            continue
+        features.append(feature)
+
+    properties: dict = {
+        "title": feed.title or source_uri,
+        "lang": feed.lang or str(settings.LANGUAGE_CODE),
+        "updated": _rfc3339_or_none(feed.updated) or _now(),
+        "links": {"profiles": [OWS_CONTEXT_CORE_PROFILE]},
+    }
+    if feed.subtitle:
+        properties["subtitle"] = feed.subtitle
+    rights = _rights_of(feed.rights)
+    if rights:
+        properties["rights"] = rights
+    context = {
+        "type": "FeatureCollection",
+        "id": f"urn:uuid:{uuid4()}",
+        "properties": properties,
+        "features": features,
+    }
+    return context, skipped, warnings
+
+
+def _require_checked_url(url) -> str:
+    """The validated feed address; a bad one is the caller's error, 400."""
+    url = (url or "").strip()
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        parts = None
+    if parts is None or parts.scheme.lower() not in FETCH_SCHEMES \
+            or not parts.netloc or parts.username or parts.password:
+        raise AtomImportError(
+            "invalid_url",
+            "the feed url must be an http(s) url with a host and without "
+            "credentials", 400)
+    return url
+
+
+def import_atom_feed(url: str, *, session=None) -> dict:
+    """The transient OWS Context of one external ATOM feed.
+
+    Answers the document plus its import answer: the source uri, the feed
+    summary with its declared references, the bounded section summary the
+    lazy part retrieval reads, the skipped entries with their reasons and the
+    warnings of what was refused. Nothing is persisted and no referenced part
+    is fetched - the referenced manifests travel as references only.
+    """
+    url = _require_checked_url(url)
+    session = session or FeedSession()
+    prepared = session.prepare_request(requests.Request(
+        "GET", url, headers={"Accept": ACCEPT_HEADER}).build())
+    response = session.send(prepared)
+    content_type = (response.headers.get("Content-Type") or "").split(";")[0]
+    content_type = content_type.strip().lower()
+    if content_type not in ACCEPTED_CONTENT_TYPES:
+        raise AtomImportError(
+            "content_type",
+            f"the address answered {content_type or 'no content type'}, "
+            f"which is not a feed", 415)
+
+    feed = parse_feed(response.content, response.url or url)
+    context, skipped, warnings = build_ows_context(feed, url)
+    return {
+        "context": context,
+        "source_uri": url,
+        "feed": {
+            "id": feed.feed_id,
+            "title": feed.title,
+            "subtitle": feed.subtitle,
+            "rights": _rights_of(feed.rights),
+            "updated": feed.updated,
+            "author": feed.author,
+            "links": [
+                {key: value for key, value in (
+                    ("rel", link.rel), ("href", link.href),
+                    ("type", link.type)) if value is not None}
+                for link in feed.links if link.href],
+        },
+        "sections": sections_summary(feed),
+        "skipped": skipped,
+        "warnings": warnings,
+        "truncated": feed.truncated,
+    }

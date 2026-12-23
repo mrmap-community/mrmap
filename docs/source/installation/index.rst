@@ -178,8 +178,9 @@ sequence again.
 Central log aggregation
 =======================
 
-MrMap emits RFC 5424 syslog records (slow requests include a structured-data
-pointer to the per-request JSON dump under the media root). VictoriaLogs is
+MrMap emits RFC 5424 syslog records (records carrying detail include a
+structured-data pointer to the per-request JSON dump under the media root).
+VictoriaLogs is
 the central log store: it receives that stream through its native syslog
 receiver, parses the structured-data parameters (``metaSDID@Details.json``
 etc.) into queryable fields and keeps 14 days of logs (``-retentionPeriod``).
@@ -190,9 +191,11 @@ can ship container stdout/stderr into it — add the same ``logging:`` block as
 into the same store.
 
 Grafana is the single authenticated web entry point, published under
-``/grafana/``. It ships with the VictoriaLogs datasource and a "MrMap slow
-requests" dashboard pre-provisioned from ``docker/grafana/``; login with
-``GRAFANA_ADMIN_USER`` / ``GRAFANA_ADMIN_PASSWORD``.
+``/grafana/``. It ships with the VictoriaLogs datasource and two dashboards
+pre-provisioned from ``docker/grafana/``: "MrMap syslog streams" (log volume
+by level, Postgres-side slow statements) and "MrMap HTTP latency" (request
+rate, 5xx rate, p50/p95/p99 and the slow count strictly above 0.4 s); login
+with ``GRAFANA_ADMIN_USER`` / ``GRAFANA_ADMIN_PASSWORD``.
 
 * ``MRMAP_SYSLOG_HOST`` / ``MRMAP_SYSLOG_PORT`` point the backend syslog
   handler at any RFC 5424 receiver; the default is ``victoria-logs:5514``,
@@ -200,12 +203,23 @@ requests" dashboard pre-provisioned from ``docker/grafana/``; login with
   the backend logs the documented fallback line and warns with it, naming the
   address it could not reach, so "no store asked for" and "store lost" can be
   told apart (:ref:`compose-profiles`).
-* ``MRMAP_SLOW_REQUEST_THRESHOLD_MS`` is the duration of a request in milliseconds
-  which is worth a "Slow Request Detected" record; the default is 400.
+* Slow HTTP requests are read on the "MrMap HTTP latency" dashboard, not from
+  a log threshold: the ``MRMAP_SLOW_REQUEST_THRESHOLD_MS`` knob and the
+  middleware which answered it were retired by #1782, and the histogram which
+  replaced them counts every request strictly above 0.4 s. It is written by
+  the optional OpenTelemetry path, so the panels only carry data when the
+  deployment sets ``MRMAP_OTEL_ENABLED`` (see
+  :doc:`../development/observability-integration` for the switch and the store
+  profiles); an empty panel is missing telemetry, not a healthy deployment.
+  Traces arrive at the 0.01 sampler rate, so an individual slow request is
+  not individually evidenced by a trace - the dashboard shows the aggregate.
+  ``Slow Request Detected`` records from before the retirement stay
+  searchable in VictoriaLogs until its retention passes, and rolling back to
+  the previous release brings the middleware back with them.
 * To enable Postgres slow statement logging, run (hot, no restart):
   ``ALTER SYSTEM SET log_min_duration_statement = '400ms'; SELECT pg_reload_conf();``
 
-Only records which carry verbose detail — slow requests, records logged with an
+Only records which carry verbose detail — records logged with an
 exception, and warnings which pass structured data — leave those details as a JSON
 file in ``<MEDIA_ROOT>/logs``; the syslog line of such a record carries the pointer
 to the file, while an ordinary record is answered by its syslog line alone (#1033).
@@ -216,7 +230,8 @@ it is created on migrate, beat hands it over hourly, and it deletes the dumps wh
 are older than ``MRMAP_SLOW_REQUEST_DUMP_RETENTION_DAYS`` days (default 14, the
 retention of VictoriaLogs above) as well as everything beyond
 ``MRMAP_SLOW_REQUEST_DUMP_MAX_FILES`` dumps (default 0, which answers no limit and
-leaves the age bound alone). A dump which is gone costs the per-request SQL detail of
+leaves the age bound alone). It keeps sweeping the dumps the retired middleware
+wrote until their retention passes. A dump which is gone costs the per-request SQL detail of
 that one request; the syslog line which pointed at it stays in the log store for its
 whole retention. ``MRMAP_SLOW_REQUEST_DUMP_RETENTION_DAYS=0`` keeps the dumps until
 the cap is reached or until somebody reads them.

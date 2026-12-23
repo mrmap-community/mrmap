@@ -457,12 +457,6 @@ Used to configure the url of the mapservice instance.
 Used to configure the map file for security proxy. This file needed to be installed on the used mapserver which is configured by ``MAPSERVER_URL``.
 
 
-``MRMAP_SLOW_REQUEST_THRESHOLD_MS``
-***********************************
-
-Used to configure the duration of a request in milliseconds which is worth a ``Slow Request Detected`` record and the JSON dump of its details. The default is 400.
-
-
 ``MRMAP_SLOW_REQUEST_DUMP_RETENTION_DAYS``
 ******************************************
 

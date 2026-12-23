@@ -307,8 +307,13 @@ def _execute(intent, *, storage, config, counts, execute):
         intent.mark_refused(f"delete: {error}", backoff=config.retry_backoff)
 
 
-def _claim(*, config, storage_backend, now):
+def _claim(*, config, now):
     """Claim one bounded batch of due intents, durably.
+
+    Every claimable intent is claimed, whatever storage it names: whether the
+    storage in front of the fire is the one the ledger recorded is decided in
+    one place — the revalidation which refuses the mismatch — not twice, so a
+    foreign intent is refused and spaced rather than silently never claimed.
 
     ``select_for_update(skip_locked=True)`` in primary-key order, then the
     claim is its own committed transaction: from the commit on, another fire
@@ -321,7 +326,6 @@ def _claim(*, config, storage_backend, now):
         ids = list(
             PendingMediaDeletion.objects
             .filter(state__in=PendingMediaDeletion.CLAIMABLE_STATES,
-                    storage_backend=storage_backend,
                     next_attempt_at__lte=now)
             .select_for_update(skip_locked=True)
             .order_by("id")[:config.batch_size]
@@ -363,13 +367,11 @@ def flush(*, execute=False, namespace_ids=None, config=None, storage=None):
     if execute:
         counts["requeued"] = PendingMediaDeletion.release_stale_claims(
             lease=config.lease)
-        claimed = _claim(config=config, storage_backend=backend,
-                         now=timezone.now())
+        claimed = _claim(config=config, now=timezone.now())
     else:
         claimed = list(
             PendingMediaDeletion.objects
             .filter(state__in=PendingMediaDeletion.CLAIMABLE_STATES,
-                    storage_backend=backend,
                     next_attempt_at__lte=timezone.now())
             .order_by("id")[:config.batch_size])
     counts["claimed"] = len(claimed)

@@ -375,12 +375,18 @@ def namespace_for_name(name):
 # --------------------------------------------------------------------------
 
 def _history_model_of(model):
-    """The simple-history model of ``model``, or None when untracked."""
-    for candidate in apps.get_models(include_auto_created=True):
-        if getattr(candidate._meta, "base_model", None) is model \
-                and hasattr(candidate, "history_type"):
-            return candidate
-    return None
+    """The simple-history model of ``model``, or None when untracked.
+
+    simple_history records the manager name it bound on the tracked model's
+    ``_meta`` (``simple_history_manager_attribute``); the generated history
+    model itself carries no back reference to the tracked model.
+    """
+    manager_name = getattr(
+        model._meta, "simple_history_manager_attribute", None)
+    if not manager_name:
+        return None
+    historical = getattr(model, manager_name).model
+    return historical if hasattr(historical, "history_type") else None
 
 
 def _reference_field_pairs():

@@ -46,7 +46,9 @@ from django.utils import timezone
 from notify.enums import LogTypeEnum
 from notify.models import BackgroundProcess, BackgroundProcessLog
 from registry.models import DatasetMetadataRecord, MetadataContact
+from registry.models.service import CatalogueService
 from registry.querys import media_lifecycle as inventory
+from registry.settings import MRMAP_CSW_PK
 from system import media_lifecycle
 from system import retention_cleanup
 from system.models import PendingMediaDeletion
@@ -1164,6 +1166,20 @@ class CommandTests(StorageTestCase):
         call_command(COMMAND, *args, "--json", stdout=out)
         return json.loads(out.getvalue())
 
+    def _drop_rows_seeded_elsewhere(self):
+        """Take the rows a re-run data migration leaves on this database.
+
+        The migration test classes sharing this shard's parallel database
+        drive ``migrate`` backwards and forwards, which re-runs ``0002_data``
+        and commits a fresh Mr. Map CSW whose backup file was named against
+        the persistent media root (see the note in
+        tests_keyword_migrations about the seeded catalogue). The scan of the
+        missing report reads every row of the table, so its tally is this
+        test's rows only once the stranger is gone.
+        """
+        CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
+        PendingMediaDeletion.objects.all().delete()
+
     def test_default_preview_is_read_only(self):
         # no patched bounds here: the preview must be safe on the reviewed
         # defaults of a deployment which never opted in.
@@ -1189,6 +1205,7 @@ class CommandTests(StorageTestCase):
         # findings are rows, so the text has to name the file the storage
         # lacks — a counter alone would hide which document is broken
         self._patched_config()
+        self._drop_rows_seeded_elsewhere()
         contact = MetadataContact.objects.create(name="command text")
         gone = "xml_documents/1/never-stored.xml"
         create_record(contact, "gone", gone)

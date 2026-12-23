@@ -38,7 +38,6 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase
 from django.urls import reverse
-from django.utils import translation
 from rest_framework.test import APIClient
 
 from registry.ows_lib import atom
@@ -877,7 +876,7 @@ class AtomImportViewTests(SimpleTestCase):
         self.client = APIClient()
         self.url = reverse("registry:atom-feed-import")
 
-    def post_feed(self, body):
+    def post_feed(self, body, **extra):
         """One POST of the plain ``{"url": ...}`` body the view parses.
 
         The test settings offer json:api only, which cannot render a plain
@@ -885,7 +884,7 @@ class AtomImportViewTests(SimpleTestCase):
         sends them and the view's pinned ``JSONParser`` reads them.
         """
         return self.client.post(self.url, data=json.dumps(body),
-                                content_type="application/json")
+                                content_type="application/json", **extra)
 
     def test_anonymous_requests_are_refused(self):
         response = self.post_feed({"url": FEED_URL})
@@ -913,13 +912,17 @@ class AtomImportViewTests(SimpleTestCase):
         ``LANGUAGE_CODE`` of the deployment is ``en``, so the German answer can
         only come from the catalog: the message is looked up when the answer is
         made, which is what lets a deployment serving ``de`` answer its users
-        in their own language. The code stays machine data either way.
+        in their own language. The language is steered the way a real client
+        steers it - through the request's ``Accept-Language`` header, which
+        ``LocaleMiddleware`` activates for the request; an outer
+        ``translation.override`` would be overwritten by that activation. The
+        code stays machine data either way.
         """
         self.client.force_authenticate(user=User(username="importer"))
-        with translation.override("en"):
-            english = self.post_feed({"url": ""}).json()["error"]
-        with translation.override("de"):
-            german = self.post_feed({"url": ""}).json()["error"]
+        english = self.post_feed(
+            {"url": ""}, HTTP_ACCEPT_LANGUAGE="en").json()["error"]
+        german = self.post_feed(
+            {"url": ""}, HTTP_ACCEPT_LANGUAGE="de").json()["error"]
         self.assertEqual(english, {
             "code": "invalid_url",
             "message": 'a non empty string member "url" is required'})

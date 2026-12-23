@@ -26,6 +26,7 @@ does not mount into ``django-tests``; those checks are skipped out loud where
 the checkout is not in reach, as ``tests_csw_contract_fixtures.py`` does.
 """
 import importlib.util
+import json
 import os
 import time
 import unittest
@@ -34,6 +35,7 @@ from unittest.mock import patch
 
 import requests
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.test import SimpleTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -671,47 +673,54 @@ class AtomImportViewTests(SimpleTestCase):
         self.client = APIClient()
         self.url = reverse("registry:atom-feed-import")
 
+    def post_feed(self, body):
+        """One POST of the plain ``{"url": ...}`` body the view parses.
+
+        The test settings offer json:api only, which cannot render a plain
+        dict body, so the bytes are encoded by hand exactly as the frontend
+        sends them and the view's pinned ``JSONParser`` reads them.
+        """
+        return self.client.post(self.url, data=json.dumps(body),
+                                content_type="application/json")
+
     def test_anonymous_requests_are_refused(self):
-        response = self.client.post(
-            self.url, {"url": FEED_URL}, format="json")
+        response = self.post_feed({"url": FEED_URL})
         self.assertIn(response.status_code, (401, 403))
 
     def test_only_post_is_offered(self):
-        self.client.force_authenticate(user=object())
+        self.client.force_authenticate(user=User(username="importer"))
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 405)
 
     def test_the_body_must_carry_a_non_empty_string_url(self):
-        self.client.force_authenticate(user=object())
+        self.client.force_authenticate(user=User(username="importer"))
         for body in ({}, {"url": ""}, {"url": "   "}, {"url": 42},
                      {"url": ["https://x.example/f"]}):
             with self.subTest(body=body):
-                response = self.client.post(self.url, body, format="json")
+                response = self.post_feed(body)
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response["Content-Type"], "application/json")
                 self.assertEqual(response.json()["error"]["code"],
                                  "invalid_url")
 
     def test_the_import_answer_is_answered_as_plain_json(self):
-        self.client.force_authenticate(user=object())
+        self.client.force_authenticate(user=User(username="importer"))
         payload = {"context": {"type": "FeatureCollection", "features": []},
                    "source_uri": FEED_URL}
         with patch("registry.views.ows_import.import_atom_feed",
                    return_value=payload) as imported:
-            response = self.client.post(self.url, {"url": FEED_URL},
-                                        format="json")
+            response = self.post_feed({"url": FEED_URL})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/json")
         self.assertEqual(response.json(), payload)
         imported.assert_called_once_with(FEED_URL)
 
     def test_an_import_error_keeps_its_code_and_status(self):
-        self.client.force_authenticate(user=object())
+        self.client.force_authenticate(user=User(username="importer"))
         with patch("registry.views.ows_import.import_atom_feed",
                    side_effect=AtomImportError("denied", "the feed said no",
                                                403)):
-            response = self.client.post(self.url, {"url": FEED_URL},
-                                        format="json")
+            response = self.post_feed({"url": FEED_URL})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json(),
                          {"error": {"code": "denied",

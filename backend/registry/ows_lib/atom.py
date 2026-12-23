@@ -151,15 +151,19 @@ class FeedSession(GuardedSession):
                       stream=True, allow_redirects=False)
         try:
             with super().send(request, **kwargs) as response:
-                if 300 <= response.status_code < 400:
-                    raise AtomImportError(
-                        "redirect",
-                        "the feed refused to be fetched at its own address: "
-                        "a redirect is not followed", 502)
-                if response.status_code in (401, 403):
-                    raise AtomImportError(
-                        "denied", "the feed denied the request", 403)
-                if response.status_code >= 400:
+                if response.status_code >= 300:
+                    # the body of a refusal is read away before the answer
+                    # leaves: the closed context may only find a drained
+                    # response, never one still holding its connection
+                    self._drain(response)
+                    if 300 <= response.status_code < 400:
+                        raise AtomImportError(
+                            "redirect",
+                            "the feed refused to be fetched at its own "
+                            "address: a redirect is not followed", 502)
+                    if response.status_code in (401, 403):
+                        raise AtomImportError(
+                            "denied", "the feed denied the request", 403)
                     raise AtomImportError(
                         "unavailable",
                         f"the feed answered http {response.status_code}", 502)
@@ -171,6 +175,30 @@ class FeedSession(GuardedSession):
                 "unreachable",
                 f"the feed could not be fetched ({type(error).__name__})",
                 502)
+
+    def _drain(self, response):
+        """The bounded read-away of a refused body.
+
+        A refusal is an answer, not a feed: its body is never parsed, but it
+        is still read away under the byte and time bounds of the fetch, so
+        that the exchange never leaves an unread body holding its connection.
+        Whatever breaks such a read is beside the point; the refusal status
+        already is the answer.
+        """
+        if response._content_consumed:
+            return
+        size = 0
+        try:
+            for chunk in response.iter_content(64 * 1024):
+                size += len(chunk)
+                if size > self.max_bytes or \
+                        time.monotonic() - self._started_at > self.time_limit:
+                    break
+        except (requests.exceptions.RequestException, OSError):
+            pass
+        # requests releases the pooled connection on a consumed response;
+        # an abandoned read leaves one less reason to keep it
+        response._content_consumed = True
 
     def _buffer(self, response):
         """The streamed body under the byte and time bounds of one import."""
@@ -680,7 +708,10 @@ def _resource_of(entry: FeedEntry, feed: FeedDocument) \
     # data: an entry which references nothing besides it references nothing
     usable = [link for link in links
               if link.href and link.rel not in ("self", "edit")]
-    if not usable:
+    # an entry which declares no reference at all is content in its own
+    # right and arrives as a bare feature; only an entry whose references
+    # were named and none of them usable is an honest skip
+    if links and not usable:
         dropped = sorted({link.drop_reason for link in links
                           if link.drop_reason})
         return None, ("no usable reference"
@@ -694,7 +725,6 @@ def _resource_of(entry: FeedEntry, feed: FeedDocument) \
     operations: dict[str, list] = {}
     plain_links = []
     formats = []
-    has_sections = False
     for link in usable:
         params = _query_params(link.href)
         declared_format = _format_of(params, link)
@@ -702,7 +732,6 @@ def _resource_of(entry: FeedEntry, feed: FeedDocument) \
             # the parts are the lazy retrieval of whoever opens the reference,
             # they travel in the section summary and as the bbox source of the
             # feature, never as links or operations of it
-            has_sections = True
             if declared_format and declared_format not in formats:
                 formats.append(declared_format)
             continue
@@ -727,9 +756,6 @@ def _resource_of(entry: FeedEntry, feed: FeedDocument) \
         if not any(existing["code"] == operation
                    and existing["href"] == link.href for existing in bucket):
             bucket.append(built)
-
-    if not operations and not plain_links and not has_sections:
-        return None, "no usable reference"
 
     if entry.entry_id:
         properties["identifier"] = entry.entry_id
@@ -861,7 +887,7 @@ def import_atom_feed(url: str, *, session=None) -> dict:
     url = _require_checked_url(url)
     session = session or FeedSession()
     prepared = session.prepare_request(requests.Request(
-        "GET", url, headers={"Accept": ACCEPT_HEADER}).build())
+        "GET", url, headers={"Accept": ACCEPT_HEADER}).prepare())
     response = session.send(prepared)
     content_type = (response.headers.get("Content-Type") or "").split(";")[0]
     content_type = content_type.strip().lower()

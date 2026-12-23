@@ -209,7 +209,7 @@ with ``GRAFANA_ADMIN_USER`` / ``GRAFANA_ADMIN_PASSWORD``.
   replaced them counts every request strictly above 0.4 s. It is written by
   the optional OpenTelemetry path, so the panels only carry data when the
   deployment sets ``MRMAP_OTEL_ENABLED`` (see
-  :doc:`/development/observability-integration` for the switch and the store
+  :doc:`../development/observability-integration` for the switch and the store
   profiles); an empty panel is missing telemetry, not a healthy deployment.
   Traces arrive at the 0.01 sampler rate, so an individual slow request is
   not individually evidenced by a trace - the dashboard shows the aggregate.

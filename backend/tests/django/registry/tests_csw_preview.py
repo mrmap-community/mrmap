@@ -119,6 +119,10 @@ class CswPreviewTests(TestCase):
 
     def setUp(self):
         User = get_user_model()
+        # guardian maps an anonymous request to the user named AnonymousUser;
+        # a TransactionTestCase run earlier in the process flushed the row
+        # post_migrate created (see tests/AGENTS.md)
+        User.objects.get_or_create(username="AnonymousUser")
         self.user = User.objects.create(username="previewer")
         contact = MetadataContact.objects.create(name="Preview catalogue contact")
         self.service = CatalogueService.objects.create(

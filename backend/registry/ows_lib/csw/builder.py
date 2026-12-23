@@ -101,6 +101,7 @@ class CSWBuilder(XSDSkeletonBuilder):
         sort_by=None,
         constraint=None,
         constraint_language=None,
+        output_schema=None,
     ):
         # a GetRecords which arrives as GET query parameters names typeNames only
         # optionally, and its caller passes exactly what the request answered: without
@@ -118,6 +119,10 @@ class CSWBuilder(XSDSkeletonBuilder):
                 "service": "CSW",
                 "version": "2.0.2",
                 "resultType": result_type,
+                # the schema the answer is asked in belongs to the request element; an
+                # absent value stays absent, as for the page attributes, so the GET
+                # binding and the endpoint callers keep the document they always sent
+                "outputSchema": output_schema,
                 # the page a client asks for belongs to the request element itself, both
                 # for a request which arrives as XML and for one which arrives as query
                 # parameters; a client which names neither is paged by the defaults of

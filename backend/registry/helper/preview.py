@@ -21,6 +21,7 @@ from registry.models.harvest import HarvestedMetadataRelation
 from registry.models.metadata import MetadataRelation
 from registry.models.service import FeatureType, FeatureTypeProperty, Layer
 from registry.ows_lib.client.core import OgcClient
+from registry.ows_lib.client.exceptions import InitialError
 from registry.ows_lib.request.ogc_request import OGCRequest
 from registry.ows_lib.request.utils import update_queryparams
 from registry.ows_lib.wfs import gml
@@ -36,6 +37,10 @@ FEATURE_LIMIT = 500
 PAGE_SIZE = 25
 RESPONSE_LIMIT = 8 * 1024 * 1024
 TIME_LIMIT = 15
+# The largest value list a GetDomain answer may carry. The request is bounded by
+# the same session limits as a search; an answer beyond this is refused rather
+# than rendered (#1539).
+DOMAIN_VALUE_LIMIT = 1000
 GMD = "http://www.isotc211.org/2005/gmd"  # NOSONAR normative ISO 19139 gmd XML namespace identifier, matched literally by lxml, never requested over the network
 
 # The GML 3.2 answer of a WFS 2.0 service, as it is spelled in a capabilities document. The exact
@@ -48,9 +53,12 @@ GML_STATES = {"format": "format", "malformed": "malformed", "crs": "crs", "limit
 
 
 class PreviewError(Exception):
-    def __init__(self, code, status=422):
+    def __init__(self, code, status=422, message=None):
         self.code = code
         self.status = status
+        # The action body answers the code alone; a message names what was refused
+        # for logs and for states whose cause the caller cannot infer (#1539).
+        self.message = message
 
 
 class PreviewSession(GuardedSession):
@@ -450,6 +458,10 @@ def catalogue_preview(service, caller, query):
         raise PreviewError("unavailable", 502) from error
     except Http423 as error:
         raise PreviewError("disabled", 423) from error
+    except InitialError as error:
+        # The stored capabilities do not name the operation or the binding; the
+        # request never left the deployment.
+        raise PreviewError("operation", 422, str(error)) from error
     except (etree.XMLSyntaxError, ValueError, KeyError, TypeError) as error:
         raise PreviewError("malformed") from error
     except service.operation_urls.model.DoesNotExist as error:
@@ -457,9 +469,7 @@ def catalogue_preview(service, caller, query):
 
 
 def _catalogue_preview(service, caller, query):
-    client = stored_client(service)
     from registry.ows_lib.csw.csw import CatalogueServiceClient
-    client = CatalogueServiceClient(capabilities=client._capabilities, session=client.session)
     try:
         start = int(query.get("start"))
     except (TypeError, ValueError):
@@ -467,12 +477,10 @@ def _catalogue_preview(service, caller, query):
         start = 1
     if start < 1 or start > 1_000_000:
         raise PreviewError("limit", 400)
-    request = client.get_records_request(result_type="results", max_records=PAGE_SIZE, start_position=start)
-    # The registry operation URL, not a caller-supplied distribution URL.
-    request.url = update_queryparams(service.operation_urls.get(
-        operation=OGCOperationEnum.GET_RECORDS, method=HttpMethodEnum.GET).url,
-        dict(parse_qsl(urlsplit(request.url).query)))
-    root = parse_xml(client.send_request(request).content)
+    client = stored_client(service)
+    client = CatalogueServiceClient(capabilities=client._capabilities, session=client.session)
+    request = _catalogue_request(service, client, query, start)
+    root = _parse_catalogue_answer(client.send_request(request).content, "GetRecords")
     searches = root.xpath("/*[local-name()='GetRecordsResponse']/*[local-name()='SearchResults']")
     if len(searches) != 1:
         raise PreviewError("schema")
@@ -487,6 +495,56 @@ def _catalogue_preview(service, caller, query):
         raise PreviewError("malformed")
     return {"records": records, "start": start, "next": next_record, "matched": matched,
             "pageSize": PAGE_SIZE, "fetchedAt": now().isoformat()}
+
+
+def _catalogue_request(service, client, query, start):
+    """The GetRecords request of the caller's search, on an advertised binding.
+
+    The stored capabilities decide whether the operation may be attempted at
+    all; the persisted operation rows are the only addresses a request goes to.
+    A structured ``ogc:Filter`` constraint goes as the XML binding when the
+    document advertises ``Post`` for the operation, since the filter form is
+    what the binding carries; a CQL constraint keeps the KVP binding. The
+    constraint language is required with a constraint: an ambiguous request is
+    refused before anything is sent.
+    """
+    type_names = query.get("typeNames") or "gmd:MD_Metadata"
+    constraint = (query.get("Constraint") or "").strip()
+    language = (query.get("CONSTRAINTLANGUAGE") or "").strip().upper()
+    if constraint and language not in ("FILTER", "CQL_TEXT"):
+        raise PreviewError(
+            "malformed", 400,
+            "CONSTRAINTLANGUAGE must be FILTER or CQL_TEXT with a Constraint.")
+    if constraint and language == "FILTER":
+        # one validation for both bindings: the constraint of a FILTER search
+        # is an ogc:Filter document, whatever binding it then travels in
+        from registry.ows_lib.csw.csw import parse_filter_constraint
+        try:
+            parse_filter_constraint(constraint)
+        except ValueError as err:
+            raise PreviewError("malformed", 400, str(err)) from err
+    post = bool(constraint) and language == "FILTER"
+    if post:
+        try:
+            request = client.get_records_post_request(
+                type_names=type_names, xml_constraint=constraint,
+                max_records=PAGE_SIZE, start_position=start)
+        except InitialError:
+            # Without an advertised Post the filter goes in the KVP binding.
+            post = False
+    if not post:
+        request = client.get_records_request(
+            type_names=type_names, result_type="results", max_records=PAGE_SIZE,
+            start_position=start,
+            xml_constraint=constraint if language == "FILTER" else None,
+            cql_constraint=constraint if language == "CQL_TEXT" else None)
+    method = HttpMethodEnum.POST if post else HttpMethodEnum.GET
+    # The registry operation URL, not a caller-supplied distribution URL. The
+    # binding of the row is the binding the capabilities advertised above.
+    request.url = update_queryparams(service.operation_urls.get(
+        operation=OGCOperationEnum.GET_RECORDS, method=method).url,
+        dict(parse_qsl(urlsplit(request.url).query)))
+    return request
 
 
 def _catalogue_preview_record(node, service, caller):
@@ -526,3 +584,77 @@ def _catalogue_preview_paging(search, records, start):
     except ValueError:
         raise PreviewError("malformed")
     return next_record, matched, returned
+
+
+def _parse_catalogue_answer(content, operation):
+    """The safe parse of a catalogue answer naming the operation it refuses.
+
+    The states of the shared `parse_xml` are kept, with one refinement read
+    before them: a ``OperationNotSupported`` exception is the catalogue's
+    answer that it does not implement the operation, and the state says so
+    with the operation's name. Every other exception report keeps the `ogc`
+    state.
+    """
+    try:
+        root = parse_untrusted(content)
+    except etree.XMLSyntaxError:
+        raise PreviewError("malformed") from None
+    for exception in root.xpath("//*[local-name()='Exception']"):
+        if exception.get("exceptionCode") == "OperationNotSupported":
+            raise PreviewError(
+                "operation", 422, f'{operation} is not supported by the service.')
+    if root.xpath("//*[local-name()='ExceptionReport' or local-name()='ServiceExceptionReport']"):
+        raise PreviewError("ogc")
+    return root
+
+
+def catalogue_get_domain(service, parameter_name):
+    """The advertised values of one queryable property of an active catalogue.
+
+    The operation is optional in CSW 2.0.2: every refusal of this read is
+    terminal for the control which asked for it and never touches the search.
+    The request goes to the persisted operation row over the KVP binding only,
+    through the same bounded session as the search.
+    """
+    if not service.is_active:
+        raise PreviewError("disabled", 423)
+    from registry.ows_lib.csw.csw import CatalogueServiceClient
+    try:
+        client = stored_client(service)
+        client = CatalogueServiceClient(capabilities=client._capabilities, session=client.session)
+        try:
+            request = client.get_domain_request(parameter_name)
+        except ValueError as error:
+            # Asking for a property the capabilities do not name is a caller fault.
+            raise PreviewError("operation", 400, str(error)) from error
+        # The registry operation URL, not a caller-supplied distribution URL.
+        request.url = update_queryparams(service.operation_urls.get(
+            operation=OGCOperationEnum.GET_DOMAIN, method=HttpMethodEnum.GET).url,
+            dict(parse_qsl(urlsplit(request.url).query)))
+        root = _parse_catalogue_answer(
+            client.send_request(request).content, "GetDomain")
+        responses = root.xpath("/*[local-name()='GetDomainResponse']")
+        if len(responses) != 1:
+            raise PreviewError("schema")
+        domains = responses[0].xpath("./*[local-name()='DomainValues']")
+        if not domains:
+            raise PreviewError(
+                "operation", 422, "GetDomain is not supported by the service.")
+        if len(domains) > 1:
+            raise PreviewError("schema")
+        values = [value.text for value in
+                  domains[0].xpath(".//*[local-name()='ListOfValues']/*[local-name()='Value']")
+                  if value.text]
+        if len(values) > DOMAIN_VALUE_LIMIT:
+            raise PreviewError("limit", 502)
+        return {"property": parameter_name, "values": values, "supported": True}
+    except RequestException as error:
+        raise PreviewError("unavailable", 502) from error
+    except Http423 as error:
+        raise PreviewError("disabled", 423) from error
+    except InitialError as error:
+        raise PreviewError("operation", 422, str(error)) from error
+    except (etree.XMLSyntaxError, KeyError, TypeError) as error:
+        raise PreviewError("malformed") from error
+    except service.operation_urls.model.DoesNotExist as error:
+        raise PreviewError("operation") from error

@@ -185,14 +185,25 @@ class Upgrade:
         return rc == 0
 
     def volume_empty(self, name, image):
-        """Empty means: no PG_VERSION under data/. A data directory written by
-        the image's entrypoint always carries one, so this is the honest
-        freshness probe, and the mount is read-only."""
+        """Empty means: no PG_VERSION in any cluster location the postgres
+        images are known to use - the debian images use data/, plain alpine
+        the volume root, and the postgis images PGDATA=$PG_MAJOR/docker,
+        which is what this repository deploys (the volume names db-data-<N>
+        carry that same major). One sh probe in a read-only one-shot
+        container; the first readable marker decides the major, and an
+        answer that is not a number counts as no answer."""
+        probe = ("for f in /pgsrc/PG_VERSION /pgsrc/data/PG_VERSION "
+                 "/pgsrc/*/PG_VERSION /pgsrc/*/docker/PG_VERSION; do "
+                 '[ -f "$f" ] && cat "$f" && exit 0; done; exit 1')
         rc, out, err = self.runner.run([
-            "docker", "run", "--rm", "--entrypoint", "cat",
-            "-v", f"{name}:/pgsrc:ro", image, "/pgsrc/data/PG_VERSION",
+            "docker", "run", "--rm", "--entrypoint", "sh",
+            "-v", f"{name}:/pgsrc:ro", image, "-c", probe,
         ])
-        return rc != 0, text(out).strip()
+        major = text(out).strip()
+        if rc == 0 and not major.isdigit():
+            # A marker exists but answers nonsense: never call that empty.
+            return False, ""
+        return rc != 0, major
 
     def image_major(self, image):
         rc, out, err = self.runner.run(

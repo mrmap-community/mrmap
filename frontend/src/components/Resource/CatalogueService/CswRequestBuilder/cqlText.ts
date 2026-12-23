@@ -18,12 +18,12 @@ type ComparisonNode = Exclude<
  */
 
 const quoteLiteral = (value: string): string =>
-  `'${value.replace(/'/g, "''")}'`;
+  `'${value.replaceAll("'", "''")}'`;
 
 /** a property name of a CQL predicate: bare word or double quoted */
 const quoteProperty = (property: string): string => {
-  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(property)) return property;
-  return `"${property.replace(/"/g, '""')}"`;
+  if (/^[A-Za-z_]\w*$/.test(property)) return property;
+  return `"${property.replaceAll('"', '""')}"`;
 };
 
 const LIKE_ESCAPE = "\\";

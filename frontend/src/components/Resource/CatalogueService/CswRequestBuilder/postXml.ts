@@ -23,7 +23,7 @@ import { validateQuery } from "./validate";
 const XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>';
 
 const attr = (name: string, value: string | number): string =>
-  ` ${name}="${escapeXmlAttribute(`${value}`)}"`;
+  ` ${name}="${escapeXmlAttribute(String(value))}"`;
 
 const usesGmlFilter = (filter: CswFilter): boolean => {
   switch (filter.op) {

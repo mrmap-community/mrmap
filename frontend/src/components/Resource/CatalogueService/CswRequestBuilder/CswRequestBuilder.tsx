@@ -59,6 +59,9 @@ interface CswRequestBuilderProps {
 const ERROR_ALERT_SEVERITY = (code: CswBuildError["code"]) =>
   code === "notAdvertised" ? "warning" : "error";
 
+/** the four corners of a gml:Envelope, the identities of the tuple's slots */
+const ENVELOPE_CORNERS = ["lowerX", "lowerY", "upperX", "upperY"] as const;
+
 const SelectField = ({
   label,
   value,
@@ -502,7 +505,7 @@ const CswRequestBuilder = ({
               <>
                 {bbox.envelope.map((value, index) => (
                   <TextField
-                    key={index}
+                    key={ENVELOPE_CORNERS[index]}
                     size="small"
                     label={`${t("fields.bbox")} ${String(index + 1)}`}
                     value={value}

@@ -32,13 +32,6 @@ export interface CswCapabilities {
   readonly maxRecordDefault?: number;
 }
 
-const LOCAL_NAMES = new Set([
-  "ServiceIdentification",
-  "ServiceProvider",
-  "OperationsMetadata",
-  "Filter_Capabilities",
-]);
-
 const local = (node: Element | Attr): string =>
   node.localName ?? node.nodeName.replace(/^[^:]+:/, "");
 
@@ -66,9 +59,8 @@ const valueTexts = (node: Element): string[] =>
     .map((value) => value.textContent?.trim() ?? "")
     .filter((text) => text !== "");
 
-const parseOperation = (node: Element): AdvertisedOperation => {
+const advertisedMethods = (node: Element): Set<"GET" | "POST"> => {
   const methods = new Set<"GET" | "POST">();
-  const parameters = new Map<string, ReadonlySet<string>>();
   for (const dcp of directChildren(node, "DCP")) {
     for (const http of directChildren(dcp, "HTTP")) {
       for (const child of Array.from(http.children)) {
@@ -79,6 +71,11 @@ const parseOperation = (node: Element): AdvertisedOperation => {
       }
     }
   }
+  return methods;
+};
+
+const advertisedParameters = (node: Element): Map<string, ReadonlySet<string>> => {
+  const parameters = new Map<string, ReadonlySet<string>>();
   for (const parameter of directChildren(node, "Parameter")) {
     const name = attr(parameter, "name");
     if (!name) continue;
@@ -86,14 +83,41 @@ const parseOperation = (node: Element): AdvertisedOperation => {
     // an advertised parameter without values advertises nothing to choose
     if (values.length > 0) parameters.set(name, new Set(values));
   }
-  return { name: attr(node, "name") ?? "", methods, parameters };
+  return parameters;
 };
+
+const parseOperation = (node: Element): AdvertisedOperation => ({
+  name: attr(node, "name") ?? "",
+  methods: advertisedMethods(node),
+  parameters: advertisedParameters(node),
+});
 
 /** the queryable property names of one Section list, split on its commas */
 const parseQueryableSection = (node: Element): string[] =>
   valueTexts(node).flatMap((text) =>
     text.split(",").map((name) => name.trim()),
   );
+
+const collectSpatialOperators = (spatial: Element, target: Set<string>): void => {
+  for (const operators of directChildren(spatial, "SpatialOperators")) {
+    for (const operator of directChildren(operators, "SpatialOperator")) {
+      const name = attr(operator, "name");
+      if (name) target.add(name);
+    }
+  }
+};
+
+const collectBboxCrs = (spatial: Element, target: Set<string>): void => {
+  for (const operands of directChildren(spatial, "GeometryOperands")) {
+    for (const operand of directChildren(operands, "GeometryOperand")) {
+      // the operand names the geometry types (gml:Envelope...); only a
+      // name attribute which advertises a CRS belongs to bboxCrs, the
+      // bare element text is an operand and never a CRS
+      const crs = attr(operand, "name");
+      if (crs) target.add(crs);
+    }
+  }
+};
 
 const parseFilterCapabilities = (
   node: Element,
@@ -103,19 +127,67 @@ const parseFilterCapabilities = (
   },
 ): void => {
   for (const spatial of directChildren(node, "Spatial_Capabilities")) {
-    for (const operators of directChildren(spatial, "SpatialOperators")) {
-      for (const operator of directChildren(operators, "SpatialOperator")) {
-        const name = attr(operator, "name");
-        if (name) capabilities.spatialOperators.add(name);
+    collectSpatialOperators(spatial, capabilities.spatialOperators);
+    collectBboxCrs(spatial, capabilities.bboxCrs);
+  }
+};
+
+/** the mutable accumulation of the OperationsMetadata constraint scan */
+interface MetadataAdvertisement {
+  readonly constraintNames: Set<string>;
+  readonly isoQueryables: Set<string>;
+  readonly dcQueryables: Set<string>;
+  readonly additionalQueryables: Set<string>;
+  readonly spatialOperators: Set<string>;
+  readonly bboxCrs: Set<string>;
+  xpathQueryablesAllowed: boolean;
+  maxRecordDefault?: number;
+}
+
+const collectConstraint = (constraint: Element, target: MetadataAdvertisement): void => {
+  const constraintName = attr(constraint, "name");
+  if (!constraintName) return;
+  target.constraintNames.add(constraintName);
+  const values = valueTexts(constraint);
+  switch (constraintName) {
+    case "SupportedISOQueryables":
+      parseQueryableSection(constraint).forEach((q) => target.isoQueryables.add(q));
+      break;
+    case "SupportedDublinCoreQueryables":
+      parseQueryableSection(constraint).forEach((q) => target.dcQueryables.add(q));
+      break;
+    case "AdditionalQueryables":
+      parseQueryableSection(constraint).forEach((q) =>
+        target.additionalQueryables.add(q),
+      );
+      break;
+    case "XPathQueryables":
+      target.xpathQueryablesAllowed = values.some(
+        (value) => value.toLowerCase() === "allowed",
+      );
+      break;
+    case "MaxRecordDefault": {
+      const parsed = Number(values[0]);
+      if (Number.isSafeInteger(parsed) && parsed > 0) {
+        target.maxRecordDefault = parsed;
       }
+      break;
     }
-    for (const operands of directChildren(spatial, "GeometryOperands")) {
-      for (const operand of directChildren(operands, "GeometryOperand")) {
-        // the operand names the geometry types (gml:Envelope...); only a
-        // name attribute which advertises a CRS belongs to bboxCrs, the
-        // bare element text is an operand and never a CRS
-        const crs = attr(operand, "name");
-        if (crs) capabilities.bboxCrs.add(crs);
+  }
+};
+
+/**
+ * the supported service versions are advertised as the `version`
+ * parameter of OperationsMetadata (ows:Parameter name="version"); some
+ * servers spell it as a Constraint of the same name
+ */
+const collectVersions = (section: Element, target: Set<string>): void => {
+  for (const name of ["Parameter", "Constraint"]) {
+    for (const constraint of directChildren(section, name)) {
+      if (attr(constraint, "name") === "version") {
+        valueTexts(constraint).forEach((value) =>
+          target.add(value.trim().toLowerCase()),
+        );
       }
     }
   }
@@ -145,86 +217,46 @@ export const parseCapabilities = (
   }
 
   const operations = new Map<string, AdvertisedOperation>();
-  const constraintNames = new Set<string>();
-  const isoQueryables = new Set<string>();
-  const dcQueryables = new Set<string>();
-  const additionalQueryables = new Set<string>();
-  const spatialOperators = new Set<string>();
-  const bboxCrs = new Set<string>();
-  let xpathQueryablesAllowed = false;
-  let maxRecordDefault: number | undefined;
+  const versions = new Set<string>();
+  const advertisement: MetadataAdvertisement = {
+    constraintNames: new Set<string>(),
+    isoQueryables: new Set<string>(),
+    dcQueryables: new Set<string>(),
+    additionalQueryables: new Set<string>(),
+    spatialOperators: new Set<string>(),
+    bboxCrs: new Set<string>(),
+    xpathQueryablesAllowed: false,
+  };
 
   for (const section of Array.from(document.documentElement.children)) {
     const name = local(section);
-    if (!LOCAL_NAMES.has(name)) continue;
     if (name === "OperationsMetadata") {
       for (const operation of directChildren(section, "Operation")) {
         const parsed = parseOperation(operation);
         if (parsed.name) operations.set(parsed.name, parsed);
       }
       for (const constraint of descendants(section, "Constraint")) {
-        const constraintName = attr(constraint, "name");
-        if (!constraintName) continue;
-        constraintNames.add(constraintName);
-        const values = valueTexts(constraint);
-        if (constraintName === "SupportedISOQueryables") {
-          parseQueryableSection(constraint).forEach((q) =>
-            isoQueryables.add(q),
-          );
-        } else if (constraintName === "SupportedDublinCoreQueryables") {
-          parseQueryableSection(constraint).forEach((q) =>
-            dcQueryables.add(q),
-          );
-        } else if (constraintName === "AdditionalQueryables") {
-          parseQueryableSection(constraint).forEach((q) =>
-            additionalQueryables.add(q),
-          );
-        } else if (constraintName === "XPathQueryables") {
-          xpathQueryablesAllowed = values.some(
-            (value) => value.toLowerCase() === "allowed",
-          );
-        } else if (constraintName === "MaxRecordDefault") {
-          const parsed = Number(values[0]);
-          if (Number.isSafeInteger(parsed) && parsed > 0) {
-            maxRecordDefault = parsed;
-          }
-        }
+        collectConstraint(constraint, advertisement);
       }
+      collectVersions(section, versions);
     } else if (name === "Filter_Capabilities") {
-      parseFilterCapabilities(section, { spatialOperators, bboxCrs });
-    }
-  }
-
-  // the supported service versions are advertised as the `version`
-  // parameter of OperationsMetadata (ows:Parameter name="version"); some
-  // servers spell it as a Constraint of the same name
-  const versions = new Set<string>();
-  for (const section of Array.from(document.documentElement.children)) {
-    if (local(section) !== "OperationsMetadata") continue;
-    for (const name of ["Parameter", "Constraint"]) {
-      for (const constraint of directChildren(section, name)) {
-        if (attr(constraint, "name") === "version") {
-          valueTexts(constraint).forEach((value) =>
-            versions.add(value.trim().toLowerCase()),
-          );
-        }
-      }
+      parseFilterCapabilities(section, advertisement);
     }
   }
 
   const capabilities: CswCapabilities = {
     versions,
     operations,
-    constraintNames,
-    isoQueryables,
-    dcQueryables,
-    additionalQueryables,
-    xpathQueryablesAllowed,
-    spatialOperators,
-    bboxCrs,
+    constraintNames: advertisement.constraintNames,
+    isoQueryables: advertisement.isoQueryables,
+    dcQueryables: advertisement.dcQueryables,
+    additionalQueryables: advertisement.additionalQueryables,
+    xpathQueryablesAllowed: advertisement.xpathQueryablesAllowed,
+    spatialOperators: advertisement.spatialOperators,
+    bboxCrs: advertisement.bboxCrs,
   };
-  if (maxRecordDefault !== undefined) {
-    return { ...capabilities, maxRecordDefault };
+  if (advertisement.maxRecordDefault !== undefined) {
+    return { ...capabilities, maxRecordDefault: advertisement.maxRecordDefault };
   }
   return capabilities;
 };

@@ -10,7 +10,9 @@ import {
  */
 export const NAMESPACES = {
   csw: "http://www.opengis.net/cat/csw/2.0.2",
-  gmd: "http://www.isotc211.org/2005/gmd",
+  // the ISO 19139 namespace identifier: it must be sent verbatim, as the
+  // backend binds it in registry/ows_lib/xml/consts.py, so it is no link
+  gmd: "http://www.isotc211.org/2005/gmd", // NOSONAR S5332 - XML namespace identifier, not a URL to fetch
   ogc: "http://www.opengis.net/ogc",
   gml: "http://www.opengis.net/gml",
   xsi: "http://www.w3.org/2001/XMLSchema-instance",

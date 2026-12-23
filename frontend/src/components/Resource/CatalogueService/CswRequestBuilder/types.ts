@@ -22,7 +22,9 @@ export type CswResultType = "results" | "hits";
  * gmd:MD_Metadata the ISO 19139 schema (#1290); any other value is refused
  */
 export const CORE_OUTPUT_SCHEMA = "http://www.opengis.net/cat/csw/2.0.2";
-export const ISO_OUTPUT_SCHEMA = "http://www.isotc211.org/2005/gmd";
+// the ISO 19139 namespace identifier: it must be sent verbatim, as the
+// backend binds it in registry/ows_lib/xml/consts.py, so it is no link
+export const ISO_OUTPUT_SCHEMA = "http://www.isotc211.org/2005/gmd"; // NOSONAR S5332 - XML namespace identifier, not a URL to fetch
 
 /** the constraint languages the builder generates, CQL_TEXT only by advertisement */
 export type CswConstraintLanguage = "FILTER" | "CQL_TEXT";

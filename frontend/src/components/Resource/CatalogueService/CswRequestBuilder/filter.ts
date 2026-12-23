@@ -17,12 +17,12 @@ import { NAMESPACES } from "./constants";
 
 export const escapeXmlText = (value: string): string =>
   value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 
 export const escapeXmlAttribute = (value: string): string =>
-  escapeXmlText(value).replace(/"/g, "&quot;");
+  escapeXmlText(value).replaceAll('"', "&quot;");
 
 const element = (name: string, inner: string): string =>
   `<${name}>${inner}</${name}>`;
@@ -102,15 +102,19 @@ const toFilterElement = (filter: CswFilter): string => {
  * `bindNamespaces`, which declares the prefixes on the filter itself,
  * because the fragment travels without its document.
  */
+/** the prefix declarations of a standalone fragment; gml only when needed */
+const namespaceDeclarations = (filter: CswFilter): string => {
+  let declarations = ` xmlns:ogc="${NAMESPACES.ogc}"`;
+  if (usesGml(filter)) declarations += ` xmlns:gml="${NAMESPACES.gml}"`;
+  return declarations;
+};
+
 export const buildOgcFilter = (
   filter: CswFilter,
   options: { bindNamespaces?: boolean } = {},
 ): string => {
-  const bind = options.bindNamespaces ?? true;
-  const declarations = bind
-    ? ` xmlns:ogc="${NAMESPACES.ogc}"` +
-      (usesGml(filter) ? ` xmlns:gml="${NAMESPACES.gml}"` : "")
-    : "";
+  const declarations =
+    options.bindNamespaces === false ? "" : namespaceDeclarations(filter);
   return `<ogc:Filter${declarations}>${toFilterElement(filter)}</ogc:Filter>`;
 };
 

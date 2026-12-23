@@ -501,9 +501,10 @@ class PendingMediaDeletion(models.Model):
         self.claimed_at = None
         self.save(update_fields=["state", "reason", "claimed_at"])
 
-    def mark_void(self, reason):
+    def mark_void(self, reason="voided by hand"):
         """Terminal: a live reference was found. The file stays, a human
-        decides about it, and no fire deletes it again."""
+        decides about it, and no fire deletes it again. The reason is optional
+        — a caller which voids by hand has no reference list to name."""
         self.state = self.VOID
         self.reason = str(reason)[:512]
         self.claimed_at = None

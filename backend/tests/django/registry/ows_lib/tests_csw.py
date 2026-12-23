@@ -7,8 +7,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.test import SimpleTestCase
+from lxml import etree
 from registry.models.harvest import HarvestingJob
-from registry.ows_lib.csw.csw import CatalogueServiceClient
+from registry.ows_lib.client.exceptions import InitialError
+from registry.ows_lib.csw.csw import GMD_OUTPUT_SCHEMA, CatalogueServiceClient
 from registry.ows_lib.xml.consts import NAMESPACE_LOOKUP
 from requests import Request, Session
 from requests.exceptions import ChunkedEncodingError
@@ -145,6 +147,190 @@ class CatalogueServiceClientGetRecordsTest(SimpleTestCase):
                     f"xmlns(gmd={NAMESPACE_LOOKUP['gmd']})",
                     f"xmlns(csw={NAMESPACE_LOOKUP['csw_2_0_2']})",
                 })
+
+
+GET_DOMAIN_OPERATION = """
+    <ows:Operation name="GetDomain">
+        <ows:DCP><ows:HTTP>
+            <ows:Get xlink:type="simple" xlink:href="https://cat.example/csw"/>
+        </ows:HTTP></ows:DCP>
+        <ows:Parameter name="ParameterName">
+            <ows:Value>type</ows:Value>
+            <ows:Value>GetRecords.typeNames</ows:Value>
+        </ows:Parameter>
+    </ows:Operation>
+"""
+
+GET_RECORDS_OPERATION = """
+    <ows:Operation name="GetRecords">
+        <ows:DCP><ows:HTTP>
+            <ows:Post xlink:type="simple" xlink:href="https://cat.example/csw"/>
+        </ows:HTTP></ows:DCP>
+        <ows:Parameter name="CONSTRAINTLANGUAGE">
+            <ows:Value>FILTER</ows:Value>
+        </ows:Parameter>
+    </ows:Operation>
+"""
+
+
+def capabilities_document(operations, default_namespace=False):
+    """a minimal capabilities document advertising `operations`, written the way a
+    service does it: with a prefix or with the ows namespace as its default one"""
+    ows = ('xmlns="http://www.opengis.net/ows/1.1"' if default_namespace
+           else 'xmlns:ows="http://www.opengis.net/ows/1.1"')
+    document = f"""
+        <csw:Capabilities version="2.0.2"
+            xmlns:csw="http://www.opengis.net/cat/csw/2.0.2" {ows}
+            xmlns:xlink="http://www.w3.org/1999/xlink">
+            <ows:OperationsMetadata>{operations}</ows:OperationsMetadata>
+        </csw:Capabilities>
+    """
+    if default_namespace:
+        document = document.replace('ows:', '')
+    return document.encode()
+
+
+class CatalogueServiceClientDomainRequestTest(SimpleTestCase):
+    """the domain values of a catalogue are only asked for a parameter the stored
+    capabilities advertise (#1539)"""
+
+    def make_client(self, operations=GET_DOMAIN_OPERATION, **kwargs):
+        return CatalogueServiceClient(capabilities_document(operations, **kwargs))
+
+    def test_advertised_parameters_are_the_listed_ones(self):
+        self.assertEqual(self.make_client().advertised_domain_parameters(),
+                         ['type', 'GetRecords.typeNames'])
+
+    def test_a_service_without_the_domain_operation_advertises_nothing(self):
+        self.assertEqual(
+            self.make_client(GET_RECORDS_OPERATION).advertised_domain_parameters(), [])
+
+    def test_a_domain_operation_without_the_parameter_advertises_nothing(self):
+        client = self.make_client(
+            '<ows:Operation name="GetDomain"><ows:DCP><ows:HTTP>'
+            '<ows:Get xlink:type="simple" xlink:href="https://cat.example/csw"/>'
+            '</ows:HTTP></ows:DCP></ows:Operation>')
+        self.assertEqual(client.advertised_domain_parameters(), [])
+
+    def test_ows_written_as_the_default_namespace_is_understood(self):
+        # a service is free to write its capabilities with the ows namespace as the
+        # default one; lxml refuses an empty prefix, so that has to be normalized
+        client = self.make_client(default_namespace=True)
+        self.assertEqual(client.advertised_domain_parameters(), ['type', 'GetRecords.typeNames'])
+
+    def test_the_request_is_the_get_key_value_binding_of_the_advertised_operation(self):
+        request = self.make_client().get_domain_request('type')
+        self.assertEqual(request.method, 'GET')
+        parts = urlsplit(request.url)
+        self.assertEqual((parts.scheme, parts.netloc, parts.path),
+                         ('https', 'cat.example', '/csw'))
+        self.assertEqual(parse_qs(parts.query), {
+            'VERSION': ['2.0.2'],
+            'SERVICE': ['CSW'],
+            'REQUEST': ['GetDomain'],
+            'ParameterName': ['type'],
+        })
+
+    def test_a_parameter_the_service_does_not_advertise_is_refused(self):
+        client = self.make_client()
+        with self.assertRaisesRegex(ValueError, 'does not advertise'):
+            client.get_domain_request('Transaction')
+
+    def test_a_domain_operation_without_the_get_dcp_is_refused(self):
+        client = self.make_client(
+            '<ows:Operation name="GetDomain">'
+            '<ows:Parameter name="ParameterName"><ows:Value>type</ows:Value>'
+            '</ows:Parameter></ows:Operation>')
+        with self.assertRaises(InitialError):
+            client.get_domain_request('type')
+
+    def test_a_real_service_advertises_and_answers_its_own_parameters(self):
+        capabilities = Path(
+            settings.BASE_DIR, 'tests/django/test_data/capabilities/csw/2.0.2.xml').read_bytes()
+        client = CatalogueServiceClient(capabilities)
+        advertised = client.advertised_domain_parameters()
+        self.assertIn('GetRecords.typeNames', advertised)
+        request = client.get_domain_request(advertised[0])
+        self.assertEqual(parse_qs(urlsplit(request.url).query)['ParameterName'], [advertised[0]])
+
+
+class CatalogueServiceClientRecordsPostRequestTest(SimpleTestCase):
+    """the XML binding of GetRecords carries the caller's filter as structured xml and
+    is only built for a service which advertises Post for the operation (#1539)"""
+
+    def make_client(self, operations=GET_RECORDS_OPERATION, **kwargs):
+        return CatalogueServiceClient(capabilities_document(operations, **kwargs))
+
+    def filter_document(self, literal='Title'):
+        return (f'<ogc:Filter xmlns:ogc="{NAMESPACE_LOOKUP["ogc"]}">'
+                f'<ogc:PropertyIsEqualTo><ogc:PropertyName>{literal}</ogc:PropertyName>'
+                f'<ogc:Literal>test</ogc:Literal></ogc:PropertyIsEqualTo>'
+                '</ogc:Filter>')
+
+    def test_the_filter_arrives_as_structured_xml_of_the_iso_query(self):
+        request = self.make_client().get_records_post_request(
+            xml_constraint=self.filter_document(), max_records=10, start_position=25)
+        self.assertEqual(request.method, 'POST')
+        self.assertEqual(request.headers, {'Content-Type': 'application/xml'})
+        # no url is decided here: the execution layer sends to the persisted one
+        self.assertEqual(request.url, '')
+        document = etree.fromstring(request.data)
+        query = document.find(f'{{{NAMESPACE_LOOKUP["csw_2_0_2"]}}}Query')
+        self.assertEqual(query.get('typeNames'), 'gmd:MD_Metadata')
+        self.assertEqual(
+            [child.tag for child in query],
+            [f'{{{NAMESPACE_LOOKUP["csw_2_0_2"]}}}ElementSetName',
+             f'{{{NAMESPACE_LOOKUP["csw_2_0_2"]}}}Constraint'])
+        constraint = query[1]
+        self.assertEqual(constraint.get('version'), '1.1.0')
+        # the filter's own elements are part of the document, not escaped text of one
+        self.assertEqual(
+            [child.tag for child in constraint], [f'{{{NAMESPACE_LOOKUP["ogc"]}}}Filter'])
+        predicate = constraint[0][0]
+        self.assertEqual(predicate.tag, f'{{{NAMESPACE_LOOKUP["ogc"]}}}PropertyIsEqualTo')
+        self.assertEqual(
+            [child.tag for child in predicate],
+            [f'{{{NAMESPACE_LOOKUP["ogc"]}}}PropertyName',
+             f'{{{NAMESPACE_LOOKUP["ogc"]}}}Literal'])
+        self.assertEqual(predicate[1].text, 'test')
+        self.assertEqual(document.get('resultType'), 'results')
+        self.assertEqual(document.get('outputSchema'), GMD_OUTPUT_SCHEMA)
+        self.assertEqual(document.get('maxRecords'), '10')
+        self.assertEqual(document.get('startPosition'), '25')
+
+    def test_ows_written_as_the_default_namespace_is_understood(self):
+        request = self.make_client(default_namespace=True).get_records_post_request(
+            xml_constraint=self.filter_document())
+        self.assertEqual(request.headers, {'Content-Type': 'application/xml'})
+
+    def test_a_service_without_the_post_dcp_is_refused(self):
+        client = self.make_client(
+            '<ows:Operation name="GetRecords"><ows:DCP><ows:HTTP>'
+            '<ows:Get xlink:type="simple" xlink:href="https://cat.example/csw"/>'
+            '</ows:HTTP></ows:DCP></ows:Operation>')
+        with self.assertRaises(InitialError):
+            client.get_records_post_request(xml_constraint=self.filter_document())
+
+    def test_a_service_without_the_operation_is_refused(self):
+        client = self.make_client(GET_DOMAIN_OPERATION)
+        with self.assertRaises(InitialError):
+            client.get_records_post_request(xml_constraint=self.filter_document())
+
+    def test_only_a_wellformed_ogc_filter_is_accepted(self):
+        client = self.make_client()
+        for constraint in (
+                # not parsable at all
+                '<ogc:Filter',
+                # parsable but no filter
+                '<other/>',
+                # a filter of a namespace which is not the ogc one
+                '<ogc:Filter xmlns:ogc="https://filtered.example"/>',
+                # a document type declaration is never sent on
+                '<!DOCTYPE ogc:Filter [<!ENTITY x "y">]>'
+                f'<ogc:Filter xmlns:ogc="{NAMESPACE_LOOKUP["ogc"]}"/>'):
+            with self.subTest(constraint=constraint):
+                with self.assertRaises(ValueError):
+                    client.get_records_post_request(xml_constraint=constraint)
 
 
 class CatalogueServiceClientAdvertisedMaxRecordsTest(SimpleTestCase):

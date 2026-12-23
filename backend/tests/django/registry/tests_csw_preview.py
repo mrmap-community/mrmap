@@ -18,7 +18,7 @@ from django.test import TestCase, override_settings
 from guardian.shortcuts import assign_perm
 from lxml import etree
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
-from registry.helper.preview import PAGE_SIZE, PreviewError
+from registry.helper.preview import DOMAIN_VALUE_LIMIT, PAGE_SIZE, PreviewError
 from registry.models.metadata import MetadataContact
 from registry.models.service import CatalogueService, CatalogueServiceOperationUrl
 from registry.proxy.mixins import Http423
@@ -397,6 +397,17 @@ def tree(element):
     )
 
 
+def values_answer(parameter_name, *values):
+    """A GetDomainResponse for one parameter, carrying the given value list."""
+    root = etree.Element(f"{{{CSW}}}GetDomainResponse", nsmap={"csw": CSW})
+    domain = etree.SubElement(root, f"{{{CSW}}}DomainValues")
+    domain.set("name", parameter_name)
+    listed = etree.SubElement(domain, f"{{{CSW}}}ListOfValues")
+    for value in values:
+        etree.SubElement(listed, f"{{{CSW}}}Value").text = value
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+
 @override_settings(MEDIA_ROOT=TemporaryDirectory().name)
 class CswLiveExecutionTests(TestCase):
     """The authorized and bounded live execution of #1539: the POST XML binding
@@ -612,3 +623,60 @@ class CswLiveExecutionTests(TestCase):
             response = self.get()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(json.loads(response.content)["records"]), 1)
+
+    # -- the bounded answers
+
+    def test_a_refusal_without_the_operation_marker_is_the_generic_state(self):
+        """Only OperationNotSupported names a cause; any other report stays ogc.
+
+        The caller may not act on a body which names no cause, so the state
+        stays the generic one of the OGC answer family.
+        """
+        reports = (
+            b'<ExceptionReport version="1.0.0" xmlns="http://www.opengis.net/ogc">'
+            b'<Exception exceptionText="The catalogue is busy"/></ExceptionReport>',
+            # the 1.x spelling a legacy catalogue may still answer with
+            b'<ServiceExceptionReport version="1.0.0">'
+            b'<ServiceException code="NoApplicableCode">The catalogue is busy</ServiceException>'
+            b'</ServiceExceptionReport>',
+        )
+        for report in reports:
+            with self.subTest(report=report):
+                with send(report) as sent:
+                    response = self.get()
+                sent.assert_called_once()
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(json.loads(response.content), {"error": "ogc"})
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    def test_two_domain_value_lists_are_a_schema_state(self):
+        """One parameter is what a value list answers with; more is refused."""
+        answer = etree.fromstring(values_answer("type", "Hierarchie"))
+        other = etree.SubElement(answer, f"{{{CSW}}}DomainValues")
+        other.set("name", "Title")
+        listed = etree.SubElement(other, f"{{{CSW}}}ListOfValues")
+        etree.SubElement(listed, f"{{{CSW}}}Value").text = "T"
+        with send(etree.tostring(answer)):
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "schema")
+        self.assertEqual(failure.exception.status, 422)
+
+    def test_a_value_list_beyond_the_limit_is_refused(self):
+        """The bounded read bounds a value list too: it is refused, not trimmed."""
+        answer = values_answer(
+            "type", *(f"value-{number}" for number in range(DOMAIN_VALUE_LIMIT + 1)))
+        with send(answer):
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "limit")
+        self.assertEqual(failure.exception.status, 502)
+
+    def test_an_answer_which_is_no_domain_response_is_a_schema_state(self):
+        """The answer must be the document the operation writes; anything else
+        is refused rather than read as an empty value list."""
+        with send(self.answer()):
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "schema")
+        self.assertEqual(failure.exception.status, 422)

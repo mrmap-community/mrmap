@@ -26,7 +26,8 @@ from django.urls import reverse
 from django.utils.timezone import now
 from registry.enums.harvesting import CollectingStatenEnum as State
 from registry.enums.harvesting import HarvestingPhaseEnum as Phase
-from registry.models.harvest import HarvestedMetadataRelation, HarvestingJob
+from registry.models.harvest import (HarvestedMetadataRelation, HarvestingJob,
+                                     TemporaryMdMetadataFile)
 from registry.models.metadata import (DatasetMetadataRecord,
                                       MetadataContact)
 from registry.models.service import CatalogueService
@@ -78,8 +79,9 @@ class HarvestingStatsPageScopeTest(TestCase):
             username='page-scope-admin', password='test'))
         self.client.credentials(HTTP_ACCEPT=JSONAPI)
 
-    def new_run(self, service, records=0, download=1, processing=1):
-        """A completed run of a catalogue which stored the given records.
+    def new_run(self, service, records=0, download=1, processing=1, files=0,
+                phase=Phase.COMPLETED, max_step_size=None):
+        """A run of a catalogue which stored the given records.
 
         Args:
             service: the catalogue the run harvested
@@ -87,13 +89,20 @@ class HarvestingStatsPageScopeTest(TestCase):
             download: the seconds one record of this run measured on its way
                 in; scaled per run, so no two runs answer the same throughput
             processing: the seconds one record measured into the database
+            files: the recovery files the run left behind, which answer its
+                done steps and thus its progress
+            phase: the phase the run answers; completed runs close their
+                numbers, running ones answer them from their files
+            max_step_size: the steps divisor of a running phase
 
         Returns:
             HarvestingJob: the run, with its relations
         """
         job = HarvestingJob(
-            service=service, total_records=records, phase=Phase.COMPLETED,
-            done_at=now())
+            service=service, total_records=records, phase=phase,
+            done_at=now() if phase == Phase.COMPLETED else None)
+        if max_step_size is not None:
+            job.max_step_size = max_step_size
         HarvestingJob.objects.bulk_create([job])
         # a record of its own per relation: the state guard of the relations
         # allows one collecting state per run and record, so records shared
@@ -111,6 +120,10 @@ class HarvestingStatsPageScopeTest(TestCase):
                 download_duration=timedelta(seconds=download),
                 processing_duration=timedelta(seconds=processing))
             for number in range(records)])
+        if files:
+            TemporaryMdMetadataFile.objects.bulk_create([
+                TemporaryMdMetadataFile(job=job, has_import_error=False)
+                for _ in range(files)])
         return job
 
     def list_request(self, fields=STATS_FIELDS, **params):
@@ -227,6 +240,40 @@ class HarvestingStatsPageScopeTest(TestCase):
         _, again, _ = self.list_request(
             **{'page[size]': 1, 'sort': 'total_records'})
         self.assertEqual(list(again), [str(few.pk)])
+
+    def test_the_order_by_progress_reads_the_files_once(self):
+        """A page ordered by the progress scans the files of the runs once.
+
+        The progress is read from the files of a run, so the selection of the
+        page and the answer both want them. The answer pays for the scan with
+        its own order; the selection must not become a second statement which
+        scans the files of the runs (#870, #885, #1130, cf. #2287).
+        """
+        # running phases answer their steps from the files: the fewer files a
+        # run has moved into the database, the more steps it answers done. A
+        # catalogue carries one unfinished run at a time, so the second run of
+        # the order belongs to the other one
+        ahead = self.new_run(self.catalogue, records=1, download=1,
+                             phase=Phase.RECORDS_TO_DB, max_step_size=1,
+                             files=1)
+        self.new_run(self.other, records=3, download=2,
+                     phase=Phase.RECORDS_TO_DB, max_step_size=1, files=3)
+
+        response, rows, sql = self.list_request(
+            fields=STATS_FIELDS + ',progress',
+            **{'page[size]': 1, 'sort': '-progress'})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(list(rows), [str(ahead.pk)])
+        file_statements = [query for query in sql
+                           if 'registry_temporarymdmetadatafile' in query]
+        self.assertEqual(
+            len(file_statements), 1,
+            'the selection of the page and the answer scan the files of the '
+            'runs each, although the answer orders by them anyway')
+        # bounding stays bounding under the progress order
+        self.assertEqual(len(self.sums_statements(sql)), 1)
+        self.assertEqual(self.relations_statements(sql), self.sums_statements(sql))
 
     def test_a_list_without_runs_reads_no_relations(self):
         """Nothing to show means nothing to aggregate - not even the whole table.

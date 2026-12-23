@@ -297,10 +297,10 @@ class HarvestingJobViewSetMixin(SparseFieldMixin, SerializerClassesMixin,):
             cte_annotation (dict): the aggregates the ``sums`` CTE answers, as
                 prepared by `with_harvesting_stats`
             counts_asked (set): the counter answers the request asked for
-            harvesting_job_ids (list): the ids of the runs the aggregation
-                reads, when the request bounds them; without it the range of
-                `_statistics_range` decides, which for a request naming no
-                single run is the whole relation table (#2287)
+            harvesting_job_ids (list or QuerySet): the ids of the runs the
+                aggregation reads, when the request bounds them; without it
+                the range of `_statistics_range` decides, which for a request
+                naming no single run is the whole relation table (#2287)
 
         Returns:
             QuerySet: the runs, annotated by the aggregation of their records
@@ -343,14 +343,18 @@ class HarvestingJobViewSetMixin(SparseFieldMixin, SerializerClassesMixin,):
         asked = {
             field for field in RUN_PROGRESS_FIELDS
             if self.check_sparse_fields_contains(field)}
-        terms = {term.strip().lstrip("-")
-                 for term in self.request.GET.get("sort", "").split(",")}
         # a client names an answer as the api names it, while the ordering is
         # answered as the database names it - a term may arrive either way
+        terms = self._sort_terms()
         asked |= {
             field for field in RUN_PROGRESS_FIELDS
             if field in terms or to_snake(field) in terms}
         return asked
+
+    def _sort_terms(self):
+        """The answers which the request orders the runs by, normalized."""
+        return {term.strip().lstrip("-")
+                for term in self.request.GET.get("sort", "").split(",")}
 
     def with_unhandled_records(self, qs):
         """Answer what a run reports about its own work.
@@ -447,7 +451,7 @@ class HarvestingStatsPageQueryMixin:
         The page is a cheap selection over the runs - the filters and the order
         of the request, the ids only, with the limit of the page - and the
         aggregation reads the relations of exactly those runs, named as the
-        literal ids the selection resolves to. Both
+        ids the selection resolves to (see `page_run_selection`). Both
         numbers the answer needs - the page and its total - are still
         materialized once per request (#885): the total is read from the rows
         before the statistics, and the annotated page carries it as the cached
@@ -470,6 +474,17 @@ class HarvestingStatsPageQueryMixin:
             queryset = queryset.with_cached_count(count)
         return super().paginate_queryset(queryset, *args, **kwargs)
 
+    def _sort_reads_run_progress(self):
+        """Whether the order of the request is answered from the files of a run.
+
+        The progress is no column of the row: a sort which names it reads the
+        files the run left behind (#1130). Which statements pay for that read
+        is decided in `page_run_selection` (#870, #885).
+        """
+        terms = self._sort_terms()
+        return any(field in terms or to_snake(field) in terms
+                   for field in RUN_PROGRESS_FIELDS)
+
     def page_run_selection(self, queryset, count):
         """The runs the request shows, as a selection bound into the aggregation.
 
@@ -482,15 +497,17 @@ class HarvestingStatsPageQueryMixin:
         The selection is a statement of its own - the ids only, under the
         order and the limit of the request, reading no relations - so the
         aggregation can name its runs as literal ids and use the index over
-        the rows of each of them directly. Under ``sort=progress`` this one
-        already reads the files of the runs for the order; it is the single
-        scan of them, the aggregation of the relations being the other
+        the rows of each of them directly. An order which reads the files of
+        the runs is the exception: the answer pays for that read itself with
+        its own order, so the selection stays a subquery of the aggregation
+        rather than becoming a second statement which scans the files
         (#870, #885, #1130).
 
         Returns:
-            list: the ids of the runs of the page; None when the request is
-                not paginated and shows every run, which the aggregation must
-                therefore read unbounded
+            list or QuerySet: the ids of the runs of the page - a literal
+                list, or the lazy selection when its order reads the files of
+                the runs; None when the request is not paginated and shows
+                every run, which the aggregation must therefore read unbounded
         """
         paginator = self.paginator
         if paginator is None:
@@ -514,9 +531,16 @@ class HarvestingStatsPageQueryMixin:
             # an impossible page is answered by the paginator itself
             page_number = 1
         start = max(0, (page_number - 1) * page_size)
+        selection = queryset.values_list('id', flat=True)[start:start + page_size]
+        if self._sort_reads_run_progress():
+            # the order of the answer reads the files of its runs itself; the
+            # selection under this order would scan them a second time as a
+            # statement of its own, so it stays the IN subquery of the one
+            # statement which pays for the read (#870, #885, #1130)
+            return selection
         # resolved to a literal list: the aggregation names its runs in the
         # IN of its own statement instead of embedding the page as a subquery
-        return list(queryset.values_list('id', flat=True)[start:start + page_size])
+        return list(selection)
 
 
 class HarvestingJobViewSet(

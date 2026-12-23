@@ -119,7 +119,7 @@ npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
-npm run contract           # the selector contract of #1690 and the step contract of #1691 — no stack, no login
+npm run contract           # the selector contract of #1690, the step contract of #1691 and the record steps of #1692 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
 npm run bdd:discovery      # the vocabulary check of #1691 — no browsers, no stack
 ```
@@ -181,17 +181,24 @@ vocabulary itself, generated from `playwright.config.ts`.
 One limit is part of the contract, and the check pins it: a Data Table is a step
 *argument*, so its columns are invisible to discovery — `@discovery:data-table`
 requires that a malformed table generates **cleanly**. The shape is therefore
-validated by the step that consumes it: `Then the screen shows the field values:`
-reads its rows through `fieldTableRows` (`support/dataTable.ts`), which demands
+validated by the step that consumes it: the two table steps,
+`Then the screen shows the field values:` and the create step of #1692
+`When I create a record of {word} with values:`, read their rows through
+`fieldTableRows` (`support/dataTable.ts`), which demands
 the header `field` and `value` as the *whole* header — a column named twice or a
 third column beside the two is a table whose extra cells no pair reads — at
 least one row, and no blank cell, and names the offending row when it does not
-get them. Each accepted pair is then asserted as the pairing it states, in one
-row of the show layout (`seesFieldValue` of the UI adapter), never as two
-independent text lookups which a record showing the two values under the other
-labels would satisfy. `specs/step-contract.spec.ts` proves both directions — the
-accepted pairing and each refused shape — without a stack or a browser session,
-in the same `contract` project as the selector contract.
+get them. Each accepted pair of the field-value step is then asserted as the
+pairing it states, in one row of the show layout (`seesFieldValue` of the UI
+adapter), never as two independent text lookups which a record showing the two
+values under the other labels would satisfy; the create step resolves each
+pair's value once — `{{uniqueName}}` answers differently per call, so
+resolving it twice would remember one name and fill another — fills the
+dialog with it and remembers the first row as the record's identity.
+`specs/step-contract.spec.ts` proves both directions — the accepted pairing
+and each refused shape — without a stack or a browser session, drives the
+record steps' decisions (operation gate, table, wait before click) against a
+mock world, all in the same `contract` project as the selector contract.
 
 Reuse is demonstrated in a scenario, not in a table: the flow
 `Two resource families answer the same step definitions` in
@@ -289,6 +296,34 @@ assertions — quoted parameters are `{string}`, resource and language names are
 explorer (dataset, including its selected state) and a term list (keyword,
 language, English and German) through one set of steps.
 
+### Generic record actions (issue #1692)
+
+The same layer carries the record mutations, written for no resource in
+particular: `When I create a record of <resource> with values:` (a
+`field | value` Data Table), `When I open the record I created of <resource>`,
+`When I delete the record I created of <resource>` and `When I submit the
+create form of <resource>`; each browser mutation is closed by two independent
+observations — `Then the notification confirms the record was created|deleted`
+on the page *and* the API read-back behind it (`Then the record still exists`,
+`Then the record is gone`), plus `Then the "…" dialog of the record I created
+of <resource> is open`, `Then the list of <resource> holds no record I
+created`, and the validation negative `Then the create form of <resource>
+marks the field "…" invalid` with `Then no write request was sent`. What a
+resource may do in the browser is a `operations` entry of `support/paths.ts`,
+not a step: the steps refuse a resource the mapping does not grant by name —
+before navigating — and the read-back and the deterministic `After` cleanup
+hit the mapping's API collection outside the browser, so a toast which painted
+over a failed write cannot make a scenario green. The created record is named
+only by a `{{uniqueName}}` resolved at run time and referred to anonymously
+afterwards ("the record I created"), so two nightly runs against one database
+cannot collide. `features/record-crud.feature` proves the full lifecycle on
+the keyword — whose `ListWithDialogs` screen offers the generic create dialog,
+edit dialog and delete button — and the validation negative beside it; a
+delete is proven on the real DELETE, which react-admin 5 dequeues only after
+the notification's undo window, so the step's wait starts before the click.
+WMS and dataset stay read-only in the Gherkin layer until their create paths
+are confirmed against the built app.
+
 ### Proving a negative (the tier of #1689, extended)
 
 A harness which can only prove presence lets a missing button pass. Two artifacts
@@ -310,7 +345,11 @@ close that gap, and both are red by construction:
   explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
   state class, the `ListWithDialogs` dialog whose `aria-labelledby` names the
   title of `DialogHeader`, the `RaSimpleShowLayout-row` of `SimpleShowLayout`
-  with the `RaLabeled-label` of `Labeled`), covering the failure modes a healthy
+  with the `RaLabeled-label` of `Labeled`, and — for the record steps of
+  #1692 — the dialog's `TextInput` with its `MuiInputLabel` bound by `for`/`id`,
+  the `aria-invalid` react-hook-form leaves on the input itself, the dialog's
+  own `save`/`delete` buttons and the `MuiAlert` of the notification stack),
+  covering the failure modes a healthy
   application cannot produce — absent, wrong role, a row of the aside rather
   than of the list region, a prefix title ("WMS1" beside "WMS10"), an abstract
   *exactly* equal to another title, an explorer row titled "WMS1 Ost" quoting
@@ -318,7 +357,11 @@ close that gap, and both are red by construction:
   action, duplicates, late rendering, the sole wrong dialog, a dialog of a
   longer-named record whose body reads the intended title exactly, two dialogs of
   one title, a value which sits under the label of another field, a field row
-  whose label the field's own `Labeled` nests below the row, and step words
+  whose label the field's own `Labeled` nests below the row, the list's filter
+  form still mounted behind the dialog under the created field's own label, an
+  input or button of another dialog answering for the intended one,
+  `aria-invalid` on the wrapper rather than the input, the list toolbar's
+  `save`, an error alert of the same `MuiAlert` shell, and step words
   outside the vocabulary. One of them runs every probe of the
   negative feature against the DOM of a healthy screen and asserts that the very
   locator whose absence the probe claims resolves to exactly one control there:

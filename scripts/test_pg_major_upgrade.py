@@ -104,18 +104,14 @@ VOLUME_LS_OLD = (("docker", "volume", "ls", "--format", "{{.Name}}",
 INSPECT_OLD = (("docker", "volume", "inspect", OLD_VOL), (0, b"[]", b""))
 INSPECT_NEW_ABSENT = (("docker", "volume", "inspect", NEW_VOL), (1, b"", b"No such volume"))
 
-PGVERSION_OLD = (("docker", "run", "--rm", "--entrypoint", "cat",
-                  "-v", f"{OLD_VOL}:/pgsrc:ro", IMAGE, "/pgsrc/PG_VERSION"),
-                 (0, b"18\n", b""))
-PGVERSION_NEW_EMPTY = (("docker", "run", "--rm", "--entrypoint", "cat",
-                        "-v", f"{NEW_VOL}:/pgsrc:ro", IMAGE, "/pgsrc/data/PG_VERSION"),
-                       (1, b"", b"No such file"))
-PGVERSION_NEW_FILLED = (("docker", "run", "--rm", "--entrypoint", "cat",
-                         "-v", f"{NEW_VOL}:/pgsrc:ro", IMAGE, "/pgsrc/PG_VERSION"),
-                        (0, b"19\n", b""))
-PGVERSION_NEW_EMPTY_ROOT = (("docker", "run", "--rm", "--entrypoint", "cat",
-                             "-v", f"{NEW_VOL}:/pgsrc:ro", IMAGE, "/pgsrc/PG_VERSION"),
-                            (1, b"", b"No such file"))
+def volume_probe_key(volume):
+    return ("docker", "run", "--rm", "--entrypoint", "sh",
+            "-v", f"{volume}:/pgsrc:ro", IMAGE, "-c", Prefix("for f in /pgsrc/"))
+
+
+PGVERSION_OLD = (volume_probe_key(OLD_VOL), (0, b"18\n", b""))
+PGVERSION_NEW_EMPTY = (volume_probe_key(NEW_VOL), (1, b"", b"No such file"))
+PGVERSION_NEW_FILLED = (volume_probe_key(NEW_VOL), (0, b"19\n", b""))
 IMAGE_MAJOR = (("docker", "run", "--rm", "--entrypoint", "postgres", IMAGE, "--version"),
                (0, b"postgres (PostgreSQL) 19.2\n", b""))
 
@@ -166,7 +162,7 @@ def base_target_table(extra=()):
     """What a healthy NEW stack (after restore) answers."""
     table = CONFIG_CALLS + [
         VOLUME_LS_OLD, INSPECT_OLD, INSPECT_NEW_ABSENT,
-        PGVERSION_OLD, PGVERSION_NEW_EMPTY, PGVERSION_NEW_EMPTY_ROOT, IMAGE_MAJOR,
+        PGVERSION_OLD, PGVERSION_NEW_EMPTY, IMAGE_MAJOR,
         ps_ids(NEW_CID), ps_writers(0),
         psql(NEW_CID, "postgres", "SHOW server_version", b"19.2\n"),
         psql(NEW_CID, DB, "SELECT extname", EXT_NEW),
@@ -199,16 +195,14 @@ check("preflight green on 18 -> 19", rc == tool.EXIT_OK and "PostgreSQL 18" in o
       and "is 19" in out, out.strip()[:200])
 
 rc, out, _ = run_phase("preflight", Stub(base_source_table(extra=[
-    (("docker", "run", "--rm", "--entrypoint", "cat", "-v", f"{OLD_VOL}:/pgsrc:ro",
-      IMAGE, "/pgsrc/PG_VERSION"), (0, b"19\n", b""))])))
+    (volume_probe_key(OLD_VOL), (0, b"19\n", b""))])))
 check("preflight refuses same major with the runbook pointer",
       rc == tool.EXIT_REFUSED and "update-postgis" in out, out.strip()[:200])
 
 rc, out, _ = run_phase("preflight", Stub(base_source_table(extra=[
     (("docker", "run", "--rm", "--entrypoint", "postgres", IMAGE, "--version"),
      (0, b"postgres (PostgreSQL) 18.4\n", b"")),
-    (("docker", "run", "--rm", "--entrypoint", "cat", "-v", f"{OLD_VOL}:/pgsrc:ro",
-      IMAGE, "/pgsrc/PG_VERSION"), (0, b"19\n", b""))])))
+    (volume_probe_key(OLD_VOL), (0, b"19\n", b""))])))
 check("preflight refuses a downgrade", rc == tool.EXIT_REFUSED and "downgrade" in out,
       out.strip()[:200])
 
@@ -228,15 +222,25 @@ rc, out, _ = run_phase("preflight", Stub(base_source_table(extra=[ps_ids(None)])
 check("preflight passes without a running stack but says so",
       rc == tool.EXIT_OK and "OLD stack" in out, out.strip()[:200])
 
-# The alpine image keeps the cluster at the volume root, the debian image
-# under data/: a volume must be read from either location (issue #2326).
+# The postgres images keep the cluster in different places per distribution:
+# the volume root (plain alpine), data/ (debian) and $PG_MAJOR/docker (the
+# postgis image this repository deploys). One probe must answer for all of
+# them, and only a number counts as a cluster (issue #2326).
+stub = Stub(base_source_table())
+rc, out, _ = run_phase("preflight", stub)
+probes = [a[-1] for a in stub.calls
+          if a[:5] == ["docker", "run", "--rm", "--entrypoint", "sh"]]
+check("the volume probe covers every known cluster layout",
+      rc == tool.EXIT_OK and len(probes) == 1
+      and all(p in probes[0] for p in
+              ("/pgsrc/PG_VERSION", "/pgsrc/data/PG_VERSION",
+               "/pgsrc/*/PG_VERSION", "/pgsrc/*/docker/PG_VERSION")),
+      " | ".join(probes)[:200])
+
 rc, out, _ = run_phase("preflight", Stub(base_source_table(extra=[
-    (("docker", "run", "--rm", "--entrypoint", "cat", "-v", f"{OLD_VOL}:/pgsrc:ro",
-      IMAGE, "/pgsrc/PG_VERSION"), (1, b"", b"No such file")),
-    (("docker", "run", "--rm", "--entrypoint", "cat", "-v", f"{OLD_VOL}:/pgsrc:ro",
-      IMAGE, "/pgsrc/data/PG_VERSION"), (0, b"18\n", b""))])))
-check("preflight reads a debian-layout volume via the data/ fallback",
-      rc == tool.EXIT_OK and "PostgreSQL 18" in out, out.strip()[:200])
+    (volume_probe_key(OLD_VOL), (0, b"garbage\n", b""))])))
+check("preflight refuses a source whose marker is not a number",
+      rc == tool.EXIT_CANNOT and "PG_VERSION" in out, out.strip()[:200])
 
 # ---------------------------------------------------------------------- backup
 
@@ -352,10 +356,9 @@ with tempfile.TemporaryDirectory() as tmp:
           rc == tool.EXIT_REFUSED and "already carries" in out, out.strip()[:200])
 
     rc, out, _ = run_phase("restore", Stub(base_target_table(extra=[
-        (("docker", "run", "--rm", "--entrypoint", "cat", "-v", f"{NEW_VOL}:/pgsrc:ro",
-          IMAGE, "/pgsrc/data/PG_VERSION"), (0, b"19\n", b"")),
+        (volume_probe_key(NEW_VOL), (0, b"garbage\n", b"")),
     ])), outdir=outdir)
-    check("restore refuses a debian-layout filled target via the data/ fallback",
+    check("restore refuses a target whose marker is not a number",
           rc == tool.EXIT_REFUSED and "already carries" in out, out.strip()[:200])
 
     rc, out, _ = run_phase("restore", Stub(base_target_table(extra=[ps_writers(2)])),

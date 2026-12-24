@@ -481,7 +481,10 @@ emits and names what it analyzed - the scanned artifact for Trivy, the source
 for grype, the scanned paths for osv-scanner. A malformed, empty, unsupported
 or coverage-silent report is listed as a problem to reconcile and graded
 ``unknown``, never as a passing control: an absence of findings counts only
-for a scan that provably looked.
+for a scan that provably looked. The graded evidence is also the *file* the
+matrix names: a report reached only through its case-id prefix is read and
+graded, but always listed as a problem to reconcile, so a renamed or swapped
+file can never turn a run green.
 
 Fill the ledger rows and the ``cases[]`` fields of the fixture from the graded
 output. The guard script fails while a row claims a result the fixture says was
@@ -518,8 +521,11 @@ second orchestrator. It holds:
   the answer key says, and corrupting or deleting one is reported as a problem
   to reconcile;
 - the repeatable regression run below grades honest reports clean, names a
-  silenced detection as the false negative it became, and refuses a clean label
-  when the run cannot be attributed to tool versions and a database timestamp.
+  silenced detection as the false negative it became, refuses a clean label
+  when the run cannot be attributed to tool versions and a database timestamp,
+  fails a run whose graded evidence is not the file the matrix names, and
+  flags a reports directory whose recorded dates show it was reused from an
+  earlier run.
 
 The ``--plan`` and ``--score`` modes above read and validate the same fixture, so
 the commands and the checks cannot disagree about what is expected.
@@ -551,11 +557,12 @@ same thing as a clean result. It writes two artifacts into the reports directory
     ``$GITHUB_STEP_SUMMARY``, so a scheduled run is readable without opening the
     artifact.
 
-A run counts as clean only when three things hold at once: every observation
-lands on the answer key's classification, the provenance is complete, and the
-canary below fired. Anything else exits 1 and lists the reasons, because the
-failure mode this benchmark exists to refuse is a scan that says nothing and is
-recorded as having found nothing.
+A run counts as clean only when three things hold at once: no case leaves a
+problem to reconcile - every observation lands on the answer key's
+classification on the very file the matrix names as its evidence -, the
+provenance is complete, and the canary below fired. Anything else exits 1 and
+lists the reasons, because the failure mode this benchmark exists to refuse is
+a scan that says nothing and is recorded as having found nothing.
 
 Provenance and fixture identity
 -------------------------------
@@ -578,9 +585,13 @@ scanned, and ``database_timestamp`` is the scan's vulnerability-database or
 signature timestamp. The runner never fills a gap in: a missing sidecar, a
 missing timestamp or a missing version for a tool that actually produced a
 report makes the run incomplete and therefore not clean, with the gap printed as
-``unknown`` rather than smoothed over. Together with the fixture digest and the
-duration, that is what makes two runs of this page comparable - and what makes
-an incomparable run admit it. ``--plan`` ends with these two steps, so the
+``unknown`` rather than smoothed over. The dating is checked, not just quoted: a
+recorded timestamp more than a week behind the run, or graded reports older than
+their own sidecar, is printed as a ``WARN`` line and recorded in the report, so
+a directory copied from an earlier scan re-grades with its staleness visible
+instead of masquerading as today's scan. Together with the fixture digest and
+the duration, that is what makes two runs of this page comparable - and what
+makes an incomparable run admit it. ``--plan`` ends with these two steps, so the
 printed commands lead to a gradeable run rather than to a directory of reports
 nobody can attribute.
 

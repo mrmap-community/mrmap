@@ -44,8 +44,13 @@ def latest_history(instance):
 
 def history_properties(instance):
     history = latest_history(instance)
-    # Old/bulk-loaded objects may have no history. Use export time rather than
-    # inventing a modification date or emitting an invalid empty timestamp.
+    # the audit chain is the only source of a modification date: a map context
+    # row carries no creation timestamp of its own, so a row which has no audit
+    # row at all -- one loaded in bulk below the signals, or one which arrived
+    # with a data migration -- has no earlier moment to name. The export
+    # always answers an ``updated`` member, and neither an invented
+    # modification date nor an empty timestamp is an honest answer for such a
+    # row, so the moment the export looked at it is answered instead (#1284)
     properties = {"updated": (history.history_date if history else timezone.now()).isoformat()}
     if history and history.history_user:
         user = history.history_user
@@ -285,6 +290,14 @@ class MapContext(models.Model):
         back stably and refuses the document as a whole. Every other
         unrecognized attribute of a feature is kept verbatim in the extension
         payload.
+
+        This is the model-level entry point of the import. The routes of
+        ``MrMap/urls.py`` answer the export only -- ``ows-context-detail`` and
+        ``ows-context-identifier-detail`` are reads -- so the route which
+        POSTs a document is follow-up work of this series; it belongs beside
+        the map context's own write decisions, on ``MapContextViewSet`` of
+        the ``mapcontexts`` resource in ``registry/urls.py``, which already
+        owns the create, edit and delete permissions of a context.
         """
         if not isinstance(document, dict):
             raise ValidationError(
@@ -462,18 +475,15 @@ class MapContext(models.Model):
             raise ValidationError(
                 f'The content of the operation "{token}" of the offering '
                 f'"{code}" of the feature "{identifier}" is not an object.')
-        via = content.get('via')
-        if 'via' in content and not isinstance(via, dict):
+        # the content member travels verbatim, whether the document names its
+        # payload by reference with a via link or carries it inline: an
+        # unsupported execution is no reason to refuse a compliant payload
+        # (#1284)
+        if 'via' in content and not isinstance(content.get('via'), dict):
             raise ValidationError(
                 f'The via reference of the operation "{token}" of the '
                 f'offering "{code}" of the feature "{identifier}" is not an '
                 'object.')
-        if content and not via:
-            raise ValidationError(
-                f'The content of the operation "{token}" of the offering '
-                f'"{code}" of the feature "{identifier}" is inline content '
-                'which the generic model does not carry; only by-reference '
-                'contents with a via member travel through a map context.')
         MapContextOperation.objects.create(
             offering=offering,
             operation=_import_operation_code(token),

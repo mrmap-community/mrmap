@@ -529,6 +529,49 @@ class MapContextImportTests(TestCase):
         self.assertEqual(get_feature.method_token, 'Get')
         self.assertEqual(get_feature.href, '')
 
+    def test_inline_content_is_stored_and_answered_verbatim(self):
+        """An operation whose document carries its payload inline instead of
+        by reference is a member of the standard which travels like any
+        other: the payload is stored untouched, survives save and reopen and
+        is answered back exactly as it came in (#1284)"""
+        inline = {'Execute': {
+            'identifier': 'https://example.org/def/buffer',
+            'DataInputs': {'Input': [
+                {'Name': 'radius', 'Value': {'LiteralData': '500'}}]}}}
+        referenced = {'via': {'href': 'https://example.org/cap',
+                              'type': 'application/xml'}}
+        document = self.document(
+            {'type': 'Feature', 'geometry': None,
+             'id': 'urn:example:buffer',
+             'properties': {
+                 'title': 'buffer',
+                 'offerings': [{
+                     'code': f'{OWC_REQ}/wps',
+                     'operations': [
+                         {'code': 'Execute', 'method': 'POST',
+                          'href': 'https://example.org/wps',
+                          'type': 'application/json',
+                          'content': {'inline': inline}},
+                         {'code': 'GetCapabilities', 'method': 'GET',
+                          'content': referenced}]}]}})
+
+        map_context = MapContext.from_ows_context(document)
+        execute, get_capabilities = MapContextOperation.objects.filter(
+            offering__entry__map_context=map_context)
+        self.assertEqual(execute.operation_token, 'Execute')
+        self.assertEqual(execute.content, {'inline': inline})
+        self.assertEqual(get_capabilities.content, referenced)
+
+        # the payload is a stored value of the row, not an echo of the import
+        execute.save()
+        execute.refresh_from_db()
+        self.assertEqual(execute.content, {'inline': inline})
+
+        operations = (map_context.as_ows_context()['features'][0]
+                      ['properties']['offerings'][0]['operations'])
+        self.assertEqual(operations[0]['content'], {'inline': inline})
+        self.assertEqual(operations[1]['content'], referenced)
+
     def test_the_history_names_the_importing_author(self):
         author = get_user_model().objects.get(username='User1')
         map_context = MapContext.from_ows_context(
@@ -625,12 +668,6 @@ class MapContextImportTests(TestCase):
                                 {'code': WFS_CODE, 'operations': [
                                     {'code': 'GetFeature', 'method': 'GET',
                                      'content': 'inline'}]}]}})),
-            ('an operation carries inline content',
-             self.document({'type': 'Feature', 'geometry': None,
-                            'properties': {'title': 'a', 'offerings': [
-                                {'code': WFS_CODE, 'operations': [
-                                    {'code': 'GetFeature', 'method': 'GET',
-                                     'content': {'inline': 'x'}}]}]}})),
             ('the via reference is not an object',
              self.document({'type': 'Feature', 'geometry': None,
                             'properties': {'title': 'a', 'offerings': [
@@ -746,7 +783,8 @@ class MapContextRoundTripTests(EntryExportMixin, TestCase):
                 'subtitle': 'the canonical document',
                 'links': {'profiles': [
                     CORE_PROFILE, WFS_CODE,
-                    f'{OWC_REQ}/wmts', EXTENSION_CODE]},
+                    f'{OWC_REQ}/wmts', f'{OWC_REQ}/wps',
+                    EXTENSION_CODE]},
             },
             'features': [
                 {'type': 'Feature', 'geometry': None,
@@ -790,6 +828,27 @@ class MapContextRoundTripTests(EntryExportMixin, TestCase):
                              {'code': 'GetTile', 'method': 'GET',
                               'href': 'https://example.org/tiles/{z}',
                               'active': False}]}]}},
+                # an operation which carries its payload inline instead of by
+                # reference: valid exchange data the generic model keeps even
+                # though no renderer executes it
+                {'type': 'Feature', 'geometry': None,
+                 'id': 'urn:example:buffer',
+                 'properties': {
+                     'title': 'buffer', 'folder': '/2',
+                     'offerings': [{
+                         'code': f'{OWC_REQ}/wps',
+                         'operations': [{
+                             'code': 'Execute', 'method': 'POST',
+                             'href': 'https://example.org/wps',
+                             'type': 'application/json',
+                             'active': True,
+                             'content': {'inline': {
+                                 'identifier':
+                                     'https://example.org/def/buffer',
+                                 'DataInputs': {'Input': [{
+                                     'Name': 'radius',
+                                     'Value': {
+                                         'LiteralData': '500'}}]}}}}]}]}}
             ],
         }
         map_context = MapContext.from_ows_context(copy.deepcopy(canonical))

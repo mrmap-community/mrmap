@@ -122,6 +122,18 @@ const Errors = ({ errors }: { errors: readonly CswBuildError[] }) => (
   </Box>
 );
 
+/** the value a raw request names for a parameter, whatever case the request
+ *  spelled the name in: OGCRequest answers a KVP name case-insensitively, so
+ *  a pasted lower case request is a request the endpoint serves */
+const rawParam = (url: URL, name: string): string | undefined => {
+  for (const [key, value] of url.searchParams) {
+    if (key.toLowerCase() === name.toLowerCase()) {
+      return value;
+    }
+  }
+  return undefined;
+};
+
 /** the request a raw discovery editor validates against its binding */
 const validateRaw = (
   text: string,
@@ -146,21 +158,27 @@ const validateRaw = (
         },
       ];
     }
-    if (url.searchParams.get("SERVICE") !== "CSW") {
+    if ((rawParam(url, "SERVICE") ?? "").toLowerCase() !== "csw") {
       errors.push({
         field: "operation",
         code: "invalid",
         message: "SERVICE is not CSW",
       });
     }
-    if (url.searchParams.get("REQUEST") !== query.operation) {
+    if (
+      (rawParam(url, "REQUEST") ?? "").toLowerCase() !==
+      query.operation.toLowerCase()
+    ) {
       errors.push({
         field: "operation",
         code: "invalid",
         message: `REQUEST is not ${query.operation}`,
       });
     }
-    if (url.searchParams.get("VERSION") !== CSW_VERSION) {
+    if (
+      (rawParam(url, "VERSION") ?? "").toLowerCase() !==
+      CSW_VERSION.toLowerCase()
+    ) {
       errors.push({
         field: "version",
         code: "invalid",

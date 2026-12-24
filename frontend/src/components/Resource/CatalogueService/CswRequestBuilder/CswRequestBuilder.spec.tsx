@@ -335,6 +335,49 @@ describe("CswRequestBuilder", () => {
     expect(generated()).toContain("REQUEST=GetCapabilities");
   });
 
+  /** the endpoint serves a KVP request whatever case it spelled its
+   *  parameters in (OGCRequest matches the names, the dispatch canonicalizes
+   *  the REQUEST value per OGC 07-006r1, Table 65 note a), so a pasted lower
+   *  case url is no error -- only the generated request is canonical */
+  it("accepts a pasted url whose parameters are lower case", () => {
+    renderBuilder(capabilities());
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: label("rawMode") }),
+    );
+    const raw = screen.getByRole("textbox", { name: label("rawEdit") });
+    const pasted =
+      "https://catalog.example.org/csw?service=csw&request=getrecords&version=2.0.2&typenames=gmd%3AMD_Metadata&maxRecords=10";
+    fireEvent.change(raw, { target: { value: pasted } });
+
+    expect(screen.queryByText(/SERVICE is not CSW/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/REQUEST is not GetRecords/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/VERSION is not 2\.0\.2/),
+    ).not.toBeInTheDocument();
+    // the pasted text is kept verbatim: what was pasted is what is sent
+    expect(raw).toHaveValue(pasted);
+  });
+
+  /** what is case-insensitive is compared so and nothing more: a REQUEST
+   *  value that names no operation is an error in every case */
+  it("rejects a pasted url whose REQUEST names no operation, whatever its case", () => {
+    renderBuilder(capabilities());
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: label("rawMode") }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: label("rawEdit") }), {
+      target: {
+        value: "https://catalog.example.org/csw?service=csw&request=getrecordss&version=2.0.2",
+      },
+    });
+
+    expect(
+      screen.getByText(/operation: REQUEST is not GetRecords/),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the raw editor honest about its generated text", () => {
     renderBuilder(capabilities());
     fireEvent.click(

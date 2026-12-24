@@ -731,3 +731,18 @@ class CswLiveExecutionTests(TestCase):
             values = self.ask_domain("type")
         self.assertEqual(len(values["values"]), DOMAIN_VALUE_LIMIT)
         self.assertTrue(values["supported"])
+
+    def test_capabilities_the_client_cannot_read_are_reported_as_malformed(self):
+        """A stored document the client fails to interpret stays a refusal: the
+        lxml and mapping errors of the capabilities read are reported to the
+        control as a malformed service state, never as an unhandled crash."""
+        with send(self.answer()):
+            with patch(
+                "registry.ows_lib.csw.csw.CatalogueServiceClient"
+                ".advertised_domain_parameters",
+                side_effect=etree.XMLSyntaxError("unreadable capabilities"),
+            ):
+                with self.assertRaises(PreviewError) as failure:
+                    self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "malformed")
+        self.assertEqual(failure.exception.status, 422)

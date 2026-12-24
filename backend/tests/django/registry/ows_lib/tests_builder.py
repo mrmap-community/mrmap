@@ -276,6 +276,21 @@ class CswRequestAttributesTest(SimpleTestCase):
                 self.assertNotIn('attributes=',
                                  etree.tostring(root).decode())
 
+    def test_the_request_does_not_carry_the_schema_default_of_output_format(self):
+        # outputFormat belongs to the response and is no parameter of
+        # GetRecords (CSW 2.0.2, clause 10.2.3.1); the KVP binding never
+        # sends it. The XSD declares the attribute with the default
+        # "application/xml", which the skeleton builder used to apply to the
+        # built document, so the client advertised a format it neither asks
+        # for by KVP nor honours in the answer -- every GetRecords answer is
+        # XML. It is not built, whatever the schema defaults.
+        root = CSWBuilder().build_get_records(
+            type_names=('gmd:MD_Metadata',),
+            element_set='full',
+            constraint='<Filter/>', constraint_language='FILTER')
+        self.assertIsNone(root.get('outputFormat'))
+        self.assertNotIn(b'outputFormat', etree.tostring(root))
+
 
 class XSDSkeletonShapeTest(SimpleTestCase):
     """a skeleton which cannot carry the report says so instead of answering empty (#866)"""

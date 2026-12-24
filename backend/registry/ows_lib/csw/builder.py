@@ -131,6 +131,14 @@ class CSWBuilder(XSDSkeletonBuilder):
                 "startPosition": start_position,
             },
         )
+        # outputFormat belongs to the response and is no parameter of
+        # GetRecords (CSW 2.0.2, clause 10.2.3.1); the KVP binding never sends
+        # it either. The request element's XSD declares it with the default
+        # "application/xml", which the skeleton builder applies whenever the
+        # value is not given, so the document would advertise a format the
+        # client neither asks for by KVP nor honours. An explicit empty value
+        # is no escape: it would render outputFormat="".
+        root.attrib.pop("outputFormat", None)
         query = self._build_query(root, type_names)
         self._build_element_set_name(query, element_set)
 

@@ -23,7 +23,7 @@ from registry.models.metadata import MetadataContact
 from registry.models.service import CatalogueService, CatalogueServiceOperationUrl
 from registry.proxy.mixins import Http423
 from registry.views.service import CatalogueServiceViewSet, NestedWebMapServiceViewSet
-from requests.exceptions import ConnectionError, ReadTimeout
+from requests.exceptions import ConnectionError, ReadTimeout, RequestException
 from rest_framework.test import APIClient
 
 CSW_CAPABILITIES = b'''<csw:Capabilities version="2.0.2" xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
@@ -398,7 +398,15 @@ xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:xlink="http://www.w3.org/1999/x
 # The same catalogue without the advertised Post: the filter must then take the
 # KVP binding, because the binding is decided by the document, never guessed.
 POSTLESS_CAPABILITIES = LIVE_CAPABILITIES.replace(
-    '\n<ows:Post xlink:href="https://csw.example/records"/>', '')
+    b'\n<ows:Post xlink:href="https://csw.example/records"/>', b'')
+
+# The same catalogue without the advertised GetRecords operation at all: the
+# search cannot be addressed and must never leave the deployment.
+RECORDSLESS_CAPABILITIES = LIVE_CAPABILITIES.replace(
+    b'<ows:Operation name="GetRecords"><ows:DCP><ows:HTTP>\n'
+    b'<ows:Get xlink:href="https://csw.example/records"/>\n'
+    b'<ows:Post xlink:href="https://csw.example/records"/>\n'
+    b'</ows:HTTP></ows:DCP></ows:Operation>\n', b'')
 
 TEST_DATA = Path(__file__).parent.parent / "test_data" / "csw"
 POST_DOCUMENT = (TEST_DATA / "get_records_post.xml").read_bytes()
@@ -435,6 +443,17 @@ def values_answer(parameter_name, *values):
     for value in values:
         etree.SubElement(listed, f"{{{CSW}}}Value").text = value
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+
+def xml_syntax_error():
+    """A syntax error as lxml really produces it: the exception of a failed
+    parse, which is what the capabilities read raises for a broken document.
+    """
+    try:
+        etree.fromstring(b"<unreadable")
+    except etree.XMLSyntaxError as error:
+        return error
+    raise AssertionError("lxml accepted an unclosed tag")
 
 
 @override_settings(MEDIA_ROOT=TemporaryDirectory().name)
@@ -511,11 +530,30 @@ class CswLiveExecutionTests(TestCase):
         self.assertEqual(response.status_code, 200)
         sent = request.call_args[0][0]
         self.assertEqual(sent.method, "GET")
-        self.assertIsNone(sent.data)
+        # no body: ``Request`` normalizes a missing data to an empty list, so
+        # the contract is that nothing is sent, not that the attribute is None
+        self.assertFalse(sent.data)
         self.assertTrue(sent.url.startswith("https://csw.example/records"))
         params = {key.lower(): value for key, value in parse_qs(urlsplit(sent.url).query).items()}
         self.assertEqual(params["constraintlanguage"], ["FILTER"])
         self.assertIn("ogc:filter", params["constraint"][0].lower())
+
+    def test_unadvertised_records_operation_is_operation_without_request(self):
+        """Goal: a stored capabilities document which names no GetRecords
+        operation cannot address the search at all.
+        Expect: the InitialError of the operation lookup is answered as an
+        operation refusal (422) and no request ever leaves the deployment."""
+        # Arrange:
+        self.service.xml_backup_file = ContentFile(
+            RECORDSLESS_CAPABILITIES, name="csw.xml")
+        self.service.save()
+        # Act:
+        with send(self.answer()) as request:
+            response = self.get()
+        # Assert:
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(json.loads(response.content), {"error": "operation"})
+        request.assert_not_called()
 
     def test_missing_post_operation_url_is_operation(self):
         CatalogueServiceOperationUrl.objects.filter(
@@ -554,7 +592,9 @@ class CswLiveExecutionTests(TestCase):
         self.assertEqual(response.status_code, 200)
         sent = request.call_args[0][0]
         self.assertEqual(sent.method, "GET")
-        self.assertIsNone(sent.data)
+        # no body at all: ``Request`` normalizes a missing data to an empty
+        # list, so the contract of the GET binding is that it stays empty
+        self.assertFalse(sent.data)
         self.assertNotIn("Content-Type", (sent.headers or {}))
         params = {key.lower(): value for key, value in parse_qs(urlsplit(sent.url).query).items()}
         self.assertEqual(params["constraintlanguage"], ["CQL_TEXT"])
@@ -602,12 +642,12 @@ class CswLiveExecutionTests(TestCase):
 
     def test_service_without_getdomain_is_operation_without_a_request(self):
         self.service.xml_backup_file = ContentFile(POSTLESS_CAPABILITIES.replace(
-            """<ows:Operation name="GetDomain"><ows:DCP><ows:HTTP>
+            b"""<ows:Operation name="GetDomain"><ows:DCP><ows:HTTP>
 <ows:Get xlink:href="https://csw.example/domain"/>
 </ows:HTTP></ows:DCP>
 <ows:Parameter name="ParameterName"><ows:Value>type</ows:Value><ows:Value>Title</ows:Value></ows:Parameter>
 </ows:Operation>
-""", ''), name="csw.xml")
+""", b''), name="csw.xml")
         self.service.save()
         with send(DOMAIN_ANSWER) as request:
             with self.assertRaises(PreviewError) as failure:
@@ -740,9 +780,62 @@ class CswLiveExecutionTests(TestCase):
             with patch(
                 "registry.ows_lib.csw.csw.CatalogueServiceClient"
                 ".advertised_domain_parameters",
-                side_effect=etree.XMLSyntaxError("unreadable capabilities"),
+                side_effect=xml_syntax_error(),
             ):
                 with self.assertRaises(PreviewError) as failure:
                     self.ask_domain("type")
         self.assertEqual(failure.exception.code, "malformed")
         self.assertEqual(failure.exception.status, 422)
+
+    def test_domain_of_an_inactive_catalogue_is_disabled_without_request(self):
+        """Goal: the domain read of a catalogue which is not active must not
+        touch the upstream service.
+        Expect: it is refused as a disabled state (423) before any request is
+        built or sent."""
+        # Arrange:
+        self.service.is_active = False
+        self.service.save()
+        # Act:
+        with send(DOMAIN_ANSWER) as request:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        # Assert:
+        self.assertEqual(failure.exception.code, "disabled")
+        self.assertEqual(failure.exception.status, 423)
+        request.assert_not_called()
+
+    def test_domain_transport_failure_is_unavailable(self):
+        """Goal: a transport failure of the upstream domain call is a state of
+        the service, not an unhandled crash.
+        Expect: the RequestException of the bounded session is reported to the
+        control as unavailable (502)."""
+        # Arrange:
+        with patch(
+            "registry.ows_lib.csw.csw.CatalogueServiceClient.send_request",
+            side_effect=RequestException("down"),
+        ) as request:
+            # Act:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        # Assert:
+        self.assertEqual(failure.exception.code, "unavailable")
+        self.assertEqual(failure.exception.status, 502)
+        request.assert_called_once()
+
+    def test_domain_blocked_by_the_proxy_is_disabled(self):
+        """Goal: a domain call which the security proxy blocks is a disabled
+        service state, not a transport failure.
+        Expect: the Http423 raised for the blocked request is reported to the
+        control as disabled (423)."""
+        # Arrange:
+        with patch(
+            "registry.ows_lib.csw.csw.CatalogueServiceClient.send_request",
+            side_effect=Http423("blocked"),
+        ) as request:
+            # Act:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        # Assert:
+        self.assertEqual(failure.exception.code, "disabled")
+        self.assertEqual(failure.exception.status, 423)
+        request.assert_called_once()

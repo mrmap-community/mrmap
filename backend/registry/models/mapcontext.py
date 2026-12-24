@@ -173,7 +173,10 @@ class MapContext(models.Model):
         first and, after them, the legacy layers which no entry mirrors; a
         mirrored layer is not answered twice. ``request`` is the request of
         the export which builds the absolute ids; its user is the viewer the
-        per-entry service decisions are asked for. ``checker`` is that
+        per-entry service decisions are asked for. Asked without a request,
+        the caller is the trusted internal path -- a test, a script, an
+        export of a document the caller already holds -- and the document
+        answers complete, like the fixtures export it. ``checker`` is that
         viewer's shared ``ObjectPermissionChecker`` -- the caller which
         exports to a request loads the guardian grants once and passes it
         here, so the entries of one document never re-load them per row.
@@ -1037,8 +1040,15 @@ def _entry_offering_viewable(entry, offering, request, checker) -> bool:
     whose operation URLs travel in the document; they are asked over with the
     services' own view permissions, the same decision as the detail routes of
     those services and as ``MapContextLayer._ows_layer_viewable`` made for the
-    legacy layers (#1281, #1284).
+    legacy layers (#1281, #1284). Asked without a request user -- the trusted
+    internal path of the model-level export, a test or a script -- there is no
+    viewer to gate against and the offering answers complete; the view-gated
+    answer is the OWS view's, which always carries the request's user, the
+    anonymous database user among them.
     """
+    user = getattr(request, "user", None)
+    if user is None:
+        return True
     for record in (entry.layer, entry.feature_type,
                    *(operation.selection_layer
                      for operation in offering.operations.all())):
@@ -1047,7 +1057,7 @@ def _entry_offering_viewable(entry, offering, request, checker) -> bool:
             # nothing is protected on a row without a service
             continue
         if not allowed(
-                getattr(request, "user", None),
+                user,
                 f"{service._meta.app_label}.view_{service._meta.model_name}",
                 service, checker=checker):
             return False

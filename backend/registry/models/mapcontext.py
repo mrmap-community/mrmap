@@ -1129,31 +1129,50 @@ def _derived_operation_href(entry, offering, operation) -> str:
     """
     try:
         if operation.operation == int(OGCOperationEnum.GET_FEATURE_INFO):
-            selection_layer = operation.selection_layer or entry.layer
-            if selection_layer is None:
-                return ""
-            return selection_layer.get_feature_info_url(format=IMAGE_PNG)
+            return _derived_get_feature_info_href(entry, operation)
         if operation.operation == int(OGCOperationEnum.GET_MAP):
-            if entry.layer is None:
-                return ""
-            style = offering.style if offering.style_id else None
-            return entry.layer.get_map_url(format=IMAGE_PNG, style=style)
+            return _derived_get_map_href(entry, offering)
         if operation.operation == int(OGCOperationEnum.GET_FEATURE):
-            if entry.feature_type is None or entry.feature_type.service_id is None:
-                return ""
-            urls = getattr(
-                entry.feature_type.service,
-                "prefetched_get_feature_operation_url", None)
-            if urls is None:
-                urls = WebFeatureServiceOperationUrl.objects.filter(
-                    service=entry.feature_type.service,
-                    operation=int(OGCOperationEnum.GET_FEATURE),
-                    method=int(HttpMethodEnum.GET))
-            return urls[0].url if urls else ""
+            return _derived_get_feature_href(entry)
     except (LayerNotQueryable, OperationNotSupported, IndexError,
             WebMapServiceOperationUrl.DoesNotExist):
         return ""
     return ""
+
+
+def _derived_get_feature_info_href(entry, operation) -> str:
+    """The upstream GetFeatureInfo url of the operation's selection layer."""
+    selection_layer = operation.selection_layer or entry.layer
+    if selection_layer is None:
+        return ""
+    return selection_layer.get_feature_info_url(format=IMAGE_PNG)
+
+
+def _derived_get_map_href(entry, offering) -> str:
+    """The upstream GetMap url of the entry's layer with the offering's style."""
+    if entry.layer is None:
+        return ""
+    style = offering.style if offering.style_id else None
+    return entry.layer.get_map_url(format=IMAGE_PNG, style=style)
+
+
+def _derived_get_feature_href(entry) -> str:
+    """The upstream GetFeature url of the entry's feature type's service.
+
+    The answer comes from the prefetch the export view installs whenever the
+    rows are loaded for a document and falls back to the url rows themselves.
+    """
+    if entry.feature_type is None or entry.feature_type.service_id is None:
+        return ""
+    urls = getattr(
+        entry.feature_type.service,
+        "prefetched_get_feature_operation_url", None)
+    if urls is None:
+        urls = WebFeatureServiceOperationUrl.objects.filter(
+            service=entry.feature_type.service,
+            operation=int(OGCOperationEnum.GET_FEATURE),
+            method=int(HttpMethodEnum.GET))
+    return urls[0].url if urls else ""
 
 
 class MapContextOffering(models.Model):

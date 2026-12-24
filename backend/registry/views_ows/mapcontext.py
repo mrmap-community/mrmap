@@ -124,33 +124,50 @@ class OwsContextView(JSONDetailView):
         return qs
 
     def get_data(self, context):
-        map_context: MapContext = self.object
-        # the viewer's checker loads the guardian grants of the embedded
-        # services once for the whole document, so the per-entry decisions of
-        # as_ows_feature answer from the cache (#1281); the prefetched layers
-        # already carry their services, so no further fetch loads them
-        user = getattr(self.request, 'user', None)
-        checker = None
-        if user is not None and user.is_authenticated:
-            checker = ObjectPermissionChecker(user)
-            services = set()
-            for layer in map_context.map_context_layers.all():
-                for entry_layer in (layer.rendering_layer, layer.selection_layer):
-                    if entry_layer is not None and entry_layer.service_id:
-                        services.add(entry_layer.service)
-            for entry in map_context.entries.all():
-                for record in (entry.layer, entry.feature_type):
-                    if record is not None and record.service_id:
-                        services.add(record.service)
-                for offering in entry.offerings.all():
-                    for operation in offering.operations.all():
-                        selection_layer = operation.selection_layer
-                        if (selection_layer is not None
-                                and selection_layer.service_id):
-                            services.add(selection_layer.service)
-            if services:
-                checker.prefetch_perms(services)
-        return map_context.as_ows_context(request=self.request, checker=checker)
+        return self.object.as_ows_context(
+            request=self.request,
+            checker=_permission_checker(self.request, self.object))
+
+
+def _layer_permission_services(map_context):
+    """The services bound to the legacy layers of a document."""
+    for layer in map_context.map_context_layers.all():
+        for entry_layer in (layer.rendering_layer, layer.selection_layer):
+            if entry_layer is not None and entry_layer.service_id:
+                yield entry_layer.service
+
+
+def _entry_permission_services(entry):
+    """The services bound to one entry, its offerings and their operations."""
+    for record in (entry.layer, entry.feature_type):
+        if record is not None and record.service_id:
+            yield record.service
+    for offering in entry.offerings.all():
+        for operation in offering.operations.all():
+            selection_layer = operation.selection_layer
+            if (selection_layer is not None
+                    and selection_layer.service_id):
+                yield selection_layer.service
+
+
+def _permission_checker(request, map_context):
+    """The viewer's checker with the embedded services' grants prefetched.
+
+    The checker loads the guardian grants of the embedded services once for
+    the whole document, so the per-entry decisions of ``as_ows_feature``
+    answer from the cache (#1281); the prefetched rows already carry their
+    services, so no further fetch loads them.
+    """
+    user = getattr(request, 'user', None)
+    if user is None or not user.is_authenticated:
+        return None
+    checker = ObjectPermissionChecker(user)
+    services = set(_layer_permission_services(map_context))
+    for entry in map_context.entries.all():
+        services.update(_entry_permission_services(entry))
+    if services:
+        checker.prefetch_perms(services)
+    return checker
 
 
 class OwsContextIdentifierView(OwsContextView):

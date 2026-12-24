@@ -218,7 +218,7 @@ class MapContext(models.Model):
         profiles = [
             "http://www.opengis.net/spec/owc-geojson/1.0/req/core"]
         profiles.extend(sorted({
-            offering.offering_type_token
+            offering['code']
             for feature in features
             for offering in feature['properties'].get('offerings', [])}))
 

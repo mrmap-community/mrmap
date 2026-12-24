@@ -18,7 +18,6 @@ from functools import cache
 from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from django.db.models import Manager as _UnmanagedManager
 from django.test import TransactionTestCase
 
 from mptt2.models import Tree
@@ -60,11 +59,9 @@ def entry_model():
     Returns:
         type: ``MapContextEntry`` as the schema of ``MIGRATE_TO`` knows it
     """
-    model = (MigrationExecutor(connection)
-             .loader.project_state(tuple(MIGRATE_TO))
-             .apps.get_model('registry', 'MapContextEntry'))
-    model.objects = _UnmanagedManager()
-    return model
+    return (MigrationExecutor(connection)
+            .loader.project_state(tuple(MIGRATE_TO))
+            .apps.get_model('registry', 'MapContextEntry'))
 
 
 def history_shape(records):

@@ -209,7 +209,6 @@ MIDDLEWARE = [
     # which is the kind of hygiene which reads as configured and is not.
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",
-    "system.logging.middleware.LogSlowRequestsMiddleware",
 ]
 
 TEMPLATE_LOADERS = "django.template.loaders.app_directories.Loader"
@@ -1686,11 +1685,6 @@ else:
     # without the sink every structured record of this process is console-only,
     # which is only acceptable when the deployment asked for it
     warn_without_syslog(SYSLOG_HOST, SYSLOG_PORT)
-
-# the request duration in ms which is worth a "Slow Request Detected" record; the
-# middleware of system/logging/middleware.py reads it while it builds itself
-LOG_LONG_RUNNING_REQUEST_THRESHOLD_MS = int(
-    os.getenv("MRMAP_SLOW_REQUEST_THRESHOLD_MS", "400"))
 
 # the records which the syslog handler formats and which carry detail beyond
 # their code position leave a json dump with that detail below the media root,

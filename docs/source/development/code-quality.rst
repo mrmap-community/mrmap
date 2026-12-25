@@ -266,7 +266,8 @@ The ``Vulnerability monitoring`` workflow runs on ``develop`` and for manual dis
 It scans the latest stable published backend and frontend digests, the external images in
 the stable release Compose configuration (including optional profiles), and both npm lockfiles
 under ``frontend/``. Stable image scans use ``linux/amd64`` archives and do not execute the
-image or mount the Docker socket. Dependency findings use the separate
+image or mount the Docker socket. Each image scan is followed by one advisory native-binary
+pass, described below. Dependency findings use the separate
 ``trivy-develop-dependencies`` category.
 
 The workflow uploads SARIF to GitHub Code Scanning only after the complete Trivy command
@@ -331,9 +332,65 @@ findings to one LOW (verified with the workflow's pinned Trivy); the
 ``vuln-expires`` marker in the Dockerfile retires the replacement once
 upstream ships a fixed build.
 
+Native binary lane (Early Light)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Trivy decides from package inventories, which leaves one class of code in the first-party
+images undecided: a native shared library bundled into a wheel (``pillow.libs/libbrotli*.so``)
+is not an OS or Python package any package list names. The benchmark in
+:doc:`security-scanner-benchmark` measured the candidates for exactly that class and selected
+Early Light (``ghcr.io/defectdojo/earlylight``) as the one complement to Trivy. The lane is
+advisory: it complements the Trivy backbone and never replaces it, and it is not a release gate.
+
+``scripts/vuln_native_scan.py`` owns the whole lane: the pinned scanner image and its
+verification, the container call, the verdict, the SARIF, the retained evidence and the exact
+workflow wiring. The pin is authoritative in that file alone, and the same tag and digests are
+recorded in the benchmark evidence, so the decision and the code that acts on it cannot drift.
+The image is pulled by digest and verified with ``gh attestation verify`` against the Sigstore
+attestation of the ``v0.7.1`` release before a scan starts; a failed verification is a scan
+failure, never a scan that ran anyway.
+
+The container runs as it does for the Trivy lane: the ``docker save`` archive of the already
+scanned image is mounted read-only, the report directory is the only writable mount, the
+network is disabled, the scan runs as a user with no access to the Docker socket, and nothing
+from the scanned image is ever executed. The scanner's own report decides the verdict; the
+script maps a settled scan to ``clean``, ``findings``, ``unknown`` (a target the scanner could
+not settle) or ``failure`` (it could not run). Only ``clean`` and ``findings`` publish SARIF,
+under the separate driver ``Early Light`` and the upload category ``earlylight-<category>``,
+so this lane can neither open nor close a Trivy alert: GitHub identifies code scanning alerts
+by tool and upload category, and an empty upload from a lane that failed would silently close
+the previous day's alerts. An ``unknown`` or ``failed`` scan writes no SARIF at all, records
+the state in the job summary and keeps the job green, because a red daily schedule would stop
+the triage trigger; the retained ``native-scan.json`` and the summary carry the reason.
+
+Each scan retains the scanner's JSON report, the SARIF, the scan record (verdict, gaps,
+scanner version, database and signature freshness, attestation result) and a per-image summary.
+The offline suite ``python3 scripts/test_vuln_native_scan.py`` covers the verdict mapping, the
+SARIF, the wiring and the alert-classification interaction without a container runtime.
+
+Coverage that the lane does not provide, and never claims: statically linked or fully stripped
+binaries, and any verdict that needs a distribution vulnerability database, which this scanner
+does not carry. Findings are knowledge-snapshot based, so a finding may lag a disclosure. The
+cost is bounded and deliberate: one extra bounded container per image matrix entry, no volume
+mounts, no network, and it reuses the archive the Trivy lane already exported instead of
+saving the image twice.
+
+The lane is not wired into ``.github`` by an agent: ``.github`` is maintainer-owned, and the
+benchmark page leaves "may an advisory lane join the monitoring workflow" as an open maintainer
+decision. The script emits the exact wiring instead, and CI checks it in place without writing:
+
+.. code-block:: console
+
+   python3 scripts/vuln_native_scan.py workflow-patch           # print the patch to apply
+   python3 scripts/vuln_native_scan.py workflow-patch --check   # fail if it is not applied
+
+Until the patch is applied, ``--check`` reports the lane as unwired. Reverting is the mirror
+image: drop the ``Early Light native binary scan`` step (or revert the hunks of that patch),
+which retires the lane without touching the Trivy backbone; the ``earlylight-*`` categories
+then stop uploading and their alerts stay open until a maintainer retires them deliberately.
+
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
 The maintainer's 2026-12-10 verification used the actual GitHub REST API alert and
 instance exports on ``refs/heads/develop`` and the retained reports from
 `monitoring run 48522677645 <https://github.com/mrmap-community/mrmap/actions/runs/48522677645>`_.

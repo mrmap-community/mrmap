@@ -46,8 +46,13 @@ OFFLINE BY DESIGN
 container through an injected runner, so scripts/test_vuln_native_scan.py
 checks the whole policy without Docker, without network and without ever
 running the scanner. The workflow wiring lives here too: `.github` is
-maintainer-owned, so `workflow-patch` prints the exact patch and `--check`
-reports whether it is applied.
+maintainer-owned, so `workflow-patch` prints the exact patch. `--check` is
+the fail-closed CI contract: a lane that is applied and wrong exits 1, and a
+lane that is not applied exits 1 as well unless the committed holdback window
+scripts/native_lane_holdback.json is present, complete and not expired. The
+window - not silence - is what holds the lane back while the benchmark rows
+C4 and C6 of #1971 are open, and a maintainer deletes it in the same change
+that applies the patch.
 
 Usage:
   scripts/vuln_native_scan.py command --archive PATH [--out DIR] [--platform OS/ARCH]
@@ -57,6 +62,7 @@ Usage:
 """
 
 import argparse
+import datetime
 import difflib
 import hashlib
 import json
@@ -67,6 +73,13 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / '.github' / 'workflows' / 'vulnerability-monitoring.yml'
+
+# The committed permission to keep the lane unwired while the benchmark gates
+# of #1971 are open. An unwired lane without this window is a failing check,
+# so "not applied" can never read green by accident; a wired lane with the
+# window still committed is stale and fails too.
+HOLDBACK = REPO_ROOT / 'scripts' / 'native_lane_holdback.json'
+NOT_WIRED = 'the native lane is not wired into the workflow yet'
 
 # The one authoritative pin for the native scanner. The workflow reaches the
 # image only through this file, so the digest cannot drift between the lane and
@@ -111,16 +124,20 @@ SUMMARY_MD = 'summary.md'
 
 # -- the container call -----------------------------------------------------
 
-def scanner_command(archive, out_dir, detectors=DETECTORS, platform=None, image=None):
+def scanner_command(archive, out_dir, detectors=DETECTORS, platform=None, image=None,
+                    user=None):
     """The argv that runs one scan: read-only inputs, no socket, no execution.
 
     The archive directory is mounted read-only at /scan and the report
     directory writable at /out. The scanned image is never started, and the
-    only container that runs is the pinned scanner itself.
+    only container that runs is the pinned scanner itself. The container runs
+    as the invoking uid, so the report directory stays private to the job
+    (0o700) instead of being opened to every co-tenant of the runner.
     """
     archive, out_dir = Path(archive), Path(out_dir)
     cmd = ['docker', 'run', '--rm', '--network', 'none', '--label',
-           'run.owner=mrmap-vulnerability-monitoring']
+           'run.owner=mrmap-vulnerability-monitoring',
+           '--user', user or f'{os.getuid()}:{os.getgid()}']
     if platform:
         cmd += ['--platform', platform]
     cmd += [
@@ -233,7 +250,11 @@ def classify(report, exit_code, scan_error=None, expected_platform=None):
       failure   the scan did not finish, or its input cannot be trusted
 
     Only the first two upload, because GitHub closes the alerts of a category
-    that re-uploads and a scan that never ran may not look like a clean.
+    that re-uploads and a scan that never ran may not look like a clean. A
+    broken target (its own `error` or `incomplete`) may never settle a
+    verdict: it can neither produce a clean nor hide a proven vulnerable
+    finding a partial read did confirm, which is why a confirmed detection on
+    it still alerts while a broken target without one is a failure.
     """
     state = {
         'status': FAILURE,
@@ -287,7 +308,6 @@ def classify(report, exit_code, scan_error=None, expected_platform=None):
     settled = []
     for target in targets:
         name = str(target.get('target') or 'the scanned archive')
-        broken = bool(target.get('error')) or bool(target.get('incomplete'))
         if target.get('error'):
             reasons.append(f'{name}: {target["error"]}')
         if target.get('incomplete'):
@@ -302,7 +322,6 @@ def classify(report, exit_code, scan_error=None, expected_platform=None):
             # one says nothing about what deployment runs.
             reasons.append(f'{name}: scanned {platform}, not the {expected_platform} '
                            'the matrix selected')
-            broken = True
             continue
         settled.append(target)
         state['target'] = {
@@ -591,12 +610,17 @@ JOB_TIMEOUT = ('    timeout-minutes: 25\n', '    timeout-minutes: 35\n')
 STEP_TIMEOUT_MINUTES = 12
 
 TEMP = '${{ runner.temp }}'
+# The attestation gate calls the GitHub API through `gh`, which refuses to work
+# in a workflow run without a token; the Trivy signature step sets the same one.
+GITHUB_TOKEN = '${{ github.token }}'
 NATIVE_ARTIFACT = f'{CATEGORY_PREFIX}-{MATRIX_CATEGORY}'
 NATIVE_STEPS = f'''      - name: Scan bundled native libraries
         id: native
         if: always() && steps.scan.outcome == 'success'
           && (env.KIND == 'image' || env.KIND == 'wrapper')
         timeout-minutes: {STEP_TIMEOUT_MINUTES}
+        env:
+          GH_TOKEN: {GITHUB_TOKEN}
         run: |
           set -euo pipefail
           native="{TEMP}/trivy-scan/native"
@@ -609,7 +633,7 @@ NATIVE_STEPS = f'''      - name: Scan bundled native libraries
           rm -f "{TEMP}/trivy-scan/image.tar"
 
       - name: Retain native scan evidence
-        if: always() && steps.native.outcome != ''
+        if: always() && steps.native.outcome != '' && steps.native.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: {NATIVE_ARTIFACT}
@@ -655,11 +679,14 @@ def patch(original=None):
 
 
 def check(text):
-    """What the wiring must guarantee. Every failure is a sentence to print."""
+    """What the wiring must guarantee. Every failure is a sentence to print.
+
+    Pure over the workflow text; `--check` adds the holdback-window contract
+    around it (see main), because that is state outside the workflow.
+    """
     problems = []
     if NATIVE_ARTIFACT not in text:
-        return ['the native lane is not wired into the workflow yet '
-                '(apply: scripts/vuln_native_scan.py workflow-patch)']
+        return [NOT_WIRED + ' (apply: scripts/vuln_native_scan.py workflow-patch)']
     for needle, why in [
             (f'name: {NATIVE_ARTIFACT}',
              'the native evidence is not retained under its own artifact name'),
@@ -689,6 +716,43 @@ def check(text):
     return problems
 
 
+def holdback_status(today=None):
+    """(state, detail) of the committed window that may keep the lane unwired.
+
+    'absent' (no file), 'active' (detail is the expiry date) or 'invalid'
+    (detail is the sentence to print). Everything unreadable, incomplete,
+    misattributed or expired is invalid: only a complete window for #1971 with
+    a future expiry reads as permission, so the window must be maintained,
+    not merely tolerated.
+    """
+    if not HOLDBACK.is_file():
+        return 'absent', ''
+    try:
+        record = json.loads(HOLDBACK.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return 'invalid', f'{HOLDBACK.name} is not readable JSON'
+    if not isinstance(record, dict):
+        return 'invalid', f'{HOLDBACK.name} is not a JSON object'
+    if record.get('issue') != '#1971':
+        return 'invalid', (f'{HOLDBACK.name} must name the issue it holds the '
+                           'lane back for (#1971)')
+    blocked = record.get('blocked_on')
+    if (not isinstance(blocked, list) or not blocked
+            or not all(isinstance(b, str) and b.strip() for b in blocked)):
+        return 'invalid', f'{HOLDBACK.name} must list the open gates it waits for'
+    if not str(record.get('removal_condition') or '').strip():
+        return 'invalid', f'{HOLDBACK.name} must say in which change it is deleted'
+    try:
+        expires = datetime.date.fromisoformat(str(record.get('expires')))
+    except (TypeError, ValueError):
+        return 'invalid', f'{HOLDBACK.name} carries no ISO expiry date'
+    if expires < (today or datetime.date.today()):
+        return 'invalid', (f'the holdback window in {HOLDBACK.name} expired on {expires}; '
+                           'apply the native lane now (workflow-patch | git apply) '
+                           'or record why the gates are still open')
+    return 'active', expires
+
+
 # -- the entry point --------------------------------------------------------
 
 def _write(path, text):
@@ -701,9 +765,10 @@ def scan(category, archive, out_dir, target, kind='image', platform='linux/amd64
     """Run one lane and write what the workflow retains. Returns the state."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    # The container runs as an unprivileged uid; the report directory is the only
-    # thing it may write and only this job ever reads it.
-    os.chmod(out, 0o777)
+    # The scanner container runs as this job's uid (--user in scanner_command),
+    # so only that uid needs to write here. The report directory feeds the
+    # SARIF uploaded to code scanning, so it is never opened to group or other.
+    os.chmod(out, 0o700)
     for name in (REPORT_SARIF, REPORT_JSON, SCAN_JSON, SUMMARY_MD):
         (out / name).unlink(missing_ok=True)
 
@@ -802,7 +867,8 @@ def main(argv=None, run=subprocess.run):
     wiring = commands.add_parser('workflow-patch',
                                  help='print, or check, the .github wiring for this lane')
     wiring.add_argument('--check', action='store_true',
-                        help='report whether the wiring is applied instead of printing it')
+                        help='exit 1 unless the wiring is applied and exact, or the '
+                             'committed holdback window still approves it being unwired')
 
     args = parser.parse_args(argv)
     if args.command == 'command':
@@ -817,11 +883,22 @@ def main(argv=None, run=subprocess.run):
     text = WORKFLOW.read_text(encoding='utf-8')
     if args.check:
         problems = check(text)
+        if problems and problems[0].startswith(NOT_WIRED):
+            state, detail = holdback_status()
+            if state == 'active':
+                print(f'check: the native lane is held back until {detail} (#1971); '
+                      f'apply `workflow-patch | git apply` and delete {HOLDBACK.name} '
+                      'in the same change')
+                return 0
+            problems = [detail if state == 'invalid' else
+                        f'{NOT_WIRED} and {HOLDBACK.name} does not approve it '
+                        '(apply the lane or commit the holdback window)']
+        elif HOLDBACK.is_file():
+            problems = problems + [f'{HOLDBACK.name} is stale: the lane is wired, '
+                                   'delete the holdback window in this change']
         for problem in problems:
             print(f'check: {problem}')
-        # Not yet applied is the state of this repository, not a failure; a lane
-        # that is applied and wrong is one.
-        return 1 if problems and not problems[0].startswith('the native lane is not wired') else 0
+        return 1 if problems else 0
     sys.stdout.write(patch(text))
     return 0
 

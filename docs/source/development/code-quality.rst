@@ -351,9 +351,10 @@ attestation of the ``v0.7.1`` release before a scan starts; a failed verificatio
 failure, never a scan that ran anyway.
 
 The container runs as it does for the Trivy lane: the ``docker save`` archive of the already
-scanned image is mounted read-only, the report directory is the only writable mount, the
-network is disabled, the scan runs as a user with no access to the Docker socket, and nothing
-from the scanned image is ever executed. The scanner's own report decides the verdict; the
+scanned image is mounted read-only, the report directory (mode ``0700``) is the only writable
+mount, the network is disabled, the container runs as the job's own uid — never as root, never
+with access to the Docker socket — and nothing from the scanned image is ever executed. The
+scanner's own report decides the verdict; the
 script maps a settled scan to ``clean``, ``findings``, ``unknown`` (a target the scanner could
 not settle) or ``failure`` (it could not run). Only ``clean`` and ``findings`` publish SARIF,
 under the separate driver ``Early Light`` and the upload category ``earlylight-<category>``,
@@ -382,12 +383,21 @@ decision. The script emits the exact wiring instead, and CI checks it in place w
 .. code-block:: console
 
    python3 scripts/vuln_native_scan.py workflow-patch           # print the patch to apply
-   python3 scripts/vuln_native_scan.py workflow-patch --check   # fail if it is not applied
+   python3 scripts/vuln_native_scan.py workflow-patch --check   # fail unless wired, or held back
 
-Until the patch is applied, ``--check`` reports the lane as unwired. Reverting is the mirror
-image: drop the ``Early Light native binary scan`` step (or revert the hunks of that patch),
-which retires the lane without touching the Trivy backbone; the ``earlylight-*`` categories
-then stop uploading and their alerts stay open until a maintainer retires them deliberately.
+``--check`` is fail-closed, so "not wired" can never read green by silence: a workflow that
+carries the lane but deviates from the script's template in any checked way exits 1, and a
+workflow without the lane exits 1 too unless the committed holdback window
+``scripts/native_lane_holdback.json`` is present, complete (issue, open gates, removal
+condition, ISO expiry) and not expired. The window — not silence — is what keeps the lane out
+of the protected workflow while the Early Light rows C4 and C6 of
+:doc:`security-scanner-benchmark` are ``not_run``; a malformed, misattributed or expired window
+fails the check like any other unwired state, and a lane that is applied with the window still
+committed fails as stale. A maintainer applies the patch and deletes the window in the same
+change. Reverting is the mirror image: drop the ``Early Light native binary scan`` step (or
+revert the hunks of that patch), which retires the lane without touching the Trivy backbone;
+the ``earlylight-*`` categories then stop uploading and their alerts stay open until a
+maintainer retires them deliberately.
 
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

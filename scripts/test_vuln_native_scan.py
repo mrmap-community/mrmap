@@ -13,8 +13,10 @@ with the numeric `severity`, targets with `skipped` entries carrying
 `excluded`/`detector_failed`, and findings whose own `severity` is a word.
 """
 
+import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -213,13 +215,29 @@ class PinnedScannerTests(unittest.TestCase):
         self.assertEqual(lane.CATEGORY_PREFIX, 'earlylight')
         self.assertNotEqual(lane.CATEGORY_PREFIX, 'trivy')
 
-    def test_the_workflow_is_not_yet_patched_by_this_agent(self):
-        # .github is maintainer-owned: the lane ships as a printed patch, so
-        # the checked-in workflow must not carry the lane yet. If a
-        # maintainer applies the patch, this test flips and the wiring tests
-        # below take over through check().
+    def test_the_holdback_window_matches_the_open_benchmark_rows(self):
+        # "Not wired" may only read green through the committed window; it
+        # must exist, be valid today, and name exactly the early light rows
+        # the benchmark evidence still leaves not_run. If a maintainer
+        # applies the patch and deletes the window, this retires with the
+        # wiring tests below taking over through check().
         if lane.NATIVE_ARTIFACT in WORKFLOW.read_text(encoding='utf-8'):
-            self.assertEqual(lane.check(WORKFLOW.read_text(encoding='utf-8')), [])
+            self.skipTest('the lane is wired into .github; the window is gone by design')
+        self.assertTrue(lane.HOLDBACK.is_file(),
+                        'an unwired lane needs the committed holdback window')
+        state, detail = lane.holdback_status()
+        self.assertEqual(state, 'active', f'the committed window is unusable: {detail}')
+        record = json.loads(lane.HOLDBACK.read_text(encoding='utf-8'))
+        self.assertEqual(record['issue'], '#1971')
+        self.assertIn('workflow-patch', record['removal_condition'])
+        evidence = json.loads(EVIDENCE.read_text(encoding='utf-8'))
+        open_rows = {row['id'] for row in evidence['cases']
+                     if row['tool'] == 'earlylight' and row['verdict'] == 'not_run'}
+        named = set()
+        for gate in record['blocked_on']:
+            named.update(re.findall(r'\bC\d+\b', gate))
+        self.assertEqual(named, open_rows,
+                         'the window must name exactly the open early light rows')
 
 
 class ContainerCallTests(unittest.TestCase):
@@ -235,6 +253,14 @@ class ContainerCallTests(unittest.TestCase):
         # The writable mount is the report directory, never the scanned archive.
         self.assertTrue(all('readonly' in part for part in self.cmd
                             if part.startswith('type=bind') and 'dst=/scan' in part))
+
+    def test_the_container_runs_as_the_invoking_job_user(self):
+        # The report directory is private (0o700) and the container writes it
+        # as the same uid, never as root.
+        self.assertEqual(self.cmd[self.cmd.index('--user') + 1],
+                         f'{os.getuid()}:{os.getgid()}')
+        cmd = lane.scanner_command('/tmp/job/image.tar', '/tmp/job/out', user='1001:1001')
+        self.assertEqual(cmd[cmd.index('--user') + 1], '1001:1001')
 
     def test_no_docker_socket_no_privilege_no_host_filesystem(self):
         for forbidden in ('/var/run/docker.sock', '--privileged', '--pid',
@@ -426,6 +452,18 @@ class ClassificationTests(unittest.TestCase):
             state = self.classify(report_body(targets=[target_info(**over)]))
             self.assertEqual(state['status'], lane.FAILURE)
             self.assertFalse(state['upload'])
+
+    def test_a_broken_target_cannot_hide_a_confirmed_finding(self):
+        # The target-level `error` says the scan was not settled; it must not
+        # outweigh a proven vulnerable finding the partial read did confirm.
+        # This pins the verdict the removed `broken` variable used to leave
+        # implicit: findings win, and the error still reaches the reasons.
+        state = self.classify(report_body(targets=[target_info(
+            findings=[vulnerable()], error='archive is corrupt', incomplete=True)]))
+        self.assertEqual(state['status'], lane.FINDINGS)
+        self.assertTrue(state['upload'])
+        self.assertEqual(state['counts']['vulnerable'], 1)
+        self.assertIn('archive is corrupt', '; '.join(state['reasons']))
 
     def test_a_problem_line_keeps_the_verdict_at_unknown(self):
         state = self.classify(report_body(problems=['layer 3: no such file']))
@@ -815,10 +853,12 @@ class LaneRunTests(unittest.TestCase):
         self.assertEqual(state['status'], lane.FAILURE)
         self.assertIn('could not start', '; '.join(state['reasons']))
 
-    def test_the_report_directory_is_opened_to_the_scanner_user(self):
-        # The container runs unprivileged and may write only this directory.
+    def test_the_report_directory_stays_private_to_the_job(self):
+        # The scanner container runs as the invoking job uid (--user in
+        # scanner_command), so the directory feeding the SARIF never needs to
+        # be open to group or other; 0o777 was a reviewed finding.
         self.harness.scan()
-        self.assertEqual(os.stat(self.harness.out).st_mode & 0o777, 0o777)
+        self.assertEqual(os.stat(self.harness.out).st_mode & 0o777, 0o700)
 
     def test_the_lane_never_fails_the_daily_job_whatever_it_decides(self):
         for body, exit_code in ((CLEAN, 0), (FINDINGS, 0),
@@ -891,15 +931,18 @@ class WiringTests(unittest.TestCase):
         self.original = WORKFLOW.read_text(encoding='utf-8')
         self.patched = lane.patched(self.original)
 
-    def test_the_lane_is_not_applied_to_the_protected_workflow(self):
-        # .github is maintainer-owned. The patch is printed, never applied
-        # here; the checked-in workflow carries Trivy only.
+    def test_the_protected_workflow_carries_trivy_and_early_light_once_applied(self):
+        # .github is maintainer-owned. The checked-in workflow always carries
+        # the Trivy backbone; it carries the native lane only after a
+        # maintainer applies the printed patch, and check() then pins the
+        # wiring to this script's exact template.
         self.assertIn('category: trivy-${{ matrix.category }}', self.original)
-        self.assertNotIn('earlylight', self.original)
-        self.assertEqual(
-            lane.check(self.original),
-            ['the native lane is not wired into the workflow yet '
-             '(apply: scripts/vuln_native_scan.py workflow-patch)'])
+        if lane.NATIVE_ARTIFACT in self.original:
+            self.assertEqual(lane.check(self.original), [])
+        else:
+            self.assertEqual(lane.check(self.original),
+                             [lane.NOT_WIRED + ' (apply: scripts/vuln_native_scan.py '
+                              'workflow-patch)'])
 
     def test_the_patch_keeps_the_trivy_lane_and_adds_the_native_one(self):
         self.assertIn('category: trivy-${{ matrix.category }}', self.patched)
@@ -977,10 +1020,41 @@ class WiringTests(unittest.TestCase):
             problems = lane.check(tamper(self.patched))
             self.assertIn(needle, '\n'.join(problems))
 
-    def test_the_not_yet_applied_state_is_not_a_failing_check(self):
-        # The lane is advisory also about its own wiring: this repository's
-        # state is "patch not applied", which must stay green for the tooling
-        # check; a maintainer applies the patch, CI checks it stays right.
+    def test_the_scan_step_carries_a_token_for_the_attestation_gate(self):
+        # `gh attestation verify --repo DefectDojo/earlylight` calls the
+        # GitHub API and refuses to work without a token, so the gate would
+        # only ever report failure. The Trivy signature step is the analogue
+        # and sets exactly this one.
+        self.assertIn('GH_TOKEN: ${{ github.token }}', self.original)
+        block = self.patched.split(
+            '      - name: Scan bundled native libraries\n', 1)[1]
+        block = block.split('      - name: ', 1)[0]
+        self.assertIn('GH_TOKEN: ' + lane.GITHUB_TOKEN, block)
+        # A step-level env block, not a line buried in the run script.
+        self.assertLess(block.index('        env:'), block.index('        run: |'))
+
+    def test_the_retain_step_excludes_both_outcomes_the_trivy_analogue_excludes(self):
+        # Trivy's retain step runs for every outcome except '' (never ran) and
+        # 'skipped'; the native retain must not diverge, or a scan that never
+        # ran would still open an evidence step.
+        retain = self.patched.split(
+            '      - name: Retain native scan evidence\n', 1)[1]
+        native_if = retain.splitlines()[0].split(': ', 1)[1]
+        trivy_if = re.search(r'- name: Retain scan evidence\n        if: (.+)',
+                             self.original).group(1)
+        self.assertIn("steps.native.outcome != ''", native_if)
+        self.assertIn("steps.native.outcome != 'skipped'", native_if)
+
+        def conditions(text):
+            return sorted(set(re.findall(
+                r"steps\.\w+\.outcome != '[^']*'|always\(\)", text)))
+        self.assertEqual(conditions(native_if.replace('steps.native.', 'steps.scan.')),
+                         conditions(trivy_if))
+
+    def test_the_committed_repository_passes_its_own_wiring_check(self):
+        # The CI gate itself: this repository may only read green as either a
+        # wired lane that check() accepts or an unwired one the committed
+        # holdback window still approves. Nothing else.
         self.assertEqual(lane.main(['workflow-patch', '--check'],
                                    run=lambda *a, **k: completed(0)), 0)
 
@@ -1014,6 +1088,78 @@ class WiringTests(unittest.TestCase):
         self.assertIn("env.KIND == 'image'", native[0]['if'])
         self.assertIn("env.KIND == 'wrapper'", native[0]['if'])
         self.assertEqual(native[0]['timeout'], str(lane.STEP_TIMEOUT_MINUTES))
+
+
+class HoldbackWindowTests(unittest.TestCase):
+    """`--check` is fail-closed: only a valid unexpired window excuses an
+    unwired lane, and a wired lane makes the window stale."""
+
+    ACTIVE = json.dumps({
+        'issue': '#1971',
+        'blocked_on': ['C4 is not_run', 'C6 is not_run'],
+        'removal_condition': 'delete when the lane is applied',
+        'expires': '2099-01-01'})
+
+    def setUp(self):
+        self.original = WORKFLOW.read_text(encoding='utf-8')
+        self.patched = lane.patched(self.original)
+        self._workflow, self._holdback = lane.WORKFLOW, lane.HOLDBACK
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(setattr, lane, 'WORKFLOW', self._workflow)
+        self.addCleanup(setattr, lane, 'HOLDBACK', self._holdback)
+
+    def fake_files(self, workflow_text=None, marker=None):
+        if workflow_text is not None:
+            workflow = Path(self.temp.name) / 'workflow.yml'
+            workflow.write_text(workflow_text, encoding='utf-8')
+            lane.WORKFLOW = workflow
+        holdback = Path(self.temp.name) / f'holdback-{len(os.listdir(self.temp.name))}.json'
+        if marker is not None:
+            holdback.write_text(marker, encoding='utf-8')
+        lane.HOLDBACK = holdback
+        return holdback
+
+    def test_an_unwired_lane_without_a_window_is_a_failing_check(self):
+        # The reviewed bug: unwired must never read green by silence.
+        self.fake_files(self.original, None)
+        self.assertEqual(lane.main(['workflow-patch', '--check'],
+                                   run=lambda *a, **k: completed(0)), 1)
+
+    def test_an_unwired_lane_holds_inside_a_valid_window(self):
+        self.fake_files(self.original, self.ACTIVE)
+        self.assertEqual(lane.main(['workflow-patch', '--check'],
+                                   run=lambda *a, **k: completed(0)), 0)
+
+    def test_a_wired_lane_makes_the_window_stale(self):
+        self.fake_files(self.patched, self.ACTIVE)
+        self.assertEqual(lane.main(['workflow-patch', '--check'],
+                                   run=lambda *a, **k: completed(0)), 1)
+        self.fake_files(self.patched, None)
+        self.assertEqual(lane.main(['workflow-patch', '--check'],
+                                   run=lambda *a, **k: completed(0)), 0)
+
+    def test_only_a_complete_future_window_for_the_right_issue_is_permission(self):
+        self.assertEqual(self.status(None), ('absent', ''))
+        self.assertEqual(self.status(self.ACTIVE)[0], 'active')
+        for malformed in ('{not json',
+                          self.ACTIVE.replace('#1971', '#1999'),
+                          self.ACTIVE.replace('"C4 is not_run", "C6 is not_run"', ''),
+                          self.ACTIVE.replace('removal_condition', 'gone'),
+                          self.ACTIVE.replace('"2099-01-01"', '"someday"'),
+                          self.ACTIVE.replace('"2099-01-01"', 'null')):
+            self.assertEqual(self.status(malformed)[0], 'invalid', malformed[:40])
+
+    def test_the_window_stops_being_permission_the_day_it_expires(self):
+        day = datetime.date
+        self.assertEqual(self.status(self.ACTIVE, today=day(2099, 1, 1))[0], 'active')
+        state, detail = self.status(self.ACTIVE, today=day(2099, 1, 2))
+        self.assertEqual(state, 'invalid')
+        self.assertIn('expired on 2099-01-01', detail)
+
+    def status(self, marker, today=None):
+        self.fake_files(None, marker)
+        return lane.holdback_status(today)
 
 
 class TriageInteractionTests(unittest.TestCase):

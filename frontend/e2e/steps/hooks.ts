@@ -21,6 +21,7 @@ const { Before, After } = createBdd(test);
 // scenario only see the calls that scenario made.
 Before(async ({ world }) => {
   world.resetResponses();
+  world.resetGeoJsonErrors();
 });
 
 // Deterministic cleanup of the records a scenario created in the browser

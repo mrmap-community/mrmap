@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import vuln_native_scan as lane  # noqa: E402
 import vuln_triage as triage  # noqa: E402
+import workflow_steps  # noqa: E402  (same directory, same stdlib-only rule)
 
 REPO = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO / '.github' / 'workflows' / 'vulnerability-monitoring.yml'
@@ -836,6 +837,53 @@ class LaneRunTests(unittest.TestCase):
         self.assertEqual(state['status'], lane.CLEAN)
 
 
+def step_fields(text, job):
+    """The name, `if:`, `uses:` and timeout of every step of a job, in order.
+
+    :mod:`workflow_steps` reads job blocks and ``run:`` scripts; the step-level
+    ``if:``, ``uses:`` and ``timeout-minutes:`` are what the native lane's
+    gates and the pinned actions live on, so they are read here under the rule
+    that module exists for: PyYAML is no stdlib dependency and GitHub CI runs
+    this suite on a bare ubuntu-latest, where importing it would report a
+    failure of the workflow rather than the absence of a parser.
+
+    Only the step's own key column (8, the item dash at 6) is read, so the
+    `name:` a `with:` block passes to an action is never mistaken for the
+    step's name, and lines inside a `run:` block are never keys at all.
+    """
+    steps = []
+    step = None
+    open_field = None
+    for line in workflow_steps.job_block(text, job).splitlines():
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(' '))
+        if indent == 6 and stripped.startswith('- '):
+            if step is not None:
+                steps.append(step)
+            step = {'name': None, 'if': None, 'uses': None, 'timeout': None}
+            open_field = None
+            stripped, indent = stripped[2:], 8
+        if step is None:
+            continue
+        if indent == 8:
+            key, sep, value = stripped.partition(': ')
+            field = {'name': 'name', 'if': 'if', 'uses': 'uses',
+                     'timeout-minutes': 'timeout'}.get(key)
+            if sep and field is not None:
+                step[field] = value
+                # A plain scalar may continue on the next, deeper-indented
+                # lines; a block scalar (`run: |`) or an empty opener never
+                # does, and anything they contain is not a key of the step.
+                open_field = field if value and value[0] not in '|>' else None
+            else:
+                open_field = None
+        elif indent > 8 and open_field is not None:
+            step[open_field] += ' ' + stripped
+    if step is not None:
+        steps.append(step)
+    return steps
+
+
 class WiringTests(unittest.TestCase):
     """The lane lives in this script; .github only ever carries its output."""
 
@@ -937,35 +985,35 @@ class WiringTests(unittest.TestCase):
                                    run=lambda *a, **k: completed(0)), 0)
 
     def test_the_patch_is_applicable_and_the_result_is_still_a_valid_workflow(self):
-        import yaml
         text = lane.patch(self.original)
         self.assertTrue(text.startswith('---'))
         # Four hunks: the job timeout, the two archive removals, the lane.
         self.assertEqual(text.count('@@'), 8)
-        # Apply by hand (the patch is a plain unified diff) and reparse.
+        # Apply by hand (the patch is a plain unified diff) and re-read.
         self.assertEqual(lane.patched(self.original), self.patched)
-        document = yaml.safe_load(self.patched)
-        scan = document['jobs']['scan']
-        self.assertEqual(scan['timeout-minutes'], 35)
-        names = [step.get('name') for step in scan['steps']]
+        steps = step_fields(self.patched, 'scan')
+        self.assertEqual(
+            workflow_steps.scalar(workflow_steps.job_block(self.patched, 'scan'),
+                                  'timeout-minutes', 4),
+            '35', 'both lanes share one job bound')
+        names = [step['name'] or step['uses'] for step in steps]
         self.assertIn('Scan bundled native libraries', names)
         self.assertIn('Retain native scan evidence', names)
         self.assertIn('Publish native-library findings to GitHub Security', names)
         self.assertLess(names.index('Scan bundled native libraries'),
                         names.index('Retain scan evidence'))
-        for step in scan['steps']:
-            uses = step.get('uses', '')
+        for step in steps:
+            uses = step['uses'] or ''
             if uses.startswith(('actions/', 'github/')):
                 self.assertRegex(uses, r'@[0-9a-f]{40}( |$)')
 
     def test_the_native_steps_only_run_where_an_archive_exists(self):
-        import yaml
-        scan = yaml.safe_load(self.patched)['jobs']['scan']
-        native = [step for step in scan['steps']
-                  if step.get('name') == 'Scan bundled native libraries'][0]
-        self.assertIn("env.KIND == 'image'", native['if'])
-        self.assertIn("env.KIND == 'wrapper'", native['if'])
-        self.assertEqual(native['timeout-minutes'], lane.STEP_TIMEOUT_MINUTES)
+        native = [step for step in step_fields(self.patched, 'scan')
+                  if step['name'] == 'Scan bundled native libraries']
+        self.assertEqual(len(native), 1, 'the lane must be spliced in exactly once')
+        self.assertIn("env.KIND == 'image'", native[0]['if'])
+        self.assertIn("env.KIND == 'wrapper'", native[0]['if'])
+        self.assertEqual(native[0]['timeout'], str(lane.STEP_TIMEOUT_MINUTES))
 
 
 class TriageInteractionTests(unittest.TestCase):

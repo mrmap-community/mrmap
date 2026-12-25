@@ -17,8 +17,10 @@ ties document.
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
+from unittest.mock import Mock
+
 from django.contrib.gis.gdal import GDALException
-from django.contrib.gis.geos import Point, Polygon
+from django.contrib.gis.geos import Polygon
 from django.test import SimpleTestCase
 from registry.models.metadata import MimeType, ReferenceSystem
 from registry.models.monitoring import GetMapProbe, _valid_lat_lon_bbox
@@ -55,16 +57,24 @@ def _mime_type(mime_type):
     return MimeType(mime_type=mime_type)
 
 
-class _ConfigurableGetMapProbe(GetMapProbe):
+class ConfigurableGetMapProbe(GetMapProbe):
     """A GetMap probe whose scoped layers are given instead of queried."""
+
+    class Meta:
+        # a concrete subclass outside any installed app must say who owns it,
+        # or importing this module raises and the whole module is skipped by
+        # test discovery
+        app_label = "registry"
+
+    # a plain attribute instead of a property: a property would clash with the
+    # accessor of the inherited m2m field (fields.E025), while this shadows the
+    # m2m descriptor in the subclass and lets the instance value below answer
+    # ``probe.layers`` without a database
+    layers = None
 
     def __init__(self, layers=(), **kwargs):
         super().__init__(**kwargs)
-        self._scoped_layers = _ScopedLayers(*layers)
-
-    @property
-    def layers(self):
-        return self._scoped_layers
+        self.layers = _ScopedLayers(*layers)
 
 
 def _client(version="1.3.0", formats=("image/png", "image/jpeg"),
@@ -110,7 +120,8 @@ def _params(request):
 def _rectangle(west, south, east, north):
     """A geographic polygon which spans the given degrees."""
     return Polygon(
-        (west, south), (east, south), (east, north), (west, north), (west, south))
+        ((west, south), (east, south), (east, north), (west, north), (west, south)),
+        srid=4326)
 
 
 class _UnreadableExtent:
@@ -133,7 +144,7 @@ class GetMapProbeRequestTest(SimpleTestCase):
     INHERITED = _rectangle(8.0, 5.0, 10.0, 7.0)
 
     def _probe(self, layers=None, **fields):
-        return _ConfigurableGetMapProbe(
+        return ConfigurableGetMapProbe(
             layers=layers if layers is not None
             # by default one scoped layer which inherits an extent
             else (_layer("layer-1", self.INHERITED),),
@@ -253,7 +264,7 @@ class GetMapProbeRequestTest(SimpleTestCase):
 
     def test_an_unusable_configured_extent_falls_back_on_the_layers(self):
         """A stored geometry without an area is not sent as if it were valid."""
-        probe = self._probe(bbox_lat_lon=Point(4.0, 1.0))
+        probe = self._probe(bbox_lat_lon=_rectangle(4.0, 1.0, 4.0, 3.0))
 
         params = _params(probe.build_request(_client(crs_names=("EPSG:3857",))))
 
@@ -298,6 +309,132 @@ class GetMapProbeRequestTest(SimpleTestCase):
 
         with self.assertRaises(ValueError):
             probe.build_request(_client())
+
+    def test_a_configured_system_is_used_even_if_the_service_advertises_none(self):
+        """The configuration names a system, so nothing needs to be advertised."""
+        probe = self._probe(
+            bbox_lat_lon=self.CONFIGURED,
+            reference_system=_reference_system("EPSG:25832"))
+
+        params = _params(probe.build_request(
+            _client(crs_names=(), layers=_layer_xml("layer-1"))))
+
+        self.assertEqual(params["CRS"], "EPSG:25832")
+
+    def test_a_configured_system_is_refused_when_it_names_no_known_one(self):
+        """A system the authority registry does not know cannot be requested."""
+        for authority, code in (
+                ("", "4326"),             # without a prefix nothing names an authority
+                ("EPSG", "not-a-code")):  # a code which is no number at all
+            with self.subTest(authority=authority, code=code):
+                probe = self._probe(
+                    bbox_lat_lon=self.CONFIGURED,
+                    reference_system=ReferenceSystem(
+                        prefix=authority, code=code))
+
+                with self.assertRaises(ValueError):
+                    probe.build_request(_client())
+
+    def test_a_service_without_any_advertised_system_fails(self):
+        """Nothing configured and nothing advertised: there is nothing to ask."""
+        probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+        with self.assertRaisesRegex(ValueError, "advertises none"):
+            probe.build_request(_client(crs_names=()))
+
+    def test_a_service_advertising_only_unpreferred_systems_still_answers(self):
+        """With no preferred system advertised, the lowest advertised is asked."""
+        probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+        params = _params(probe.build_request(
+            _client(crs_names=("EPSG:31467", "EPSG:25832"))))
+
+        self.assertEqual(params["CRS"], "EPSG:25832")
+
+    def test_the_configured_format_is_used_as_it_is(self):
+        """A configured format wins, whatever the service advertises."""
+        probe = self._probe(
+            bbox_lat_lon=self.CONFIGURED,
+            reference_system=_reference_system("EPSG:3857"),
+            format=_mime_type("image/tiff"))
+
+        params = _params(probe.build_request(
+            _client(formats=("application/pdf", "text/plain"))))
+
+        self.assertEqual(params["FORMAT"], "image/tiff")
+
+    def test_a_service_advertising_only_unpreferred_formats_still_answers(self):
+        """With no preferred format advertised, the lowest advertised is asked."""
+        probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+        params = _params(probe.build_request(
+            _client(formats=("image/webp", "image/svg+xml"))))
+
+        self.assertEqual(params["FORMAT"], "image/svg+xml")
+
+    def test_a_service_without_any_advertised_image_format_fails(self):
+        """Nothing configured and only non images advertised: no format to ask."""
+        probe = self._probe(bbox_lat_lon=self.CONFIGURED)
+
+        with self.assertRaisesRegex(ValueError, "advertises none"):
+            probe.build_request(_client(formats=("application/pdf", "text/xml")))
+
+
+def _layer_xml(identifier, bbox=None):
+    """A layer of the capabilities which the scoped layers mirror.
+
+    A client without any layer in its document refuses to build a request at
+    all, so the tests which get that far need one; the probe reads its own
+    scoped rows, not these.
+    """
+    extent = (f'<EX_GeographicBoundingBox>'
+              f'<westBoundLongitude>{bbox[0]}</westBoundLongitude>'
+              f'<eastBoundLongitude>{bbox[2]}</eastBoundLongitude>'
+              f'<southBoundLatitude>{bbox[1]}</southBoundLatitude>'
+              f'<northBoundLatitude>{bbox[3]}</northBoundLatitude>'
+              f'</EX_GeographicBoundingBox>') if bbox else ""
+    return (
+        f"<Layer><Name>{identifier}</Name>{extent}"
+        f"<Style><Name>default</Name></Style></Layer>")
+
+
+class RequestedCrsFallbackTest(SimpleTestCase):
+    """The fallback which reads the advertised systems must not depend on
+    the dictionary the ows client parses them into.
+
+    The client hands out its advertised names in insertion order; a service
+    which advertised more than one system was never exercised by the request
+    tests, which all let the client see exactly one at a time.
+    """
+
+    def _probe(self, **fields):
+        return ConfigurableGetMapProbe(
+            layers=(_layer("layer-1"),), width=256, height=256, **fields)
+
+    def _client_advertising(self, *names):
+        client = Mock(spec=WebMapServiceClient)
+        client.is_yx_order.return_value = False
+        # the client hands its names out as the set it parsed them into; none
+        # of them is preferred, so the fallback has to choose between them
+        client.advertised_crs_names.return_value = set(names)
+        return client
+
+    def test_the_lowest_of_several_advertised_systems_is_asked(self):
+        probe = self._probe(bbox_lat_lon=GetMapProbeRequestTest.CONFIGURED)
+
+        crs = probe._requested_crs(
+            self._client_advertising("EPSG:31467", "EPSG:25832", "EPSG:31468"))
+
+        self.assertEqual(crs, "EPSG:25832")
+
+    def test_the_lowest_of_several_advertised_formats_is_asked(self):
+        probe = self._probe(bbox_lat_lon=GetMapProbeRequestTest.CONFIGURED)
+        client = self._client_advertising()
+        client.advertised_get_map_formats.return_value = [
+            "image/webp", "image/svg+xml", "application/pdf"]
+
+        self.assertEqual(
+            probe._requested_format(client), "image/svg+xml")
 
 
 class ValidLatLonBboxTest(SimpleTestCase):

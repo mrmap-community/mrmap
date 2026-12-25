@@ -66,26 +66,34 @@ class _ScopedFeatureTypes:
         return list(self._feature_types)
 
 
-class _ConfigurableGetFeatureProbe(WebFeatureServiceGetFeatureProbe):
+class ConfigurableGetFeatureProbe(WebFeatureServiceGetFeatureProbe):
     """A get feature probe whose scoped feature types are given instead of
     queried, like the scoped layers of a get map probe."""
 
+    class Meta:
+        # a concrete subclass outside any installed app must say who owns it,
+        # or importing this module raises and the whole module is skipped by
+        # test discovery
+        app_label = "registry"
+
+    # a plain attribute instead of a property: a property would clash with the
+    # accessor of the inherited m2m field (fields.E025), while this shadows the
+    # m2m descriptor in the subclass and lets the instance value below answer
+    # ``probe.feature_types`` without a database
+    feature_types = None
+
     def __init__(self, feature_types=(), **kwargs):
         super().__init__(**kwargs)
-        self._scoped_feature_types = _ScopedFeatureTypes(*(
+        self.feature_types = _ScopedFeatureTypes(*(
             SimpleNamespace(identifier=identifier)
             for identifier in feature_types))
-
-    @property
-    def feature_types(self):
-        return self._scoped_feature_types
 
 
 class GetFeatureProbeRequestTest(SimpleTestCase):
     """What the get feature probe actually asks the service for."""
 
     def _probe(self, feature_types=("example:roads",), **fields):
-        return _ConfigurableGetFeatureProbe(feature_types=feature_types, **fields)
+        return ConfigurableGetFeatureProbe(feature_types=feature_types, **fields)
 
     def test_asks_for_one_feature_only_by_default(self):
         probe = self._probe()
@@ -171,7 +179,7 @@ class GetRecordsProbeRequestTest(SimpleTestCase):
     """What the get records probe actually asks the service for."""
 
     def test_asks_for_one_record_only_by_default(self):
-        probe = CatalogueServiceGetRecordsProbe(name="get records")
+        probe = CatalogueServiceGetRecordsProbe()
 
         params = _params(probe.build_request(_csw_client()))
 
@@ -183,7 +191,7 @@ class GetRecordsProbeRequestTest(SimpleTestCase):
         self.assertEqual(params["maxRecords"], "1")
 
     def test_asks_for_the_configured_amount_of_records(self):
-        probe = CatalogueServiceGetRecordsProbe(name="get records", max_records=10)
+        probe = CatalogueServiceGetRecordsProbe(max_records=10)
 
         params = _params(probe.build_request(_csw_client()))
 
@@ -191,7 +199,6 @@ class GetRecordsProbeRequestTest(SimpleTestCase):
 
     def test_asks_for_what_it_was_configured_to_check(self):
         probe = CatalogueServiceGetRecordsProbe(
-            name="get records",
             type_names="csw:Record",
             result_type="hits",
             element_set_name="brief")
@@ -205,7 +212,7 @@ class GetRecordsProbeRequestTest(SimpleTestCase):
     def test_checks_the_answered_document_by_default(self):
         """A refused request answers with a well formed exception report, so
         the response element of a get records is searched for too."""
-        probe = CatalogueServiceGetRecordsProbe(name="get records")
+        probe = CatalogueServiceGetRecordsProbe()
 
         self.assertTrue(probe.check_response_is_valid_xml)
         self.assertEqual(probe.check_response_does_contain, "GetRecordsResponse")
@@ -216,7 +223,7 @@ class GetRecordsProbeRequestTest(SimpleTestCase):
         for bound in (None, 0, -1):
             with self.subTest(bound=bound):
                 probe = CatalogueServiceGetRecordsProbe(
-                    name="get records", max_records=bound)
+                    max_records=bound)
 
                 with self.assertRaises(ValueError):
                     probe.build_request(_csw_client())

@@ -1,0 +1,97 @@
+@prefix cnt: <http://www.w3.org/2011/content#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix geodcatap: <http://data.europa.eu/930/> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+geodcatap: a dcterms:Standard .
+
+<http://publications.europa.eu/resource/authority/frequency/AS_NEEDED> a dcterms:Frequency .
+
+<http://publications.europa.eu/resource/authority/language/GER> a dcterms:LinguisticSystem .
+
+<http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> a dcat:Role .
+
+[] geodcatap:topicCategory <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/location>,
+        <http://inspire.ec.europa.eu/metadata-codelist/TopicCategory/planningCadastre> ;
+    dcterms:accrualPeriodicity <http://publications.europa.eu/resource/authority/frequency/AS_NEEDED> ;
+    dcterms:created "2017-11-01"^^xsd:date ;
+    dcterms:description "Mit Hilfe der Anwendung können nicht amtliche Auszüge aus der Liegenschaftskarte als PDF erstellt werden."@de ;
+    dcterms:issued "2013-12-12"^^xsd:date ;
+    dcterms:spatial [ a dcterms:Location ;
+            dcat:bbox "{\"type\":\"Polygon\",\"coordinates\":[[[8.0011,52.1564],[8.7325,52.1564],[8.7325,51.7042],[8.0011,51.7042],[8.0011,52.1564]]]}"^^geo:geoJSONLiteral,
+                "<gml:Envelope srsName=\"http://www.opengis.net/def/crs/OGC/1.3/CRS84\"><gml:lowerCorner>8.0011 51.7042</gml:lowerCorner><gml:upperCorner>8.7325 52.1564</gml:upperCorner></gml:Envelope>"^^geo:gmlLiteral,
+                "POLYGON((8.0011 52.1564,8.7325 52.1564,8.7325 51.7042,8.0011 51.7042,8.0011 52.1564))"^^geo:wktLiteral ],
+        [ a dcterms:Location ;
+            skos:prefLabel "DE-NW"@de ] ;
+    dcterms:title "Kreis Gütersloh: Liegenschaftskarte (nicht amtlich)"@de ;
+    dcat:contactPoint [ a vcard:Individual ;
+            vcard:fn "Geodatenservice"@de ;
+            vcard:hasAddress [ a vcard:Address ;
+                    vcard:country-name "Deutschland" ;
+                    vcard:locality "Gütersloh" ;
+                    vcard:postal-code "33334" ;
+                    vcard:region "Nordrhein-Westfalen" ;
+                    vcard:street-address "Herzebrocker Straße 140" ] ;
+            vcard:hasEmail <mailto:gis@gt-net.de> ;
+            vcard:hasTelephone <tel:+4905241851767> ;
+            vcard:organization-name "Kreis Gütersloh"@de ] ;
+    dcat:keyword "Kataster"@de,
+        "Kreis Gütersloh"@de,
+        "Liegenschaftskarte"@de ;
+    prov:qualifiedAttribution [ a prov:Attribution ;
+            dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+            prov:agent [ a prov:Agent,
+                        foaf:Person ;
+                    locn:address [ a locn:Address ;
+                            locn:adminUnitL1 "Deutschland" ;
+                            locn:adminUnitL2 "Nordrhein-Westfalen" ;
+                            locn:postCode "33334" ;
+                            locn:postName "Gütersloh" ;
+                            locn:thoroughfare "Herzebrocker Straße 140" ] ;
+                    org:memberOf [ a foaf:Organization ;
+                            foaf:name "Kreis Gütersloh"@de ] ;
+                    foaf:mbox <mailto:gis@gt-net.de> ;
+                    foaf:name "Geodatenservice"@de ;
+                    foaf:phone <tel:+4905241851767> ] ] ;
+    foaf:isPrimaryTopicOf [ a dcat:CatalogRecord ;
+            dcterms:conformsTo geodcatap: ;
+            dcterms:identifier "19c44805-c445-4f4a-8420-e71797bf4088"^^xsd:string ;
+            dcterms:language <http://publications.europa.eu/resource/authority/language/GER> ;
+            dcterms:modified "2019-01-21"^^xsd:date ;
+            dcterms:source [ a dcat:CatalogRecord ;
+                    dcterms:modified "2019-01-21"^^xsd:date ;
+                    cnt:characterEncoding "UTF-8"^^xsd:string ] ;
+            dcat:contactPoint [ a vcard:Individual ;
+                    vcard:fn "Geodatenservice"@de ;
+                    vcard:hasAddress [ a vcard:Address ;
+                            vcard:country-name "Deutschland" ;
+                            vcard:locality "Gütersloh" ;
+                            vcard:postal-code "33334" ;
+                            vcard:region "Nordrhein-Westfalen" ;
+                            vcard:street-address "Herzebrocker Straße 140" ] ;
+                    vcard:hasEmail <mailto:gis@gt-net.de> ;
+                    vcard:hasTelephone <tel:+4905241851767> ;
+                    vcard:organization-name "Kreis Gütersloh"@de ] ;
+            prov:qualifiedAttribution [ a prov:Attribution ;
+                    dcat:hadRole <http://inspire.ec.europa.eu/metadata-codelist/ResponsiblePartyRole/pointOfContact> ;
+                    prov:agent [ a prov:Agent,
+                                foaf:Person ;
+                            locn:address [ a locn:Address ;
+                                    locn:adminUnitL1 "Deutschland" ;
+                                    locn:adminUnitL2 "Nordrhein-Westfalen" ;
+                                    locn:postCode "33334" ;
+                                    locn:postName "Gütersloh" ;
+                                    locn:thoroughfare "Herzebrocker Straße 140" ] ;
+                            org:memberOf [ a foaf:Organization ;
+                                    foaf:name "Kreis Gütersloh"@de ] ;
+                            foaf:mbox <mailto:gis@gt-net.de> ;
+                            foaf:name "Geodatenservice"@de ;
+                            foaf:phone <tel:+4905241851767> ] ] ] .

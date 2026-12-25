@@ -1,11 +1,13 @@
 import { expect } from "@playwright/test";
-import { createBdd, defineParameterType } from "playwright-bdd";
+import { createBdd, defineParameterType, type DataTable } from "playwright-bdd";
 
 import { test } from "../support/fixtures";
+import { fieldTableRows } from "../support/dataTable";
 import { resolveFormValue } from "../support/formValues";
 import { resolveNamedValue } from "../support/namedValues";
-import { SCREEN_NAMES, resourceScreen, screenPath } from "../support/paths";
+import { SCREENS, SCREEN_NAMES, collectionOf, resourceScreen, screenPath, writableScreen } from "../support/paths";
 import { PROCESS_TYPES, queueJob, isProcessType } from "../support/waiters";
+import type { E2EWorld } from "../support/world";
 
 // The When category of the step grammar (#1688). Exactly one action per step,
 // because an action with a different expected outcome belongs in a different
@@ -145,4 +147,117 @@ When("I queue the {word} job for the record named {string}", async ({ world }, p
 
 When("I log out", async ({ world }) => {
   await world.ui.logout();
+});
+
+// The generic record actions of #1692. One set of steps drives create and
+// delete for every resource the mapping in `support/paths.ts` grants them —
+// there is no per-resource CRUD step, and a resource which offers no operation
+// is refused by the mapping gate before a single control is looked for. The
+// record a scenario created is referred to anonymously ("the record I
+// created"): its generated unique name is decided once, in the create step,
+// and lives in the world, so no feature file ever carries a value it cannot
+// know in advance.
+
+/** The response of a write to a collection or one of its records, matched on
+ * the *path* alone with the trailing slash tolerated — `POST /api/registry/
+ * keywords` and `.../keywords/` are the same collection route, and the 3xx a
+ * redirect answers with is deliberately excluded so the wait resolves on the
+ * browser's final answer, success or refusal, never on the redirect itself. */
+const apiWriteWaiting = (world: E2EWorld, pattern: RegExp, method: string) =>
+  world.page.waitForResponse(
+    (response) =>
+      response.request().method() === method &&
+      pattern.test(new URL(response.url()).pathname) &&
+      (response.status() < 300 || response.status() >= 400),
+    { timeout: 30_000 },
+  );
+
+/** The body of the create step, exported for `specs/step-contract.spec.ts`
+ * (same reason `assertFieldValues` is): the order of its decisions — gate,
+ * table, navigation, wait before click — is the contract, and a scenario
+ * cannot misuse it into proving the failures. */
+export const createRecord = async (world: E2EWorld, resource: string, table: DataTable) => {
+  // Everything the step can decide without a browser is decided first: the
+  // operation gate of the mapping and the Data Table contract both answer
+  // before the screen moves, so a misuse is reported as itself rather than as
+  // a control that never appeared below a half-open dialog (#1692).
+  const screen = writableScreen(resource, "create");
+  // The table is resolved once, here, into the strings the dialog will be
+  // filled with: `{{uniqueName}}` answers differently per call, so resolving
+  // it twice would remember one name and fill another. The first row carries
+  // the name the record will be known by — the same title fact the list
+  // assertions of #1690 look up in the `titleSource` column. It is remembered,
+  // so the later steps which open and delete "the record I created" read this
+  // very value from the world.
+  const rows = fieldTableRows(table).map(
+    ([field, raw]) => [field, resolveFormValue(resolveNamedValue(raw))] as const,
+  );
+  const name = rows[0][1];
+  const identity = SCREENS[screen.screen].slice(1);
+  await world.ui.goto(`${screenPath(screen.screen)}/create`);
+  await world.ui.awaitDialog("create", identity);
+  for (const [field, value] of rows) await world.ui.dialogField("create", identity, field).fill(value);
+  // The POST is waited for from before the click on: react-admin fires the
+  // mutation from the click and answers with its notification, and the step
+  // must see the created record's id, not the notification's wording.
+  const posted = apiWriteWaiting(world, new RegExp(`^/api/registry/${collectionOf(resource)}/?$`), "POST");
+  await world.ui.dialogButton("create", identity, "save").click();
+  const created = await posted;
+  if (created.status() >= 400)
+    throw new Error(`creating a ${resource} answered ${created.status()}: ${(await created.text()).slice(0, 300)}`);
+  const id = String((await created.json())?.data?.id ?? "");
+  if (!id) throw new Error(`the created ${resource} carried no JSON:API id`);
+  world.remember(resource, id, name);
+};
+
+When("I create a record of {word} with values:", async ({ world }, resource, table: DataTable) =>
+  createRecord(world, resource, table),
+);
+
+When("I open the record I created of {word}", async ({ world }, resource) => {
+  const screen = writableScreen(resource);
+  const record = world.lastCreated(resource);
+  world.expectOnScreen(screen);
+  // The row must answer as exactly one row first (#1690 review): clicking
+  // into nothing would otherwise wait thirty seconds for a control of a row
+  // the list does not have. The click then opens whatever the mapping says a
+  // record of this resource opens — the Thens assert what stood up.
+  await expect(
+    world.ui.listRowContaining(screen, record.name),
+    `${screen.screen}: the ${resource} list answers no single row named "${record.name}"`,
+  ).toHaveCount(1, { timeout: 30_000 });
+  await world.ui.rowAction(screen, record.name, screen.opens).click();
+});
+
+/** The body of the delete step, exported for the step contract for the same
+ * reason as `createRecord`. */
+export const deleteCreatedRecord = async (world: E2EWorld, resource: string) => {
+  const screen = writableScreen(resource, "delete");
+  const record = world.lastCreated(resource);
+  world.expectOnScreen(screen, "under");
+  // react-admin 5.15 deletes a record "undoable": the click removes the row
+  // optimistically and queues the DELETE, which fires only when the
+  // notification auto-hides and dequeues it. The wait therefore starts before
+  // the click and spans the undo window; the step asserts the real request,
+  // not the optimistic paint and not the toast (#1692).
+  const removed = apiWriteWaiting(world, new RegExp(`^/api/registry/${collectionOf(resource)}/[^/]+/?$`), "DELETE");
+  await world.ui.dialogButton("edit", record.name, "delete").click();
+  const response = await removed;
+  if (response.status() >= 400)
+    throw new Error(`deleting the ${resource} "${record.name}" answered ${response.status()}`);
+};
+
+When("I delete the record I created of {word}", async ({ world }, resource) =>
+  deleteCreatedRecord(world, resource),
+);
+
+When("I submit the create form of {word}", async ({ world }, resource) => {
+  // The negative of the create path: `ListWithDialogs` renders its save
+  // button `alwaysEnable`, so an invalid form is refused client-side —
+  // react-hook-form never fires `onSubmit` and no request leaves the page.
+  // The step performs the click and nothing else; the Thens assert the mark
+  // the form leaves and the silence of the response log.
+  const screen = writableScreen(resource, "create");
+  world.resetResponses();
+  await world.ui.dialogButton("create", SCREENS[screen.screen].slice(1), "save").click();
 });

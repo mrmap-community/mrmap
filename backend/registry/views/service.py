@@ -2,12 +2,15 @@ from camel_converter import to_camel
 from django.db.models import Exists, F, OuterRef, Prefetch, Subquery
 from django.db.models import Value as V
 from django.db.models.functions import Coalesce
-from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema, extend_schema_view
+from drf_spectacular.utils import (OpenApiParameter, OpenApiTypes, extend_schema,
+                                   extend_schema_view, inline_serializer)
 from django.http import HttpResponse, JsonResponse
 from guardian.core import ObjectPermissionChecker
+from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.renderers import JSONRenderer
+from rest_framework.response import Response
 from extras.permissions import (DjangoObjectPermissionsOrAnonReadOnly, allowed)
 from extras.viewsets import (AsyncCreateMixin, ExtendedPreloadIncludesMixin,
                              HistoryInformationViewSetMixin,
@@ -58,7 +61,7 @@ from registry.serializers.service import (
 from registry.views.shares import ServiceShareViewSetMixin
 from registry.views.visibility import VisibilityWritePermissions
 from registry.tasks.service import build_ogc_service
-from registry.helper.preview import PreviewError, feature_preview_image, preview
+from registry.helper.preview import PreviewError, catalogue_preview, feature_preview_image
 from rest_framework_json_api.views import ModelViewSet
 
 
@@ -203,43 +206,10 @@ class ServicePreviewMixin:
     def get_extra_actions(cls):
         actions = super().get_extra_actions()
         # Nested relationship viewsets inherit the service UI customizations,
-        # but preview addresses only the canonical registered-service endpoint.
+        # but preview_image addresses only the canonical registered-service endpoint.
         if issubclass(cls, NestedModelViewSet):
-            return [item for item in actions if item.__name__ not in {"preview", "preview_image"}]
+            return [item for item in actions if item.__name__ != "preview_image"]
         return actions
-
-    @extend_schema(
-        parameters=[OpenApiParameter(name, OpenApiTypes.STR, description=description)
-                    for name, description in (
-                        ("selection", "Registered layer/feature-type identifier."),
-                        ("bbox", "WGS84 west,south,east,north. Omit for stored discovery only."),
-                        ("width", "Image width, at most 2048 pixels."),
-                        ("height", "Image height, at most 2048 pixels."),
-                        ("start", "CSW 1-based record position; pages contain at most 25 records."))],
-        responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT,
-                   403: OpenApiTypes.OBJECT, 422: OpenApiTypes.OBJECT,
-                   423: OpenApiTypes.OBJECT, 502: OpenApiTypes.OBJECT},
-        description="Read-only live preview. Stored discovery; bounded upstream reads. No registry "
-                    "writes. WMS identify is answered by the browser against the returned "
-                    "same-origin security proxy url.",
-    )
-    @action(detail=True, methods=["get"], renderer_classes=[JSONRenderer], filter_backends=[])
-    def preview(self, request, *args, **kwargs):
-        service = self.get_object()
-        # DRF's default read-only object permission map is empty; previews also
-        # explicitly require view permission on the registered service -
-        # answered by the facade of #734, the checker is only the loader.
-        if not allowed(request.user,
-                       f"registry.view_{service.__class__.__name__.lower()}",
-                       service, checker=ObjectPermissionChecker(request.user)):
-            raise PermissionDenied
-        try:
-            result = preview(service, request, request.query_params)
-            result["source"] = str(service.title)
-            return JsonResponse(result, headers={"Cache-Control": "no-store"})
-        except PreviewError as error:
-            return JsonResponse({"error": error.code}, status=error.status,
-                                headers={"Cache-Control": "no-store"})
 
 
 class PreviewImageRenderer(JSONRenderer):
@@ -254,7 +224,6 @@ class PreviewImageRenderer(JSONRenderer):
 
 
 @extend_schema_view(
-    preview=extend_schema(operation_id="preview_WebMapService"),
     share=extend_schema(operation_id="share_WebMapService"),
     revoke_share=extend_schema(operation_id="revoke_share_WebMapService"))
 class WebMapServiceViewSet(
@@ -451,6 +420,42 @@ class ServiceElementHistoryInformationViewSetMixin(HistoryInformationViewSetMixi
         ))
 
 
+class ParentServiceCountRenderer(JSONRenderer):
+    """Answer JSON:API clients with the plain ``{"count": n}`` body.
+
+    The endpoint is requested with the JSON:API media type, so the plain
+    ``application/json`` renderer would be rejected by content negotiation;
+    the body itself stays a plain JSON object, not a JSON:API document.
+    """
+    media_type = "application/vnd.api+json"
+
+
+class ParentServiceCountViewSetMixin:
+    @extend_schema(
+        responses={
+            200: inline_serializer(
+                name="ParentServiceCount",
+                fields={"count": serializers.IntegerField(min_value=0)},
+            ),
+        },
+        description=(
+            "Count distinct parent services for the elements matching the same "
+            "filters as the element list."
+        ),
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="parent-services-count",
+        pagination_class=None,
+        renderer_classes=[ParentServiceCountRenderer, JSONRenderer],
+    )
+    def parent_services_count(self, request, *args, **kwargs):
+        elements = self.filter_queryset(self.get_queryset())
+        count = elements.order_by().values("service_id").distinct().count()
+        return Response({"count": count})
+
+
 OPERATION_URLS = "service.operation_urls"
 
 
@@ -568,7 +573,12 @@ class LayerViewSetMixin(
         # - a detail answer, the nested list, or a request which filters or
         # sorts the derivation - keeps it inside its statement, where the
         # answer always came from.
-        if not self.reads_inherited_attributes_per_page():
+        derives_attributes = (
+            self.derives_inherited_attributes()
+            if self.action == "parent_services_count"
+            else not self.reads_inherited_attributes_per_page()
+        )
+        if derives_attributes:
             qs = qs.with_inherited_attributes_cte(
                 None if getattr(self, 'swagger_fake_view', False)
                 else self.request)
@@ -592,7 +602,13 @@ class LayerViewSetMixin(
         return page
 
 
+@extend_schema_view(
+    parent_services_count=extend_schema(
+        operation_id="count_parent_services_Layer",
+    ),
+)
 class LayerViewSet(
+        ParentServiceCountViewSetMixin,
         LayerViewSetMixin,
         ModelViewSet):
     """ Endpoints for resource `Layer`
@@ -662,7 +678,6 @@ class NestedWebMapServiceOperationUrlViewSet(
 
 
 @extend_schema_view(
-    preview=extend_schema(operation_id="preview_WebFeatureService"),
     share=extend_schema(operation_id="share_WebFeatureService"),
     revoke_share=extend_schema(operation_id="revoke_share_WebFeatureService"))
 class WebFeatureServiceViewSet(
@@ -971,7 +986,13 @@ class FeatureTypeViewSetMixin(
         )
 
 
+@extend_schema_view(
+    parent_services_count=extend_schema(
+        operation_id="count_parent_services_FeatureType",
+    ),
+)
 class FeatureTypeViewSet(
+    ParentServiceCountViewSetMixin,
     FeatureTypeViewSetMixin,
     ModelViewSet
 ):
@@ -1161,13 +1182,41 @@ class CatalogueServiceViewSetMixin(
         }
 
 
-@extend_schema_view(preview=extend_schema(operation_id="preview_CatalogueService"))
 class CatalogueServiceViewSet(
     ServicePreviewMixin,
     CatalogueServiceViewSetMixin,
     ModelViewSet
 ):
-    pass
+    """ Live preview of the catalogue's records, done in the backend since the
+        CSW answer is a paginated XML search the browser cannot render itself.
+    """
+
+    @extend_schema(
+        parameters=[OpenApiParameter("start", OpenApiTypes.STR, description=(
+            "CSW 1-based record position; pages contain at most 25 records."))],
+        responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT,
+                   403: OpenApiTypes.OBJECT, 422: OpenApiTypes.OBJECT,
+                   423: OpenApiTypes.OBJECT, 502: OpenApiTypes.OBJECT},
+        operation_id="preview_CatalogueService",
+        description="Read-only live preview of the catalogue's records. Stored discovery; "
+                    "bounded upstream reads. No registry writes.",
+    )
+    @action(detail=True, methods=["get"], renderer_classes=[JSONRenderer], filter_backends=[])
+    def preview(self, request, *args, **kwargs):
+        service = self.get_object()
+        # DRF's default read-only object permission map is empty; previews also
+        # explicitly require view permission on the registered service -
+        # answered by the facade of #734, the checker is only the loader.
+        if not allowed(request.user, "registry.view_catalogueservice", service,
+                       checker=ObjectPermissionChecker(request.user)):
+            raise PermissionDenied
+        try:
+            result = catalogue_preview(service, request, request.query_params)
+            result["source"] = str(service.title)
+            return JsonResponse(result, headers={"Cache-Control": "no-store"})
+        except PreviewError as error:
+            return JsonResponse({"error": error.code}, status=error.status,
+                                headers={"Cache-Control": "no-store"})
 
 
 class NestedCatalogueServiceViewSet(

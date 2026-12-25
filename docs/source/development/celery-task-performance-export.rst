@@ -199,7 +199,7 @@ The dashboard
 =============
 
 ``docker/grafana/provisioning/dashboards/jsons/mrmap_celery_task_performance.json``
-provisions alongside ``mrmap_slow_requests.json`` into the MrMap folder and
+provisions alongside ``mrmap_syslog_streams.json`` into the MrMap folder and
 selects on the tail. Every panel carries its query in ``targets[].expr`` with
 ``editorMode: "code"``, so the queries in the file are the ones the panels run
 and a reviewer or an operator can copy one straight into Explore.

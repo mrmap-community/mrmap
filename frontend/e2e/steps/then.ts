@@ -4,7 +4,7 @@ import { createBdd, defineParameterType, type DataTable } from "playwright-bdd";
 import { test } from "../support/fixtures";
 import { expectNoWcagViolations } from "../support/accessibility";
 import { fieldTableRows } from "../support/dataTable";
-import { SCREENS, resourceScreen } from "../support/paths";
+import { SCREENS, collectionOf, resourceScreen, writableScreen } from "../support/paths";
 import type { E2EWorld } from "../support/world";
 import { resolveNamedValue } from "../support/namedValues";
 import {
@@ -25,13 +25,21 @@ import {
 const { Then } = createBdd(test);
 
 const expectRecordsReadBack = async (world: E2EWorld, status: number) => {
-  const ids = world.created.flatMap((entry) => entry.ids);
-  expect(ids.length, "the scenario created nothing to read back").toBeGreaterThan(0);
-  for (const id of ids) {
-    const response = await world.request.get(`/api/registry/dataset-metadata/${id}`, {
-      headers: { Accept: "application/vnd.api+json" },
-    });
-    expect(response.status(), `read-back of ${id}`).toBe(status);
+  // Read back each record the scenario created through its own resource's
+  // API collection (#1692): the browser action is verified outside the
+  // browser, so a notification which painted over a failed write cannot make
+  // the assertion pass. The collection route is the mapping's fact, never a
+  // step's memory.
+  const entries = world.created;
+  expect(entries.length, "the scenario created nothing to read back").toBeGreaterThan(0);
+  for (const entry of entries) {
+    const collection = collectionOf(entry.resource);
+    for (const id of entry.ids) {
+      const response = await world.request.get(`/api/registry/${collection}/${id}`, {
+        headers: { Accept: "application/vnd.api+json" },
+      });
+      expect(response.status(), `read-back of ${entry.resource} ${id}`).toBe(status);
+    }
   }
 };
 
@@ -179,6 +187,19 @@ Then("the {string} dialog of {word} is open", async ({ world }, action, resource
   ).toBeVisible({ timeout: 30_000 });
 });
 
+Then("the {string} dialog of the record I created of {word} is open", async ({ world }, action, resource) => {
+  // The dialog of the anonymous record the scenario created (#1692): its
+  // generated unique name is read from the world, never typed in the feature
+  // file, and the identity is the same one the create step remembered.
+  const screen = writableScreen(resource);
+  const record = world.lastCreated(resource);
+  world.expectOnScreen(screen, "under");
+  await expect(
+    world.ui.dialogFor(action, record.name),
+    `${screen.screen}: the ${resource} ${action} dialog of the record the scenario created never opened`,
+  ).toBeVisible({ timeout: 30_000 });
+});
+
 Then("the {string} action of the record {string} of {word} is missing", async ({ world }, action, value, resource) => {
   // The negative probe of #1690: an absent control must be red. The row of the
   // named record has to answer first — an absence assertion below a row which
@@ -318,4 +339,62 @@ Then("the current page has no automatically detectable WCAG A or AA violations",
   // incomplete results are attached but never gate, and the step says nothing
   // about what axe cannot detect (README "What the audit does not cover").
   await expectNoWcagViolations(world.page, test.info());
+});
+
+// The observations which close a generic record action of #1692. Each browser
+// mutation of `when.ts` is answered by two independent facts: the notification
+// the page shows *and* the state the API reports afterwards — a toast which
+// painted over a failed write is exactly the accident this pair excludes.
+
+Then("the notification confirms the record was {word}", async ({ world }, word) => {
+  // The success notification proper, word-matched against the created /
+  // deleted messages of the pinned react-admin language pack ("created" and
+  // "deleted" are the vocabulary `ui.ts` validates). Asserted *beside* the
+  // independent read-back, never instead of it.
+  await expect(
+    world.ui.successNotification(word),
+    `no notification confirmed that the record was ${word}`,
+  ).toBeVisible({ timeout: 30_000 });
+});
+
+Then("the create form of {word} marks the field {string} invalid", async ({ world }, resource, field) => {
+  // The functional negative of the create path (#1692): not a screenshot of a
+  // red squiggle but the attribute the form itself sets — react-hook-form
+  // marks a field which failed its validation `aria-invalid`. The assertion
+  // runs *before* any look at the response log: the mark is the cause of the
+  // silence that follows, and only after it can "no write request was sent"
+  // tell a refused submit apart from a button nobody clicked.
+  const screen = writableScreen(resource, "create");
+  await expect(
+    world.ui.invalidDialogField("create", SCREENS[screen.screen].slice(1), field),
+    `the create form of ${resource} does not mark the field "${field}" invalid`,
+  ).toBeVisible({ timeout: 10_000 });
+});
+
+Then("no write request was sent", async ({ world }) => {
+  // The other half of the negative: the response log the world keeps of every
+  // /api/ call answers for the whole scenario window since the last reset —
+  // a form refused client-side leaves it empty of state-changing methods.
+  const writes = world.responses.filter((entry) => ["POST", "PUT", "PATCH", "DELETE"].includes(entry.method));
+  expect(
+    writes.map((entry) => `${entry.method} ${entry.url} -> ${entry.status}`),
+    "the page sent a state-changing request",
+  ).toEqual([]);
+});
+
+Then("the list of {word} holds no record I created", async ({ world }, resource) => {
+  const screen = writableScreen(resource);
+  const record = world.lastCreated(resource);
+  world.expectOnScreen(screen);
+  // The absence must not be vacuous (#1690 review, finding 1): the list has
+  // to answer rows at all — the records of the seed — before a row missing
+  // from it means anything. Then, and only then, the deleted record's row.
+  await expect(
+    world.ui.listRows(screen.shape).first(),
+    `${screen.screen}: the ${resource} list answers no rows at all`,
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    world.ui.listRowContaining(screen, record.name),
+    `${screen.screen}: the ${resource} list still holds the record "${record.name}"`,
+  ).toHaveCount(0);
 });

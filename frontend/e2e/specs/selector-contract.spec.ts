@@ -543,3 +543,137 @@ test("a field the screen renders twice is reported, never silently picked", asyn
     "a duplicate field row must not read as one",
   ).toHaveCount(2);
 });
+
+// The dialog controls of the generic record steps of #1692. The dialogs
+// themselves are the contract of #1690 (above); what the record steps add on
+// top is the input of the dialog, the invalid mark its form leaves on that
+// input, the dialog's own save and delete buttons, and the notification which
+// closes a record action. All of them share one rule: the page around and
+// behind a `ListWithDialogs` dialog renders same-labelled controls — the list
+// filter form above all — and none of them may answer for the dialog's.
+
+/** One `TextInput` as react-admin renders it: the `MuiInputLabel` bound to the
+ *  input by `for`/`id`, and the `aria-invalid` react-hook-form marks on the
+ *  input itself once the field fails its validation. */
+const input = (id: string, label: string, invalid = false) => `
+  <div class="MuiFormControl-root MuiTextField-root">
+    <label class="MuiFormLabel-root MuiInputLabel-root" for="${id}">${label}</label>
+    <div class="MuiInputBase-root MuiOutlinedInput-root"><input id="${id}" aria-invalid="${invalid}" /></div>
+  </div>`;
+
+test("the input of a dialog is looked for in that dialog, never on the page behind it", async ({ world }) => {
+  // The list behind a `ListWithDialogs` dialog keeps its filter form mounted,
+  // and the filter of a field carries that field's label — the exact label the
+  // create dialog's input answers to. A page-wide lookup would find two
+  // controls and fill the wrong one, or take a `first()` nobody authorised.
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar">
+      <form><div role="toolbar">${input("filter-q", "Keyword")}</div></form>
+    </main>
+    ${dialog("d1", "Create Keyword", input("create-keyword", "Keyword"))}
+    ${dialog("d2", "Edit meteorology", "")}
+  </body></html>`);
+  await expect(world.page.getByLabel("Keyword"), "the label answers more than one control on the page")
+    .not.toHaveCount(1);
+  await expect(world.ui.dialogField("create", "Keyword", "Keyword")).toHaveCount(1);
+  await expect(
+    world.ui.dialogField("edit", "meteorology", "Keyword"),
+    "the input of another dialog — or of the filter behind it — is not this dialog's field",
+  ).toHaveCount(0);
+});
+
+test("only the field the form itself marked invalid is an invalid field", async ({ world }) => {
+  // `aria-invalid` is the attribute react-hook-form leaves on the input after
+  // a refused submit — the browser-side fact of a validation negative. It has
+  // to sit on the input the label resolves to: a mark on the wrapper would
+  // paint a valid input invalid, and an unmarked input of a dialog which was
+  // never submitted is not a refused field.
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar"></main>
+    ${dialog("d1", "Create Keyword", input("k1", "Keyword", true))}
+    ${dialog("d2", "Edit meteorology", input("k2", "Keyword"))}
+  </body></html>`);
+  await expect(world.ui.invalidDialogField("create", "Keyword", "Keyword")).toHaveCount(1);
+  await expect(
+    world.ui.invalidDialogField("edit", "meteorology", "Keyword"),
+    "a field of a dialog nobody submitted is not an invalid field",
+  ).toHaveCount(0);
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar"></main>
+    <div role="dialog" aria-labelledby="d3-title">
+      <div id="d3-title"><span>Create Keyword</span></div>
+      <div class="MuiFormControl-root" aria-invalid="true">
+        <label for="k3">Keyword</label><input id="k3" />
+      </div>
+    </div>
+  </body></html>`);
+  await expect(world.page.locator("#k3"), "the input is there, only unmarked").toHaveCount(1);
+  await expect(
+    world.ui.invalidDialogField("create", "Keyword", "Keyword"),
+    "the mark has to sit on the input itself",
+  ).toHaveCount(0);
+});
+
+test("the dialog's buttons are its own, never the list's", async ({ world }) => {
+  // Same rule as the fields, for the controls which mutate: a `save` of the
+  // list's toolbar or of another dialog is never the intended dialog's
+  // `SaveButton`/`DeleteButton` of `ListWithDialogs` — a click is not a
+  // lookup which may take the first answer.
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar">
+      <div role="toolbar"><button>save</button></div>
+    </main>
+    ${dialog("d1", "Create Keyword", "")}
+    ${dialog("d2", "Edit meteorology", "<button>save</button><button>delete</button>")}
+  </body></html>`);
+  await expect(
+    world.ui.dialogButton("create", "Keyword", "save"),
+    "the toolbar's save and another dialog's save are not this dialog's button",
+  ).toHaveCount(0);
+  await expect(world.ui.dialogButton("edit", "meteorology", "save")).toHaveCount(1);
+  await expect(world.ui.dialogButton("edit", "meteorology", "delete")).toHaveCount(1);
+});
+
+test("the notification of a record action is word-matched and its vocabulary is closed", async ({ world }) => {
+  // The created / deleted messages of the pinned `ra-language-english` say
+  // exactly those words; an error alert of the same `MuiAlert` shell says
+  // neither. An unknown word is a typo in the feature file and fails at the
+  // step, not as a locator silently matching nothing (#1690 review, finding 3
+  // — the same rule as the row and dialog action words).
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar"></main>
+    <div class="MuiAlert-root">The keyword with id 42 was created</div>
+  </body></html>`);
+  await expect(world.ui.successNotification("created")).toHaveCount(1);
+  await expect(
+    world.ui.successNotification("deleted"),
+    "a created notification does not confirm a deletion",
+  ).toHaveCount(0);
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar"></main>
+    <div class="MuiAlert-root MuiAlert-severityError">HTTP 400: Bad Request</div>
+  </body></html>`);
+  await expect(
+    world.ui.successNotification("created"),
+    "an error alert is not a confirmation",
+  ).toHaveCount(0);
+  expect(() => world.ui.successNotification("updated")).toThrow(/unknown notification word "updated"/);
+  expect(() => world.ui.successNotification("Created")).toThrow(/unknown notification word/);
+});
+
+test("a dialog which mounts late is waited for, not missed", async ({ world }) => {
+  // `awaitDialog` is the step's entry into the dialog after navigation; the
+  // react-admin form behind it arrives with its own render pass. A native
+  // wait, no sleep of ours (same rule as the late list above).
+  await world.page.setContent(`<!doctype html><html><body>
+    <main class="RaLayout-contentWithSidebar"></main>
+  </body></html>`);
+  await world.page.evaluate(() => {
+    window.setTimeout(() => {
+      document.body.insertAdjacentHTML("beforeend", `<div role="dialog" aria-labelledby="late-title">
+        <div id="late-title"><span>Create Keyword</span><button aria-label="Close"></button></div>
+      </div>`);
+    }, 800);
+  });
+  await world.ui.awaitDialog("create", "Keyword");
+});

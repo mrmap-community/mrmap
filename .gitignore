@@ -34,6 +34,10 @@ release-api.json
 release-version.json
 release-upgrade.json
 
+# pg_major_upgrade (#2313): dumps and evidence reports the operator's run writes,
+# never committed - the report belongs in the upgrade record, not in git
+/.pg_major_upgrade/
+
 # Django stuff:
 *.log
 local_settings.py
@@ -65,6 +69,9 @@ ENV/
 
 # sphinx builded docs
 /docs/build/
+# autosummary stub pages generated beside their page (sphinx.ext.autosummary,
+# #1599) — generated output of the build, not its source
+docs/source/**/_autosummary/
 
 # Spyder project settings
 .spyderproject

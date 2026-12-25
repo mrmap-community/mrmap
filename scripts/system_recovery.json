@@ -1,0 +1,273 @@
+{
+  "_about": "Machine-readable proof-of-concept description of the system-recovery backup path (issue #1746, epic #1745): validate the selected off-the-shelf architecture - Restic driven by resticprofile - on a representative MrMap Compose stack, and inventory the persistent state a restore needs. This file follows the convention of scripts/low_memory_deployment.json: it is the interface the offline validator scripts/system_recovery_poc.py holds against the committed reality it names (the Compose files, the resticprofile profile, the PoC runner, the validation record) and the interface docs/source/development/system-recovery-poc.rst renders. Live figures (sizes, downtime, restore duration) are recorded by scripts/system_recovery/run_poc.sh on a host with docker; until such a run is committed they carry status pending_live_run, and the validator refuses to read a pending figure as measured. No secret value is ever stored here or in the evidence: custody is described by name and path only.",
+  "schema_version": 1,
+  "issue": 1746,
+  "epic": 1745,
+  "artifacts": {
+    "validator": "scripts/system_recovery_poc.py",
+    "suite": "scripts/test_system_recovery_poc.py",
+    "runner": "scripts/system_recovery/run_poc.sh",
+    "stager": "scripts/system_recovery/stage_volumes.sh",
+    "profile": "scripts/system_recovery/resticprofile.profile.yaml",
+    "record": "docs/source/development/system-recovery-poc.rst",
+    "evidence_report": "docs/source/development/evidence/system-recovery-1746-report.json"
+  },
+  "engine": {
+    "choice": "restic + resticprofile",
+    "decision_owner": "epic #1745: prove the selected off-the-shelf architecture, build no competing engine",
+    "alternatives_ruled_out": [
+      {
+        "name": "custom backup engine in MrMap",
+        "ruled_out_by": "epic #1745 scope (do not build a competing engine) and AGENTS.md (prefer maintained libraries over reinvention)"
+      },
+      {
+        "name": "pg_dump only",
+        "ruled_out_by": "covers the database but not the file-backed state (media incl. the Fernet key files, imports); kept as the documented logical fallback of the operator runbook (docs/source/administration/release-operator-runbook.rst, Backup obligations), not as this PoC's engine"
+      }
+    ],
+    "measured_incompatibility_found": false,
+    "note": "an existing alternative is used only if a measured incompatibility warrants a human decision; none is claimed here because the live run is pending"
+  },
+  "tools": {
+    "restic": {
+      "role": "repository engine: deduplicated encrypted snapshots of the stack's volumes",
+      "upstream": "https://github.com/restic/restic",
+      "pinned_version": "0.19.0",
+      "pinned_image": "restic/restic:0.19.0",
+      "pin_rationale": "resticprofile 0.34.0 names restic 0.19 as its tested pairing (upstream release notes of 2026-11-12); restic 0.20.0 (2026-11-19) is newer but its pairing with resticprofile 0.34.0 is not declared upstream, so the matrix pins the declared-tested pair and records the actual pair at run time",
+      "json_status": true,
+      "json_status_commands": ["restic snapshots --json", "restic stats --json", "restic check --json"]
+    },
+    "resticprofile": {
+      "role": "wrapper: profiles, scheduling, hooks, lock handling, retention",
+      "upstream": "https://github.com/creativeprojects/resticprofile",
+      "pinned_version": "0.34.0",
+      "packaging": "pinned release binary (minimal packaging; verification of its SHA256 against the upstream checksums file is host preparation of the backup actor, the runner records the version it actually ran)",
+      "schedule_support": "schedule section per profile (time, permission); the PoC runs on demand with `resticprofile run mrmap-cold` and validates the schedule shape with `resticprofile check <profile>`",
+      "lock_semantics": "restic itself refuses to run against a locked repository; the PoC never auto-unlocks: a locked repository makes the run red and the operator resolves it through the documented `restic unlock` path (a stale lock surviving a cold run is an operational signal, not something the harness hides)",
+      "hook_failure_semantics": "stop runs as a fatal pre-backup hook: if the stack did not stop, no backup starts. start runs as post-run-success AND post-run-error hooks: the stack comes back up whatever the backup did, and a failed start hook makes the profile run red"
+    },
+    "compatibility_recorded_by_runner": [
+      "docker version",
+      "docker compose version",
+      "restic version",
+      "resticprofile version",
+      "docker image inspect digest of every image the run pulled (source image digests)"
+    ]
+  },
+  "privilege_boundary": {
+    "backup_actor": "dedicated host user in the docker group only (no root shell, no sudo); restic never runs as root: containers run the restic image's own non-privileged entrypoint with read-only volume mounts",
+    "repository_access": "repository key + password file live outside the Compose project, mode 0600, owned by the backup actor (password-file, never an inline password)",
+    "mount_policy": "every persistent volume is mounted read-only into the backup container; the stack's containers are stopped for the duration (cold policy below)",
+    "uid_gid": {
+      "backend_processes": "UID/GID 1000:1000 (mrmapuser/mrmapgroup per docker/backend/alpine.Dockerfile) - media, import, log and celery-state contents carry this ownership and a restore must preserve it",
+      "postgres": "the postgis/postgis image's own database user; PGDATA ownership is the image's contract, the PoC restores the whole volume so it is preserved without chown",
+      "exception": "the only root container of the stack is docker-api's haproxy sidecar (user: 0:0); it is stateless and excluded from backup",
+      "verification": "run_poc.sh records `stat -c '%u:%g'` of the seeded file inside backend before backup and of the same file on the restored volume after restore; equal or the run is red"
+    }
+  },
+  "deployment_matrix": {
+    "production_variants": [
+      {
+        "id": "full",
+        "compose_files": ["docker-compose.yml"],
+        "backup_of": "all included volumes below, plus the optional tier when its profile is active"
+      },
+      {
+        "id": "lightweight",
+        "compose_files": ["docker-compose.yml", "docker-compose.lightweight.yml"],
+        "backup_of": "same included volumes; the optional tier's stores are absent, its inventory rows stay classified as excluded"
+      },
+      {
+        "id": "prebuilt",
+        "compose_files": ["docker-compose.yml", "docker-compose.prebuilt.yml"],
+        "backup_of": "same included volumes; prebuilt images change the image source, never the state layout"
+      }
+    ],
+    "non_production_variants_excluded": {
+      "files": ["docker-compose.dev.yml", "docker-compose.vscode.yml", "docker-compose.test-low-memory.yml", "docker-compose.prebuilt-frontend.yml"],
+      "reason": "development and CI overlays bind-mount the checkout and hold no durable state; their volumes are job-local and disposable by the Docker ownership rules of AGENTS.md"
+    },
+    "source_image_digests": "run_poc.sh records `docker image inspect --format '{{.Id}} {{.RepoDigests}}'` for every image used; tags alone are never evidence",
+    "postgres_version": "the stack's PostGIS major is pinned in docker-compose.yml (image postgis/postgis); a restore replays into the same pinned image - cross-major restore is out of scope and belongs to the upgrade runbook"
+  },
+  "policy": {
+    "cold_backup_rule": "No unsupported live PGDATA copy: the database volume is only ever snapshotted while the postgresql container is stopped by the fatal pre-backup hook. Restic has no PostgreSQL quiescing; copying a running PGDATA is explicitly unsupported by this policy, not merely discouraged.",
+    "writer_services": ["backend", "celery-beat", "celery-worker", "postgis", "redis"],
+    "cold_window": "the writer services listed in writer_services are stopped for the backup (single writer set: the postgres server, the redis broker, and the application services that write media, import and beat state); scripts/system_recovery_poc.py holds the runner's WRITERS array and every stop/quiesce/start hook against that one list. The measured cold window is the acceptable-downtime figure the record quotes: its boundaries are epoch stamps written by the two boundary hooks themselves - the fatal stop hook as it stops the writers and the fatal post-run hook once its `up -d --wait` saw every writer healthcheck green - so it is the writers' real downtime, not the profile process lifetime",
+    "snapshot_tagging": "every snapshot carries a run-<id> tag written by the profile (run-${MRMAP_SR_RUN_ID}); the runner selects the restore source by that tag and refuses to accept fewer than the three snapshots this run wrote - never by repository recency, which a concurrent or leftover run could fake",
+    "staging_rule": "restic never opens /var/lib/docker/volumes (root-owned, off-limits to the docker-group backup actor): fatal pre-backup hooks stage each included volume to a staging tree via `docker run -v <vol>:/src:ro ... tar` (scripts/system_recovery/stage_volumes.sh), so restic reads only the staging directory, every volume read is read-only, and the quiesce assertion hook guarantees the copy was taken while the writers were stopped. The extract container resets each subtree before filling it (a merged tar would leak files deleted since the previous backup), preserves the source's numeric ownership, and opens the tree a+rX so the non-root restic process can read what a root container staged. A conditional include whose optional tier is not deployed is skipped and recorded in the staging manifest; the runner fails the run if any unconditional include is missing from that manifest",
+    "inclusion_default": "every named volume declared by the production Compose file is classified exactly once - included, excluded with a reason, or legacy-unmounted - scripts/system_recovery_poc.py refuses an unclassified volume",
+    "restic_excludes": [
+      ".DS_Store",
+      "__pycache__",
+      "*.pyc",
+      ".pytest_cache",
+      ".mypy_cache"
+    ],
+    "exclusion_rationale_required": true,
+    "rpo": "one cold snapshot per schedule interval (the profile schedules nightly); anything between two snapshots is lost on restore - stated, not papered over",
+    "rto": "restore duration recorded by run_poc.sh per run (fresh volumes + restore + up + row-count verification); the record quotes the measured figure once a live run exists",
+    "retention": "resticprofile keep policy on the profile (hourly/daily/weekly caps are the operator's; the PoC keeps the last three snapshots so the full-plus-two-incremental proof is reproducible)"
+  },
+  "inventory": [
+    {
+      "id": "db-data-19",
+      "kind": "named-volume",
+      "owner": "postgresql (mrmap-postgis:19-3.7-w1), mounted at /var/lib/postgresql",
+      "decision": "include",
+      "cold_backup": true,
+      "note": "the whole PostgreSQL volume, PGDATA included, backed up only while the container is stopped; tablespaces are not configured by this stack (no TABLESPACE clause anywhere in the checkout) - a deployment that adds one extends the include set with its location and this row's cold rule applies unchanged"
+    },
+    {
+      "id": "backend-media",
+      "kind": "named-volume",
+      "owner": "backend/celery-worker/celery-beat, mounted at /var/mrmap/backend/media (MEDIA_ROOT)",
+      "decision": "include",
+      "cold_backup": false,
+      "file_backed_credentials": true,
+      "note": "carries MEDIA_ROOT/ext_auth_keys/<pk>/*.key - the Fernet key files of registry/models/security.py that decrypt every stored external-service credential. The ciphertext alone (DB rows) is useless without these files: excluding this volume orphans every stored credential, so it is the inventory's most critical include after the database"
+    },
+    {
+      "id": "backend-import",
+      "kind": "named-volume",
+      "owner": "backend/celery workers, mounted at /var/mrmap/import (FILE_IMPORT_DIR)",
+      "decision": "include",
+      "cold_backup": false,
+      "note": "uploaded import files pending processing; losing them fails in-flight harvest imports whose source no longer exists upstream"
+    },
+    {
+      "id": "celery-state",
+      "kind": "named-volume",
+      "owner": "celery-beat, mounted for beat schedule state",
+      "decision": "include",
+      "cold_backup": false,
+      "note": "small; a lost beat schedule file re-derives, but restoring it keeps periodic-task timing honest"
+    },
+    {
+      "id": "mem-db-data",
+      "kind": "named-volume",
+      "owner": "redis, mounted at /data (RDB snapshots, no AOF per docker/redis/redis.conf)",
+      "decision": "include",
+      "cold_backup": true,
+      "note": "the broker queue's recovery point is the last RDB snapshot (redis.conf states this explicitly); the snapshot is copied cold so no torn RDB enters the repository"
+    },
+    {
+      "id": "grafana-data",
+      "kind": "named-volume",
+      "owner": "grafana (optional admin tier), mounted at /var/lib/grafana",
+      "decision": "include",
+      "cold_backup": false,
+      "conditional": true,
+      "note": "optional tier: dashboards/datasources are configuration-as-data the operator edits; included when the admin profile is active"
+    },
+    {
+      "id": "backend-log",
+      "kind": "named-volume",
+      "owner": "backend/celery, mounted at /var/log/mrmap/backend",
+      "decision": "exclude",
+      "reason": "operational log output, not durable application state; the container log path is the operator's own retention decision"
+    },
+    {
+      "id": "vlogs-data",
+      "kind": "named-volume",
+      "owner": "victoria-logs (optional observability tier)",
+      "decision": "exclude",
+      "reason": "telemetry, bounded by retention flags; ADR-0003 makes each store's backup its own business and a lost window of logs must not gate recovery"
+    },
+    {
+      "id": "vm-data",
+      "kind": "named-volume",
+      "owner": "victoria-metrics (optional observability tier)",
+      "decision": "exclude",
+      "reason": "same as vlogs-data: metrics history is telemetry, recoverable by re-collection, never a recovery blocker"
+    },
+    {
+      "id": "vt-data",
+      "kind": "named-volume",
+      "owner": "victoria-traces (optional observability tier)",
+      "decision": "exclude",
+      "reason": "same as vlogs-data: traces are telemetry"
+    },
+    {
+      "id": "db-data",
+      "kind": "named-volume",
+      "owner": "none - declared, never mounted",
+      "decision": "legacy-unmounted",
+      "reason": "pre-PostgreSQL-major upgrade slot kept for in-place upgrades; run_poc.sh records it as absent in a fresh stack, and the validator keeps it classified so a future re-mount cannot hide it"
+    },
+    {
+      "id": "db-data-17",
+      "kind": "named-volume",
+      "owner": "none - declared, never mounted",
+      "decision": "legacy-unmounted",
+      "reason": "same as db-data"
+    },
+    {
+      "id": "db-data-18",
+      "kind": "named-volume",
+      "owner": "none - PostgreSQL 18 data volume retained, currently unmounted",
+      "decision": "legacy-unmounted",
+      "reason": "the PostgreSQL 19 service mounts db-data-19. This old volume is left untouched for explicit migration or restore; this recovery profile does not mount, back up, or migrate its data"
+    },
+    {
+      "id": "compose-env",
+      "kind": "host-file",
+      "owner": "deployment host: .env (interpolated by Compose) and backend/.mrmap.env",
+      "decision": "include",
+      "secret_custody": true,
+      "note": "the deployment's only copy of the required credentials (see secret_custody below); copied with mode 0600 into the repository as a credential custody item - the evidence names the paths and never the contents"
+    },
+    {
+      "id": "bind-mounts",
+      "kind": "host-file",
+      "owner": "checkout bind mounts: docker/redis/redis.conf, docker/nginx/mrmap.conf, docker/docker-api/haproxy.cfg, docker/pgadmin/servers.json",
+      "decision": "include-via-checkout",
+      "note": "versioned in git with the release: restoring the checked-out release restores them; run_poc.sh records `git status --porcelain` under docker/ so a dirty deployment cannot pass as restorable"
+    },
+    {
+      "id": "source-images",
+      "kind": "external",
+      "owner": "ghcr.io/mrmap-community + Docker Hub images of docker-compose.yml",
+      "decision": "include-as-digest",
+      "note": "state is only restorable with the image set it was written by; digests are recorded by the runner (source_image_digests)"
+    }
+  ],
+  "secret_custody": {
+    "rule": "every credential the production Compose file demands via ${VAR:?} has a named custody item; the evidence files contain only names, paths and digests, never values (scripts/system_recovery_poc.py scans them)",
+    "env_required_names_source": "docker-compose.yml",
+    "items": [
+      {"name": "DJANGO_SECRET_KEY", "custody": ".env on the deployment host, mode 0600; rotated only with the operator's key-rotation procedure"},
+      {"name": "DJANGO_ADMIN_USER", "custody": ".env"},
+      {"name": "DJANGO_ADMIN_PASSWORD", "custody": ".env"},
+      {"name": "DB_USER", "custody": ".env"},
+      {"name": "DB_PASSWORD", "custody": ".env"},
+      {"name": "REDIS_PASSWORD", "custody": ".env"},
+      {"name": "PGADMIN_PASSWORD", "custody": ".env"},
+      {"name": "GRAFANA_ADMIN_USER", "custody": ".env"},
+      {"name": "GRAFANA_ADMIN_PASSWORD", "custody": ".env"},
+      {"name": "EXTERNAL_BASE_URL", "custody": ".env (configuration, not a secret, listed because Compose requires it)"},
+      {"name": "EXTERNAL_PORT", "custody": ".env (configuration, as above)"},
+      {"name": "restic-repository-key", "custody": "password file outside the project, 0600, referenced by the profile via password-file"},
+      {"name": "ext_auth_keys (Fernet)", "custody": "the backend-media volume itself (see inventory row backend-media) - the DB holds ciphertext only, the keys are file-backed state"}
+    ]
+  },
+  "measurements": [
+    {"id": "initial-cold-backup", "label": "first cold backup of a seeded stack", "status": "pending_live_run", "fields": ["wall_seconds", "cold_window_seconds", "writer_ready_at_snapshot_seconds", "stats_json", "repository_check"]},
+    {"id": "incremental-cold-backup", "label": "second cold backup after new writes (first incremental)", "status": "pending_live_run", "fields": ["wall_seconds", "cold_window_seconds", "writer_ready_at_snapshot_seconds", "stats_json", "repository_check"]},
+    {"id": "second-incremental-cold-backup", "label": "third cold backup after further writes (second incremental)", "status": "pending_live_run", "fields": ["wall_seconds", "cold_window_seconds", "writer_ready_at_snapshot_seconds", "stats_json", "repository_check"]},
+    {"id": "fresh-volume-restore", "label": "restore of the last snapshot into fresh volumes plus verified restart", "status": "pending_live_run", "fields": ["restore_seconds", "stack_back_up_seconds"]}
+  ],
+  "upstream_limitations": [
+    "restic has no PostgreSQL quiescing: a live PGDATA copy is unsound by design, hence the cold policy (hooks stop the stack); hot pg_basebackup-style backup is an upstream gap of restic, not a MrMap gap",
+    "resticprofile 0.34.0 declares restic 0.19 as its tested pairing; newer restic pairs are recorded at run time, not assumed",
+    "restic stores no UID/GID mapping beyond uid/gid numbers as recorded by the scanning user; restores must run as the same actor that scanned, so 1000:1000 ownership round-trips (restic issue tracker: numeric id preservation is by design, mapping is the operator's)",
+    "restic has no native Compose awareness: the include set is this inventory's classification (held against the Compose file offline by scripts/system_recovery_poc.py), the stager resolves each live docker volume through Compose's ownership labels, and a new service that adds a named volume must be classified in this inventory or the validator goes red",
+    "schedule correctness needs the host scheduler (systemd/cron permission of the backup user); the PoC validates the schedule shape, the operator's host owns actual firing",
+    "a locked repository blocks a run until `restic unlock` (upstream lock design); the PoC never auto-unlocks, so a stale lock simply makes the run red and stays visible to the operator as the operational signal it is"
+  ],
+  "integration_design": {
+    "shape": "minimal: no MrMap code change. One host-side profile file (scripts/system_recovery/resticprofile.profile.yaml), one runner for the PoC (scripts/system_recovery/run_poc.sh), this inventory plus the offline validator in scripts/. Scheduling, hooks, locks, JSON status and retention are resticprofile's, the repository and deduplication are restic's, the classification of what is durable state is this file's",
+    "production_follow_up": "promote the profile to the deployment host under the backup actor, schedule nightly, and bind the operator runbook (docs/source/administration/) to restore steps of the record; any such promotion is a human-owned rollout decision of epic #1745, not a code change of this issue"
+  }
+}

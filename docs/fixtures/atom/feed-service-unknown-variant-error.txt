@@ -1,0 +1,1 @@
+Parameter <b>GENERATEFROM</b> is not valid (wmslayer,dataurl,wfs,metadata,all,remotelist).<br/>

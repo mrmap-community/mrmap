@@ -201,7 +201,7 @@ step, reuse beats invention.
 
 The complete vocabulary is generated, not maintained: ``npm run
 bdd:steps`` (``bddgen export``) prints every registered signature
-straight from ``steps/*.ts`` - the sole authority, 45 definitions at the
+straight from ``steps/*.ts`` - the sole authority, 56 definitions at the
 SHA of this page. A step which the export does not list does not exist,
 and no step may be documented here before it is defined. The table is
 the export's reading map, not a second catalogue: each signature is
@@ -226,26 +226,38 @@ route nor a selector.
        ``Given I am authenticated as {word} through the API``;
        ``Given I am an anonymous user``;
        ``Given the {word} role has a token``
-     - ``Given the acceptance stack answers`` - the three role steps
-       are written by the per-role journeys of #1692
+     - ``Given the acceptance stack answers`` everywhere and
+       ``Given I am an anonymous user`` in the anonymous probe of
+       #1875; the authenticated-as and token steps stay unwritten - a
+       refused authorisation journey needs a restricted seeded realm
+       the acceptance stack does not have, which #1692 reported
+       rather than worked around
    * - Given-state
      - ``Given the seed data is visible to me``;
        ``Given the title of the seeded {word} is known to me``
-     - *(none yet - the create flow of #1692)*
+     - *(none yet - the record flow of #1692 creates its own state
+       through the steps below, so these await a scenario which reads
+       the seed without the browser)*
    * - When-nav
      - ``When I open the {screen} screen``;
        ``When I open the list of {word}``;
        ``When I open the record {string} of {word}``;
+       ``When I open the record I created of {word}``;
        ``When I open the path {string}``;
        ``When I search for {string}``
-     - ``When I open the record "{seed.wms.title}" of wms``
+     - ``When I open the record "{seed.wms.title}" of wms`` and
+       ``When I open the record I created of keyword``
    * - When-form
      - ``When I open the create form of {word}``;
        ``When I fill the form field {string} with {string}``;
        ``When I choose {string} for the form field {string}``;
-       ``When I submit the form``
-     - *(none yet - the create flow of #1692, whose Data Table contract
-       is below)*
+       ``When I submit the form``;
+       ``When I create a record of {word} with values:`` (Data Table);
+       ``When I submit the create form of {word}``;
+       ``When I delete the record I created of {word}``
+     - ``When I create a record of keyword with values:`` and
+       ``When I submit the create form of keyword`` of
+       ``record-crud.feature``
    * - When-async
      - ``When I queue the {word} job for the record named {string}``
      - ``When I queue the update job for the record named "{seed.wms.title}"``
@@ -255,8 +267,15 @@ route nor a selector.
        ``Then the list shows the record named {string}``;
        ``Then the screen shows the field values:`` (Data Table);
        ``Then the {string} dialog of the record {string} of {word} is open``;
-       ``Then the record {string} of {word} is selected``
+       ``Then the record {string} of {word} is selected``;
+       ``Then the {string} dialog of the record I created of {word} is open``;
+       ``Then the list of {word} holds no record I created``;
+       ``Then the notification confirms the record was {word}``;
+       ``Then the create form of {word} marks the field {string} invalid``;
+       ``Then the record still exists``;
+       ``Then the record is gone``
      - ``Then the list shows the record named "{seed.dataset.title}"``
+       and ``Then the notification confirms the record was created``
    * - Then-async
      - ``Then every API call of the scenario is answered below 400``;
        ``Then a {word} request matching {string} is answered below 400``;
@@ -269,7 +288,8 @@ route nor a selector.
    * - Then-never
      - ``Then I should not see {string}``;
        ``Then the {string} action of the record {string} of {word} is missing``;
-       ``Then no error alert appears``; ``Then the write is refused``
+       ``Then no error alert appears``; ``Then the write is refused``;
+       ``Then no write request was sent``
      - ``Then no error alert appears``; the absence probe of
        ``selector-negatives.feature`` writes the pair
        ``Then the record "<record>" of <resource> offers the "<action>" action``
@@ -280,7 +300,9 @@ that issue is contractually owed - the step is registered so its
 consumer writes the same English, and the discovery check below keeps it
 resolvable. It is the one exception to "added with its consumer" below,
 and it does not survive that issue: a definition still unwritten after
-#1692 and #1693 have landed is deleted, not documented.
+#1692 and #1693 have landed is deleted, not documented - the Given-auth
+row names the steps #1692 left unwritten and why they cannot be
+written against the current seed.
 
 Reuse is what the grammar is for, and it is demonstrated rather than
 claimed: ``frontend/e2e/features/resource-screens.feature`` runs one
@@ -289,26 +311,35 @@ scenario over the service datagrid (``wms``) and the metadata explorer
 same ``When I open the list of {word}``, the same
 ``Then the list shows the record named {string}``, the same
 ``Then the screen shows the field values:``. A second resource family
-costs an entry in ``support/paths.ts``, not a second vocabulary; #1692
-adds the create flow and #1693 the asynchronous assertions over the
-steps that are already here.
+costs an entry in ``support/paths.ts`` - together with its
+``operations`` gate - not a second vocabulary: the record flow #1692
+added drives the keyword's full lifecycle through
+``When I create a record of {word} with values:`` and its anonymous
+companions without one keyword-specific step, and #1693 adds the
+asynchronous assertions over the steps that are already here.
 
 **Data Tables belong to the step which consumes them.** A table is a step
 argument, not part of the step text, so nothing in the Gherkin layer can
 say whether it is well-formed - see "Step discovery" below. A step which
 takes a table therefore validates its shape itself and names the
 offending row, which is the only way a broken table becomes a readable
-failure instead of an assertion about nothing. The one shipped table
-step, ``Then the screen shows the field values:``, reads its rows through
-``fieldTableRows`` in ``support/dataTable.ts``, which requires the header
-``field`` and ``value``, at least one row beneath it, and no blank cell;
-each accepted pair is then observed on the screen the scenario is on
-through the adapter's text observation, the value going through the same
-named-value resolution as every other step argument. Any further table
-step - the form-filling direction is #1692's - validates itself through
-this one helper rather than inventing a second header rule.
-``specs/step-contract.spec.ts`` proves both the accepted and the refused
-shape without a stack.
+failure instead of an assertion about nothing. The two shipped table
+steps, ``Then the screen shows the field values:`` and #1692's
+``When I create a record of {word} with values:``, read their rows
+through ``fieldTableRows`` in ``support/dataTable.ts``, which requires
+the header ``field`` and ``value``, at least one row beneath it, and no
+blank cell; the pairs of the first are then observed on the screen the
+scenario is on through the adapter's text observation, the second
+fills its pairs into the create dialog and remembers the first row's
+value as the record's name - the identity every later anonymous step
+reads back from the world - each value going through the same
+named-value and generated-value resolution as every other step
+argument. Any further table step validates itself through this one
+helper rather than inventing a second header rule.
+``specs/step-contract.spec.ts`` proves both the accepted and the
+refused shape without a stack, and drives the record steps' decisions
+- operation gate, table contract, the write waited for before the
+click which queues it - against a mock world.
 
 **Step discovery is the generator's job.** ``npm run bdd:discovery``
 runs ``bddgen`` - the native generator, not a parser this harness owns -

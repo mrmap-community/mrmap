@@ -252,6 +252,55 @@ describe("map viewer button", () => {
     it("asks nothing of a document which does not hold the element", () => {
       expect(openWith({ id: "another" })).toEqual({ drawn: [], active: [], layerId: undefined });
     });
+
+    // the details panel of a list of layers keeps this button mounted while its
+    // user picks the next layer — the document which is asked for has to follow
+    // the selection, otherwise the second layer opens the document of the layer
+    // before it and the map draws the wrong resource
+    it("asks the document of the layer which the panel selects next", () => {
+      state.query.data = { ...service, layers: fixtureLayers };
+      const urlOf = (id: string) =>
+        `https://mrmap.example.test/mrmap-proxy/wms/service/layer/${id}`;
+      const view = render(
+        <MapViewerButton
+          element={{ id: "inheriting" }}
+          capabilititesUrl={urlOf("inheriting")}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button"));
+      expect(state.addWMSByUrl).toHaveBeenCalledOnce();
+      expect(new URL(state.addWMSByUrl.mock.calls[0][0]).pathname).toBe(
+        "/mrmap-proxy/wms/service/layer/inheriting",
+      );
+
+      // the panel names the next layer, the button of its footer never unmounts
+      view.rerender(
+        <MapViewerButton element={{ id: "nested" }} capabilititesUrl={urlOf("nested")} />,
+      );
+      fireEvent.click(screen.getByRole("button"));
+
+      expect(state.addWMSByUrl).toHaveBeenCalledTimes(2);
+      const asked = new URL(state.addWMSByUrl.mock.calls[1][0]);
+      expect(asked.pathname).toBe("/mrmap-proxy/wms/service/layer/nested");
+      // nothing of the layer which was selected before travels with the request
+      expect(asked.href).not.toContain("inheriting");
+      expect(state.resetContext).toHaveBeenCalledTimes(2);
+
+      // and the appended document answers the layer of the selection alone, the
+      // way the tree ticks a layer its user clicks
+      const context = new OWSContext();
+      const treeId = context.appendWms(capabilitiesUrl, inherited);
+      state.addWMSByUrl.mock.calls[1][2](context, treeId);
+      expect(
+        context.features
+          .filter(feature => feature.getWmsOperationByCode("GetMap")?.active === true)
+          .map(feature => feature.properties.title),
+      ).toEqual(["Nested layer"]);
+      expect(
+        context.getActiveFeatures().map(feature => feature.properties.title),
+      ).toEqual(["Unnamed group", "Nested layer"]);
+      view.unmount();
+    });
   });
 
   it("hands the proxy service over without any credential (#835)", () => {

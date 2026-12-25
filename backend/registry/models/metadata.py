@@ -31,6 +31,7 @@ from registry.exceptions.metadata import (MetadataFetchTimeout,
 from registry.exceptions.service import NoContent
 from registry.expressions.search import MetadataRecordSearchVector
 from registry.managers.metadata import (ApplicationMetadataRecordManager,
+                                        DcatRecordManager,
                                         DatasetMetadataRecordManager,
                                         KeywordManager,
                                         MetadataContactManager,
@@ -1849,6 +1850,10 @@ class DatasetMetadataRecord(MetadataRecord):
     )
 
     objects = DatasetMetadataRecordManager()
+    #: The DCAT selection of the records (#1897), see
+    #: :class:`registry.querys.dcat.DcatRecordQuerySet`. The default manager
+    #: stays untouched: a DCAT serialisation reaches the policy through this.
+    dcat_records = DcatRecordManager()
     change_stats = DefaultHistoryManager()
 
     class Meta:

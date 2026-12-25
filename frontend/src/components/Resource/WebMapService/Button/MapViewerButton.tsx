@@ -10,6 +10,9 @@ import { prepareGetCapabilititesUrl } from '../../../../ows-lib/OwsContext/utils
 import { useOwsContextBase } from '../../../../react-ows-lib/ContextProvider/OwsContextBase';
 
 
+/** the GetCapabilities operation url of a service, however the api coded it */
+const isGetCapabilitiesUrl = (opUrl: RaRecord) =>
+  (opUrl.method === 1 || opUrl.method === "Get") && (opUrl.operation === 1 || opUrl.operation === "GetCapabilities")
 
 export interface MapViewerButtonProps extends ButtonProps{
   wmsRecord?: RaRecord
@@ -34,15 +37,6 @@ const MapViewerButton = (
   const { addWMSByUrl, addWFSByUrl, resetContext, owsContext } = useOwsContextBase()
   const record = useRecordContext({ record: wmsRecord })
   const translate = useTranslate()
-
-  const [getCapaibilitesUrl, setGetCapaibilitesUrl] = useState(
-    capabilititesUrl || (protocol === 'WFS' && record?.id !== undefined
-      ? new URL(`/mrmap-proxy/wfs/${String(record.id)}?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0`, API_BASE_URL).href
-      : record?.operationUrls?.find(
-      (opUrl: RaRecord) => {
-        return (opUrl.method === 1 || opUrl.method === "Get") && (opUrl.operation ===1 || opUrl.operation === "GetCapabilities")
-      })?.url)
-  )
 
   const [clicked, setClicked] = useState(false)
 
@@ -73,6 +67,18 @@ const MapViewerButton = (
       enabled: false, // Disable automatic query on mount
     }
   )
+
+  // The document the viewer is asked for is derived from the record which is
+  // named *now*: the details panel of a list keeps this button mounted while
+  // its selection changes, so a url which was taken once would keep opening
+  // the resource of the selection before. The service level urls stay the
+  // fallback for callers which do not name a document of their own.
+  const getCapaibilitesUrl = capabilititesUrl
+    ?? (protocol === 'WFS' && record?.id !== undefined
+      ? new URL(`/mrmap-proxy/wfs/${String(record.id)}?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0`, API_BASE_URL).href
+      : undefined)
+    ?? record?.operationUrls?.find(isGetCapabilitiesUrl)?.url
+    ?? wmsRecordWithUrl?.operationUrls?.find(isGetCapabilitiesUrl)?.url
 
   const handleOnClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
@@ -120,20 +126,6 @@ const MapViewerButton = (
     }
     return context
   }, [wmsRecordWithUrl, protocol, element])
-
-  useEffect(() => {
-    if (capabilititesUrl !== undefined) {
-      // url is allready set by props
-      return
-    }
-     const url = wmsRecordWithUrl?.operationUrls?.find(
-      (opUrl: RaRecord) => {
-        return (opUrl.method === 1 || opUrl.method === "Get") && (opUrl.operation ===1 || opUrl.operation === "GetCapabilities")
-      })?.url
-      if (url !== undefined && getCapaibilitesUrl === undefined){
-        setGetCapaibilitesUrl(url)
-      }
-  },[wmsRecordWithUrl, capabilititesUrl, getCapaibilitesUrl])
 
   useEffect(() => {
     if (!clicked) {

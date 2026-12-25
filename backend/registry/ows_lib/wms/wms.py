@@ -1,10 +1,15 @@
+import hashlib
 import math
+import threading
+from collections import OrderedDict
 
 from django.contrib.gis.gdal import GDALException
 from epsg_cache.models import SpatialReference
 from epsg_cache.utils import get_epsg_srid
+from lxml.etree import XMLSyntaxError
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
 from registry.ows_lib.client.core import OgcClient
+from registry.ows_lib.client.exceptions import InitialError
 from registry.ows_lib.request.utils import update_queryparams
 from requests import Request
 
@@ -231,17 +236,45 @@ class WebMapServiceClient(OgcClient):
     def _preview_extent_size(self, crs, bbox):
         """The extent's size in the axis order the preview answers with."""
         dx, dy = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        if self.service_version == "1.3.0" and crs not in {"CRS:27", "CRS:83", CRS_84}:
-            try:
-                authority, code = get_epsg_srid(crs)
-                if not authority or not authority.isalnum() or type(code) is not int:
-                    raise ValueError(f"Cannot determine preview axis order for '{crs}'")
-                # Pass an authority/code to local GDAL, never a potentially remote URL.
-                if SpatialReference(srs_input=f"{authority}:{code}").is_yx_order:
-                    dx, dy = dy, dx
-            except GDALException:
-                raise ValueError(f"Cannot determine preview axis order for '{crs}'") from None
+        if self.is_yx_order(crs):
+            dx, dy = dy, dx
         return dx, dy
+
+    def is_yx_order(self, crs: str) -> bool:
+        """Whether this service answers the given CRS in lat/lon axis order.
+
+        Only 1.3.0 follows the CRS definition's axis order; the ``CRS:`` codes
+        are excluded because the authority's name is not a proj code and GDAL
+        does not resolve them reliably.
+        """
+        if self.service_version != "1.3.0" or crs in {"CRS:27", "CRS:83", CRS_84}:
+            return False
+        try:
+            authority, code = get_epsg_srid(crs)
+            if not authority or not authority.isalnum() or type(code) is not int:
+                raise ValueError(f"Cannot determine axis order for '{crs}'")
+            # Pass an authority/code to local GDAL, never a potentially remote URL.
+            return SpatialReference(srs_input=f"{authority}:{code}").is_yx_order
+        except GDALException:
+            raise ValueError(f"Cannot determine axis order for '{crs}'") from None
+
+    def advertised_get_map_formats(self) -> set:
+        """The response formats the capabilities advertise for GetMap."""
+        formats = self._capabilities_etree.findall(
+            "{*}Capability/{*}Request/{*}GetMap/{*}Format")
+        return {(value.text or "").strip() for value in formats} - {""}
+
+    def advertised_crs_names(self) -> set:
+        """The coordinate reference systems this service accepts for GetMap.
+
+        The request section is authoritative; the layer elements are scanned
+        additionally because servers often advertise the systems per layer.
+        """
+        names = {(value.text or "").strip() for value in self._capabilities_etree.findall(
+            f"{{*}}Capability/{{*}}Request/{{*}}GetMap/{{*}}{self.crs_qp}")} - {""}
+        names |= {(value.text or "").strip() for value in self._capabilities_etree.findall(
+            f"{{*}}Capability/{{*}}Layer//{{*}}{self.crs_qp}")} - {""}
+        return names
 
     @staticmethod
     def _apply_fixed_dimensions(fixed_width, fixed_height, result_width,
@@ -255,8 +288,7 @@ class WebMapServiceClient(OgcClient):
         return result_width, result_height
 
     def _get_preview_format(self):
-        formats = self._capabilities_etree.findall("{*}Capability/{*}Request/{*}GetMap/{*}Format")
-        advertised = {(value.text or "").strip() for value in formats}
+        advertised = self.advertised_get_map_formats()
         for value in ("image/png", "image/jpeg"):
             if value in advertised:
                 return value
@@ -403,3 +435,68 @@ class WebMapServiceClient(OgcClient):
             params=params)
 
         return Request(method="GET", url=url)
+
+
+_NO_PREVIEW = object()
+
+#: how many built preview urls one process keeps before the least recently
+#: used one is dropped; the value is a short url string per entry, so the
+#: bound is about distinct documents, not about memory
+PREVIEW_CACHE_SIZE = 512
+
+#: the built urls of stored capabilities documents, keyed by the hash of the
+#: document and the pixel limits it was built with; a document which can not
+#: describe a preview is remembered as ``_NO_PREVIEW``, so a list of such
+#: services asks once per process too
+_preview_urls = OrderedDict()
+_preview_urls_lock = threading.Lock()
+
+
+def _answer(built):
+    """What a built entry answers: None for a document without a preview."""
+    return None if built is _NO_PREVIEW else built
+
+
+def build_preview_url(capabilities: bytes, width: int = 512, height: int = 256) -> str | None:
+    """The whole-service preview url of a stored capabilities document.
+
+    The url follows from the document's bytes alone, so one distinct document
+    is built once per process: building it per row - parse the stored document,
+    walk its tree - was the dominant cost of the list of services (#2296). The
+    content hash is the key and the invalidation at once, because the update
+    path adopts a new document under the old file's name.
+
+    Answers None for a document which can not describe a preview, the answer
+    the serializers of #1044 give for it.
+
+    :param capabilities: the stored capabilities document
+    :type capabilities: bytes
+    :param width: the pixel width limit of the preview, defaults to 512
+    :type width: int, optional
+    :param height: the pixel height limit of the preview, defaults to 256
+    :type height: int, optional
+    :return: the url of the whole-service GetMap preview, or None
+    :rtype: str | None
+    """
+    key = (hashlib.sha256(capabilities).hexdigest(), width, height)
+    with _preview_urls_lock:
+        if key in _preview_urls:
+            _preview_urls.move_to_end(key)
+            return _answer(_preview_urls[key])
+    try:
+        client = WebMapServiceClient(capabilities=capabilities)
+        built = client.get_preview_request(width=width, height=height).url
+    except (XMLSyntaxError, InitialError, ValueError):
+        built = _NO_PREVIEW
+    with _preview_urls_lock:
+        _preview_urls[key] = built
+        _preview_urls.move_to_end(key)
+        while len(_preview_urls) > PREVIEW_CACHE_SIZE:
+            _preview_urls.popitem(last=False)
+    return _answer(built)
+
+
+def clear_preview_url_cache():
+    """Forget every built preview url, so tests of the builder start clean."""
+    with _preview_urls_lock:
+        _preview_urls.clear()

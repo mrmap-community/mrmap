@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2">
+  <csw:SearchResults numberOfRecordsMatched="447773" numberOfRecordsReturned="0"
+                     nextRecord="0" recordSchema="http://www.isotc211.org/2005/gmd"
+                     elementSetName="summary"/>
+</csw:GetRecordsResponse>

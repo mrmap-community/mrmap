@@ -642,7 +642,7 @@ services:
   # structured-data parameters into queryable fields. The HTTP API and the vmui
   # stay network-internal; Grafana is the only web entry point.
   victoria-logs:
-    image: victoriametrics/victoria-logs:v1.56.0
+    image: victoriametrics/victoria-logs:v1.57.0
     restart: unless-stopped
     hostname: "victoria-logs"
     command:
@@ -679,7 +679,7 @@ services:
   # left on its volume VictoriaMetrics stops merging parts rather than filling
   # the host's disk.
   victoria-metrics:
-    image: victoriametrics/victoria-metrics:v1.158.0
+    image: victoriametrics/victoria-metrics:v1.159.0
     restart: unless-stopped
     hostname: "victoria-metrics"
     command:
@@ -741,7 +741,7 @@ services:
 
   # Log UI with login/RBAC in front of victoria-logs (which stays network-internal)
   grafana:
-    image: grafana/grafana:13.4.0-slim
+    image: grafana/grafana:13.4.1-slim
     restart: unless-stopped
     hostname: "grafana"
     environment:

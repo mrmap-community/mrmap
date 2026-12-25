@@ -24,7 +24,7 @@
 export const PAGE_SIZE = 25;
 
 const NS_CSW = "http://www.opengis.net/cat/csw/2.0.2";
-const NS_GMD = "http://www.isotc211.org/2005/gmd";
+const NS_GMD = "http://www.isotc211.org/2005/gmd"; // NOSONAR normative ISO 19139 gmd namespace identifier, only parsed by DOMParser - not a network endpoint
 
 /** What the transport observed about one request, as far as it observed it. */
 export interface CswTransport {
@@ -98,7 +98,7 @@ export type CswResponseModel =
 
 const textOf = (element: Element | undefined): string | undefined => {
   const text = element?.textContent?.trim();
-  return text ? text : undefined;
+  return text || undefined;
 };
 
 /**
@@ -261,6 +261,29 @@ const parseSearchResults = (
   };
 };
 
+/** The record documents of a `GetRecordByIdResponse`, answered in place. */
+const parseRecordByIdResponse = (root: Element): CswResponseModel => {
+  const children = Array.from(root.children);
+  if (children.length === 0) {
+    return { kind: "empty", matched: 0 };
+  }
+  const records = children.map(summaryOfRecord);
+  if (records.every((record) => record.profile === "unrecognized")) {
+    return { kind: "schema", rootName: root.localName };
+  }
+  return {
+    kind: "records",
+    responseElement: "GetRecordByIdResponse",
+    records,
+    paging: {
+      matched: children.length,
+      returned: children.length,
+      nextRecord: null,
+      requestStart: 1,
+    },
+  };
+};
+
 /**
  * Parse one answered request into the viewer's model — the response's single
  * parsing pass. The text is never rewritten; callers which display or
@@ -300,10 +323,10 @@ export const parseCswResponse = (
     // XML document — it stays inspectable as not-xml
     return { kind: "not-xml", empty: false };
   }
-  if (root.localName === "ExceptionReport") {
-    return parseExceptionReport(root);
-  }
-  if (root.localName === "ServiceExceptionReport") {
+  if (
+    root.localName === "ExceptionReport" ||
+    root.localName === "ServiceExceptionReport"
+  ) {
     return parseExceptionReport(root);
   }
   if (root.localName === "GetRecordsResponse") {
@@ -316,25 +339,7 @@ export const parseCswResponse = (
     return parseSearchResults(search, root, requestStart);
   }
   if (root.localName === "GetRecordByIdResponse") {
-    const children = Array.from(root.children);
-    if (children.length === 0) {
-      return { kind: "empty", matched: 0 };
-    }
-    const records = children.map(summaryOfRecord);
-    if (records.every((record) => record.profile === "unrecognized")) {
-      return { kind: "schema", rootName: root.localName };
-    }
-    return {
-      kind: "records",
-      responseElement: "GetRecordByIdResponse",
-      records,
-      paging: {
-        matched: children.length,
-        returned: children.length,
-        nextRecord: null,
-        requestStart: 1,
-      },
-    };
+    return parseRecordByIdResponse(root);
   }
   return { kind: "schema", rootName: root.localName };
 };

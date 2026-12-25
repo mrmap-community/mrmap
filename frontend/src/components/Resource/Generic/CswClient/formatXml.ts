@@ -13,10 +13,13 @@
 const INDENT = "  ";
 
 const escapeText = (value: string): string =>
-  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 
 const escapeAttribute = (value: string): string =>
-  escapeText(value).replace(/"/g, "&quot;");
+  escapeText(value).replaceAll('"', "&quot;");
 
 const serializeElement = (element: Element, depth: number): string => {
   const pad = INDENT.repeat(depth);

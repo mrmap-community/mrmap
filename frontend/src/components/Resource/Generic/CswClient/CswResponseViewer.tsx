@@ -1,4 +1,5 @@
 import type {
+  CswRecordProfile,
   CswRecordSummary,
   CswResponse,
   CswResponseModel,
@@ -46,6 +47,18 @@ const SENSITIVE_HEADER =
   /authorization|cookie|token|secret|api[-_]?key|proxy-|www-authenticate/i;
 const HEADER_VALUE_LIMIT = 1000;
 
+const truncateHeaderValue = (value: string): string =>
+  value.length > HEADER_VALUE_LIMIT
+    ? `${value.slice(0, HEADER_VALUE_LIMIT)} …`
+    : value;
+
+/** The record profile's translation key, so the row reads one flat label. */
+const PROFILE_LABELS: Record<CswRecordProfile, string> = {
+  iso19139: "cswClient.viewer.record.profile.iso",
+  csw: "cswClient.viewer.record.profile.csw",
+  unrecognized: "cswClient.viewer.record.profile.unknown",
+};
+
 const monospace = {
   component: "pre" as const,
   sx: {
@@ -77,18 +90,23 @@ interface CswResponseViewerProps {
   busy?: boolean;
 }
 
+const statusColorOf = (status: number): "error" | "warning" | "success" => {
+  if (status >= 500) {
+    return "error";
+  }
+  if (status >= 400) {
+    return "warning";
+  }
+  return "success";
+};
+
 const TransportSummary = ({
   transport,
 }: {
   transport: CswResponse["transport"];
 }) => {
   const translate = useTranslate();
-  const statusColor =
-    transport.status >= 500
-      ? "error"
-      : transport.status >= 400
-        ? "warning"
-        : "success";
+  const statusColor = statusColorOf(transport.status);
   return (
     <Stack
       direction="row"
@@ -246,13 +264,7 @@ const RecordsTab = ({
                       {translate("cswClient.viewer.record.type")}:{" "}
                       {record.type ?? translate("cswClient.viewer.unknown")}
                       {" · "}
-                      {record.profile === "iso19139"
-                        ? translate("cswClient.viewer.record.profile.iso")
-                        : record.profile === "csw"
-                          ? translate("cswClient.viewer.record.profile.csw")
-                          : translate(
-                              "cswClient.viewer.record.profile.unknown",
-                            )}
+                      {translate(PROFILE_LABELS[record.profile])}
                     </>
                   }
                 />
@@ -363,9 +375,7 @@ const HeadersTab = ({ response }: { response: CswResponse }) => {
             <TableCell>
               {SENSITIVE_HEADER.test(header.name)
                 ? translate("cswClient.viewer.headers.redacted")
-                : header.value.length > HEADER_VALUE_LIMIT
-                  ? `${header.value.slice(0, HEADER_VALUE_LIMIT)} …`
-                  : header.value}
+                : truncateHeaderValue(header.value)}
             </TableCell>
           </TableRow>
         ))}

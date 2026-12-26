@@ -149,18 +149,36 @@ class KeywordThroughMigrationStateTest(SimpleTestCase):
         }
         for name in link_names:
             model_state = future.models['registry', name]
+            # rebind instead of append: from_apps shares the options list with
+            # the live model, the probe must not leak into the shard's registry
             model_state.options['triggers'] = [
                 *model_state.options['triggers'],
                 Protect(name='protect_link_probe', operation=Insert),
             ]
-        command = load_command_class(get_commands()['makemigrations'], 'makemigrations')
-        changes = command.autodetector(loader.project_state(), future).changes(
-            graph=loader.graph)
+        live = {
+            name: apps.get_model('registry', name)._meta.original_attrs['triggers']
+            for name in link_names
+        }
+        try:
+            command = load_command_class(get_commands()['makemigrations'], 'makemigrations')
+            changes = command.autodetector(loader.project_state(), future).changes(
+                graph=loader.graph)
+        finally:
+            for name, triggers in live.items():
+                apps.get_model('registry', name)._meta.original_attrs['triggers'] = triggers
         operations = [operation for migration in changes['registry']
                       for operation in migration.operations]
-        self.assertEqual(len(operations), 3)
-        self.assertEqual({operation.model_name for operation in operations}, link_names)
-        for operation in operations:
+        # A shard shares one process, so earlier modules may leave model-local
+        # triggers which the stored state does not know and the autodetector
+        # rightfully reports. This test owns the probes alone: every probe has
+        # to arrive as one ordinary AddTrigger per link model, migrated
+        # through the vendor gate -- not as custom view or DDL operations.
+        probes = [operation for operation in operations
+                  if getattr(operation, 'trigger', None) is not None
+                  and operation.trigger.name == 'protect_link_probe']
+        self.assertEqual(len(probes), 3)
+        self.assertEqual({operation.model_name for operation in probes}, link_names)
+        for operation in probes:
             self.assertIs(type(operation), AddTrigger)
             model = apps.get_model('registry', operation.model_name)
             self.assertTrue(operation.allow_migrate_model_trigger(

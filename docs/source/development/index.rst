@@ -38,6 +38,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    etf-conformity-retirement
    metadata-transform-inventory
    dcat-consumer-standards-decision
+   dcat-ap-de-mapping
    orm-static-analysis
    capacity-snapshot
    background-notifications

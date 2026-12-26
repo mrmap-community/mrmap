@@ -159,6 +159,49 @@ def _names_an_owner(rows):
                        | Q(csw__owner__isnull=False))
 
 
+#: the (owner lookup path, row condition) pairs of the publisher evidence:
+#: the owner of the service behind a delivering element or live service
+_OWNER_PATHS = (
+    ("layer__service__owner", _DELIVERS_LAYER),
+    ("feature_type__service__owner", _DELIVERS_FEATURE_TYPE),
+    ("wms__owner", Q(wms__isnull=False) & _live_service("wms__")),
+    ("wfs__owner", Q(wfs__isnull=False) & _live_service("wfs__")),
+    ("csw__owner", Q(csw__isnull=False) & _live_service("csw__")),
+)
+
+
+def publisher_organization(record):
+    """The organization which publishes one record, decided by evidence.
+
+    The node-side counterpart of this selection policy, so the publisher
+    node and the exportability decision can never disagree: curated rows
+    (the curator's deliberate publication) are asked first, delivered rows
+    (a live element or live service) second. When several organizations
+    evidence one record the lowest primary key answers, which keeps the
+    response stable across runs. ``None`` when no evidence names an owner
+    -- a serialiser reports that as a missing publisher and never invents
+    one.
+    """
+    from accounts.models import Organization
+    from registry.models.metadata import MetadataRelation
+
+    for rows in (
+            MetadataRelation.objects.publishable().filter(
+                _ALL_NAMED_SERVICES_LIVE, dataset_metadata=record),
+            MetadataRelation.objects.imported_evidence().filter(
+                _ALL_NAMED_SERVICES_LIVE, _DELIVERING_ELEMENT,
+                dataset_metadata=record)):
+        owners = set()
+        for path, is_owner in _OWNER_PATHS:
+            owners.update(rows.filter(is_owner).values_list(
+                path, flat=True))
+        owners.discard(None)
+        if owners:
+            return Organization.objects.filter(
+                pk__in=owners).order_by("pk").first()
+    return None
+
+
 class DcatRecordQuerySet(QuerySet):
     """The selection of dataset metadata records for DCAT output.
 

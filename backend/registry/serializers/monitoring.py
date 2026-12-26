@@ -4,7 +4,7 @@ from extras.fields import CrontabStringField
 from extras.scheduling import run_overdue
 from extras.serializers import (StringRepresentationSerializer,
                                 SystemInfoSerializerMixin)
-from registry.models.metadata import ReferenceSystem
+from registry.models.metadata import MimeType, ReferenceSystem
 from registry.models.monitoring import (
     CatalogueServiceGetCapabilitiesProbe,
     CatalogueServiceGetCapabilitiesProbeResult,
@@ -81,10 +81,16 @@ class GetMapProbeSerializer(
         queryset=Layer.objects,
     )
     reference_system = ResourceRelatedField(
-        label=MONITORING_SETTING_LABEL,
-        help_text=RUN_SETTING_HELP_TEXT,
-        many=True,
+        label=_("reference system"),
+        required=False,
+        allow_null=True,
         queryset=ReferenceSystem.objects,
+    )
+    format = ResourceRelatedField(
+        label=_("format"),
+        required=False,
+        allow_null=True,
+        queryset=MimeType.objects,
     )
 
     class Meta:
@@ -95,6 +101,7 @@ class GetMapProbeSerializer(
             'timeout',
             'layers',
             'reference_system',
+            'format',
             'height',
             'width',
             'bbox_lat_lon',

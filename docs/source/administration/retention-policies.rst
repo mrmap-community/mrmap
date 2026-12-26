@@ -232,6 +232,8 @@ See also
 --------
 
 * :ref:`background-operations` — the sweeps which already exist.
+* :ref:`media-lifecycle` — the file side: the durable deletion intents the row
+  sweep of this executor registers for the files its deleted rows name (#1501).
 * ``docs/source/development/environment.rst`` — the settings named above.
 * The tests of this feature are the specification:
   ``tests/django/system/test_retention_policies.py``,

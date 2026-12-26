@@ -314,7 +314,7 @@ Then("the record is gone", async ({ world }) => {
 });
 
 Then("a {word} request matching {string} is answered below 400", async ({ world }, method, pattern) => {
-  const matching = world.lastResponsesFor(new RegExp(pattern)).filter((entry) => entry.method === method.toUpperCase());
+  const matching = world.lastResponsesFor(new RegExp(resolveNamedValue(pattern))).filter((entry) => entry.method === method.toUpperCase());
   expect(matching.length, `no ${method.toUpperCase()} request matching ${pattern} was recorded`).toBeGreaterThan(0);
   for (const entry of matching) expect(entry.status, `${entry.method} ${entry.url}`).toBeLessThan(400);
 });
@@ -397,4 +397,52 @@ Then("the list of {word} holds no record I created", async ({ world }, resource)
     world.ui.listRowContaining(screen, record.name),
     `${screen.screen}: the ${resource} list still holds the record "${record.name}"`,
   ).toHaveCount(0);
+});
+
+// The observations of the map and boot gates migrated from the plain spec
+// suite (#1695). The map facts are the adapter's Leaflet observations, the
+// GeoJSON watch is the world's, and the ordering compares the rows the sort
+// step of the contract suite has already proven ordered.
+
+Then("the document is answered at the edge with {int}", async ({ world }, status) => {
+  expect(world.lastNavigationStatus, "the navigation never answered at the edge").toBe(status);
+});
+
+Then("the map is rendered", async ({ world }) => {
+  await world.ui.seesMap();
+});
+
+Then("the map reports the datasets on the page", async ({ world }) => {
+  await world.ui.seesCoverageLegend();
+});
+
+Then("no invalid GeoJSON was reported", async ({ world }) => {
+  world.expectNoGeoJsonErrors();
+});
+
+Then("the list orders {string} before {string}", async ({ world }, first, second) => {
+  // The order of the record cards as the business reader states it: the
+  // rendered page names the first title before the second. The sort is a
+  // refetch, so the comparison runs under the waiter — the deadline of the
+  // spec's own poll, moved into code (#1687 invariant 2).
+  const before = resolveNamedValue(first);
+  const after = resolveNamedValue(second);
+  // The waiter stays in code (polling with a deadline, no fixed sleep), built
+  // on Playwright's native poll: the merged waiters module (#1693) no longer
+  // exports the generic pollUntil of the UI steps.
+  await expect
+    .poll(
+      async () => {
+        const text = await world.ui.bodyText();
+        const firstIndex = text.indexOf(before);
+        const secondIndex = text.indexOf(after);
+        return firstIndex >= 0 && secondIndex >= 0 && firstIndex < secondIndex;
+      },
+      {
+        timeout: 10_000,
+        intervals: [500],
+        message: `the page does not order "${before}" before "${after}"`,
+      },
+    )
+    .toBe(true);
 });

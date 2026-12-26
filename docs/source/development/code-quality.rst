@@ -266,7 +266,8 @@ The ``Vulnerability monitoring`` workflow runs on ``develop`` and for manual dis
 It scans the latest stable published backend and frontend digests, the external images in
 the stable release Compose configuration (including optional profiles), and both npm lockfiles
 under ``frontend/``. Stable image scans use ``linux/amd64`` archives and do not execute the
-image or mount the Docker socket. Dependency findings use the separate
+image or mount the Docker socket. Each image scan is followed by one advisory native-binary
+pass, described below. Dependency findings use the separate
 ``trivy-develop-dependencies`` category.
 
 The workflow uploads SARIF to GitHub Code Scanning only after the complete Trivy command
@@ -331,9 +332,130 @@ findings to one LOW (verified with the workflow's pinned Trivy); the
 ``vuln-expires`` marker in the Dockerfile retires the replacement once
 upstream ships a fixed build.
 
+The second patch in the same Dockerfile covers the other class the monitoring
+distinguishes: apk packages whose fixed build already sits in the alpine
+repository while the upstream image still ships the vulnerable one. The
+krb5-libs patch of issue #2037 (17 HIGH findings on ``1.22.2-r1``) is that
+case - ``RUN apk upgrade --no-cache krb5-libs`` takes the repository build
+under a ``vuln-expires`` marker, dropped once upstream ships an image with
+the fixed package. ``scripts/test_postgis_wrapper.py`` pins the contract
+between the Compose service and these patches offline.
+
+``docker/pgadmin/Dockerfile`` is the second derivative: it rebuilds the
+``krb5-libs`` apk package of ``dpage/pgadmin4:9.20``, whose 1.22.2-r1 carries
+the open HIGH CVE class (#2225, CVE-2026-40355 and 16 more) that the
+monitoring reported against ``develop-compose-pgadmin``. Alpine already ships
+the fix at 1.22.3-r0 / 1.22.4-r0, but no pgAdmin release has rebuilt its
+image against the fixed package, so no upstream bump clears the class and
+Renovate cannot close it by moving the pin. ``apk upgrade --no-cache
+krb5-libs`` takes that one package from open to gone at the root without
+forking pgAdmin (and the Dockerfile re-drops to the base's uid 5050 after the
+root patch); building the derivative moves the service out of the retired
+``develop-compose-pgadmin`` pull lane into the new ``develop-wrapper-pgadmin``
+build lane, and the ``vuln-expires`` marker in the Dockerfile retires the
+wrapper - back to a plain upstream ``image:`` - once upstream ships a build
+carrying the fixed package.
+
+``docker/flower/Dockerfile`` is the third derivative: it upgrades the Alpine
+package set ``mher/flower:2.2`` was built with. That tag's busybox is
+1.38.0-r9, which carries CVE-2026-124747 (fixed upstream in 1.38.0-r12), and
+Flower publishes no patched release to move to - 2.2 is its newest tag, built
+automatically from the upstream branch - so waiting on the vendor means
+waiting on an idle release cycle. ``apk upgrade`` refreshes the whole
+installed set rather than busybox alone, because ``busybox-binsh`` and
+``ssl_client`` depend on busybox at its exact version; the ``vuln-expires``
+marker in the Dockerfile retires the derivative once an upstream auto-build
+carries a fixed busybox.
+
+``docker/grafana/Dockerfile`` is the fourth derivative: it upgrades busybox
+of ``grafana/grafana:13.4.0-slim``, whose 1.37.0-r31 carries three high
+findings (CVE-2026-12447, CVE-2026-29310, CVE-2026-33412) that Alpine fixes
+in r35 while Grafana republishes a release tag only with a base move of its
+own. An ``apk upgrade --no-cache`` of the pinned base is the smallest fix,
+the same OS-package rule #1958 pinned for the first-party images; the
+``vuln-expires`` marker retires the wrapper once upstream ships the fixed
+image.
+
+Renovate maintains only the base side of a derivative: its dockerfile manager
+bumps the Dockerfile ``FROM``, while the Compose ``image:
+mrmap-<service>:<version>-w<N>`` tag names a local build no registry
+resolves, so no bot can bump it. Moving a wrapper base is therefore a one-PR
+two-file change - the Dockerfile ``FROM`` plus the Compose tag (and the
+service's ``# Derivative of <upstream>:<version>`` comment).
+``scripts/test_pgadmin_wrapper.py`` keeps the pgadmin copies in lockstep and
+``scripts/test_postgis_wrapper.py`` pins postgis's base/tag pair, so a bump PR
+that moves only a Dockerfile stays red until the human step in this paragraph
+is taken.
+
+Native binary lane (Early Light)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Trivy decides from package inventories, which leaves one class of code in the first-party
+images undecided: a native shared library bundled into a wheel (``pillow.libs/libbrotli*.so``)
+is not an OS or Python package any package list names. The benchmark in
+:doc:`security-scanner-benchmark` measured the candidates for exactly that class and selected
+Early Light (``ghcr.io/defectdojo/earlylight``) as the one complement to Trivy. The lane is
+advisory: it complements the Trivy backbone and never replaces it, and it is not a release gate.
+
+``scripts/vuln_native_scan.py`` owns the whole lane: the pinned scanner image and its
+verification, the container call, the verdict, the SARIF, the retained evidence and the exact
+workflow wiring. The pin is authoritative in that file alone, and the same tag and digests are
+recorded in the benchmark evidence, so the decision and the code that acts on it cannot drift.
+The image is pulled by digest and verified with ``gh attestation verify`` against the Sigstore
+attestation of the ``v0.7.1`` release before a scan starts; a failed verification is a scan
+failure, never a scan that ran anyway.
+
+The container runs as it does for the Trivy lane: the ``docker save`` archive of the already
+scanned image is mounted read-only, the report directory (mode ``0700``) is the only writable
+mount, the network is disabled, the container runs as the job's own uid — never as root, never
+with access to the Docker socket — and nothing from the scanned image is ever executed. The
+scanner's own report decides the verdict; the
+script maps a settled scan to ``clean``, ``findings``, ``unknown`` (a target the scanner could
+not settle) or ``failure`` (it could not run). Only ``clean`` and ``findings`` publish SARIF,
+under the separate driver ``Early Light`` and the upload category ``earlylight-<category>``,
+so this lane can neither open nor close a Trivy alert: GitHub identifies code scanning alerts
+by tool and upload category, and an empty upload from a lane that failed would silently close
+the previous day's alerts. An ``unknown`` or ``failed`` scan writes no SARIF at all, records
+the state in the job summary and keeps the job green, because a red daily schedule would stop
+the triage trigger; the retained ``native-scan.json`` and the summary carry the reason.
+
+Each scan retains the scanner's JSON report, the SARIF, the scan record (verdict, gaps,
+scanner version, database and signature freshness, attestation result) and a per-image summary.
+The offline suite ``python3 scripts/test_vuln_native_scan.py`` covers the verdict mapping, the
+SARIF, the wiring and the alert-classification interaction without a container runtime.
+
+Coverage that the lane does not provide, and never claims: statically linked or fully stripped
+binaries, and any verdict that needs a distribution vulnerability database, which this scanner
+does not carry. Findings are knowledge-snapshot based, so a finding may lag a disclosure. The
+cost is bounded and deliberate: one extra bounded container per image matrix entry, no volume
+mounts, no network, and it reuses the archive the Trivy lane already exported instead of
+saving the image twice.
+
+The lane is not wired into ``.github`` by an agent: ``.github`` is maintainer-owned, and the
+benchmark page leaves "may an advisory lane join the monitoring workflow" as an open maintainer
+decision. The script emits the exact wiring instead, and CI checks it in place without writing:
+
+.. code-block:: console
+
+   python3 scripts/vuln_native_scan.py workflow-patch           # print the patch to apply
+   python3 scripts/vuln_native_scan.py workflow-patch --check   # fail unless wired, or held back
+
+``--check`` is fail-closed, so "not wired" can never read green by silence: a workflow that
+carries the lane but deviates from the script's template in any checked way exits 1, and a
+workflow without the lane exits 1 too unless the committed holdback window
+``scripts/native_lane_holdback.json`` is present, complete (issue, open gates, removal
+condition, ISO expiry) and not expired. The window — not silence — is what keeps the lane out
+of the protected workflow while the Early Light rows C4 and C6 of
+:doc:`security-scanner-benchmark` are ``not_run``; a malformed, misattributed or expired window
+fails the check like any other unwired state, and a lane that is applied with the window still
+committed fails as stale. A maintainer applies the patch and deletes the window in the same
+change. Reverting is the mirror image: drop the ``Early Light native binary scan`` step (or
+revert the hunks of that patch), which retires the lane without touching the Trivy backbone;
+the ``earlylight-*`` categories then stop uploading and their alerts stay open until a
+maintainer retires them deliberately.
+
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
 The maintainer's 2026-12-10 verification used the actual GitHub REST API alert and
 instance exports on ``refs/heads/develop`` and the retained reports from
 `monitoring run 48522677645 <https://github.com/mrmap-community/mrmap/actions/runs/48522677645>`_.

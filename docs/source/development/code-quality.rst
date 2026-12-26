@@ -425,6 +425,218 @@ workflow and requires ``jq``. These checks do not prove every possible scanner
 failure mode. Synthetic findings must not be published under stable monitoring
 categories; failed, empty or target-missing scans must not mark alerts resolved.
 
+.. _third-party-image-triage:
+
+Third-party Compose image triage
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Third-party images are triaged per service and per finding, not per CVE record:
+an image is either ``fixed`` by a compatible upstream release, ``not-affected``
+by what was reported, ``unfixed`` because no upstream release fixes it, or of
+``unknown`` status because the evidence does not decide it. The table is that
+decision for the nine external services of `monitoring run 48522677645
+<https://github.com/mrmap-community/mrmap/actions/runs/48522677645>`_, which
+scanned the production Compose configuration of the latest published stable
+release; the categories are ``stable-compose-<service key>`` and a service's
+findings are the ``trivy-stable-compose-<service key>`` artifact of that run.
+Counts are reported findings, which GitHub may group, so a count is never a
+number of unique CVEs; an image with no HIGH or CRITICAL finding is not a clean
+image.
+
+The assessed reference of a row is the tag the run pulled together with the
+digest of that pull, which is the value the job's ``digests.json`` reports: the
+scan step writes that file from ``docker image inspect``, retains it in the
+service's artifact and prints it into the step summary. Tags are mutable, so the
+digest is the only identifier of what was scanned, and a row that quoted the tag
+alone could describe an image nobody scanned. The ``Repository``, ``Assessed
+reference`` and ``Reported by`` cells of every row are therefore compared by
+``scripts/test_third_party_image_triage.py`` against the evidence fixture
+``scripts/third_party_image_triage_baseline.json``, which holds the digest, the
+job and the artifact of the run and nothing else; the fixture is what a second
+reader verifies, not the prose. Any reference to an image the run did not scan —
+the pending pin of ``develop``, a newer upstream release — is a separate claim:
+it names the date it was observed and where it was observed, and until a scan
+reports on it its status is ``unknown``, like every other reference without
+evidence.
+
+.. list-table:: Triage of the nine external stable Compose services
+   :header-rows: 1
+   :widths: 10 18 24 14 12 22
+
+   * - Service
+     - Repository
+     - Assessed reference (the scanned artifact)
+     - Reported by
+     - Pending release (``develop``)
+     - Decision and basis
+   * - ``postgis``
+     - ``postgis/postgis``
+     - ``postgis/postgis:18-3.6-alpine@sha256:c53a483fc274072dfa02cd491efa79f3c8ae0a10774a0ece6c9c53b6a632cdef``
+     - artifact ``16392569470`` · job ``149069376753`` of run 48522677645:
+       1 CRITICAL and 65 HIGH findings
+     - —
+     - Status: ``unfixed``. The reported CRITICAL is a Go standard library
+       finding of ``gosu``, the one non-distribution binary the parent
+       ``docker-library/postgres`` Dockerfile installs at a pinned
+       ``GOSU_VERSION``: the published ``gosu-amd64`` binaries of ``1.19``, the
+       version the assessed build used, and of ``1.20``, the version the current
+       Dockerfile pins, both carry the ``go1.24.6`` build version, read from the
+       binaries on 2026-12-16, which predates the ``1.24.13`` release that fixes
+       `CVE-2025-68121
+       <https://osv.dev/GO-2026-4337>`_. No published ``gosu`` release remediates
+       it, and `tianon/gosu#176 <https://github.com/tianon/gosu/issues/176>`_ is
+       open on it. The HIGH findings are distribution findings.
+
+       ``develop`` pins the assessed reference: this image is a derivative built
+       by ``docker/postgis/Dockerfile``, and that Dockerfile builds FROM major
+       ``18``, the major version of the volume of the Compose service, because
+       PostgreSQL supports no in-place major upgrade. ``Decision pending`` —
+       `#2298 <https://github.com/mrmap-community/mrmap/issues/2298>`_ tracks the
+       operator decision to adopt the newer major line ``19-3.7-alpine``, which
+       moves that pin together with a fresh major-version volume and the backup
+       and restore steps of :ref:`release-operator-runbook`; it is not a base
+       image bump, and nothing here adopts it. The tag list of Docker Hub listed
+       ``18-3.7-alpine`` of the assessed major and ``19-3.7-alpine`` on
+       2026-12-21; both are unscanned candidates, so their status is ``unknown``.
+       `#1975 <https://github.com/mrmap-community/mrmap/issues/1975>`_ accepted
+       the release gate exception for the assessed image alone. Next action: the
+       next scheduled monitoring run scans the pin of each branch, and it scans a
+       new major before an operator moves a volume to it.
+   * - ``redis``
+     - ``library/redis``
+     - ``library/redis:8.12.2-alpine@sha256:1393c3a0ca1888254b6129002eec13320610ba7ca96932c8681d2ecf0cfd4740``
+     - artifact ``16393406584`` · job ``149069376825`` of run 48522677645:
+       3 HIGH findings
+     - —
+     - Status: ``unfixed``. The findings of this digest are Go findings of the
+       ``gosu`` the parent ``docker-library/redis`` Dockerfile installs; the
+       ``postgis`` row reads the toolchain off the published ``gosu`` binaries
+       and shows why no release of it carries a Go fix, and `tianon/gosu#176
+       <https://github.com/tianon/gosu/issues/176>`_ is open on it. No newer
+       ``redis`` build could ship a fixed ``gosu`` either: the registry's tag
+       list of 2026-12-16 goes no further than the ``8.12.2-alpine`` line, whose
+       newest variant is ``8.12.2-alpine3.23``, and ``8.12.3-alpine`` and
+       ``8.13.0-alpine`` are not published. This is the pin of the released
+       baseline and ``develop`` runs the same tag, so nothing is pending here.
+       Reachability is bounded: the file maps no host port for the broker and
+       the server requires ``REDIS_PASSWORD``. Next action: the next scheduled
+       monitoring run re-reports the service on the pin of each branch; no
+       status other than ``unfixed`` is supported before that.
+   * - ``docker-api``
+     - ``library/haproxy``
+     - ``library/haproxy:3.5-alpine@sha256:41a4f3b35868f48abfb9627e7a4d488da2b81874a3c9d2e53b0d3493a09e31a1``
+     - artifact ``16392089602`` · job ``149069376763`` of run 48522677645: no
+       HIGH or CRITICAL finding
+     - —
+     - Status: ``not-affected``. The report for this digest raised no finding of
+       the triaged severity, so nothing here is pending. The service proxies the
+       read-only Docker socket of the status endpoint; Renovate owns the 3.5
+       branch and its base image, and that read-only mount is the property to
+       re-check on any HAProxy change.
+   * - ``victoria-logs``
+     - ``victoriametrics/victoria-logs``
+     - ``victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1``
+     - artifact ``16391744869`` · job ``149069376830`` of run 48522677645: no
+       HIGH or CRITICAL finding
+     - ``v1.56.0`` — unscanned; status ``unknown``
+     - Status: ``not-affected``. The report for this digest raised no finding of
+       the triaged severity. The develop pin ``v1.56.0`` was published on
+       2026-12-11, after the run (observed on Docker Hub on 2026-12-16), and has
+       not been scanned: a newer release of an image that showed nothing to
+       triage is not a fix and says nothing about itself. Renovate owns the
+       release line and the next scheduled monitoring run scans the pin.
+   * - ``victoria-metrics``
+     - ``victoriametrics/victoria-metrics``
+     - ``victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af``
+     - artifact ``16391852630`` · job ``149069376807`` of run 48522677645: no
+       HIGH or CRITICAL finding
+     - —
+     - Status: ``not-affected``. The report for this digest raised no finding of
+       the triaged severity, and both branches run the same pin. Unchanged;
+       Renovate owns the upstream release line, and
+       ``scripts/otlp_storage_smoke.py`` pins the same release for its smoke.
+   * - ``victoria-traces``
+     - ``victoriametrics/victoria-traces``
+     - ``victoriametrics/victoria-traces:v0.13.0@sha256:3018df8f99429d7d3029167ab9f70848bf0a778c31c49dff16c86c7e34759fbd``
+     - artifact ``16393276907`` · job ``149069376742`` of run 48522677645: no
+       HIGH or CRITICAL finding
+     - —
+     - Status: ``not-affected``. The report for this digest raised no finding of
+       the triaged severity, and both branches run the same pin. Unchanged;
+       Renovate owns the upstream release line.
+   * - ``grafana``
+     - ``grafana/grafana``
+     - ``grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2``
+     - artifact ``16393701461`` · job ``149069376661`` of run 48522677645:
+       9 HIGH findings
+     - ``13.4.0-slim`` — unscanned; status ``unknown``
+     - Status: ``unknown``. The findings were reported for the non-slim tag
+       ``13.4.0``; ``develop`` runs the ``13.4.0-slim`` variant of that same
+       upstream version, a different artifact with its own digest that this run
+       did not scan, so the pin resolves nothing. Moving to a slim variant is an
+       image choice, not a security claim. Nothing newer is available to point at
+       either: on 2026-12-16 the registry's tag list named no ``13.4.1-slim`` and
+       no ``13.5.0-slim``. Next action: the
+       next scheduled monitoring run scans the pin of each branch, and that scan
+       is the evidence.
+   * - ``pgadmin``
+     - ``dpage/pgadmin4``
+     - ``dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83``
+     - artifact ``16392851827`` · job ``149069376784`` of run 48522677645:
+       37 HIGH findings
+     - ``9.20`` — unscanned; status ``unknown``
+     - Status: ``unknown``. The findings were reported for ``9.19``, the pin of
+       the released baseline; ``develop`` runs ``9.20``, the tag the registry's
+       list of 2026-12-16 puts above it, which this run did not scan, so nothing
+       here decides its status. Whether that image clears the
+       findings is a question for a scan of its digest: `the upstream
+       releases <https://github.com/pgadmin-org/pgadmin4/releases>`_ list what
+       the vendor set out to ship, which is a different claim, and the vendor
+       ships the bundled web and Python dependencies with its own releases. Next
+       action: the next scheduled monitoring run scans the pin of each branch
+       and decides this row for both baselines.
+   * - ``flower``
+     - ``mher/flower``
+     - ``mher/flower:2.2@sha256:780b5a985a995519a891da55f1553b026f2e088d29cb0aaf90e44445843f2025``
+     - artifact ``16392702054`` · job ``149069376775`` of run 48522677645:
+       3 HIGH findings
+     - —
+     - Status: ``unknown``, and deliberately not ``unfixed``: that word would
+       claim the scanned artifact is still exposed, and a mutable tag gives no
+       evidence for such a claim. The findings were reported against the
+       dependencies of the image, and the `upstream issues
+       <https://github.com/mher/flower/issues>`_ named none of them on
+       2026-12-16. The tag ``2.2`` was re-published on 2026-12-14,
+       after the run (observed on Docker Hub on 2026-12-16), so those findings
+       may already be gone — which is a possibility, not a fact this ledger may
+       record. Whether an unauthenticated task UI is intended behind the edge
+       proxy is a separate maintainer decision (``docker/nginx/mrmap.conf``).
+       Next action: the next scheduled monitoring run re-reports the service and
+       its ``digests.json`` decides the row.
+
+Four of the nine services were reported without a HIGH or CRITICAL finding, the
+two ``unfixed`` rows have no upstream build to move to because the reported
+finding belongs to a binary their parent images pin, and the three ``unknown``
+rows are the price of a mutable tag: two of them run a ``develop`` pin no scan
+reported on, a newer release or another variant, and in the third the vendor
+re-published the tag the run had pulled, so what that tag points at today is not
+what was scanned. No image change follows from this triage, and none of it turns
+on a tag that was merely rebuilt. The published release itself is never
+re-pointed: ``v0.3.0`` keeps the images its operators pulled, and remediation
+lands on ``develop`` for the next release.
+
+Two rules keep the ledger trustworthy, and ``python3
+scripts/test_third_party_image_triage.py`` enforces them offline against the
+evidence fixture ``scripts/third_party_image_triage_baseline.json``: every
+external image of the production Compose file has exactly one row keyed by its
+service, that row's repository, assessed digest, artifact and job equal the
+fixture's record of the run, and no cell quotes a digest the fixture does not
+carry; and the pending ``develop`` pin of a row names what kind of change it is,
+so a pin that is a major version line is not readable as a patch and an unscanned
+pin is called ``unknown``. A row is never proof that an image is free of flaws, a
+finding is never closed here by asserting that a reported version is unreachable,
+and no status is earned by a release nobody scanned.
+
 Repository settings
 -------------------
 

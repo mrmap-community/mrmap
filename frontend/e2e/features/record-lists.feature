@@ -1,15 +1,3 @@
-# The list screens behind the menu, as one business scenario per screen family
-# (#1689). The behaviour asserted is what a reviewer can see on a screenshot:
-# rows appear, the seeded record the stack is supposed to hold is among them,
-# and no error alert shows. The filter/sort matrices stay Behave's job (#1688
-# "Boundary rules").
-#
-# `record` is the row the example can name — a value from helpers/fixtures.ts,
-# never a uuid. Where a screen has no stable business identity to name (`-`),
-# the scenario stops at "rows appear"; `Then the list answers with rows` only
-# accepts the rows of that screen's own list, so an empty datagrid is red
-# (#1689 review, finding 1).
-
 @smoke
 Feature: Record lists of the built SPA
   Every acceptance screen opens against the seeded database and shows rows.
@@ -30,3 +18,56 @@ Feature: Record lists of the built SPA
       | language list        | -                        |
       | harvesting list      | -                        |
       | background processes | -                        |
+
+  # The sort contract of the lists (#943, #944, #1035) and the filter labels
+  # (#945), migrated from the plain spec suite (#1695). The scenarios name the
+  # request they are proven on, never its API path: the `{query.*}` table of
+  # support/namedValues.ts owns the paths, the waiter owns the deadlines.
+
+  Scenario: The Language list answers sorted and exports its rows
+    Given the acceptance stack answers
+    When I open the language list screen
+    Then the list answers with rows
+    And a get request matching "{query.sorted languages}" is answered below 400
+    And every API call of the scenario is answered below 400
+    When I export the current view
+    Then a file is offered for download
+    And no error alert appears
+
+  Scenario: The Keyword list answers its sorted query
+    Given the acceptance stack answers
+    When I open the keyword list screen
+    Then a get request matching "{query.sorted keywords}" is answered below 400
+    And no error alert appears
+
+  Scenario: The failed background processes view answers its sorted query
+    Given the acceptance stack answers
+    When I open the deep link "failed background processes"
+    Then a get request matching "{query.sorted background processes}" is answered below 400
+    And no error alert appears
+
+  Scenario: The dataset list orders its records by title
+    Given the acceptance stack answers
+    When I open the dataset list screen
+    Then I should see "{seed.dataset.title}"
+    And the list orders "{seed.dataset.title.absent}" before "{seed.dataset.title}"
+    When I sort by title descending
+    Then a get request matching "{query.titles descending}" is answered below 400
+    And the list orders "{seed.dataset.title}" before "{seed.dataset.title.absent}"
+
+  Scenario: The dataset list exports the view where it is offered
+    Given the acceptance stack answers
+    When I open the dataset list screen
+    Then I should see "{seed.dataset.title}"
+    When I export the current view
+    Then a file is offered for download
+    And no error alert appears
+
+  Scenario: ADD FILTER names its facets in human words
+    Given the acceptance stack answers
+    When I open the dataset list screen
+    When I open the filter options
+    Then I should see "boundingGeometry intersects"
+    And I should see "Has geographic coverage"
+    And I should see "Has licence"
+    But I should not see "(undefined)"

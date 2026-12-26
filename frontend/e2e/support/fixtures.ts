@@ -38,7 +38,16 @@ export type BddFixtures = { world: E2EWorld };
 // one test object serves both the Gherkin scenarios and the plain specs.
 export const test = bddTest.extend<BddFixtures>({
   world: async ({ page, request }, use) => {
-    await use(new E2EWorld(page, request));
+    const world = new E2EWorld(page, request);
+    // The GeoJSON watch of #947 (Gherkin layer of #1695): both faces of the
+    // original defect are collected for the scenario — the console error and
+    // the uncaught exception behind it. The matching decision lives in the
+    // world alone; these listeners only forward what the page said.
+    page.on("console", (message) =>
+      world.recordGeoJsonError("console", `${message.text()} ${message.location().url}`)
+    );
+    page.on("pageerror", (error) => world.recordGeoJsonError("pageerror", String(error)));
+    await use(world);
   },
 });
 

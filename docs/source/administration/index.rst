@@ -43,6 +43,7 @@ which stored thing grows, who owns it and what bounds it today.
 
    release-operator-runbook
    retention-policies
+   media-lifecycle
    authentication
    permissions
    fetch-host-policy

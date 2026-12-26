@@ -46,6 +46,7 @@ Pick the section that matches what you are doing:
 
    introduction/index
    usage/index
+   usage/tutorials
 
 .. toctree::
    :maxdepth: 4

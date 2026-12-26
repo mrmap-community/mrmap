@@ -14,6 +14,13 @@
 // something the app renders and the harness therefore *observes* — the steps of
 // `ui.ts` read it from the browser, so nothing can drift here.
 
+import {
+  CSW_PK,
+  DATASET_ABSENT_GEOMETRY_PK,
+  DATASET_EMPTY_GEOMETRY_PK,
+  DATASET_VALID_GEOMETRY_PK,
+} from "../helpers/fixtures";
+
 export const SCREENS = {
   portal: "/",
   search: "/search",
@@ -36,6 +43,27 @@ export const SCREEN_NAMES = Object.keys(SCREENS);
 export type ListShape = "datagrid" | "explorer";
 
 /**
+ * The record operations the harness drives in the browser for a resource
+ * (#1692). A resource without this entry is read-only in the Gherkin layer:
+ * the record steps refuse it by name rather than guessing a control the
+ * screen may not offer. `collection` is the API collection of the resource —
+ * the one route fact these steps carry, because the assertions which verify a
+ * browser action independently (`the record still exists`, `the record is
+ * gone`) and the deterministic cleanup hit the API directly, not the UI.
+ */
+export type ResourceOperations = {
+  /** The API collection of the resource — the route the independent read-back
+   * of a browser action and the deterministic cleanup address (#1692). */
+  readonly collection: string;
+  /** Whether the screen offers creating a record at all (its "create" button
+   * and CreateGuesser dialog, mounted only when the app's access check says
+   * yes — `ListWithDialogs.tsx`). */
+  readonly create?: boolean;
+  /** Whether the harness drives deleting a record of this resource. */
+  readonly delete?: boolean;
+};
+
+/**
  * A resource a generic screen step may name: the screen of its list, how a
  * record of it is opened, and where its title renders.
  *
@@ -53,11 +81,16 @@ export type ListShape = "datagrid" | "explorer";
  *
  * All three are asserted against the running SPA by
  * `features/resource-screens.feature`, not copied from a source file (#1690
- * review, finding 5) — which is also why no label and no collection lives
- * here: the browser answers those. The list *region* is not here either:
+ * review, finding 5) — which is also why no label lives here: the browser
+ * answers those. The list *region* is not here either:
  * `UiAdapter.listRegion()` finds it by the element the application names.
+ *
+ * A writable resource carries one further fact — `operations` (#1692): the
+ * resource table decides *whether* a generic record step may drive create or
+ * delete at all, so an unsupported operation fails as "this screen offers no
+ * create" rather than as a control which silently never appears.
  */
-export type ResourceScreen =
+export type ResourceScreen = { readonly operations?: ResourceOperations } & (
   | {
       readonly screen: Screen;
       readonly shape: "datagrid";
@@ -68,7 +101,8 @@ export type ResourceScreen =
       readonly screen: Screen;
       readonly shape: "explorer";
       readonly opens: "select";
-    };
+    }
+);
 
 /**
  * The exercised resources of #1690: three distinct families — a service
@@ -80,7 +114,13 @@ export const RESOURCE_SCREEN: Record<string, ResourceScreen> = {
   wms: { screen: "wms_list", shape: "datagrid", opens: "show", titleSource: "title" },
   csw: { screen: "csw_list", shape: "datagrid", opens: "show", titleSource: "title" },
   dataset: { screen: "dataset_list", shape: "explorer", opens: "select" },
-  keyword: { screen: "keyword_list", shape: "datagrid", opens: "edit", titleSource: "stringRepresentation" },
+  keyword: {
+    screen: "keyword_list",
+    shape: "datagrid",
+    opens: "edit",
+    titleSource: "stringRepresentation",
+    operations: { collection: "keywords", create: true, delete: true },
+  },
   language: { screen: "language_list", shape: "datagrid", opens: "edit", titleSource: "stringRepresentation" },
 };
 
@@ -126,4 +166,62 @@ export const resourceAtRoute = (path: string): ResourceScreen | undefined => {
 /** How the results of a route are rendered; anything without a list is `datagrid`. */
 export const routeShape = (path: string): ListShape =>
   resourceAtRoute(path)?.shape ?? "datagrid";
+
+/**
+ * The resource a generic *record* step may drive (#1692), gated on the
+ * operation it performs. The table is the single authority for whether an
+ * operation exists: a read-only resource answers "offers no create", a typo
+ * answers with the known names, and nothing is guessed at a control which may
+ * not be on the screen — the failure is the mapping's clear message, not a
+ * locator which silently waits for a button nobody rendered.
+ */
+export const writableScreen = (
+  name: string,
+  action?: "create" | "delete"
+): ResourceScreen & { readonly operations: ResourceOperations } => {
+  const resource = resourceScreen(name);
+  const operations = resource.operations;
+  if (!operations)
+    throw new Error(`${name} is read-only in the harness — it carries no operations entry in support/paths.ts`);
+  if (action && !operations[action])
+    throw new Error(`${name} offers no ${action} — the record steps of #1692 drive only operations the mapping grants`);
+  return resource as ResourceScreen & { readonly operations: ResourceOperations };
+};
+
+/** The API collection a resource's records live in, for the assertions and the
+ * cleanup which verify a browser action outside the browser (#1692). */
+export const collectionOf = (name: string): string => writableScreen(name).operations.collection;
+
+/**
+ * The routes the harness hard-navigates to, as the names a feature file may
+ * use (#941, #947, #1035 — migrated to the Gherkin layer in #1695). The routes
+ * — including the seeded PKs some of them address — live here and in
+ * helpers/fixtures.ts alone, so the Gherkin layer stays free of URLs and uuids
+ * alike. `/service-explorer` and `/viewer` are the map surfaces of #947: the
+ * gate boots them by URL, and no menu names them.
+ */
+export const DEEP_LINKS = {
+  "dataset record": `/DatasetMetadataRecord/${DATASET_VALID_GEOMETRY_PK}`,
+  "dataset show": `/DatasetMetadataRecord/${DATASET_VALID_GEOMETRY_PK}/show`,
+  "dataset show empty": `/DatasetMetadataRecord/${DATASET_EMPTY_GEOMETRY_PK}/show`,
+  "dataset show absent": `/DatasetMetadataRecord/${DATASET_ABSENT_GEOMETRY_PK}/show`,
+  "dataset create": "/DatasetMetadataRecord/create",
+  "wms create": "/WebMapService/create",
+  "csw harvesting job": `/CatalogueService/${CSW_PK}/show/HarvestingJob`,
+  "background process": "/BackgroundProcess/1/show",
+  "failed background processes": "/BackgroundProcess?filter=%7B%22status%22%3A%22failed%22%7D",
+  "csw client": "/csw-client",
+  "service explorer": "/service-explorer",
+  viewer: "/viewer",
+} as const;
+
+export type DeepLink = keyof typeof DEEP_LINKS;
+
+/** The route of a deep link a feature file may name; an unknown link is a bug. */
+export const deepLinkPath = (name: string): string => {
+  const link = DEEP_LINKS[name.toLowerCase() as DeepLink];
+  if (!link)
+    throw new Error(`unknown deep link "${name}" — known: ${Object.keys(DEEP_LINKS).join(", ")}`);
+  return link;
+};
 

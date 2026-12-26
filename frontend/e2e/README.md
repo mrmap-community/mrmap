@@ -119,9 +119,11 @@ npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
-npm run contract           # the selector contract of #1690 and the step contract of #1691 — no stack, no login
+npm run contract           # the selector contract of #1690, the step contract of #1691 and the record steps of #1692 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
 npm run bdd:discovery      # the vocabulary check of #1691 — no browsers, no stack
+npm run docs:screenshots   # the documentation camera of #1602 — stack required, never a CI tier
+npm run docs:check         # the published pictures against the capture plan — no stack
 ```
 
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
@@ -130,7 +132,12 @@ Gherkin layer at all: Playwright finds no `bdd` project and reports success. It
 also excludes `@intentional-failure`: those scenarios assert something the
 application never renders or never omits, which is the proof that a red scenario
 fails the run loudly and leaves a trace. They are opt-in by name, never part of a
-green tier.
+green tier. For the same reason the documentation camera of #1602 carries
+`@docs`: `specs/docs-screenshots.spec.ts` navigates the screens the tutorials
+describe and publishes PNGs plus a provenance manifest under
+`docs/source/images/tutorials/`, so it runs by hand before a docs release, with
+the stack up — `npm run docs:check` verifies the published pictures against the
+capture plan offline, without one.
 
 Every run also writes the Cucumber-compatible reports of the Gherkin layer into
 `cucumber-report/` (gitignored): `cucumber.json` for machine consumers and
@@ -181,17 +188,24 @@ vocabulary itself, generated from `playwright.config.ts`.
 One limit is part of the contract, and the check pins it: a Data Table is a step
 *argument*, so its columns are invisible to discovery — `@discovery:data-table`
 requires that a malformed table generates **cleanly**. The shape is therefore
-validated by the step that consumes it: `Then the screen shows the field values:`
-reads its rows through `fieldTableRows` (`support/dataTable.ts`), which demands
+validated by the step that consumes it: the two table steps,
+`Then the screen shows the field values:` and the create step of #1692
+`When I create a record of {word} with values:`, read their rows through
+`fieldTableRows` (`support/dataTable.ts`), which demands
 the header `field` and `value` as the *whole* header — a column named twice or a
 third column beside the two is a table whose extra cells no pair reads — at
 least one row, and no blank cell, and names the offending row when it does not
-get them. Each accepted pair is then asserted as the pairing it states, in one
-row of the show layout (`seesFieldValue` of the UI adapter), never as two
-independent text lookups which a record showing the two values under the other
-labels would satisfy. `specs/step-contract.spec.ts` proves both directions — the
-accepted pairing and each refused shape — without a stack or a browser session,
-in the same `contract` project as the selector contract.
+get them. Each accepted pair of the field-value step is then asserted as the
+pairing it states, in one row of the show layout (`seesFieldValue` of the UI
+adapter), never as two independent text lookups which a record showing the two
+values under the other labels would satisfy; the create step resolves each
+pair's value once — `{{uniqueName}}` answers differently per call, so
+resolving it twice would remember one name and fill another — fills the
+dialog with it and remembers the first row as the record's identity.
+`specs/step-contract.spec.ts` proves both directions — the accepted pairing
+and each refused shape — without a stack or a browser session, drives the
+record steps' decisions (operation gate, table, wait before click) against a
+mock world, all in the same `contract` project as the selector contract.
 
 Reuse is demonstrated in a scenario, not in a table: the flow
 `Two resource families answer the same step definitions` in
@@ -289,6 +303,34 @@ assertions — quoted parameters are `{string}`, resource and language names are
 explorer (dataset, including its selected state) and a term list (keyword,
 language, English and German) through one set of steps.
 
+### Generic record actions (issue #1692)
+
+The same layer carries the record mutations, written for no resource in
+particular: `When I create a record of <resource> with values:` (a
+`field | value` Data Table), `When I open the record I created of <resource>`,
+`When I delete the record I created of <resource>` and `When I submit the
+create form of <resource>`; each browser mutation is closed by two independent
+observations — `Then the notification confirms the record was created|deleted`
+on the page *and* the API read-back behind it (`Then the record still exists`,
+`Then the record is gone`), plus `Then the "…" dialog of the record I created
+of <resource> is open`, `Then the list of <resource> holds no record I
+created`, and the validation negative `Then the create form of <resource>
+marks the field "…" invalid` with `Then no write request was sent`. What a
+resource may do in the browser is a `operations` entry of `support/paths.ts`,
+not a step: the steps refuse a resource the mapping does not grant by name —
+before navigating — and the read-back and the deterministic `After` cleanup
+hit the mapping's API collection outside the browser, so a toast which painted
+over a failed write cannot make a scenario green. The created record is named
+only by a `{{uniqueName}}` resolved at run time and referred to anonymously
+afterwards ("the record I created"), so two nightly runs against one database
+cannot collide. `features/record-crud.feature` proves the full lifecycle on
+the keyword — whose `ListWithDialogs` screen offers the generic create dialog,
+edit dialog and delete button — and the validation negative beside it; a
+delete is proven on the real DELETE, which react-admin 5 dequeues only after
+the notification's undo window, so the step's wait starts before the click.
+WMS and dataset stay read-only in the Gherkin layer until their create paths
+are confirmed against the built app.
+
 ### Proving a negative (the tier of #1689, extended)
 
 A harness which can only prove presence lets a missing button pass. Two artifacts
@@ -310,7 +352,11 @@ close that gap, and both are red by construction:
   explorer's `ListItemButton` with its `MuiTypography-subtitle1` title and its
   state class, the `ListWithDialogs` dialog whose `aria-labelledby` names the
   title of `DialogHeader`, the `RaSimpleShowLayout-row` of `SimpleShowLayout`
-  with the `RaLabeled-label` of `Labeled`), covering the failure modes a healthy
+  with the `RaLabeled-label` of `Labeled`, and — for the record steps of
+  #1692 — the dialog's `TextInput` with its `MuiInputLabel` bound by `for`/`id`,
+  the `aria-invalid` react-hook-form leaves on the input itself, the dialog's
+  own `save`/`delete` buttons and the `MuiAlert` of the notification stack),
+  covering the failure modes a healthy
   application cannot produce — absent, wrong role, a row of the aside rather
   than of the list region, a prefix title ("WMS1" beside "WMS10"), an abstract
   *exactly* equal to another title, an explorer row titled "WMS1 Ost" quoting
@@ -318,7 +364,11 @@ close that gap, and both are red by construction:
   action, duplicates, late rendering, the sole wrong dialog, a dialog of a
   longer-named record whose body reads the intended title exactly, two dialogs of
   one title, a value which sits under the label of another field, a field row
-  whose label the field's own `Labeled` nests below the row, and step words
+  whose label the field's own `Labeled` nests below the row, the list's filter
+  form still mounted behind the dialog under the created field's own label, an
+  input or button of another dialog answering for the intended one,
+  `aria-invalid` on the wrapper rather than the input, the list toolbar's
+  `save`, an error alert of the same `MuiAlert` shell, and step words
   outside the vocabulary. One of them runs every probe of the
   negative feature against the DOM of a healthy screen and asserts that the very
   locator whose absence the probe claims resolves to exactly one control there:
@@ -441,3 +491,40 @@ workflow analyses the repository only where `vars.SONAR_ORGANIZATION`,
 without them skip it), and no accessibility-specific rules are visible from
 this repository — the machine accessibility gate of the frontend is therefore
 this axe audit, not the Sonar profile.
+
+## 7. The migration of the plain specs (issue #1695)
+
+Behaviour-oriented specs live as Gherkin scenarios; specs whose subject is the
+network, the artifact or the harness itself stay plain Playwright. The
+inventory of the migration, per source spec:
+
+| Plain spec | Where its behaviour lives now | What stays in the spec, and why |
+| --- | --- | --- |
+| `deep-links.spec.ts` | `features/deep-links.feature` — the anonymous hard navigations, answered 200 at the edge up to the login form | the per-asset `content-type` assertions and the missing-bundle 404s of #942: transfer facts of the edge, not states a business reader observes; the `text/html` check of #1036 beside the boot of the same route |
+| `map-geometry.spec.ts` | `features/map-geometry.feature` — the three show pages, the honest list, the MAP toggle with its zooms and legend, the service explorer over SEARCH THIS AREA, the viewer | nothing: the whole gate is behavioural; the GeoJSON watch moved into the world (`support/fixtures.ts` attaches it per scenario), the fixed 4 s wait of the area query became the state-based waiter on the logged `bbox_lat_lon__intersects` request |
+| `lists-and-contracts.spec.ts` | `features/record-lists.feature` — sorted Language/Keyword/background-process queries, the title sort flip with its ordering, the EXPORT download, the human filter labels of #945 | the `/api/schema` audit that every paginated endpoint documents `sort` (#944): a schema fact read without a browser |
+| `portal-search.spec.ts` | `features/portal-search.feature` — the result groups side by side, the term that filters and the cleared term that returns | the `/api/schema` check that `list_DatasetMetadataRecord` exists and `list_DatasetMetadata` does not (#1034), and the request-pattern polls the plain specs already assert |
+| `boot-metrics.spec.ts` | not migrated — reporting and comparability of the #946 numbers are the point of the file | everything |
+| `selector-contract.spec.ts`, `step-contract.spec.ts` | not migrated — they are the harness's own meta-gates of #1690/#1691 | everything |
+| `accessibility-gate.spec.ts`, `accessibility-pilots.spec.ts` | not migrated — the axe audit and its baselines of #1875 | everything |
+| `hostname-agnostic-boot.spec.ts`, `write-path-csrf.spec.ts` | not migrated — content-type/CSP/hostname and CSRF facts of #1873/#1910 are request/response assertions | everything |
+| `auth.setup.ts` | not migrated — it produces the storage state both layers share | everything |
+
+Two policies the table rests on:
+
+- **Parity before removal.** The migrated specs stay until a green CI run of
+  the generated scenarios proves the parity of each outcome (AC 4 of #1695).
+  Only then is a source spec deleted, in its own commit; until that run the
+  gate is intentionally redundant, never weaker.
+- **Selection tiers.** The scenarios added by the migration carry `@smoke`,
+  the tier `npm run bdd:smoke` selects and `npm test` runs — the regression
+  tier is the whole `bdd` project (`npm run bdd:test`), whose only exclusions
+  are the opt-in `@intentional-failure` canary and the `@pilot` baselines.
+  No new tag was invented: a scenario either belongs to the gate or it is one
+  of the two existing opt-in tiers.
+
+The map scenarios are the harness's one documented selector exception: Leaflet
+renders no roles and no accessible names, so `.leaflet-container` and the zoom
+controls are observed through the named methods of the UI adapter
+(`seesMap`, `zoomMap`, `seesCoverageLegend`) — inside `support/adapters/ui.ts`,
+never in a step or a feature file.

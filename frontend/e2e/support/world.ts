@@ -23,11 +23,18 @@ const sanitizeHeaders = (headers: Record<string, string>) => {
   return kept;
 };
 
+/** One record the scenario brought into existence through the browser (#1692). */
+export type CreatedRecord = { readonly resource: string; readonly id: string; readonly name: string };
+
 export class E2EWorld {
   readonly responses: RecordedResponse[] = [];
   readonly created: { resource: string; ids: string[] }[] = [];
+  private readonly latest = new Map<string, CreatedRecord>();
   lastAsyncObservation?: unknown;
   lastExport?: string;
+  /** The HTTP status the last navigation answered at the edge (#1695). */
+  lastNavigationStatus?: number;
+  private readonly geojsonErrors: string[] = [];
   private readonly tokens = new Map<string, string>();
   readonly ui: UiAdapter;
 
@@ -95,10 +102,38 @@ export class E2EWorld {
   }
 
   /** Bookkeep a record the scenario created, so a later Then can read it back. */
-  remember(resource: string, id: string) {
+  remember(resource: string, id: string, name = "") {
     const entry = this.created.find((item) => item.resource === resource);
     if (entry) entry.ids.push(id);
     else this.created.push({ resource, ids: [id] });
+    this.latest.set(resource, { resource, id, name });
+  }
+
+  /**
+   * The record the scenario created last of this resource (#1692). The steps
+   * which open or delete "the record I created" name no value: a scenario
+   * creates a record under a generated unique name and refers to it
+   * anonymously afterwards, so the name is decided once, in the create step,
+   * and every later step reads the very same one from here.
+   */
+  lastCreated(resource: string): CreatedRecord {
+    const record = this.latest.get(resource);
+    if (!record)
+      throw new Error(`no ${resource} was created by this scenario — the create step of ${resource} must run first`);
+    return record;
+  }
+
+  /**
+   * Every record the scenario created, forgotten at once. The cleanup hook of
+   * #1692 takes the list at the end of a scenario, so a second scenario — or a
+   * second nightly run against one database — never inherits a row a previous
+   * scenario left behind, and a record is never deleted twice.
+   */
+  takeCreated(): { resource: string; id: string }[] {
+    const taken = this.created.flatMap((entry) => entry.ids.map((id) => ({ resource: entry.resource, id })));
+    this.created.length = 0;
+    this.latest.clear();
+    return taken;
   }
 
   createdIds(resource?: string) {
@@ -128,5 +163,25 @@ export class E2EWorld {
       rejected.map((entry) => `${entry.method} ${entry.url} -> ${entry.status}`),
       "no API call of the scenario answered 4xx/5xx"
     ).toEqual([]);
+  }
+
+  /**
+   * One face of the #947 defect seen by the page: the `watchGeoJsonErrors`
+   * collectors of the plain spec live here between scenarios, so a Gherkin
+   * scenario asserts the same rendered fact — neither the console error nor
+   * the uncaught exception may say "Invalid GeoJSON object." The listeners
+   * that feed this are attached once per scenario in `support/fixtures.ts`;
+   * matching is the spec's own, over the whole message.
+   */
+  recordGeoJsonError(kind: string, text: string) {
+    if (/invalid geojson/i.test(text)) this.geojsonErrors.push(`${kind}: ${text}`);
+  }
+
+  resetGeoJsonErrors() {
+    this.geojsonErrors.length = 0;
+  }
+
+  expectNoGeoJsonErrors() {
+    expect(this.geojsonErrors, 'the page reported an "Invalid GeoJSON" error').toEqual([]);
   }
 }

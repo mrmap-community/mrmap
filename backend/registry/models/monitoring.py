@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import timedelta
 from io import BytesIO
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -8,14 +9,14 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.gis.db import models
 from django.contrib.gis.db import models as gis_models
-from django.contrib.gis.geos import Polygon
+from django.contrib.gis.gdal import GDALException
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models.fields import BooleanField, CharField
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_celery_beat.models import PeriodicTask
-from epsg_cache.utils import adjust_axis_order
+from epsg_cache.utils import get_epsg_srid
 from extras.scheduling import next_run_expected_at
 from MrMap import celery_queues
 from notify.enums import ProcessNameEnum, ProcessStatusEnum
@@ -27,6 +28,7 @@ from registry.managers.monitoring import (MonitoringRunManager,
 from registry.models.metadata import MimeType, ReferenceSystem
 from registry.models.service import (CatalogueService, FeatureType, Layer,
                                      WebFeatureService, WebMapService)
+from registry.ows_lib.wms.wms import CRS_84, EPSG_4326
 from requests import Request, Response
 from requests.exceptions import ConnectTimeout, ReadTimeout, RequestException
 
@@ -879,7 +881,32 @@ class GetCapabilitiesProbe(WebMapServiceProbe, CapabilitiesProbe):
     result_model = GetCapabilitiesProbeResult
 
 
+def _valid_lat_lon_bbox(polygon) -> tuple | None:
+    """The (minx, miny, maxx, maxy) of a geographic polygon or ``None`` when
+    the geometry does not describe a usable extent."""
+    if polygon is None:
+        return None
+    try:
+        bbox = tuple(float(value) for value in polygon.extent)
+    except (AttributeError, GDALException, TypeError, ValueError):
+        return None
+    if (len(bbox) != 4
+            or not all(math.isfinite(value) for value in bbox)
+            or bbox[0] >= bbox[2]
+            or bbox[1] >= bbox[3]):
+        return None
+    return bbox
+
+
 class GetMapProbe(WebMapServiceProbe):
+    #: the coordinate reference systems a probe without a configured one
+    #: prefers among the systems the service advertises
+    PREFERRED_CRS = (CRS_84, EPSG_4326, "EPSG:3857")
+
+    #: the image formats a probe without a configured one prefers among the
+    #: formats the service advertises for GetMap
+    PREFERRED_FORMATS = ("image/png", "image/jpeg", "image/gif")
+
     layers = models.ManyToManyField(to=Layer)
     format = models.ForeignKey(
         to=MimeType,
@@ -924,30 +951,85 @@ class GetMapProbe(WebMapServiceProbe):
 
     def build_request(self, client) -> Request:
         # the scoped CTE read happens once and its rows are reused for the
-        # inherited bbox, the identifiers and the styles count (#1393): the
+        # identifiers, the extent fallback and the styles count (#1393): the
         # rows are exactly the layers this probe checks and nothing else in
         # this request reads the relation again
         layers: list[Layer] = list(
             self.layers.with_inherited_attributes_cte())
-        bbox: Polygon = layers[0].bbox_lat_lon_inherited
-        if client.service_version == "1.3.0":
-            bbox = adjust_axis_order(bbox)
+        if not layers:
+            raise ValueError("GetMap probe without layers cannot be executed")
+
+        crs = self._requested_crs(client)
+        bbox = self._requested_bbox(layers)
+        if client.is_yx_order(crs):
+            # the service expects the extent in lat/lon order
+            bbox = (bbox[1], bbox[0], bbox[3], bbox[2])
 
         return client.get_map_request(
             layers=[layer.identifier for layer in layers],
-            crs=str(self.reference_system),
+            crs=crs,
             # FUTURE: use configured styles instead
-            styles=",".join([""] * len(layers)),
+            styles=[""] * len(layers),
             height=self.height,
             width=self.width,
-            format=str(self.format) if self.format else "image/png",
-            bbox=(
-                str(bbox.extent[0]),
-                str(bbox.extent[1]),
-                str(bbox.extent[2]),
-                str(bbox.extent[3])
-            )
+            format=self._requested_format(client),
+            bbox=bbox,
         )
+
+    def _requested_crs(self, client) -> str:
+        """The coordinate reference system to request the map in.
+
+        The configured system is used as it is, but only when it names a
+        system at all: an incomplete configuration must fail the check
+        instead of asking the server for ``None``. Without a configuration,
+        one of the systems the service advertises is used, preferring the
+        geographic and the web Mercator systems.
+        """
+        if self.reference_system is not None:
+            crs = str(self.reference_system).strip()
+            authority, code = get_epsg_srid(crs)
+            if not authority or not authority.isalnum() or type(code) is not int:
+                raise ValueError("Configured reference system of the GetMap probe is invalid")
+            return crs
+
+        advertised = client.advertised_crs_names()
+        if not advertised:
+            raise ValueError("GetMap probe has no reference system and the service advertises none to fall back on")
+        for preferred in self.PREFERRED_CRS:
+            if preferred in advertised:
+                return preferred
+        return min(advertised)
+
+    def _requested_bbox(self, layers: list) -> tuple:
+        """The extent to request the map of.
+
+        The configured extent of the probe wins; otherwise the first valid
+        inherited extent of the scoped layers is used. A GetMap request is
+        never sent without an extent, so a probe without any usable extent
+        fails instead of asking for an unbounded map.
+        """
+        for polygon in [self.bbox_lat_lon] + [
+                layer.bbox_lat_lon_inherited for layer in layers]:
+            bbox = _valid_lat_lon_bbox(polygon)
+            if bbox is not None:
+                return bbox
+        raise ValueError("GetMap probe has no valid bounding box and none of its layers inherits one")
+
+    def _requested_format(self, client) -> str:
+        """The image format to request, falling back on a format the service
+        advertises for GetMap instead of one assumed by the probe."""
+        if self.format is not None:
+            return str(self.format)
+
+        advertised = {
+            value for value in client.advertised_get_map_formats()
+            if value.startswith("image/")}
+        if not advertised:
+            raise ValueError("GetMap probe has no image format and the service advertises none to fall back on")
+        for preferred in self.PREFERRED_FORMATS:
+            if preferred in advertised:
+                return preferred
+        return min(advertised)
 
 
 class WebFeatureServiceProbe(Probe):
@@ -967,6 +1049,33 @@ class WebFeatureServiceProbe(Probe):
 class WebFeatureServiceGetCapabilitiesProbe(
         WebFeatureServiceProbe, CapabilitiesProbe):
     result_model = WebFeatureServiceGetCapabilitiesProbeResult
+
+
+#: the smallest amount of features or records a probe may ask the monitored
+#: service for. The ows clients forward the configured bound as they get it,
+#: so a bound which is not a positive amount would answer a request without
+#: any bound at all (#742)
+MIN_PROBE_LIMIT = 1
+
+
+def _bounded_probe_limit(bound, field: str) -> int:
+    """The positive amount of features or records a probe request shall ask for.
+
+    Args:
+        bound (int): the bound configured at the probe
+        field (str): the name of the bound's field, named in the error
+
+    Returns:
+        int: the bound, when it bounds the request
+
+    Raises:
+        ValueError: when the bound does not bound the request at all
+    """
+    if bound is None or bound < MIN_PROBE_LIMIT:
+        raise ValueError(
+            f"{field} must be at least {MIN_PROBE_LIMIT} to keep the request "
+            f"of the probe bounded")
+    return bound
 
 
 class WebFeatureServiceGetFeatureProbe(WebFeatureServiceProbe):
@@ -1010,11 +1119,27 @@ class WebFeatureServiceGetFeatureProbe(WebFeatureServiceProbe):
             self.check_does_not_contain(response=response)
 
     def build_request(self, client) -> Request:
-        return client.get_feature_kvp_request(
-            type_names=[
+        """Build the get feature request of this probe.
+
+        Raises:
+            ValueError: when no feature type with an identifier or no positive
+                bound is configured. Either would make the request ask the
+                service for all features it has (#742)
+        """
+        type_names = [
+            identifier
+            for identifier in (
                 feature_type.identifier
-                for feature_type in self.feature_types.all()],
-            max_features=self.max_features,
+                for feature_type in self.feature_types.all())
+            if (identifier or "").strip()]
+        if not type_names:
+            raise ValueError(
+                f"{type(self).__name__} {self.pk} has no feature type with an "
+                f"identifier, so the request would name no feature type at all")
+        return client.get_feature_kvp_request(
+            type_names=type_names,
+            max_features=_bounded_probe_limit(
+                self.max_features, "max_features of the get feature probe"),
             srs_name=str(self.reference_system) if self.reference_system else None,
         )
 
@@ -1091,11 +1216,18 @@ class CatalogueServiceGetRecordsProbe(CatalogueServiceProbe):
             self.check_does_not_contain(response=response)
 
     def build_request(self, client) -> Request:
+        """Build the get records request of this probe.
+
+        Raises:
+            ValueError: when no positive bound is configured, since such a
+                request would ask the service for all records it has (#742)
+        """
         return client.get_records_request(
             type_names=self.type_names,
             result_type=self.result_type,
             element_set_name=self.element_set_name,
-            max_records=self.max_records,
+            max_records=_bounded_probe_limit(
+                self.max_records, "max_records of the get records probe"),
         )
 
 

@@ -1,0 +1,10 @@
+{
+  "issue": "#1971",
+  "lane": "Early Light native binary scan (scripts/vuln_native_scan.py)",
+  "blocked_on": [
+    "C4 is not_run: the embedded-native positive case (the bundled Brotli decoder of the specimen wheel) has no measurement, so the lane's one decisive detection is unproven",
+    "C6 is not_run: the embedded-native negative case (the patched control image) has no measurement, so nothing yet distinguishes a fingerprint from a keyword match"
+  ],
+  "removal_condition": "delete this file in the same change that applies `python3 scripts/vuln_native_scan.py workflow-patch | git apply` and fills the cited rows of docs/source/development/evidence/security-scan-benchmark-1971.json with measurements from a run that has a container runtime",
+  "expires": "2027-01-31"
+}

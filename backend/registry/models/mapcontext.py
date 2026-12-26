@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from django.contrib.gis.db import models
 from django.contrib.gis.geos import Polygon
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
@@ -13,13 +14,17 @@ from extras.permissions import allowed
 from mptt2.models import Node
 from registry.enums.mapcontext import OWSOfferingTypeEnum
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
+from registry.exceptions.service import (LayerNotQueryable,
+                                         OperationNotSupported)
 from registry.managers.mapcontext import (MapContextEntryManager,
                                           MapContextLayerManager,
                                           MapContextManager,
                                           MapContextOfferingManager,
                                           MapContextOperationManager)
 from registry.models.metadata import DatasetMetadataRecord, Style
-from registry.models.service import FeatureType, Layer
+from registry.models.service import (FeatureType, Layer,
+                                     WebFeatureServiceOperationUrl,
+                                     WebMapServiceOperationUrl)
 from simple_history.models import HistoricalRecords
 
 
@@ -39,8 +44,13 @@ def latest_history(instance):
 
 def history_properties(instance):
     history = latest_history(instance)
-    # Old/bulk-loaded objects may have no history. Use export time rather than
-    # inventing a modification date or emitting an invalid empty timestamp.
+    # the audit chain is the only source of a modification date: a map context
+    # row carries no creation timestamp of its own, so a row which has no audit
+    # row at all -- one loaded in bulk below the signals, or one which arrived
+    # with a data migration -- has no earlier moment to name. The export
+    # always answers an ``updated`` member, and neither an invented
+    # modification date nor an empty timestamp is an honest answer for such a
+    # row, so the moment the export looked at it is answered instead (#1284)
     properties = {"updated": (history.history_date if history else timezone.now()).isoformat()}
     if history and history.history_user:
         user = history.history_user
@@ -164,25 +174,62 @@ class MapContext(models.Model):
     def as_ows_context(self, request=None, checker=None):
         """The OWS Context GeoJSON document of this map context.
 
-        ``request`` is the request of the export which builds the absolute
-        ids; its user is the viewer the per-entry service decisions of
-        ``as_ows_feature`` are asked for. ``checker`` is that viewer's
-        shared ``ObjectPermissionChecker`` -- the caller which exports to a
-        request loads the guardian grants once and passes it here, so the
-        entries of one document never re-load them per row.
+        The features are the entries of the generic model in mptt preorder
+        first and, after them, the legacy layers which no entry mirrors; a
+        mirrored layer is not answered twice. ``request`` is the request of
+        the export which builds the absolute ids; its user is the viewer the
+        per-entry service decisions are asked for. Asked without a request,
+        the caller is the trusted internal path -- a test, a script, an
+        export of a document the caller already holds -- and the document
+        answers complete, like the fixtures export it. ``checker`` is that
+        viewer's shared ``ObjectPermissionChecker`` -- the caller which
+        exports to a request loads the guardian grants once and passes it
+        here, so the entries of one document never re-load them per row.
         """
         # MPTT preorder preserves sibling order without loading ancestors at an
         # arbitrary fixed depth. Folder segments are viewer-compatible indexes.
-        layers = sorted(self.map_context_layers.all(), key=lambda layer: (layer.mptt_tree_id, layer.mptt_lft))
-        folders, sibling_counts, features = {}, {}, []
+        entries = sorted(self.entries.all(),
+                         key=lambda entry: (entry.mptt_tree_id, entry.mptt_lft))
+        mirrored_layers = {
+            entry.layer_id for entry in entries if entry.layer_id}
+        layers = sorted(
+            (layer for layer in self.map_context_layers.all()
+             if layer.pk not in mirrored_layers),
+            key=lambda layer: (layer.mptt_tree_id, layer.mptt_lft))
+
+        # one counter per parent answers the flat folder paths of the merged
+        # document; the roots of both kinds consume their indexes from one
+        # shared counter, so no entry and no legacy layer ever answer the
+        # same folder string -- which would nest them into each other on a
+        # re-import -- while the two primary key spaces stay apart by the
+        # kind in the parent key
+        root_key = ('root',)
+        sibling_counts = {}
+        folders, features = {}, []
+        for entry in entries:
+            key = root_key if entry.mptt_parent_id is None \
+                else ('entry', entry.mptt_parent_id)
+            index = _sibling_index(sibling_counts, key)
+            folder = f"{folders.get(key, '')}/{index}"
+            folders[('entry', entry.pk)] = folder
+            features.append(entry.as_ows_feature(
+                request=request, folder=folder, checker=checker))
         for layer in layers:
-            parent = layer.mptt_parent_id
-            index = sibling_counts.get(parent, 0)
-            sibling_counts[parent] = index + 1
-            folder = f"{folders.get(parent, '')}/{index}"
-            folders[layer.pk] = folder
+            key = root_key if layer.mptt_parent_id is None \
+                else ('layer', layer.mptt_parent_id)
+            index = _sibling_index(sibling_counts, key)
+            folder = f"{folders.get(key, '')}/{index}"
+            folders[('layer', layer.pk)] = folder
             features.append(layer.as_ows_feature(
                 request=request, folder=folder, checker=checker))
+
+        profiles = [
+            "http://www.opengis.net/spec/owc-geojson/1.0/req/core"]
+        profiles.extend(sorted({
+            offering['code']
+            for feature in features
+            for offering in feature['properties'].get('offerings', [])}))
+
         # mandatory attributes
         ows_context = {
             "type": "FeatureCollection",
@@ -192,9 +239,7 @@ class MapContext(models.Model):
                 "lang": self.language,
                 **history_properties(self),
                 "links": {
-                    "profiles": [
-                        "http://www.opengis.net/spec/owc-geojson/1.0/req/core"
-                    ]
+                    "profiles": profiles
                 }
             },
 
@@ -223,6 +268,235 @@ class MapContext(models.Model):
             if self.mm_per_pixel:
                 display_prop.update({"mmPerPixel": self.mm_per_pixel})
         return display_prop
+
+    @classmethod
+    @transaction.atomic
+    def from_ows_context(cls, document, created_by=None):
+        """The map context of an OWS Context GeoJSON document (#1284).
+
+        The inverse of ``as_ows_context``: a document which is refused for one
+        feature is refused wholly and nothing is persisted, an accepted
+        document persists every feature as an entry with its offerings and
+        operations, its hierarchy rebuilt from the ``folder`` paths in
+        document order. The importer creates a new map context -- the
+        document's ``id`` names the foreign document, not a row of this
+        installation -- and it never calls out to the network, never touches
+        the registry records behind other contexts and never authors a
+        metadata relation: an external offering is kept exactly as the
+        document names it. ``created_by`` is the author the history records.
+
+        A feature without an id is minted a stable urn on import, never on a
+        later export; a duplicated or non-textual id could never be answered
+        back stably and refuses the document as a whole. Every other
+        unrecognized attribute of a feature is kept verbatim in the extension
+        payload.
+
+        This is the model-level entry point of the import. The routes of
+        ``MrMap/urls.py`` answer the export only -- ``ows-context-detail`` and
+        ``ows-context-identifier-detail`` are reads -- so the route which
+        POSTs a document is follow-up work of this series; it belongs beside
+        the map context's own write decisions, on ``MapContextViewSet`` of
+        the ``mapcontexts`` resource in ``registry/urls.py``, which already
+        owns the create, edit and delete permissions of a context.
+        """
+        if not isinstance(document, dict):
+            raise ValidationError(
+                'an OWS Context document must be a JSON object.')
+        features = document.get('features')
+        if not isinstance(features, list):
+            raise ValidationError(
+                'an OWS Context document must carry a features list.')
+
+        doc_props = document.get('properties') or {}
+        map_context = cls(
+            title=_imported_text(document.get('title'))
+            or _imported_text(doc_props.get('title'))
+            or 'imported map context',
+            abstract=_imported_text(doc_props.get('subtitle')),
+            language=doc_props.get('lang')
+            if doc_props.get('lang') in ('de', 'en') else 'en',
+        )
+        map_context._change_reason = 'imported an OWS Context document'
+        map_context._history_user = created_by
+        map_context.save()
+
+        # the grouping is normalized exactly as ows-lib normalizes it: a
+        # feature's folder names its own hierarchical position, so the
+        # feature of folder "/a/b" nests into the group "/a". A group no
+        # feature describes is persisted as a folder entry of its own, as the
+        # frontend's normalization synthesizes one, and a second feature
+        # claiming a claimed folder nests inside the first rather than being
+        # dropped. The tree order of the document becomes the tree order of
+        # the entries.
+        root = _ImportedFolderNode('')
+        for index, feature in enumerate(features):
+            _add_imported_feature(root, feature, index)
+
+        seen_ids = set()
+
+        def descend(node, parent):
+            if node.feature is None:
+                entry = map_context._create_imported_folder(node.key, parent)
+            else:
+                entry = map_context._create_imported_entry(
+                    *node.feature, parent, seen_ids)
+            for child in node.children:
+                descend(child, entry)
+
+        for child in root.children:
+            descend(child, None)
+        return map_context
+
+    def _create_imported_folder(self, title, parent):
+        """The entry of a group the document names but does not describe"""
+        entry = MapContextEntry(
+            map_context=self,
+            title=_imported_text(title) or 'folder',
+        )
+        if parent is None:
+            entry.insert_at(None)
+        else:
+            entry.insert_at(parent, position='last-child')
+        return entry
+
+    def _create_imported_entry(self, feature, index, parent, seen_ids):
+        """One imported feature as an entry row inserted into the tree"""
+        if not isinstance(feature, dict):
+            raise ValidationError(
+                f'The feature at position {index} is not an object.')
+        properties = feature.get('properties')
+        if not isinstance(properties, dict):
+            raise ValidationError(
+                f'The feature at position {index} carries no properties object.')
+        identifier = _imported_id(feature, index, seen_ids)
+
+        resource = feature.get('resource')
+        if resource is not None and not isinstance(resource, str):
+            raise ValidationError(
+                f'The resource of the feature at position {index} is not '
+                'a string.')
+        links = properties.get('links')
+        if links is not None and not isinstance(links, (dict, list)):
+            raise ValidationError(
+                f'The links of the feature "{identifier}" are not an object.')
+
+        entry = MapContextEntry(
+            map_context=self,
+            title=_imported_text(properties.get('title')) or '',
+            description=_imported_text(properties.get('abstract')),
+            resource_uri=resource or '',
+            identifier=identifier,
+            layer_scale_min=_imported_scale(
+                properties.get('minscaledenominator'), identifier),
+            layer_scale_max=_imported_scale(
+                properties.get('maxscaledenominator'), identifier),
+            links_payload=links if links is not None else {},
+            extension_payload=_extension_of(properties, _ENTRY_RECOGNIZED),
+        )
+        # the tree place comes from the normalized grouping, not from the
+        # feature's own folder string: a known parent nests the entry as its
+        # next child, a root of the document appends to the roots
+        if parent is None:
+            entry.insert_at(None)
+        else:
+            entry.insert_at(parent, position='last-child')
+
+        for sort_order, offering in enumerate(properties.get('offerings') or []):
+            self._import_offering(entry, offering, identifier, sort_order)
+        return entry
+
+    def _import_offering(self, entry, offering, identifier, sort_order):
+        """One imported offering member as a row below ``entry``"""
+        if not isinstance(offering, dict):
+            raise ValidationError(
+                f'The offering at position {sort_order} of the feature '
+                f'"{identifier}" is not an object.')
+        code = _imported_text(offering.get('code'))
+        if not code:
+            raise ValidationError(
+                f'The offering at position {sort_order} of the feature '
+                f'"{identifier}" carries no code.')
+        offering_type, token = _import_offering_type(code)
+        for key in ('styles', 'operations'):
+            if key in offering and not isinstance(offering[key], list):
+                raise ValidationError(
+                    f'The {key} of the offering "{code}" of the feature '
+                    f'"{identifier}" are not a list.')
+        resource_uri = offering.get('resource_uri')
+        if resource_uri is not None and not isinstance(resource_uri, str):
+            raise ValidationError(
+                f'The resource_uri of the offering "{code}" of the feature '
+                f'"{identifier}" is not a string.')
+        row = MapContextOffering.objects.create(
+            entry=entry,
+            offering_type=offering_type,
+            offering_type_token=token,
+            resource_uri=resource_uri or '',
+            styles_payload=offering.get('styles') or [],
+            extension_payload=_extension_of(offering, _OFFERING_RECOGNIZED),
+        )
+        for operation_sort, operation in enumerate(offering.get('operations') or []):
+            self._import_operation(row, operation, code, identifier,
+                                   operation_sort)
+
+    def _import_operation(self, offering, operation, code, identifier,
+                          sort_order):
+        """One imported operation member as a row below ``offering``"""
+        if not isinstance(operation, dict):
+            raise ValidationError(
+                f'The operation at position {sort_order} of the offering '
+                f'"{code}" of the feature "{identifier}" is not an object.')
+        token = _imported_text(operation.get('code'))
+        if not token:
+            raise ValidationError(
+                f'The operation at position {sort_order} of the offering '
+                f'"{code}" of the feature "{identifier}" carries no code.')
+        method = _imported_text(operation.get('method'))
+        if not method:
+            raise ValidationError(
+                f'The operation "{token}" of the offering "{code}" of the '
+                f'feature "{identifier}" carries no method.')
+        if 'headers' in operation:
+            # an imported headers object may carry credentials of the caller;
+            # the document is refused instead of a silent redaction, so the
+            # caller learns that its document carried headers
+            raise ValidationError(
+                f'The operation "{token}" of the offering "{code}" of the '
+                f'feature "{identifier}" carries headers, which must not '
+                'travel with a document.')
+        raw_href = operation.get('href')
+        if raw_href is not None and not isinstance(raw_href, str):
+            raise ValidationError(
+                f'The href of the operation "{token}" of the offering '
+                f'"{code}" of the feature "{identifier}" is not a string.')
+        href = _imported_text(raw_href)
+        content = operation.get('content') or {}
+        if not isinstance(content, dict):
+            raise ValidationError(
+                f'The content of the operation "{token}" of the offering '
+                f'"{code}" of the feature "{identifier}" is not an object.')
+        # the content member travels verbatim, whether the document names its
+        # payload by reference with a via link or carries it inline: an
+        # unsupported execution is no reason to refuse a compliant payload
+        # (#1284)
+        if 'via' in content and not isinstance(content.get('via'), dict):
+            raise ValidationError(
+                f'The via reference of the operation "{token}" of the '
+                f'offering "{code}" of the feature "{identifier}" is not an '
+                'object.')
+        MapContextOperation.objects.create(
+            offering=offering,
+            operation=_import_operation_code(token),
+            operation_token=token,
+            method=_import_method(method),
+            method_token=method,
+            href=href or '',
+            type=operation.get('type') or '',
+            params=operation.get('params') or {},
+            content=content,
+            active=bool(operation.get('active', True)),
+            sort_order=sort_order,
+        )
 
 
 IMAGE_PNG = "image/png"
@@ -651,6 +925,17 @@ class MapContextEntry(Node):
         help_text=_(
             "attributes of this entry an importer did not recognize, stored "
             "verbatim so they travel back out on export."))
+    #: The ``properties.links`` member of the imported feature, stored
+    #: verbatim: its relation types and its ``via`` reference name external
+    #: documents which are not registered records and could not be derived
+    #: from anything else (#1284).
+    links_payload = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_("links payload"),
+        help_text=_(
+            "the links of this entry as imported, stored verbatim, including "
+            "the via reference of a by reference content."))
 
     change_log = HistoricalRecords(
         related_name="change_logs",
@@ -671,6 +956,233 @@ class MapContextEntry(Node):
     def updated(self) -> datetime:
         history = latest_history(self)
         return history.history_date if history else None
+
+    def as_ows_feature(self, request=None, folder=None, checker=None) -> dict:
+        """The OWS Context GeoJSON feature of this entry (#1284).
+
+        An entry is answered whatever its bindings are: a resource which the
+        viewer may not see, or which no renderer can draw, is preserved with
+        an explicit degraded marker, never dropped. Imported payloads -- the
+        links, the unrecognized attributes, the offering styles and the
+        operation ``href``s -- travel back out verbatim; only the ``href``s of
+        operations of registered records are derived, exactly as the legacy
+        offerings of :class:`MapContextLayer` derive theirs. ``request`` and
+        ``checker`` are the request of the export and the viewer's shared
+        ``ObjectPermissionChecker``, as in ``MapContextLayer.as_ows_feature``.
+        """
+        ows_feature = {
+            "type": "Feature",
+            "geometry": None,
+            "id": _entry_feature_id(self),
+            "properties": {
+                "title": self.title,
+                **history_properties(self),
+            }
+        }
+
+        # optional attributes
+        if self.description:
+            ows_feature["properties"].update({"abstract": self.description})
+        if self.layer_scale_min is not None:
+            ows_feature["properties"].update(
+                {"minscaledenominator": self.layer_scale_min})
+        if self.layer_scale_max is not None:
+            ows_feature["properties"].update(
+                {"maxscaledenominator": self.layer_scale_max})
+        if self.resource_uri:
+            ows_feature["resource"] = self.resource_uri
+        if self.links_payload:
+            ows_feature["properties"]["links"] = self.links_payload
+        # what the importer did not recognize is answered back untouched; the
+        # recognized members above keep precedence, they were stored for it
+        for key, value in (self.extension_payload or {}).items():
+            ows_feature["properties"].setdefault(key, value)
+        ows_feature["properties"]["folder"] = (
+            folder if folder is not None else self.folder_name)
+
+        offerings, degraded = [], False
+        for offering in self.offerings.all():
+            if _entry_offering_viewable(self, offering, request, checker):
+                offerings.append(_offering_as_ows(self, offering))
+            else:
+                # the entry of a service the viewer may not read keeps its
+                # place in the hierarchy and names why it has no offerings
+                degraded = True
+        if offerings:
+            ows_feature["properties"]["offerings"] = offerings
+        if degraded:
+            ows_feature["properties"]["degraded"] = DEGRADED_ACCESS
+
+        return ows_feature
+
+
+def _sibling_index(sibling_counts: dict, parent) -> int:
+    """The next sibling index of one parent of the merged document.
+
+    The entries and the legacy layers are exported as one list, so both kinds
+    consume their indexes from the same counter; their primary key spaces are
+    kept apart by the kind in the parent key, the shared roots by a shared
+    root key.
+    """
+    index = sibling_counts.get(parent, 0)
+    sibling_counts[parent] = index + 1
+    return index
+
+
+def _entry_feature_id(entry) -> str:
+    """The stable id the export answers for one entry.
+
+    The stored identifier of an import is answered verbatim; a row which was
+    never imported answers with a generated urn built from its own key, so
+    the id of an entry survives save/reopen unchanged and is never minted
+    anew on export (#1284).
+    """
+    if entry.identifier:
+        return entry.identifier
+    return f"urn:mrmap:mapcontextentry:{entry.pk}"
+
+
+def _entry_offering_viewable(entry, offering, request, checker) -> bool:
+    """Whether the viewer of an export receives ``offering``'s bindings.
+
+    The records an offering reaches over -- the entry's own registered record
+    and the selection layers of its operations -- name upstream services
+    whose operation URLs travel in the document; they are asked over with the
+    services' own view permissions, the same decision as the detail routes of
+    those services and as ``MapContextLayer._ows_layer_viewable`` made for the
+    legacy layers (#1281, #1284). Asked without a request user -- the trusted
+    internal path of the model-level export, a test or a script -- there is no
+    viewer to gate against and the offering answers complete; the view-gated
+    answer is the OWS view's, which always carries the request's user, the
+    anonymous database user among them.
+    """
+    user = getattr(request, "user", None)
+    if user is None:
+        return True
+    for record in (entry.layer, entry.feature_type,
+                   *(operation.selection_layer
+                     for operation in offering.operations.all())):
+        service = record.service if record else None
+        if service is None:
+            # nothing is protected on a row without a service
+            continue
+        if not allowed(
+                user,
+                f"{service._meta.app_label}.view_{service._meta.model_name}",
+                service, checker=checker):
+            return False
+    return True
+
+
+def _offering_as_ows(entry, offering) -> dict:
+    """One offering row as the offering member of an OWS Context feature."""
+    ows_offering = {"code": offering.offering_type_token}
+    if offering.resource_uri:
+        ows_offering["resource_uri"] = offering.resource_uri
+    operations = [_operation_as_ows(entry, offering, operation)
+                  for operation in offering.operations.all()]
+    if operations:
+        ows_offering["operations"] = operations
+    if offering.styles_payload:
+        # imported styles answer exactly as they came in
+        ows_offering["styles"] = offering.styles_payload
+    elif offering.style_id:
+        # a registered style is one style, the default of the offering
+        ows_offering["styles"] = [{
+            "name": offering.style.name,
+            "title": offering.style.title,
+            "default": True,
+        }]
+    for key, value in (offering.extension_payload or {}).items():
+        ows_offering.setdefault(key, value)
+    return ows_offering
+
+
+def _operation_as_ows(entry, offering, operation) -> dict:
+    """One operation row as an operation member of an OWS Context offering.
+
+    A stored ``href`` is answered verbatim; only an operation of registered
+    records without a stored ``href`` derives its upstream url now. Headers
+    never travel with the document: they are storage-side attributes whose
+    credential values the model already refuses.
+    """
+    ows_operation = {
+        "code": operation.operation_token,
+        "method": operation.method_token,
+    }
+    href = operation.href or _derived_operation_href(
+        entry, offering, operation)
+    if href:
+        ows_operation["href"] = href
+    if operation.type:
+        ows_operation["type"] = operation.type
+    if operation.params:
+        ows_operation["params"] = operation.params
+    if operation.content:
+        ows_operation["content"] = operation.content
+    ows_operation["active"] = operation.active
+    return ows_operation
+
+
+def _derived_operation_href(entry, offering, operation) -> str:
+    """The upstream url of an operation of registered records.
+
+    Registered records store no operation url; it is derived from the bound
+    record exactly as ``rendering_offering`` and ``selection_offering``
+    derive theirs for the legacy layers (#1284). An operation which names
+    neither a derived operation nor a bound record answers no url -- an
+    external resource keeps the ``href`` it was imported with and is never
+    routed through the registry. A bound record which cannot answer the
+    operation at all -- a layer which is not queryable, a service without
+    the operation url -- answers no url either: the export documents what
+    the records can answer and never breaks on one unrenderable row.
+    """
+    try:
+        if operation.operation == int(OGCOperationEnum.GET_FEATURE_INFO):
+            return _derived_get_feature_info_href(entry, operation)
+        if operation.operation == int(OGCOperationEnum.GET_MAP):
+            return _derived_get_map_href(entry, offering)
+        if operation.operation == int(OGCOperationEnum.GET_FEATURE):
+            return _derived_get_feature_href(entry)
+    except (LayerNotQueryable, OperationNotSupported, IndexError,
+            WebMapServiceOperationUrl.DoesNotExist):
+        return ""
+    return ""
+
+
+def _derived_get_feature_info_href(entry, operation) -> str:
+    """The upstream GetFeatureInfo url of the operation's selection layer."""
+    selection_layer = operation.selection_layer or entry.layer
+    if selection_layer is None:
+        return ""
+    return selection_layer.get_feature_info_url(format=IMAGE_PNG)
+
+
+def _derived_get_map_href(entry, offering) -> str:
+    """The upstream GetMap url of the entry's layer with the offering's style."""
+    if entry.layer is None:
+        return ""
+    style = offering.style if offering.style_id else None
+    return entry.layer.get_map_url(format=IMAGE_PNG, style=style)
+
+
+def _derived_get_feature_href(entry) -> str:
+    """The upstream GetFeature url of the entry's feature type's service.
+
+    The answer comes from the prefetch the export view installs whenever the
+    rows are loaded for a document and falls back to the url rows themselves.
+    """
+    if entry.feature_type is None or entry.feature_type.service_id is None:
+        return ""
+    urls = getattr(
+        entry.feature_type.service,
+        "prefetched_get_feature_operation_url", None)
+    if urls is None:
+        urls = WebFeatureServiceOperationUrl.objects.filter(
+            service=entry.feature_type.service,
+            operation=int(OGCOperationEnum.GET_FEATURE),
+            method=int(HttpMethodEnum.GET))
+    return urls[0].url if urls else ""
 
 
 class MapContextOffering(models.Model):
@@ -860,3 +1372,149 @@ class MapContextOperation(models.Model):
         # not only where a form calls full_clean() (#1283)
         self.full_clean()
         return super(MapContextOperation, self).save(*args, **kwargs)
+
+
+# the feature properties the importer knows and stores in their own column;
+# everything else of a feature is kept verbatim in the extension payload and
+# the export must not derive these keys from it
+_ENTRY_RECOGNIZED = frozenset({
+    'title', 'abstract', 'folder', 'minscaledenominator',
+    'maxscaledenominator', 'links', 'offerings',
+    # recognized but intentionally not stored: the context and the history
+    # rows own these values for an imported context
+    'updated', 'authors', 'degraded',
+})
+_OFFERING_RECOGNIZED = frozenset({
+    'code', 'resource_uri', 'styles', 'operations',
+})
+
+
+def _imported_id(feature: dict, index: int, seen: set) -> str:
+    """The stored identifier of one imported feature.
+
+    The id is answered verbatim on export, so it is stored on import: a
+    document which omits it -- the OWS Context core leaves the id optional --
+    is minted a stable urn right here, never on a later export. A non-textual
+    or duplicated id could never be answered back stably, so the document is
+    refused as a whole instead of being silently repaired (#1284).
+    """
+    identifier = feature.get('id')
+    if identifier is None or (
+            isinstance(identifier, str) and not identifier.strip()):
+        return uuid4().urn
+    if not isinstance(identifier, str):
+        raise ValidationError(
+            f'The id of the feature at position {index} is not a string.')
+    if identifier in seen:
+        raise ValidationError(
+            f'The id "{identifier}" is carried by more than one feature.')
+    seen.add(identifier)
+    return identifier
+
+
+def _imported_text(value) -> str:
+    """The usable text of an imported member, or an empty string"""
+    return value.strip() if isinstance(value, str) else ''
+
+
+def _imported_scale(value, identifier: str):
+    """The scale denominator of an imported member"""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or value < 0:
+        raise ValidationError(
+            f'The scale denominator of the feature "{identifier}" is not '
+            'a positive number.')
+    return value
+
+
+def _extension_of(member: dict, recognized) -> dict:
+    """The unrecognized members of one imported feature or offering"""
+    return {key: value for key, value in member.items()
+            if key not in recognized}
+
+
+class _ImportedFolderNode:
+    """One group of the grouping an imported document describes.
+
+    Mirrors the folder normalization of ``frontend/src/ows-lib/OwsContext/
+    folders.ts``, the platform's authoritative reading of the optional
+    ``folder`` member (OGC 14-055r2, 7.1.2.19): a feature's folder names its
+    own hierarchical position, groups may go undescribed by any feature and
+    the segment names carry no meaning beyond their order.
+    """
+    __slots__ = ('key', 'children', 'feature')
+
+    def __init__(self, key):
+        #: the segment naming this group, or the anonymous marker of a
+        #: feature which names no folder at all
+        self.key = key
+        #: the groups below this one, in the order the document gave them
+        self.children = []
+        #: ``(feature, document index)`` of the feature describing this
+        #: group, or None when the document only names the group
+        self.feature = None
+
+
+def _add_imported_feature(root, feature, index):
+    """Insert one imported feature into the folder nodes, as ows-lib does.
+
+    The feature of folder "/a/b" nests into the group "/a"; a feature which
+    names no folder becomes a root of its own. A second feature claiming an
+    already described folder nests inside the first rather than being lost.
+    Malformed features are inserted anonymously and refused where the rows
+    are written, which keeps the refusal message of the feature intact.
+    """
+    folder = (feature.get('properties') or {}).get('folder') \
+        if isinstance(feature, dict) else None
+    segments = [segment for segment in folder.split('/') if segment] \
+        if isinstance(folder, str) else []
+    if not segments:
+        # a feature without a folder is a root of its own, keyed so no two
+        # of them ever claim one node -- as ows-lib's anonymous prefix does
+        segments = [f'\x00{index}']
+    node = root
+    for segment in segments:
+        child = next((c for c in node.children if c.key == segment), None)
+        if child is None:
+            child = _ImportedFolderNode(segment)
+            node.children.append(child)
+        node = child
+    if node.feature is None:
+        node.feature = (feature, index)
+    else:
+        claimed = _ImportedFolderNode(f'\x00{index}')
+        claimed.feature = (feature, index)
+        node.children.append(claimed)
+
+
+def _import_offering_type(code: str):
+    """``(offering_type, token)`` for one imported offering code.
+
+    A known profile code maps to its enumeration value; any other code is a
+    conformant extension and is stored as such with its verbatim token
+    (#1284).
+    """
+    known = {profile.label: int(profile) for profile in OWSOfferingTypeEnum}
+    if code in known:
+        return known[code], code
+    return int(OWSOfferingTypeEnum.EXTENSION), code
+
+
+def _import_operation_code(token: str):
+    """The recognized operation value for one imported code, or None.
+
+    The enums know no extension member; an operation they do not name simply
+    answers no recognized value and travels wholly in its verbatim token.
+    """
+    known = {operation.label: int(operation)
+             for operation in OGCOperationEnum}
+    return known.get(token)
+
+
+def _import_method(method: str) -> int:
+    """The stored http method for one imported method member"""
+    known = {member.label.lower(): int(member)
+             for member in HttpMethodEnum}
+    return known.get(method.lower(), int(HttpMethodEnum.GET))

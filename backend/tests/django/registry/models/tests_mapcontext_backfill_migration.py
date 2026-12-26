@@ -13,6 +13,7 @@ legacy snapshot the way the map context tests seed it and migrates the
 backfill again - which is the upgrade itself.
 """
 import uuid
+from functools import cache
 
 from django.core.management import call_command
 from django.db import connection
@@ -42,6 +43,25 @@ STYLE = 1
 
 FIXTURES = ['test_users.json', 'test_keywords.json', 'test_crs.json',
             'test_wms.json', 'test_mapcontext.json']
+
+
+@cache
+def entry_model():
+    """The entry model of the schema revision this test migrates to
+
+    ``0069`` gave the live model its ``links_payload``, a column after the
+    revision under test, the way ``0038`` gave ``date_created`` to the run
+    of its migration test. Reading the backfilled rows through the live
+    model would ask the database for a column the migrated schema does not
+    have yet; the state of the revision answers the model with exactly the
+    columns of its tables.
+
+    Returns:
+        type: ``MapContextEntry`` as the schema of ``MIGRATE_TO`` knows it
+    """
+    return (MigrationExecutor(connection)
+            .loader.project_state(tuple(MIGRATE_TO))
+            .apps.get_model('registry', 'MapContextEntry'))
 
 
 def history_shape(records):
@@ -102,7 +122,7 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
 
     def entry_of(self, legacy):
         """The entry the backfill made of a legacy row"""
-        return MapContextEntry.objects.get(
+        return entry_model().objects.get(
             map_context_id=legacy.map_context_id,
             title=legacy.title,
             mptt_lft=legacy.mptt_lft)
@@ -175,7 +195,7 @@ class BackfillMapContextEntriesTest(TransactionTestCase):
             "a row without a bound record got an offering, or a row which "
             "rendered or selected lost its one")
 
-        for entry in MapContextEntry.objects.all():
+        for entry in entry_model().objects.all():
             if entry.pk not in (rendered.pk, same.pk, selection_only.pk):
                 self.assertEqual(list(entry.offerings.all()), [],
                                  f"the folder {entry.title} got an offering")

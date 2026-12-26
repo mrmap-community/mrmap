@@ -158,9 +158,20 @@ class KeywordThroughMigrationStateTest(SimpleTestCase):
             graph=loader.graph)
         operations = [operation for migration in changes['registry']
                       for operation in migration.operations]
-        self.assertEqual(len(operations), 3)
-        self.assertEqual({operation.model_name for operation in operations}, link_names)
-        for operation in operations:
+        # Other test modules in this process may define concrete models on the
+        # registry app - the monitoring probes do - which reach here as extra
+        # CreateModel operations depending on shard composition. Scope the
+        # assertion to the models under test; total drift is guarded by
+        # makemigrations --check and the registered-sql test. pgtrigger's
+        # command integration is what makes the autodetector emit trigger
+        # operations at all, so the scoped assertion still fails if it is
+        # ever shadowed again.
+        link_operations = [operation for operation in operations
+                           if getattr(operation, 'model_name', None) in link_names]
+        self.assertEqual(len(link_operations), 3)
+        self.assertEqual({operation.model_name for operation in link_operations},
+                         link_names)
+        for operation in link_operations:
             self.assertIs(type(operation), AddTrigger)
             model = apps.get_model('registry', operation.model_name)
             self.assertTrue(operation.allow_migrate_model_trigger(

@@ -167,9 +167,12 @@ class RecordAccess:
 
     ``model`` is the model of the mapping the node was read with, so a caller
     can reproduce the extraction by its hierarchy level without having guessed
-    the level itself.
+    the level itself. ``hierarchy_level`` states that level directly: what the
+    document named in its hierarchyLevel, or the kind the extraction was forced
+    to read the node as.
     """
     model: str
+    hierarchy_level: str | None = None
     file_identifier: str | None = None
     resource_identifier: ResourceIdentifier | None = None
     access_links: tuple[AccessLink, ...] = ()
@@ -428,6 +431,7 @@ def _build_record(record: dict, source_url) -> RecordAccess:
 
     return RecordAccess(
         model=model,
+        hierarchy_level=record.get("hierarchy_level"),
         file_identifier=_document_text(values.get("file_identifier")),
         resource_identifier=resource_identifier,
         access_links=access_links,

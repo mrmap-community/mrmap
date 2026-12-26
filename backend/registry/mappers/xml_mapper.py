@@ -180,13 +180,36 @@ class XmlMapper:
                   for key in all_keys if key.startswith(prefix)]
         return xpaths
 
-    def get_element_path(self, element):
+    def get_element_path(self, element, numbered=()):
+        """the document path an element is read from
+
+        ``numbered`` names Clark tags whose steps always state their sibling
+        position, e.g. ``gmd:onLine[2]``. lxml omits ``[1]`` for an only
+        child, so the same evidence would read as two different paths
+        depending on how many siblings it happens to have; a reader that
+        recognises an element by its path - the access links' provenance of
+        #670 - needs the position stated alike."""
         if isinstance(element, etree._ElementUnicodeResult):
-            parent = element.getparent()
-            path = f"{parent.getroottree().getpath(parent)}/text()"
-        else:
-            path = element.getroottree().getpath(element)
-        return path
+            path = self.get_element_path(element.getparent(), numbered)
+            return f"{path}/text()"
+        path = element.getroottree().getpath(element)
+        if not numbered:
+            return path
+        steps = path.split('/')
+        nodes = [*reversed(list(element.iterancestors())), element]
+        for depth, node in enumerate(nodes, start=1):
+            if node.tag not in numbered:
+                continue
+            step = steps[depth]
+            if step.endswith(']'):
+                # lxml already numbered it among same-name siblings
+                continue
+            position = 1
+            for sibling in node.itersiblings(preceding=True):
+                if sibling.tag == node.tag:
+                    position += 1
+            steps[depth] = f'{step}[{position}]'
+        return '/'.join(steps)
 
     def get_instance_by_element(self, element):
         return self.read_from_cache(self.get_element_path(element))
@@ -403,7 +426,8 @@ class XmlMapper:
                     name: self.parse_field(el, xpath_or_spec, namespaces)
                     for name, xpath_or_spec in fields.items()
                 }
-                item[XML_PATH_KEY] = self.get_element_path(el)
+                item[XML_PATH_KEY] = self.get_element_path(
+                    el, value_spec.get("_numbered", ()))
                 values.append(item)
             setattr(instance, f"_{value_name}_values", values)
 

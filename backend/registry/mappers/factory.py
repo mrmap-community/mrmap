@@ -140,6 +140,7 @@ class MDMetadataXmlMapper(XmlMapper):
 
             {"spec": "dataset",                       # the mapping config key
              "model": "registry.DatasetMetadataRecord",
+             "hierarchy_level": "dataset",            # the node's hierarchy level
              "values": {**mapped fields of the record**}}
 
         The values dict carries every mapped field: scalars as parsed, parsed
@@ -158,6 +159,10 @@ class MDMetadataXmlMapper(XmlMapper):
                     records.append({
                         "spec": spec_key,
                         "model": model_label,
+                        # the level the node was mapped as: what the document
+                        # named for itself, or the caller's forced kind
+                        "hierarchy_level": (
+                            mapper.hierarchy_level or hierarchy_level),
                         "values": values,
                     })
         return records

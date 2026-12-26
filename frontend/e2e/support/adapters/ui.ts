@@ -560,4 +560,51 @@ export class UiAdapter {
     await this.page.request.delete("/api/auth/session");
     await this.page.goto("/login");
   }
+
+  /**
+   * The Leaflet surfaces of #947, migrated to the Gherkin layer in #1695.
+   *
+   * Documented exception (map): Leaflet renders no roles and no accessible
+   * names for its container and its zoom controls, so the library's class
+   * names are the only locale-independent rendered facts of a map. They live
+   * here, inside the adapter — no feature file and no step names them, the
+   * same policy that admits the `MuiAlert-root` class of the notifications.
+   */
+  async seesMap() {
+    await expect(
+      this.page.locator(".leaflet-container").first(),
+      "no map was rendered",
+    ).toBeVisible({ timeout: 30_000 });
+  }
+
+  /** The zoom control of the map, pressed `times` in one direction. */
+  async zoomMap(direction: "in" | "out", times: number) {
+    const control = this.page
+      .locator(direction === "in" ? ".leaflet-control-zoom-in" : ".leaflet-control-zoom-out")
+      .first();
+    for (let press = 0; press < times; press += 1) await control.click();
+  }
+
+  /** The coverage legend the map of the mixed geometries answers with. */
+  async seesCoverageLegend() {
+    await expect(
+      this.page.getByText(/datasets on this page/i).first(),
+      "the map shows no coverage legend",
+    ).toBeVisible();
+  }
+
+  /** The list/split/map toggle of the explorer header (#1695). */
+  toggleMapView() {
+    return this.clickButton("MAP");
+  }
+
+  /** The area query of the service explorer's map. */
+  searchThisArea() {
+    return this.clickButton("SEARCH THIS AREA");
+  }
+
+  /** The rendered text of the page — what the order of the record cards reads. */
+  bodyText(): Promise<string> {
+    return this.page.evaluate(() => document.body.innerText);
+  }
 }

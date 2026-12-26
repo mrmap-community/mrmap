@@ -15,3 +15,30 @@ Feature: Portal search over the seeded catalogue
     And I expand the results of DatasetMetadataRecord
     Then I should see "{seed.dataset.title}"
     And every API call of the scenario is answered below 400
+
+  # The accordion journey of #1034 migrated from the plain spec suite
+  # (#1695): the groups list the seeded records side by side, the search term
+  # filters them and the cleared term returns them.
+
+  Scenario: The result groups list the seeded records side by side
+    Given the acceptance stack answers
+    When I open the search screen
+    When I expand the results of DatasetMetadataRecord
+    Then I should see "{seed.dataset.title}"
+    And I should see "{seed.dataset.title.empty}"
+    And I should see "{seed.dataset.title.absent}"
+    When I expand the results of WebMapService
+    Then I should see "{seed.wms.title}"
+    And every API call of the scenario is answered below 400
+    And no error alert appears
+
+  Scenario: A search term filters the results and clearing returns them
+    Given the acceptance stack answers
+    When I open the search screen
+    When I expand the results of DatasetMetadataRecord
+    When I search for "{seed.dataset.searchterm}"
+    Then I should see "{seed.dataset.title}"
+    But I should not see "{seed.dataset.title.empty}"
+    When I clear the search field
+    Then I should see "{seed.dataset.title.empty}"
+    And no error alert appears

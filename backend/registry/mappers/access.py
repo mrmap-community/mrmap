@@ -32,6 +32,7 @@ SV_CoupledResource references keep their distinct kinds (D4).
 Nothing here goes online: extraction only reads the stored content, it never
 requests a URL, and it never resolves an external entity or schema.
 """
+import inspect
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,11 @@ from registry.mappers.xml_mapper import XML_PATH_KEY
 #: the mapped value keys whose items are advertised access links; the plain
 #: ``onLine`` of a contact is no access point and is not one of them (docs D4)
 LINK_SPECS = ("online_links", "distributor_online_links")
+
+#: the module the mapper reads a document in - the only place a
+#: ``ValueError`` may name the document's own answer (see
+#: :func:`_is_document_answer`)
+_MAPPER_SOURCE = inspect.getsourcefile(MDMetadataXmlMapper)
 
 
 def _text(value) -> str | None:
@@ -322,8 +328,12 @@ def _classify(values: dict) -> AdvertisedLinkKindEnum:
       the name and description of the link name a service - it is never read
       as WMS by default, and a CSW capabilities answer stays a CSW
       capabilities answer;
-    * a ``download`` function is read last: an operation the document names
-      is the stronger statement of what the link offers.
+    * the ``download`` function code is read last and alone: a link which
+      codes a function is a download only if that code says so, never because
+      its name or description happens to carry the word, and an operation the
+      document names is the stronger statement of what the link offers either
+      way. Only a link which codes no function at all may say "download" in
+      its own words.
 
     A link which names nothing recognizable is a plain LINK: neutral, not a
     failure. Every value the classification was read from travels with the
@@ -335,6 +345,7 @@ def _classify(values: dict) -> AdvertisedLinkKindEnum:
     protocol = _normalized(values.get("protocol"))
     name = _normalized(values.get("name"))
     description = _normalized(values.get("description"))
+    function = _normalized(values.get("function"))
 
     if request:
         # the URL names the OGC request itself: no protocol, name or
@@ -359,9 +370,9 @@ def _classify(values: dict) -> AdvertisedLinkKindEnum:
     if service is not None:
         return service
 
-    if "download" in _normalized(
-            values.get("function"), values.get("name"),
-            values.get("description")):
+    # the CI_OnLineFunctionCode of the link decides alone: only a link which
+    # codes no function at all may say "download" in its own words
+    if "download" in (function or _normalized(name, description)):
         return AdvertisedLinkKindEnum.DOWNLOAD
     return AdvertisedLinkKindEnum.LINK
 
@@ -447,6 +458,28 @@ def _build_record(record: dict, source_url) -> RecordAccess:
     )
 
 
+def _is_document_answer(error: BaseException) -> bool:
+    """Whether ``error`` is what the document answered and not how MrMap failed.
+
+    The mapper reads and selects a document inside its own module and answers a
+    document it can not map there - no MD_Metadata node, no or an empty
+    hierarchyLevel. A ``ValueError`` raised anywhere deeper comes out of a
+    config parser and is a defect of MrMap; reporting it as the document's
+    answer would hide the regression behind a valid looking failure (#670
+    review).
+    """
+    if not _MAPPER_SOURCE:
+        # nothing to compare the raise site against - nothing may be read as
+        # the document's answer
+        return False
+    frame = error.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    return (frame is not None
+            and inspect.getsourcefile(frame.tb_frame.f_code)
+            == _MAPPER_SOURCE)
+
+
 def extract_access_links(
     xml: str | Path | bytes | IO,
     *,
@@ -478,16 +511,21 @@ def extract_access_links(
         return AccessExtraction(
             failure_reason=AccessExtractionFailureEnum.INVALID_XML,
             failure_detail=str(error))
-    except ValueError as error:
-        # no MD_Metadata node, a missing or empty hierarchyLevel, or a kind
-        # MrMap has no config for - all of them are the document's answer,
-        # not MrMap's failure
-        if isinstance(error, UnknownMetadataKind):
-            reason = AccessExtractionFailureEnum.UNSUPPORTED_KIND
-        else:
-            reason = AccessExtractionFailureEnum.NO_RECORD
+    except UnknownMetadataKind as error:
+        # the document named a kind of its own, and MrMap has no config for it
         return AccessExtraction(
-            failure_reason=reason, failure_detail=str(error))
+            failure_reason=AccessExtractionFailureEnum.UNSUPPORTED_KIND,
+            failure_detail=str(error))
+    except ValueError as error:
+        # no MD_Metadata node, or a missing or empty hierarchyLevel: both are
+        # the document's answer, named by the mapper's own reading of it. A
+        # ValueError from deeper inside the traversal is a defect of MrMap and
+        # travels to the caller instead of posing as an answer
+        if not _is_document_answer(error):
+            raise
+        return AccessExtraction(
+            failure_reason=AccessExtractionFailureEnum.NO_RECORD,
+            failure_detail=str(error))
 
     return AccessExtraction(records=tuple(
         _build_record(record, source_url) for record in records))
@@ -504,7 +542,16 @@ def extract_access_links_from_document(
     document whose backup file is gone has no backup to read and fails as
     INVALID_XML with the reason, rather than pretending it advertised nothing.
     """
-    content = document.xml_backup
+    try:
+        content = document.xml_backup
+    except (OSError, ValueError) as error:
+        # the state the publish reads the same property with
+        # (publish._stored_document): the file behind the field can be gone
+        # from disk, and a field without a name has no path to open at all
+        return AccessExtraction(
+            failure_reason=AccessExtractionFailureEnum.INVALID_XML,
+            failure_detail=(
+                f"the XML backup of the document is not readable: {error}"))
     if not content:
         return AccessExtraction(
             failure_reason=AccessExtractionFailureEnum.INVALID_XML,

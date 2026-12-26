@@ -172,7 +172,9 @@ class AdvertisedLinkKindEnum(SmartIntegerChoices):
     """
     # an advertised link which names no recognizable OGC service
     LINK = 0, "Link"
-    # CI_OnLineFunctionCode says download and no operation names an endpoint
+    # CI_OnLineFunctionCode says download - or the link codes no function at
+    # all and its name or description says download - and no operation names an
+    # endpoint. See the download rule of `_classify`.
     DOWNLOAD = 1, "Download"
     WMS = 10, "WMS"
     WMS_GET_CAPABILITIES = 11, "WMS GetCapabilities"

@@ -53,12 +53,12 @@ GMD_NS = 'http://www.isotc211.org/2005/gmd'
 GCO_NS = 'http://www.isotc211.org/2005/gco'
 
 
-def document(body):
-    """A minimal readable dataset record carrying ``body``."""
+def document(body, hierarchy='dataset'):
+    """A minimal readable record of ``hierarchy`` carrying ``body``."""
     return f'''<gmd:MD_Metadata
         xmlns:gmd="{GMD_NS}" xmlns:gco="{GCO_NS}">
       <gmd:hierarchyLevel>
-        <gmd:MD_ScopeCode codeListValue="dataset"/>
+        <gmd:MD_ScopeCode codeListValue="{hierarchy}"/>
       </gmd:hierarchyLevel>
       {body}
     </gmd:MD_Metadata>'''.encode()
@@ -81,6 +81,27 @@ def distribution(*online_resources, prefix='gmd'):
 def linkage(url, prefix='gmd'):
     return (f'<{prefix}:linkage><{prefix}:URL>{url}</{prefix}:URL>'
             f'</{prefix}:linkage>')
+
+
+def distributor_distribution(*online_resources, prefix='gmd'):
+    """The distributionInfo distributor transfer options carrying
+    ``online_resources``.
+
+    A distributor block is the second place a record advertises an access
+    point; it sits one level deeper than ``distribution`` and is read by its
+    own mapping spec (#670 review)."""
+    links = ''.join(
+        f'<{prefix}:onLine><{prefix}:CI_OnlineResource>{item}'
+        f'</{prefix}:CI_OnlineResource></{prefix}:onLine>'
+        for item in online_resources)
+    return (f'<{prefix}:distributionInfo><{prefix}:MD_Distribution>'
+            f'<{prefix}:distributor><{prefix}:MD_Distributor>'
+            f'<{prefix}:distributorTransferOptions>'
+            f'<{prefix}:MD_DigitalTransferOptions>{links}'
+            f'</{prefix}:MD_DigitalTransferOptions>'
+            f'</{prefix}:distributorTransferOptions></{prefix}:MD_Distributor>'
+            f'</{prefix}:distributor></{prefix}:MD_Distribution>'
+            f'</{prefix}:distributionInfo>')
 
 
 def record_of(result):
@@ -365,6 +386,19 @@ class LinkClassificationTest(SimpleTestCase):
               'codeListValue="download"/></gmd:function>')
         self.assertEqual(link.kind, AdvertisedLinkKindEnum.DOWNLOAD)
 
+    def test_the_download_function_decides_alone(self):
+        """A link whose function code names something else is no download,
+        however often its own words say the word; only a link which codes no
+        function at all may say "download" itself (#670 review)."""
+        link = self.link(
+            linkage('https://svc.example.org/DownloadCentre')
+            + '<gmd:name><gco:CharacterString>Download Centre'
+              '</gco:CharacterString></gmd:name>'
+            + '<gmd:function><gmd:CI_OnLineFunctionCode '
+              'codeListValue="information">Information'
+              '</gmd:CI_OnLineFunctionCode></gmd:function>')
+        self.assertEqual(link.kind, AdvertisedLinkKindEnum.LINK)
+
     def test_an_unnamed_link_is_a_plain_link_not_a_failure(self):
         link = self.link(linkage('https://more.example.org/info'))
         self.assertEqual(link.kind, AdvertisedLinkKindEnum.LINK)
@@ -397,6 +431,47 @@ class LinkClassificationTest(SimpleTestCase):
             contact + distribution(linkage('https://dl.example.org/data.csv')))))
         self.assertEqual([link.url for link in record.access_links],
                          ['https://dl.example.org/data.csv'])
+
+
+class ServiceDistributorLinksTest(SimpleTestCase):
+    """A service record may advertise its endpoint in its distributor block.
+
+    ``gmd:distributionInfo`` is a child of ``MD_Metadata`` itself, so the
+    distributor evidence a dataset carries is a service's evidence too; a
+    service which named its endpoint only there would otherwise come back
+    advertising nothing at all (#670 review)."""
+
+    def test_a_service_advertises_its_endpoint_in_its_distributor(self):
+        xml = document(
+            distributor_distribution(
+                linkage('https://svc.example.org/ogc/wms?service=WMS&amp;'
+                        'request=GetCapabilities')),
+            hierarchy='service')
+        record = record_of(extract_access_links(xml))
+        self.assertEqual(record.hierarchy_level, 'service')
+        self.assertEqual(len(record.access_links), 1)
+        link = record.access_links[0]
+        self.assertEqual(
+            link.url,
+            'https://svc.example.org/ogc/wms?service=WMS&request='
+            'GetCapabilities')
+        self.assertEqual(link.kind,
+                         AdvertisedLinkKindEnum.WMS_GET_CAPABILITIES)
+
+    def test_a_distributor_link_without_a_url_is_ignored_visibly(self):
+        """The provenance the traversal named reaches the ignored evidence of
+        the distributor block too, not only the one of the plain block."""
+        xml = document(
+            distributor_distribution('<gmd:linkage gco:nilReason="missing"/>'),
+            hierarchy='service')
+        record = record_of(extract_access_links(xml))
+        self.assertEqual(record.access_links, ())
+        self.assertEqual(
+            record.ignored_link_paths,
+            ('/gmd:MD_Metadata/gmd:distributionInfo/gmd:MD_Distribution/'
+             'gmd:distributor/gmd:MD_Distributor/'
+             'gmd:distributorTransferOptions/gmd:MD_DigitalTransferOptions/'
+             'gmd:onLine[1]/gmd:CI_OnlineResource',))
 
 
 class IgnoredEvidenceTest(SimpleTestCase):
@@ -464,6 +539,17 @@ class StructuredFailureTest(SimpleTestCase):
                          AccessExtractionFailureEnum.UNSUPPORTED_KIND)
         self.assertTrue(result.failure_detail)
 
+    def test_a_defect_of_the_mapper_is_not_reported_as_an_answer(self):
+        """A ``ValueError`` the mapper did not name for the document itself is
+        a defect of MrMap; it travels to the caller instead of hiding behind a
+        plausible failure reason (#670 review)."""
+        with mock.patch(
+                'registry.mappers.xml_mapper.XmlMapper.mapped_values',
+                side_effect=ValueError('a config parser broke')):
+            with self.assertRaisesRegex(ValueError, 'config parser broke'):
+                extract_access_links(
+                    (ISO_DATA / "dataset.xml").read_bytes())
+
     def test_extraction_never_goes_online(self):
         # a URL is evidence to report, never something to request
         with mock.patch.object(
@@ -511,6 +597,22 @@ class DocumentExtractionTest(SimpleTestCase):
         def xml_backup(self):
             return self._content
 
+    class BrokenBackupDocument:
+        """A stored document whose backup can not be read at all.
+
+        `Document.xml_backup` opens the stored file and only answers b"" for
+        a field which has no name; a backup whose file is gone from disk
+        raises, which is the state the publish reads the property against
+        too (`publish._stored_document`)."""
+
+        def __init__(self, error):
+            self._error = error
+            self.origin_url = 'https://csw.example.org/records/1.xml'
+
+        @property
+        def xml_backup(self):
+            raise self._error
+
     def test_the_backup_and_its_origin_are_extracted(self):
         result = extract_access_links_from_document(self.StoredDocument(
             (ISO_DATA / "dataset.xml").read_bytes(),
@@ -530,12 +632,30 @@ class DocumentExtractionTest(SimpleTestCase):
         self.assertIsNone(result.access_links[0].source_url)
 
     def test_an_unreadable_backup_fails_visibly(self):
-        # Document.xml_backup answers b"" when the stored file is gone
+        # Document.xml_backup answers b"" for a backup field without a name
         result = extract_access_links_from_document(self.StoredDocument(b''))
         self.assertFalse(result.ok)
         self.assertEqual(result.failure_reason,
                          AccessExtractionFailureEnum.INVALID_XML)
         self.assertTrue(result.failure_detail)
+
+    def test_a_backup_that_can_not_be_opened_fails_visibly(self):
+        """A stored document whose backup file is gone has no backup to read:
+        that is INVALID_XML with the reason, not a record which advertised
+        nothing and not a crash of the harvest (#670 review)."""
+        for error in (
+                FileNotFoundError(2, 'No such file or directory: xml_backup'),
+                OSError(5, 'Input/output error'),
+                ValueError('This document cannot have an associated file.')):
+            with self.subTest(error=type(error).__name__):
+                result = extract_access_links_from_document(
+                    self.BrokenBackupDocument(error))
+                self.assertFalse(result.ok)
+                self.assertEqual(
+                    result.failure_reason,
+                    AccessExtractionFailureEnum.INVALID_XML)
+                self.assertIn(str(error), result.failure_detail)
+                self.assertEqual(result.records, ())
 
 
 class AccessExtractionShapeTest(SimpleTestCase):

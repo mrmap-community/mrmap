@@ -122,13 +122,27 @@ def test_base_pin_and_wrapper_tag_stay_in_lockstep():
         return
     from_tag = re.search(r"^FROM dpage/pgadmin4:(\S+)",
                          DOCKERFILE.read_text(), re.M)
+    # A scanned @sha256 digest may be appended to the tag; the version is
+    # what the two Compose copies must repeat.
+    from_version = from_tag and from_tag.group(1).split("@", 1)[0]
     image_tag = re.fullmatch(r"mrmap-pgadmin:([\w.-]+)-w\d+",
                              wrappers["pgadmin"][0])
     check("the Compose wrapper tag carries the FROM's upstream version "
-          "(one pin, two places, Renovate updates both)",
-          from_tag and image_tag and from_tag.group(1) == image_tag.group(1),
-          f"FROM ...:{from_tag and from_tag.group(1)} vs image "
+          "(one pin, three places: Renovate's dockerfile manager bumps only "
+          "the FROM, so a human moves the Compose tag and comment with it - "
+          "see code-quality.rst, 'Derivative images of third-party bases')",
+          from_version and image_tag and from_version == image_tag.group(1),
+          f"FROM ...:{from_version} vs image "
           f"...:{image_tag and image_tag.group(1)}")
+    # The service comment is the third copy of the pin; it must not age into
+    # a claim about a base this wrapper no longer builds.
+    comment = re.search(r"# Derivative of dpage/pgadmin4:(\S+?):",
+                        blocks["pgadmin"])
+    check("the Compose 'Derivative of' comment cites the same upstream "
+          "version as the Dockerfile's FROM",
+          from_version and comment and comment.group(1) == from_version,
+          f"comment ...:{comment and comment.group(1)} vs "
+          f"FROM ...:{from_version}")
 
 
 def test_every_wrapper_builds_from_an_existing_dockerfile():

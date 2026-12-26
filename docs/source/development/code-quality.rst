@@ -331,6 +331,15 @@ findings to one LOW (verified with the workflow's pinned Trivy); the
 ``vuln-expires`` marker in the Dockerfile retires the replacement once
 upstream ships a fixed build.
 
+The second patch in the same Dockerfile covers the other class the monitoring
+distinguishes: apk packages whose fixed build already sits in the alpine
+repository while the upstream image still ships the vulnerable one. The
+krb5-libs patch of issue #2037 (17 HIGH findings on ``1.22.2-r1``) is that
+case - ``RUN apk upgrade --no-cache krb5-libs`` takes the repository build
+under a ``vuln-expires`` marker, dropped once upstream ships an image with
+the fixed package. ``scripts/test_postgis_wrapper.py`` pins the contract
+between the Compose service and these patches offline.
+
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

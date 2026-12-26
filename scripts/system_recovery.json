@@ -114,7 +114,7 @@
     {
       "id": "db-data-19",
       "kind": "named-volume",
-      "owner": "postgresql (mrmap-postgis:19-3.7-w1), mounted at /var/lib/postgresql",
+      "owner": "postgresql (mrmap-postgis:19-3.7-w2), mounted at /var/lib/postgresql",
       "decision": "include",
       "cold_backup": true,
       "note": "the whole PostgreSQL volume, PGDATA included, backed up only while the container is stopped; tablespaces are not configured by this stack (no TABLESPACE clause anywhere in the checkout) - a deployment that adds one extends the include set with its location and this row's cold rule applies unchanged"

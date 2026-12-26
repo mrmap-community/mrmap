@@ -40,10 +40,11 @@ XML answer cannot be rendered by the browser:
 the service's object `view` permission. Successful and preview-error responses
 are ordinary JSON, with `Cache-Control: no-store`; they are not new JSON:API
 resources. It never runs persistence, harvesting, update jobs or general proxy
-response logging. No migration is needed. The WFS thumbnail action
-`preview-image` renders its automatic sample through the private feature
-preview engine, which only accepts the canonical parameters that action
-generated itself — it has no caller-facing selection or bbox surface.
+response logging. No migration is needed. Service thumbnails are drawn by the browser
+out of the service's own capabilities document since #2311: a web map service
+from its GetMap, a web feature service from a bounded GeoJSON GetFeature. The
+api renders no image for a service anymore and hands out no `preview_url`; it
+only delivers the capabilities document behind its security proxy.
 
 CSW accepts a one-based `start` position (default 1, at most 1,000,000).
 GetRecords requests use ISO 19139 full results and at most 25 records.

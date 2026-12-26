@@ -28,9 +28,8 @@ from rest_framework.test import APIClient
 
 WFS_NS = "http://www.opengis.net/wfs"
 GML_NS = "http://www.opengis.net/gml"
-# the spelling the WFS 2.0 / GML 3.2 readers of this repository use
-# (registry/ows_lib/wfs/gml.py); an answer of a service may carry its areas in
-# either of them, or in none of them at all
+# the two spellings an upstream WFS may answer with; a service may carry its
+# areas in either of them, or in none of them at all
 GML_3_2_NS = "http://www.opengis.net/gml/3.2"
 OGC_NS = "http://www.opengis.net/ogc"
 OWS_NS = "http://www.opengis.net/ows/1.1"

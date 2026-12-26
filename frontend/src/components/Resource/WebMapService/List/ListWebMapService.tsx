@@ -39,7 +39,6 @@ export const WEB_MAP_SERVICE_LIST_FIELDS = [
   "update_failed_at",
   "element_count",
   "layers",
-  "preview_url",
 ];
 
 /** what the list of registered web map services asks apart from the other kinds */

@@ -110,9 +110,8 @@ class ServiceShareViewSetMixin:
     @classmethod
     def get_extra_actions(cls):
         actions = super().get_extra_actions()
-        # Nested relationship viewsets inherit the service UI customizations
-        # (ServicePreviewMixin does the same for preview), but shares only
-        # belong to the canonical registered-service endpoint.
+        # Nested relationship viewsets inherit the service UI customizations,
+        # but shares only belong to the canonical registered-service endpoint.
         if issubclass(cls, NestedModelViewSet):
             return [item for item in actions
                     if item.__name__ not in {"share", "revoke_share"}]

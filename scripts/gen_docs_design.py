@@ -78,6 +78,12 @@ NOTES = [
      " ``/csw``: the requests the facade really emits, the conformance and"
      " security gaps, and the go / no-go inputs. Research only - it takes no"
      " dependency or architecture decision."),
+    ("cswfacade-benchmark-decision", "cswfacade-benchmark-decision.md",
+     "The #1906 decision record on how epic #1904's Records surface is to be"
+     " served: the facade against the direct endpoint under one comparable"
+     " workload, the approved SLO gates, why a benchmark cannot rescue a"
+     " facade whose answers are empty, and the recommendation the maintainers"
+     " are asked to confirm."),
 ]
 
 PAGE_HEADER = """<!-- Rendered by the portal from ``docs/{note}`` (#1597); this page

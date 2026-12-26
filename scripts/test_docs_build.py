@@ -42,6 +42,7 @@ Exit 0 when every check passes, 1 with the failed ones listed.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import posixpath
 import re
@@ -964,6 +965,33 @@ def workflow_jobs(text: str) -> list[str]:
     return re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", body[1], re.MULTILINE)
 
 
+def test_the_decision_record_of_the_benchmark_says_the_same_as_the_policy():
+    """The benchmark docs are claims, the machine files are the truth.
+
+    ``docs/cswfacade-benchmark-decision.md`` advertises a gate whose verdict
+    is enforced and a tooling which is merged; both are derived from the
+    policy and from the CI of the repository. If either moves, the prose has
+    to move with it — a decision record which promises an unenforced gate is
+    how a benchmark becomes theatre (#1906).
+    """
+    decision = read(ROOT / "docs" / "cswfacade-benchmark-decision.md")
+    policy = json.loads(read(ROOT / "scripts" / "csw_bench_policy.json"))
+    enforced = bool(policy.get("reviewed")) and bool(policy.get("block"))
+    check("the decision record's status matches the enforcement of the "
+          "policy it names",
+          ("ready for maintainer decision" in decision) is not enforced,
+          {"reviewed": policy.get("reviewed"),
+           "block": policy.get("block")})
+    ci_sources = "\n".join(read(w)
+                            for w in sorted((ROOT / ".github" / "workflows")
+                                            .glob("*.yml")))
+    tooling_merged = "csw_bench" in ci_sources
+    check("the decision record claims the tooling is merged only once CI "
+          "runs it",
+          ("is merged" in decision) is tooling_merged,
+          {"tooling_merged": tooling_merged})
+
+
 def test_requirements_are_pinned_and_isolated() -> None:
     requirements = read(REQUIREMENTS)
     lines = [line.strip() for line in requirements.splitlines()
@@ -1452,6 +1480,7 @@ def main() -> int:
     test_developer_reference_pages_tie_to_the_code()
     test_the_generated_openapi_reference_is_optional_and_honest()
     test_hosting_is_managed_and_the_force_push_publisher_stays_gone()
+    test_the_decision_record_of_the_benchmark_says_the_same_as_the_policy()
     test_requirements_are_pinned_and_isolated()
     test_the_strict_build_is_the_gate()
     test_code_fence_languages_have_a_lexer()

@@ -1,0 +1,33 @@
+{
+  "_comment": [
+    "The one authoritative answer to 'does the pygeoapi CSWFacade stay within the SLOs of #1906'. scripts/csw_bench.py gate reads it; a reviewer reads it to know what a verdict means. Every number is a candidate-over-baseline ratio of the same workload digest, the direct CSW endpoint (arm=baseline) being the baseline and the facade (arm=facade) the candidate.",
+    "The bounds are the SLOs the approved acceptance criteria of #1906 name: p50 at most 110 %, p95 at most 120 %, p99 at most 125 % of the baseline, throughput at least 90 % of it, and deployment cost (CPU seconds, peak RSS) at most 120 %. throughput is a floor, not a ceiling; latency, CPU and RSS are ceilings, not floors - a facade that is faster than the direct endpoint is reported as such, not punished.",
+    "stability: min_repeats is the acceptance criterion 'cold, warm and repeated runs, with variance' expressed as a gate - fewer runs than this cannot pass, because one number of a shared runner is an anecdote. max_coefficient_of_variation is how much the repeats of one group may disagree and still be trusted. fail_on_unavailable decides whether a metric nobody measured (no k6, no cgroup sampler) fails the run; it is false so an honest null is a disclosure, not a red check, and true where a run must prove every number (the runbook's full-evidence invocation).",
+    "reviewed and block follow the standing rule of epic #1387: the tool ships in warn mode - gate prints its verdict and exits 0, so a first report never reddens a pull request. A human who has checked the numbers sets block true (and keeps reviewed true) to make the exit code mean something; --policy-mode block overrides per invocation without touching this file.",
+    "correctness precedes speed: a candidate answer that is wrong fails its scenario whatever the ratios say (an incorrect page, an ExceptionReport, a document-less GetRecordById). The query-count parity of #1151 - no per-record extra query - is not gated here because it is not observable from HTTP; backend/tests/django/test_csw_get_records_paging.py pins it where it belongs."
+  ],
+  "issue": 1906,
+  "reviewed": false,
+  "block": false,
+  "gates": {
+    "p50_ms": { "max": 1.10 },
+    "p95_ms": { "max": 1.20 },
+    "p99_ms": { "max": 1.25 },
+    "throughput": { "min": 0.90 },
+    "cpu_seconds": { "max": 1.20 },
+    "peak_rss_mib": { "max": 1.20 }
+  },
+  "stability": {
+    "min_repeats": 2,
+    "max_coefficient_of_variation": 0.15,
+    "fail_on_unavailable": false
+  },
+  "workload": {
+    "_comment": "The shape csw_bench.js must run for a verdict to count as the #1906 verdict; `gate --require-workload` turns a missing entry into a flag, the plain gate leaves it to the runbook so an exploration stays a legitimate partial run.",
+    "scenarios": ["q", "subject", "bbox", "combined", "datetime", "detail",
+                  "paging_10", "paging_50", "paging_100"],
+    "vus": [20, 100],
+    "datasets": ["representative", "hundred-thousand", "five-hundred-thousand"],
+    "min_duration": "30s"
+  }
+}

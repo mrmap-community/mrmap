@@ -481,7 +481,10 @@ emits and names what it analyzed - the scanned artifact for Trivy, the source
 for grype, the scanned paths for osv-scanner. A malformed, empty, unsupported
 or coverage-silent report is listed as a problem to reconcile and graded
 ``unknown``, never as a passing control: an absence of findings counts only
-for a scan that provably looked.
+for a scan that provably looked. The graded evidence is also the *file* the
+matrix names: a report reached only through its case-id prefix is read and
+graded, but always listed as a problem to reconcile, so a renamed or swapped
+file can never turn a run green.
 
 Fill the ledger rows and the ``cases[]`` fields of the fixture from the graded
 output. The guard script fails while a row claims a result the fixture says was
@@ -516,10 +519,151 @@ second orchestrator. It holds:
   fixed version in unrelated places cannot score a detection;
 - synthetic reports driven through the real ``--score`` handoff grade exactly as
   the answer key says, and corrupting or deleting one is reported as a problem
-  to reconcile.
+  to reconcile;
+- the repeatable regression run below grades honest reports clean, names a
+  silenced detection as the false negative it became, refuses a clean label
+  when the run cannot be attributed to tool versions and a database timestamp,
+  fails a run whose graded evidence is not the file the matrix names, and
+  flags a reports directory whose recorded dates show it was reused from an
+  earlier run.
 
 The ``--plan`` and ``--score`` modes above read and validate the same fixture, so
 the commands and the checks cannot disagree about what is expected.
+
+The repeatable regression run
+=============================
+
+The guard proves the record is honest; #1975 asks for more, namely that the
+measurement itself be repeatable rather than a one-off page. The same script
+therefore has a fourth mode that consumes the reports the plan above wrote::
+
+    python3 scripts/test_security_scan_benchmark.py --regression "$WORK/reports"
+
+It grades those reports with the same ``classify`` rule that ``--score`` uses -
+one authoritative grading path, not a second one that can drift from it - and
+reports expected against observed per case plus the tally over ``true_positive``,
+``false_positive``, ``false_negative`` and ``unknown``, the last being the
+*unsupported* bucket: a case the harness cannot grade at all, which is never the
+same thing as a clean result. It writes two artifacts into the reports directory:
+
+``regression-report.json``
+    the machine readable record of one run - every case with its expected and
+    observed classification, the tally, the fixture's SHA-256 so a row can be
+    tied to the answer key it was graded against, the run's wall-clock duration,
+    the provenance block and the canary result;
+
+``regression-summary.md``
+    the same facts as a table for a workflow step to append to
+    ``$GITHUB_STEP_SUMMARY``, so a scheduled run is readable without opening the
+    artifact.
+
+A run counts as clean only when three things hold at once: no case leaves a
+problem to reconcile - every observation lands on the answer key's
+classification on the very file the matrix names as its evidence -, the
+provenance is complete, and the canary below fired. Anything else exits 1 and
+lists the reasons, because the failure mode this benchmark exists to refuse is
+a scan that says nothing and is recorded as having found nothing.
+
+Provenance and fixture identity
+-------------------------------
+
+A clean row that cannot be dated or attributed is not evidence, so the run reads
+a ``run-meta.json`` beside the reports and reports what it finds:
+
+.. code-block:: json
+
+    {
+      "tool": "trivy",
+      "tools": {"trivy": {"version": "v0.77.0"},
+                "syft+grype": {"version": "syft v1.57.2, grype v0.122.1"},
+                "osv-scanner": {"version": "v2.7.1"}},
+      "database_timestamp": "2026-12-15T00:00:00+00:00"
+    }
+
+The keys of ``tools`` are the tool names of the matrix, one entry per tool that
+scanned, and ``database_timestamp`` is the scan's vulnerability-database or
+signature timestamp. The runner never fills a gap in: a missing sidecar, a
+missing timestamp or a missing version for a tool that actually produced a
+report makes the run incomplete and therefore not clean, with the gap printed as
+``unknown`` rather than smoothed over. The dating is checked, not just quoted: a
+recorded timestamp more than a week behind the run, or graded reports older than
+their own sidecar, is printed as a ``WARN`` line and recorded in the report, so
+a directory copied from an earlier scan re-grades with its staleness visible
+instead of masquerading as today's scan. Together with the fixture digest and
+the duration, that is what makes two runs of this page comparable - and what
+makes an incomparable run admit it. ``--plan`` ends with these two steps, so the
+printed commands lead to a gradeable run rather than to a directory of reports
+nobody can attribute.
+
+A broken detection is caught
+----------------------------
+
+A harness that only ever sees passing reports cannot tell whether it would
+notice a failing one, so every regression run grades two deliberately broken
+documents in memory before it reports anything:
+
+* the vulnerable Alpine OS package report of C7 with its finding stripped, which
+  must no longer read as the true positive the answer key expects;
+* the patched control's report of C5 blanked to an empty object, which must no
+  longer read as a true positive either.
+
+Both use the real ``classify`` path, and both must be pulled out of their
+expected label for the run to pass; if either still graded clean, the harness
+has gone blind and the run fails. The same guarantee is exercised end to end
+offline: driving the eleven report-bearing cases through the real
+``--regression`` mode with the C7 finding removed exits 1, names C7 among the
+mismatches and grades it ``false_negative`` against an expected
+``true_positive`` - which is exactly what a silently stopped detector looks
+like. A run that prints a clean result without firing its canary is rejected by
+the suite that owns this page, so the demonstration cannot rot into a comment.
+
+Blind spots and how they close
+==============================
+
+What this page measures is one defect class - the Brotli out-of-bounds write of
+`CVE-2026-111497 <https://nvd.nist.gov/vuln/detail/CVE-2026-111497>`_ - on one
+specimen: the built backend image with the vulnerable wheel, the wheel itself,
+its lock file and a pinned Alpine prefix. It is not a claim of general CVE
+coverage, and a clean regression run must not be read as one. The known blind
+spots, and what closes each:
+
+*   **The scan rows are still unmeasured.** Every case row is recorded
+    ``not_run`` because the runner that wrote this page had no container runtime,
+    and no measurement is claimed for it. Closing it is mechanical: run the
+    printed plan on a host with one, write ``run-meta.json``, grade the
+    directory with ``--regression``, and let the rows be filled from the report
+    rather than from expectation. Until then the go/no-go below stays
+    **outstanding**.
+*   **The wiring is a workflow change.** The monitoring workflow already runs
+    Trivy on a runner that has Docker, keeps the raw reports for 30 days and
+    gates an empty result before publishing; the regression mode is the missing
+    last step in front of that evidence. Workflow files are maintainer-owned, so
+    this page specifies the step - plan, execute, write provenance, grade, post
+    the summary, retain the JSON - and the guard pins the pin it depends on, but
+    the commit is a maintainer's.
+*   **The Trivy pin can go stale.** The guard fails if the page's pin diverges
+    from ``TRIVY_IMAGE``, but it cannot notice that upstream yanked the digest
+    or that a newer release changes a classification. Closing it: re-record the
+    release table on this page and re-run the plan after every pin bump, so
+    numbers from different runs are never compared as if they came from the same
+    tool.
+*   **One row is time dependent.** The C8 verdict holds only for the
+    vulnerability-database revision it was written against; a database that has
+    since added the advisory would grade the same report differently. The
+    provenance timestamp is what makes that visible after the fact - a run whose
+    database is far from the recorded one deserves a re-measurement, and an
+    ungradeable row belongs in the unsupported bucket with a dated note, not as a
+    pass.
+*   **The complementary detector is unmeasured.** C4 and C6 have no verified
+    image digest and no result, so the second-tool decision is open; earlylight
+    is not part of the backbone, and nothing here should be read as endorsing it.
+    It closes when the two rows exist and a maintainer decides on the gated job.
+*   **The class boundary is the lock file.** Coverage of Python dependencies
+    outside the lock file, of the OS packages beyond the pinned Alpine release,
+    and of the other services in the Compose stack is out of scope here and
+    belongs to a separate issue; a new class needs its own cases with their own
+    answer keys, because an answer key copied from this class would grade a
+    different question.
 
 Status and outstanding checks
 =============================

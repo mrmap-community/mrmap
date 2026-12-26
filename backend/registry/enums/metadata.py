@@ -148,3 +148,65 @@ class TimeExtentKind(SmartIntegerChoices):
     SINGLE_VALUE = 1, _("Single Value")
     INTERVAL = 2, _("Interval")
     ROLLING = 3, _("Rolling")
+
+
+class AdvertisedLinkKindEnum(SmartIntegerChoices):
+    """ What an access link of a harvested document offers.
+
+        Derived, never persisted: #670 decides the kind from the values the
+        document itself carries for a `gmd:onLine` link (protocol, URL, name,
+        description, function), see
+        :meth:`registry.mappers.access.extract_access_links`. The document's own
+        values travel beside the kind untouched, so a reader can always check
+        the classification against what was advertised.
+
+        The value ranges group by service, like `SecureableWMSOperationEnum` and
+        `SecureableWFSOperationEnum` do for the securable operations: the family
+        of a kind is readable from its value. A kind of its own range is the one
+        which names an OGC request without naming a service - a kind which
+        guesses a service for a request the document left unqualified would
+        hand the resolver of #983 an operation the record never advertised.
+
+        Note: This is no choice of a model field and is only used to report what
+        a document advertises, thats why the labels are not translated.
+    """
+    # an advertised link which names no recognizable OGC service
+    LINK = 0, "Link"
+    # CI_OnLineFunctionCode says download - or the link codes no function at
+    # all and its name or description says download - and no operation names an
+    # endpoint. See the download rule of `_classify`.
+    DOWNLOAD = 1, "Download"
+    WMS = 10, "WMS"
+    WMS_GET_CAPABILITIES = 11, "WMS GetCapabilities"
+    WMS_GET_MAP = 12, "WMS GetMap"
+    WMS_GET_FEATURE_INFO = 13, "WMS GetFeatureInfo"
+    WFS = 20, "WFS"
+    WFS_GET_CAPABILITIES = 21, "WFS GetCapabilities"
+    WFS_GET_FEATURE = 22, "WFS GetFeature"
+    CSW = 30, "CSW"
+    CSW_GET_RECORDS = 31, "CSW GetRecords"
+    CSW_GET_CAPABILITIES = 32, "CSW GetCapabilities"
+    # a capabilities request whose link names no service - the request is
+    # OGC's, the service answering it stays unknown and is not guessed
+    GET_CAPABILITIES = 40, "GetCapabilities"
+
+
+class AccessExtractionFailureEnum(SmartIntegerChoices):
+    """ Why nothing could be read out of a stored document (#670).
+
+        A stored XML backup which can not be read is an answer, not a crash:
+        the extraction reports one of these reasons instead of raising, so a
+        consumer of #983 can tell "the document advertises nothing" from "the
+        document could not be read" - the same separation #1263's
+        `ReferenceErrorKind` draws for a registration reference.
+
+        Note: This is no choice of a model field and is only used to report the
+        verdict of one extraction, thats why the labels are not translated.
+    """
+    # the stored bytes are not well-formed XML
+    INVALID_XML = 1, "Not well-formed XML"
+    # readable XML which names no record: no MD_Metadata node, or no
+    # hierarchyLevel for the mapper to select its config by
+    NO_RECORD = 2, "No mappable record"
+    # the document names a record kind MrMap has no mapping config for
+    UNSUPPORTED_KIND = 3, "Record kind is not mapped"

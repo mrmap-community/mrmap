@@ -331,6 +331,31 @@ findings to one LOW (verified with the workflow's pinned Trivy); the
 ``vuln-expires`` marker in the Dockerfile retires the replacement once
 upstream ships a fixed build.
 
+``docker/pgadmin/Dockerfile`` is the second derivative: it rebuilds the
+``krb5-libs`` apk package of ``dpage/pgadmin4:9.20``, whose 1.22.2-r1 carries
+the open HIGH CVE class (#2225, CVE-2026-40355 and 16 more) that the
+monitoring reported against ``develop-compose-pgadmin``. Alpine already ships
+the fix at 1.22.3-r0 / 1.22.4-r0, but no pgAdmin release has rebuilt its
+image against the fixed package, so no upstream bump clears the class and
+Renovate cannot close it by moving the pin. ``apk upgrade --no-cache
+krb5-libs`` takes that one package from open to gone at the root without
+forking pgAdmin (and the Dockerfile re-drops to the base's uid 5050 after the
+root patch); building the derivative moves the service out of the retired
+``develop-compose-pgadmin`` pull lane into the new ``develop-wrapper-pgadmin``
+build lane, and the ``vuln-expires`` marker in the Dockerfile retires the
+wrapper - back to a plain upstream ``image:`` - once upstream ships a build
+carrying the fixed package.
+
+Renovate maintains only the base side of a derivative: its dockerfile manager
+bumps the Dockerfile ``FROM``, while the Compose ``image:
+mrmap-<service>:<version>-w<N>`` tag names a local build no registry
+resolves, so no bot can bump it. Moving a wrapper base is therefore a one-PR
+two-file change - the Dockerfile ``FROM`` plus the Compose tag (and the
+service's ``# Derivative of <upstream>:<version>`` comment).
+``scripts/test_pgadmin_wrapper.py`` keeps the pgadmin copies in lockstep, so a
+bump PR that moves only the Dockerfile stays red until the human step in this
+paragraph is taken.
+
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

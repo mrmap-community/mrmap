@@ -1,8 +1,10 @@
 import { DataTable } from "playwright-bdd";
 
 import { assertFieldValues } from "../steps/then";
+import { createRecord, deleteCreatedRecord } from "../steps/when";
 import { test, expect } from "../support/fixtures";
 import { WMS_TITLE } from "../helpers/fixtures";
+import { RESOURCE_SCREEN, collectionOf } from "../support/paths";
 import type { E2EWorld } from "../support/world";
 
 // The step-library contract of #1691, isolated from the application.
@@ -169,4 +171,165 @@ test("an unknown named value is reported by the step, listing the known ones", a
   ).rejects.toThrow(/^unknown named value "\{seed\.nope\}" — known: \{seed\./);
   expect(seen).toEqual([]);
   expect(texts).toEqual([]);
+});
+
+// The record steps of #1692, to the same standard as the field table above:
+// what a scenario cannot produce is the *misuse* — a resource the mapping
+// grants no operation, a table the step cannot read, a wait which resolves on
+// a redirect instead of the answer, a `{{uniqueName}}` resolved twice into two
+// different names. Those are decided before any control is looked for, so the
+// mock below is a recorder of order, not a DOM: the step body drives against
+// it and the assertions read what happened, in what order.
+
+type FakeResponse = {
+  request: () => { method: () => string };
+  url: () => string;
+  status: () => number;
+  text: () => Promise<string>;
+  json: () => Promise<unknown>;
+};
+
+const fakeResponse = (method: string, path: string, status: number, body: unknown = {}): FakeResponse => ({
+  request: () => ({ method: () => method }),
+  url: () => `https://mrmap.example${path}`,
+  status: () => status,
+  text: async () => JSON.stringify(body),
+  json: async () => body,
+});
+
+/** The world of the record steps reduced to what they call, recording the
+ *  *order* of their decisions — the order is the contract: gate and table
+ *  before navigation, the write waited for before the click which fires it. */
+const worldForRecordSteps = (
+  write: { method: string; status: number; body?: unknown } = { method: "POST", status: 201, body: { data: { id: "42" } } },
+) => {
+  const events: string[] = [];
+  const waits: { predicate: (response: FakeResponse) => boolean }[] = [];
+  const remembered: { resource: string; id: string; name: string }[] = [];
+  const world = {
+    page: {
+      waitForResponse: (predicate: (response: FakeResponse) => boolean) => {
+        waits.push({ predicate });
+        events.push("wait");
+        return Promise.resolve(fakeResponse(write.method, "/api/registry/keywords", write.status, write.body));
+      },
+    },
+    ui: {
+      goto: async (path: string) => void events.push(`goto ${path}`),
+      awaitDialog: async (action: string, identity: string) => void events.push(`dialog ${action} "${identity}"`),
+      dialogField: (_action: string, _identity: string, label: string) => ({
+        fill: async (value: string) => void events.push(`fill ${label}="${value}"`),
+      }),
+      dialogButton: (_action: string, _identity: string, name: string) => ({
+        click: async () => void events.push(`click ${name}`),
+      }),
+    },
+    remember: (resource: string, id: string, name: string) => {
+      remembered.push({ resource, id, name });
+      events.push("remember");
+    },
+    lastCreated: () => ({ resource: "keyword", id: "42", name: "e2e-run-1-abcde" }),
+    expectOnScreen: (_screen: unknown, mode = "list") => void events.push(`on screen (${mode})`),
+  } as unknown as E2EWorld;
+  return { events, waits, remembered, world };
+};
+
+const CREATION = tableOf(["field", "value"], ["Keyword", "{{uniqueName}}"]);
+
+test("the create step fills the create dialog and remembers the record the API returned", async () => {
+  const { events, remembered, world } = worldForRecordSteps();
+  await createRecord(world, "keyword", CREATION);
+  expect(events).toEqual([
+    "goto /Keyword/create",
+    'dialog create "Keyword"',
+    expect.stringMatching(/^fill Keyword="e2e-/),
+    "wait",
+    "click save",
+    "remember",
+  ]);
+  // The `{{uniqueName}}` of the table is resolved once: the name remembered
+  // for the later steps is the exact string the dialog was filled with —
+  // resolved twice, the scenario would open and delete a row it never created.
+  const filled = (events[2] as string).replace(/^fill Keyword="|"$/g, "");
+  expect(remembered).toEqual([{ resource: "keyword", id: "42", name: filled }]);
+});
+
+test("the wait for the POST resolves on the collection's final answer only", async () => {
+  const { waits, world } = worldForRecordSteps();
+  await createRecord(world, "keyword", CREATION);
+  const answers = (method: string, path: string, status: number) =>
+    waits[0].predicate(fakeResponse(method, path, status));
+  expect(answers("POST", "/api/registry/keywords", 201)).toBe(true);
+  expect(answers("POST", "/api/registry/keywords/", 201), "the trailing slash is the same route").toBe(true);
+  expect(answers("POST", "/api/registry/keywords", 400), "a refusal is an answer").toBe(true);
+  expect(answers("POST", "/api/registry/keywords", 302), "a redirect is not the final answer").toBe(false);
+  expect(answers("GET", "/api/registry/keywords", 200), "the list read is not the write").toBe(false);
+  expect(answers("POST", "/api/registry/keywords/42", 201), "a record route is not the collection").toBe(false);
+  expect(answers("POST", "/api/registry/languages", 201), "another collection is not this one").toBe(false);
+});
+
+test("a refused or contentless write fails the step with the response, not a locator timeout", async () => {
+  const refused = worldForRecordSteps({ method: "POST", status: 422, body: { errors: [{ detail: "required" }] } });
+  await expect(createRecord(refused.world, "keyword", CREATION)).rejects.toThrow(/answered 422/);
+  const contentless = worldForRecordSteps({ method: "POST", status: 201, body: {} });
+  await expect(createRecord(contentless.world, "keyword", CREATION)).rejects.toThrow(/carried no JSON:API id/);
+});
+
+test("a resource the mapping grants no operation to is refused before the screen moves", async () => {
+  const { events, waits, world } = worldForRecordSteps();
+  await expect(createRecord(world, "wms", CREATION)).rejects.toThrow(/wms is read-only/);
+  await expect(deleteCreatedRecord(world, "wms")).rejects.toThrow(/wms is read-only/);
+  await expect(createRecord(world, "nope", CREATION)).rejects.toThrow(/unknown resource "nope"/);
+  expect(events, "the refusal is the mapping's, not a control which waited thirty seconds").toEqual([]);
+  expect(waits).toEqual([]);
+  expect(() => collectionOf("wms")).toThrow(/read-only/);
+  expect(collectionOf("keyword")).toBe("keywords");
+});
+
+test("a resource which offers create but no delete is refused by name", async () => {
+  // The two gates are separate decisions: create alone must not read as CRUD.
+  // The probe is the mapping's own shape — the contract tests the gates, not
+  // a fixture copy of them — and leaves the table as it found it.
+  RESOURCE_SCREEN.contractprobe = {
+    screen: "keyword_list",
+    shape: "datagrid",
+    opens: "edit",
+    titleSource: "stringRepresentation",
+    operations: { collection: "keywords", create: true },
+  };
+  try {
+    const { events, world } = worldForRecordSteps();
+    await expect(deleteCreatedRecord(world, "contractprobe")).rejects.toThrow(/offers no delete/);
+    expect(events).toEqual([]);
+    await createRecord(world, "contractprobe", CREATION);
+    expect(events).toContain("click save");
+  } finally {
+    delete RESOURCE_SCREEN.contractprobe;
+  }
+});
+
+test("a malformed table is reported by the step before the screen moves", async () => {
+  const { events, world } = worldForRecordSteps();
+  await expect(
+    createRecord(world, "keyword", tableOf(["name", "value"], ["Keyword", "{{uniqueName}}"])),
+  ).rejects.toThrow("a field table needs the columns 'field | value'");
+  expect(events, "no half-open dialog stands where the table was refused").toEqual([]);
+});
+
+test("the delete step waits for the real DELETE before the click which queues it", async () => {
+  const { events, waits, world } = worldForRecordSteps({ method: "DELETE", status: 204 });
+  await deleteCreatedRecord(world, "keyword");
+  expect(events).toEqual(["on screen (under)", "wait", "click delete"]);
+  const answers = (method: string, path: string, status: number) =>
+    waits[0].predicate(fakeResponse(method, path, status));
+  expect(answers("DELETE", "/api/registry/keywords/42", 204)).toBe(true);
+  expect(answers("DELETE", "/api/registry/keywords/42/", 204), "the trailing slash is the same route").toBe(true);
+  expect(answers("DELETE", "/api/registry/keywords/42", 302), "a redirect is not the final answer").toBe(false);
+  expect(answers("DELETE", "/api/registry/keywords", 405), "the collection is not a record").toBe(false);
+  expect(answers("POST", "/api/registry/keywords/42", 201), "only the DELETE answers the delete step").toBe(false);
+});
+
+test("a refused delete fails the step, not the toast", async () => {
+  const { world } = worldForRecordSteps({ method: "DELETE", status: 500 });
+  await expect(deleteCreatedRecord(world, "keyword")).rejects.toThrow(/answered 500/);
 });

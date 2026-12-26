@@ -49,8 +49,8 @@
       "uid": "victorialogs"
      },
      "editorMode": "code",
-     "queryType": "stats",
-     "expr": "\"Celery task performance\" \"event=fleet\" | extract `slot_seconds=<slot_seconds> ` | stats by (_time:5m) sum(slot_seconds) as slot_seconds"
+     "queryType": "statsRange",
+     "expr": "\"Celery task performance\" \"event=fleet\" | extract `slot_seconds=<slot_seconds> ` | stats sum(slot_seconds) as slot_seconds"
     }
    ]
   },
@@ -86,8 +86,8 @@
       "uid": "victorialogs"
      },
      "editorMode": "code",
-     "queryType": "stats",
-     "expr": "\"Celery task performance\" \"event=fleet\" | extract `window_seconds=<window_seconds> ` | stats by (_time:5m) sum(window_seconds) as window_seconds"
+     "queryType": "statsRange",
+     "expr": "\"Celery task performance\" \"event=fleet\" | extract `window_seconds=<window_seconds> ` | stats sum(window_seconds) as window_seconds"
     }
    ]
   },
@@ -123,8 +123,8 @@
       "uid": "victorialogs"
      },
      "editorMode": "code",
-     "queryType": "stats",
-     "expr": "\"Celery task performance\" \"event=class_bucket\" | extract `task_class=<task_class> ` | extract `slot_seconds=<slot_seconds> ` | stats by (task_class, _time:5m) sum(slot_seconds) as slot_seconds | sort by (slot_seconds desc)"
+     "queryType": "statsRange",
+     "expr": "\"Celery task performance\" \"event=class_bucket\" | extract `task_class=<task_class> ` | extract `slot_seconds=<slot_seconds> ` | stats by (task_class) sum(slot_seconds) as slot_seconds"
     }
    ]
   },
@@ -252,9 +252,9 @@
       "uid": "victorialogs"
      },
      "editorMode": "code",
-     "queryType": "logs",
+     "queryType": "statsRange",
      "refId": "A",
-     "expr": "\"Celery task performance\" \"event=fleet\" | extract `failed=<failed> ` | stats by (_time:5m) sum(failed) as failed"
+     "expr": "\"Celery task performance\" \"event=fleet\" | extract `failed=<failed> ` | stats sum(failed) as failed"
     },
     {
      "datasource": {
@@ -262,9 +262,9 @@
       "uid": "victorialogs"
      },
      "editorMode": "code",
-     "queryType": "logs",
+     "queryType": "statsRange",
      "refId": "B",
-     "expr": "\"Celery task performance\" \"event=fleet\" | extract `retried=<retried> ` | stats by (_time:5m) sum(retried) as retried"
+     "expr": "\"Celery task performance\" \"event=fleet\" | extract `retried=<retried> ` | stats sum(retried) as retried"
     },
     {
      "datasource": {
@@ -272,9 +272,9 @@
       "uid": "victorialogs"
      },
      "editorMode": "code",
-     "queryType": "logs",
+     "queryType": "statsRange",
      "refId": "C",
-     "expr": "\"Celery task performance\" \"event=fleet\" | extract `revoked=<revoked> ` | stats by (_time:5m) sum(revoked) as revoked"
+     "expr": "\"Celery task performance\" \"event=fleet\" | extract `revoked=<revoked> ` | stats sum(revoked) as revoked"
     }
    ]
   },
@@ -300,9 +300,9 @@
       "uid": "victorialogs"
      },
      "editorMode": "code",
-     "queryType": "logs",
+     "queryType": "statsRange",
      "refId": "A",
-     "expr": "\"Celery task performance\" \"event=fleet\" | extract `wait_p95=<wait_p95> ` | stats by (_time:5m) max(wait_p95) as wait_p95"
+     "expr": "\"Celery task performance\" \"event=fleet\" | extract `wait_p95=<wait_p95> ` | stats max(wait_p95) as wait_p95"
     },
     {
      "datasource": {
@@ -310,9 +310,9 @@
       "uid": "victorialogs"
      },
      "editorMode": "code",
-     "queryType": "logs",
+     "queryType": "statsRange",
      "refId": "B",
-     "expr": "\"Celery task performance\" \"event=fleet\" | extract `active_p95=<active_p95> ` | stats by (_time:5m) max(active_p95) as active_p95"
+     "expr": "\"Celery task performance\" \"event=fleet\" | extract `active_p95=<active_p95> ` | stats max(active_p95) as active_p95"
     }
    ]
   },

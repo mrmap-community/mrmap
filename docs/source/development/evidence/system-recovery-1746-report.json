@@ -1,0 +1,51 @@
+{
+  "_about": "Evidence record for the system-recovery proof of concept (issue #1746, epic #1745). Written by scripts/system_recovery/run_poc.sh; the committed state below is the pending one: this host family (CI agent runners) has no docker daemon, so no measurement is stated here. run_poc.sh replaces the pending entries with measured ones on a docker host and the offline validator scripts/system_recovery_poc.py refuses to read a pending figure as measured. The file holds names, digests and numbers only - never a secret value (scripts/system_recovery_poc.py scans it).",
+  "epic": 1745,
+  "issue": 1746,
+  "measurements": {
+    "fresh-volume-restore": {
+      "status": "pending_live_run"
+    },
+    "incremental-cold-backup": {
+      "status": "pending_live_run"
+    },
+    "initial-cold-backup": {
+      "status": "pending_live_run"
+    },
+    "second-incremental-cold-backup": {
+      "status": "pending_live_run"
+    }
+  },
+  "policy_checks": {
+    "cold_only": "the fatal pre-backup hooks stop the writers and assert no writer container runs before any staging; a stack that did not quiesce aborts the run before restic starts",
+    "digests_only": "this file is produced from digests, row counts, durations and image ids",
+    "job_owned_cleanup": "the run fails closed on a pre-existing project, labels every volume it creates with its run id, registers them and removes only those after verifying ownership; it never sweeps resources it did not create",
+    "offline_binding": "scripts/test_system_recovery_poc.py holds this schema, the inventory and the record together in scripts/check_repo_tooling.sh"
+  },
+  "recorded_offline": {
+    "live_run_owner": "scripts/system_recovery/run_poc.sh on a host with docker (operator or CI host); until such a report is committed every figure stays pending_live_run",
+    "tool_pins": {
+      "restic": "0.19.0",
+      "resticprofile": "0.34.0"
+    },
+    "verification_steps_the_live_run_must_satisfy": [
+      "restored media file digest equals the pre-backup digest (sha256)",
+      "restored incremental file digest equals the pre-backup digest (sha256)",
+      "restored second-incremental file digest equals the pre-backup digest (sha256)",
+      "restored media ownership equals the pre-backup ownership (uid:gid, expected 1000:1000)",
+      "probe row count after restore equals the row count at the snapshot",
+      "postgis boots on the restored copy of db-data-18 (pg_isready green) while the live volume of the stack stays untouched"
+    ]
+  },
+  "status": "pending_live_run",
+  "tools_compatibility": {
+    "status": "pending_live_run",
+    "will_record": [
+      "docker version",
+      "docker compose version",
+      "restic version",
+      "resticprofile version",
+      "docker image inspect Id and RepoDigests of every image the run pulled"
+    ]
+  }
+}

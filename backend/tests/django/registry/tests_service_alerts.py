@@ -2185,7 +2185,8 @@ class ServiceAlertTileBenchmark(ServiceAlertsMixin, TransactionTestCase):
     of attention; the reported numbers are the median and the p95 of 25 warm
     requests of each arm, their statement count, whether their COUNT still
     derives the attention, and whether a request of them crossed the threshold
-    the slow-request middleware dumps at (`MRMAP_SLOW_REQUEST_THRESHOLD_MS`,
+    the slow-request middleware of #888, retired by #1782, dumped at
+    (`MRMAP_SLOW_REQUEST_THRESHOLD_MS`,
     400 ms by default - the AC of #1824 ask for no dump of this query string).
 
     The live rig measured 5.4-6.0 s per tile request at 35,349 services, 98 %

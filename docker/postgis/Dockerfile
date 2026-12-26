@@ -12,6 +12,9 @@
 # a release name is not even resolvable by ``go install``; building the source
 # of the pinned release commit with the Go image of the build stage below is
 # the only path that does not fork or patch gosu.
+# The second patch below covers the other class the monitoring distinguishes:
+# apk packages whose fixed build already sits in the alpine repository while
+# the upstream image still ships the vulnerable one (#2037: krb5-libs).
 #
 # The scan target of this derivative is the monitoring's
 # ``develop-wrapper-postgis`` category; the upstream pull scan is replaced by
@@ -74,3 +77,14 @@ FROM docker.io/postgis/postgis:18-3.6-alpine
 COPY --from=gosu-builder /out/usr/local/bin/gosu /usr/local/bin/gosu
 # vuln-expires: drop this COPY (and the stage above) once upstream ships a
 # gosu release built with a Go toolchain that fixes CVE-2025-68121.
+
+# The base ships krb5-libs 1.22.2-r1, which carries the 17 HIGH findings of
+# issue #2037; the alpine repository has fixed them in 1.22.3-r0 (and
+# 1.22.4-r0 for CVE-2026-137717) ahead of the next upstream image. The
+# package cannot simply be dropped - libpq links it for GSSAPI - so the
+# derivative takes the fixed build from the same repository the base was
+# built from. --no-cache fetches a current index instead of reusing the
+# base's stale one, and upgrades only the named package and its deps.
+# vuln-expires: drop once upstream ships an image with krb5-libs >= 1.22.4-r0,
+# then let Renovate bump the base.
+RUN apk upgrade --no-cache krb5-libs

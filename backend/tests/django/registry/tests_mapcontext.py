@@ -1,15 +1,21 @@
 import json
 import threading
+import uuid
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
+from accounts.utils import ensure_anonymous_viewer
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.db import connection, connections, transaction
 from django.db.utils import OperationalError
 from django.test import RequestFactory, TestCase, TransactionTestCase
 from django.utils import timezone
-from registry.models.mapcontext import MapContext, MapContextLayer, WMS_OFFERING_CODE
+from extras.permissions import set_public
+from guardian.shortcuts import assign_perm, remove_perm
+from registry.models.mapcontext import (
+    DEGRADED_ACCESS, MapContext, MapContextLayer, WMS_OFFERING_CODE)
 from registry.models.metadata import Style
 from registry.models.service import Layer
 from registry.views_ows.mapcontext import OwsContextView
@@ -27,17 +33,159 @@ LOCK_NOT_AVAILABLE = '55P03'
 
 
 class OwsContextExportTests(TestCase):
+    """The OWS Context export of one map context and who may read it (#1281).
+
+    The document is the content of the map context: the layer titles, styles
+    and extents, the operation ``href``s of the rendering and selection
+    services and the authors of the history. The endpoint therefore answers the
+    map context's own read decision - ``registry.view_mapcontext`` over the row
+    through ``extras.permissions.allowed``, the same answer the JSON:API detail
+    route gives - and refuses everybody else like an absent row. Before this
+    issue the export answered every caller, anonymous ones included.
+
+    The tests ask the endpoint as a caller does: the happy path below is
+    answered for ``User1``, whose group holds the view grant of map context 1
+    from ``setUp``, and the refusals name the actor which does not hold it.
+    Within an answered document the operation ``href``s of an entry are asked
+    over per entry with the bound service's own view grant (#1281): without it
+    the entry is kept as an explicit degraded entry answering no upstream URL.
+    """
     fixtures = ['test_users.json', 'test_keywords.json', 'test_crs.json',
                 'test_wms.json', 'test_mapcontext.json']
 
-    def export(self):
-        response = self.client.get('/mrmap-proxy/ows/1')
+    def setUp(self):
+        super().setUp()
+        # the rows of #739 which the fixture load flushes away: the anonymous
+        # request of the public axis needs its guardian user row (tests/AGENTS.md)
+        call_command('sync_role_definitions', verbosity=0)
+        ensure_anonymous_viewer()
+        self.member = get_user_model().objects.get(username='User1')
+        self.outsider = get_user_model().objects.get(username='User2')
+        # the map context is shared the way the platform shares it: a grant of
+        # the group the actor is a member of (Group1 of test_users.json)
+        assign_perm('registry.view_mapcontext',
+                    self.member.groups.get(name='Group1'),
+                    MapContext.objects.get(pk=1))
+        self.client.force_login(self.member)
+
+    def export(self, pk=1):
+        return self.export_response(pk).json()
+
+    def export_response(self, pk=1):
+        response = self.client.get(f'/mrmap-proxy/ows/{pk}')
         self.assertEqual(response.status_code, 200)
-        return response.json()
+        return response
+
+    def grant_service_view(self, *layers):
+        """Share the services behind ``layers`` with the exporting member.
+
+        A map context grant says nothing about the services its entries
+        embed; the platform shares a service by granting its view permission
+        to a group the caller belongs to (#1281), which is what the export
+        asks per entry.
+        """
+        group = self.member.groups.get(name='Group1')
+        for layer in layers:
+            service = layer.service
+            assign_perm(f'{service._meta.app_label}.view_{service._meta.model_name}',
+                        group, service)
+
+    def refuse(self, pk=1):
+        """Ask the export and expect the answer of a row which is not there."""
+        response = self.client.get(f'/mrmap-proxy/ows/{pk}')
+        self.assertEqual(response.status_code, 404)
+        # the refusal of map context 1 -- whose granted export does answer both
+        # of these markers (see test_metadata_and_hierarchy) -- carries nothing
+        # of the document it refuses
+        for content in (b'MapContext1', b'/api/registry/mapcontextlayers/'):
+            self.assertNotIn(content, response.content)
+
+    def test_anonymous_is_answered_like_an_absent_map_context(self):
+        self.client.logout()
+        self.refuse()
+
+    def test_a_user_without_the_view_grant_is_answered_like_an_absent_one(self):
+        # User2 is in Group2 and in Default-Permissions, which holds no view
+        # permission at all: neither axis of the facade answers for it
+        self.client.force_login(self.outsider)
+        self.refuse()
+
+    def test_the_grant_is_asked_per_map_context(self):
+        """The granted row is exported, its sibling stays out of reach."""
+        document = self.export()
+        self.assertEqual(document['properties']['subtitle'], 'MapContext1')
+        self.refuse(pk=2)
+
+    def test_the_public_grant_answers_the_anonymous(self):
+        set_public(MapContext.objects.get(pk=1), True)
+        self.client.logout()
+        document = self.export()
+        self.assertEqual(document['properties']['subtitle'], 'MapContext1')
+
+    def test_a_superuser_is_answered_without_holding_a_grant(self):
+        admin = get_user_model().objects.create_superuser(
+            username='mapcontext-export-admin', password='test')
+        self.client.force_login(admin)
+        document = self.export(pk=2)
+        self.assertTrue(document['features'])
+
+    def test_a_member_without_the_service_grant_gets_a_degraded_entry(self):
+        """The context grant alone does not carry the upstream URLs (#1281).
+
+        The operation ``href``s name the upstream service's own URLs with the
+        layer identifier in the query; the holder of ``view_mapcontext`` who
+        does not hold ``view_webmapservice`` over the bound service is answered
+        an explicit degraded entry: the hierarchy stays, no URL travels.
+        """
+        response = self.export_response()
+        entry = response.json()['features'][0]
+        self.assertEqual(entry['properties']['degraded'], DEGRADED_ACCESS)
+        self.assertNotIn('offerings', entry['properties'])
+        # the entry is kept, not dropped: title, folder and the place in the
+        # hierarchy stay with the caller
+        self.assertEqual(entry['properties']['title'], 'mc1_node1')
+        self.assertEqual(entry['properties']['folder'], '/0')
+        # no upstream URL of the bound service travels with the degraded entry
+        self.assertNotIn(b'example.com/wms', response.content)
+        self.assertNotIn(b'SERVICE=WMS', response.content)
+
+    def test_the_service_grant_carries_the_operation_hrefs(self):
+        """The entry is answered in full to the holder of both grants."""
+        self.grant_service_view(MapContextLayer.objects.get(pk=1).rendering_layer)
+        response = self.export_response()
+        entry = response.json()['features'][0]
+        self.assertNotIn('degraded', entry['properties'])
+        offerings = entry['properties']['offerings']
+        self.assertEqual([offering['code'] for offering in offerings],
+                         [WMS_OFFERING_CODE])
+        operations = offerings[0]['operations']
+        self.assertEqual([operation['code'] for operation in operations],
+                         ['GetMap'])
+        self.assertIn('example.com/wms', operations[0]['href'])
+        self.assertIn(b'example.com/wms', response.content)
+
+    def test_revoking_the_view_grant_answers_like_an_absent_row(self):
+        """A grant taken back stops answering immediately (#1281)."""
+        self.export()
+        remove_perm('registry.view_mapcontext',
+                    self.member.groups.get(name='Group1'),
+                    MapContext.objects.get(pk=1))
+        self.refuse()
+
+    def test_revoking_the_publicity_answers_like_an_absent_row(self):
+        """The public grant taken back stops answering the anonymous too."""
+        map_context = MapContext.objects.get(pk=1)
+        set_public(map_context, True)
+        self.client.logout()
+        self.export()
+        set_public(map_context, False)
+        self.refuse()
 
     def test_metadata_and_hierarchy(self):
         document = self.export()
-        self.assertEqual(document['id'], 'http://testserver/mrmap-proxy/ows/1')
+        self.assertEqual(
+            document['id'],
+            f'http://testserver/mrmap-proxy/ows/{MapContext.objects.get(pk=1).identifier}')
         self.assertEqual(document['properties']['lang'], 'en')
         self.assertEqual(document['properties']['subtitle'], 'MapContext1')
         user = get_user_model().objects.get(username='mrmap')
@@ -47,10 +195,14 @@ class OwsContextExportTests(TestCase):
         self.assertEqual([feature['properties']['folder'] for feature in document['features']],
                          ['/0', '/0/0', '/0/0/0', '/0/0/1', '/0/1'])
         for feature in document['features']:
-            self.assertTrue(feature['id'].startswith('http://testserver/'))
             self.assertTrue(feature['properties']['updated'])
             self.assertIsNone(feature['geometry'])
             self.assertNotIn('offerings', feature)
+        # an entry is answered with its persisted identity verbatim (#1282)
+        self.assertEqual([feature['id'] for feature in document['features']],
+                         list(MapContextLayer.objects.filter(map_context_id=1)
+                              .order_by('mptt_tree_id', 'mptt_lft')
+                              .values_list('iri', flat=True)))
         layer = MapContextLayer.objects.get(pk=3)
         self.assertEqual(layer.folder_name, '/1/2/3')
 
@@ -59,6 +211,9 @@ class OwsContextExportTests(TestCase):
         style = Style.objects.create(layer=layer.rendering_layer, name='configured', title='Configured style')
         selection_layer = Layer.objects.filter(is_queryable=True).exclude(pk=layer.rendering_layer_id).first()
         self.assertIsNotNone(selection_layer)
+        # the operation hrefs travel with the holder of the services' own view
+        # grants, not with the context grant alone (#1281)
+        self.grant_service_view(layer.rendering_layer, selection_layer)
         # QuerySet update deliberately bypasses unrelated model scale validation.
         MapContextLayer.objects.filter(pk=1).update(
             layer_style=style, layer_scale_min=0, layer_scale_max=50000,
@@ -107,9 +262,11 @@ class OwsContextExportTests(TestCase):
         self.assertNotIn('authors', properties)
 
     def test_model_export_without_request_uses_absolute_urns(self):
-        document = MapContext.objects.get(pk=1).as_ows_context()
-        self.assertEqual(document['id'], 'urn:mrmap:mapcontext:1')
-        self.assertEqual(document['features'][0]['id'], 'urn:mrmap:mapcontextlayer:1')
+        map_context = MapContext.objects.get(pk=1)
+        document = map_context.as_ows_context()
+        self.assertEqual(document['id'], f'urn:uuid:{map_context.identifier}')
+        self.assertEqual(document['features'][0]['id'],
+                         MapContextLayer.objects.get(pk=1).iri)
 
     def test_prefetched_export_does_not_query_ancestors_at_any_depth(self):
         parent = MapContextLayer.objects.get(pk=3)
@@ -119,13 +276,177 @@ class OwsContextExportTests(TestCase):
             parent = child
         context = OwsContextView().get_queryset().get(pk=1)
         # Exporting the prefetched flat tree needs no recursive ancestor queries,
-        # including groups beyond the endpoint's former four-level preload.
+        # including groups beyond the endpoint's former four-level preload. The
+        # per-entry service decision is asked per entry of the same walk, so it
+        # is held still here like the offering builders: its own answer is the
+        # subject of the degraded-entry tests, not this query-count regression.
         with patch.object(MapContextLayer, 'rendering_offering', return_value=None), \
-                patch.object(MapContextLayer, 'selection_offering', return_value=None):
+                patch.object(MapContextLayer, 'selection_offering', return_value=None), \
+                patch.object(MapContextLayer, '_ows_layer_viewable', return_value=True):
             with self.assertNumQueries(0):
                 document = context.as_ows_context(request=RequestFactory().get('/'))
         deepest = next(feature for feature in document['features'] if feature['properties']['title'] == 'deep group 5')
         self.assertEqual(deepest['properties']['folder'], '/0/0/0' + '/0' * 6)
+
+
+class MapContextIdentityTests(TestCase):
+    """The stable identity of a map context and of its entries (#1282).
+
+    The export ``id`` of a context is the absolute latest URI built from its
+    ``identifier``, an immutable uuid4: the JSON:API primary key is a transport
+    detail which never travels in the document. The ``id`` of an entry is the
+    ``iri`` persisted on the row, answered verbatim: never replaced by the
+    row's key, the bound service's URL or a freshly generated uuid when the
+    entry is renamed, rebound to another layer or exported again. An authored
+    entry gets a compliant urn on its first save, an imported identity is kept
+    as it came in; a missing identity is generated once, a relative or a
+    duplicate one is refused with a validation error which names the field.
+    """
+    fixtures = ['test_users.json', 'test_keywords.json', 'test_crs.json',
+                'test_wms.json', 'test_mapcontext.json']
+
+    def setUp(self):
+        super().setUp()
+        call_command('sync_role_definitions', verbosity=0)
+        ensure_anonymous_viewer()
+        self.member = get_user_model().objects.get(username='User1')
+        assign_perm('registry.view_mapcontext',
+                    self.member.groups.get(name='Group1'),
+                    MapContext.objects.get(pk=1))
+        self.client.force_login(self.member)
+
+    def export(self, path='/mrmap-proxy/ows/1'):
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_the_context_identifier_is_generated_and_immutable(self):
+        """The identity comes with the row and outlives every edit of it."""
+        map_context = MapContext.objects.create(title='authored context')
+        identifier = map_context.identifier
+        self.assertTrue(identifier)
+        map_context.title = 'renamed context'
+        map_context.save()
+        map_context.refresh_from_db()
+        self.assertEqual(map_context.identifier, identifier)
+        # the document names the uuid, never the transport key of the row
+        self.assertEqual(map_context.as_ows_context()['id'],
+                         f'urn:uuid:{identifier}')
+        self.assertNotEqual(map_context.as_ows_context()['id'],
+                            f'urn:uuid:{map_context.pk}')
+
+    def test_the_export_advertises_a_stable_absolute_latest_uri(self):
+        """The advertised URI resolves the document it names, on every route."""
+        document = self.export()
+        identifier = MapContext.objects.get(pk=1).identifier
+        self.assertEqual(
+            document['id'],
+            f'http://testserver/mrmap-proxy/ows/{identifier}')
+        # the URI the document advertises answers the very document back
+        advertised = self.client.get(document['id'])
+        self.assertEqual(advertised.status_code, 200)
+        self.assertEqual(advertised.json()['id'], document['id'])
+        # renaming asks a new title of the row but not a new identity
+        map_context = MapContext.objects.get(pk=1)
+        map_context.title = 'renamed context'
+        map_context._history_user = self.member
+        map_context.save()
+        self.assertEqual(self.export()['id'], document['id'])
+        self.assertEqual(self.export(f'/mrmap-proxy/ows/{identifier}')['id'],
+                         document['id'])
+
+    def test_the_identifier_route_refuses_without_the_view_grant(self):
+        """The identity route answers no document to a stranger (#1281)."""
+        identifier = MapContext.objects.get(pk=1).identifier
+        self.client.force_login(get_user_model().objects.get(username='User2'))
+        response = self.client.get(f'/mrmap-proxy/ows/{identifier}')
+        self.assertEqual(response.status_code, 404)
+        for content in (b'MapContext1', b'/api/registry/mapcontextlayers/'):
+            self.assertNotIn(content, response.content)
+
+    def test_the_api_answers_the_identifier_uri_for_the_export(self):
+        """``ogc_mapcontext_url`` names the identifier route, not the key."""
+        api = APIClient()
+        api.force_authenticate(get_user_model().objects.create_superuser(
+            username='mapcontext-identity', password='test'))
+        api.credentials(HTTP_ACCEPT=JSONAPI)
+        response = api.get('/api/registry/mapcontexts/1')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()['data']['attributes']['ogcMapcontextUrl'],
+            f'/mrmap-proxy/ows/{MapContext.objects.get(pk=1).identifier}')
+
+    def test_the_entry_identity_survives_renaming_and_rebinding(self):
+        """Neither a rename nor another bound layer touches the entry's id."""
+        entry_id = self.export()['features'][0]['id']
+        self.assertEqual(entry_id, MapContextLayer.objects.get(pk=1).iri)
+        other_layer = Layer.objects.exclude(
+            pk=MapContextLayer.objects.get(pk=1).rendering_layer_id).first()
+        self.assertIsNotNone(other_layer)
+        layer = MapContextLayer.objects.get(pk=1)
+        layer.title = 'renamed entry'
+        # the configuration follows the new layer; only the identity stays
+        layer.layer_style = None
+        layer.layer_scale_min = None
+        layer.layer_scale_max = None
+        layer.rendering_layer = other_layer
+        layer.save()
+        rebound = MapContextLayer.objects.get(pk=1)
+        self.assertEqual(rebound.rendering_layer_id, other_layer.pk)
+        self.assertEqual(rebound.iri, entry_id)
+        answered = self.export()['features'][0]['id']
+        self.assertEqual(answered, entry_id)
+        # no piece of the new binding travelled into the identity
+        self.assertNotIn(str(other_layer.pk), answered)
+        self.assertNotIn('example.com', answered)
+
+    def test_an_external_entry_keeps_its_imported_identity(self):
+        """An entry without any registered layer is answered as it came in."""
+        external = MapContextLayer(
+            map_context_id=1, title='external entry',
+            iri='https://example.org/context/external-1')
+        external.insert_at(MapContextLayer.objects.get(pk=1))
+        document = self.export()
+        entry = next(feature for feature in document['features']
+                     if feature['properties']['title'] == 'external entry')
+        self.assertEqual(entry['id'], 'https://example.org/context/external-1')
+        self.assertNotIn(str(external.pk), entry['id'])
+        # the registered entries of the same document keep their own identity
+        self.assertEqual(document['features'][0]['id'],
+                         MapContextLayer.objects.get(pk=1).iri)
+
+    def test_a_missing_identity_is_generated_once_on_save(self):
+        """An authored entry gets its urn with the first save and keeps it."""
+        authored = MapContextLayer(map_context_id=1, title='authored entry')
+        self.assertIsNone(authored.iri)
+        authored.insert_at(MapContextLayer.objects.get(pk=1))
+        generated = authored.iri
+        self.assertTrue(generated.startswith('urn:uuid:'))
+        uuid.UUID(generated.removeprefix('urn:uuid:'))
+        authored.title = 'renamed authored entry'
+        authored.save()
+        authored.refresh_from_db()
+        self.assertEqual(authored.iri, generated)
+        entry = next(feature for feature in self.export()['features']
+                     if feature['properties']['title'] == 'renamed authored entry')
+        self.assertEqual(entry['id'], generated)
+
+    def test_a_relative_identity_is_refused(self):
+        """The validation which cannot repair an identity names the field."""
+        entry = MapContextLayer(map_context_id=1, title='relative entry')
+        entry.iri = '/relative/entry'
+        with self.assertRaises(ValidationError) as captured:
+            entry.save()
+        self.assertIn('iri', captured.exception.message_dict)
+
+    def test_a_duplicate_identity_is_refused(self):
+        """Two entries never answer alike: distinct identities stay distinct."""
+        taken = MapContextLayer.objects.get(pk=2).iri
+        entry = MapContextLayer(map_context_id=1, title='duplicate entry')
+        entry.iri = taken
+        with self.assertRaises(ValidationError) as captured:
+            entry.save()
+        self.assertIn('iri', captured.exception.message_dict)
 
 
 class MapContextLayerApiMixin:

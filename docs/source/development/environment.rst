@@ -457,12 +457,6 @@ Used to configure the url of the mapservice instance.
 Used to configure the map file for security proxy. This file needed to be installed on the used mapserver which is configured by ``MAPSERVER_URL``.
 
 
-``MRMAP_SLOW_REQUEST_THRESHOLD_MS``
-***********************************
-
-Used to configure the duration of a request in milliseconds which is worth a ``Slow Request Detected`` record and the JSON dump of its details. The default is 400.
-
-
 ``MRMAP_SLOW_REQUEST_DUMP_RETENTION_DAYS``
 ******************************************
 
@@ -473,6 +467,18 @@ Used to configure how many days the per request JSON dumps below the media root 
 *************************************
 
 Used to configure how many of those dumps may lie around at most; the oldest beyond that number are taken back by the same sweep. 0 answers no limit, which leaves the age bound alone.
+
+
+``MRMAP_RETENTION_CLEANUP_ENABLED``
+***********************************
+
+The deployment-wide opt-in of the retention executor of #1499 (epic #1497). Off by default and staying off on upgrade: a new destructive policy is preview-only until an operator says so, and this switch is what makes "the registry has no enabled policy today" hold for a deployment as a whole, independently of what any single policy entry says. With it off the beat row ``run retention policies`` is not created, the beat task answers ``disabled`` without a single query, and nothing is deleted. ``manage.py run_retention_policies`` (the dry run) ignores it, because a preview mutates nothing; the executor, the beat task and the ``--execute`` path all require it. Anything but ``on``, ``1`` or ``true`` is off. See :ref:`retention-policies`.
+
+
+``MRMAP_RETENTION_CLEANUP_INTERVAL_MINUTES``
+********************************************
+
+The interval of the beat row which fires the enabled retention policies (``system.tasks.run_retention_policies``), in minutes; the default is 60. The row is only created while ``MRMAP_RETENTION_CLEANUP_ENABLED`` is on, like the performance exporter of #1391. The cadence decides how fast a backlog drains, not how much one fire may take - that is the budget of the policy itself - and a cadence an operator chose over the API survives the next migrate. See :ref:`retention-policies`.
 
 
 ``MRMAP_HARVEST_IMPORT_BATCH_SIZE``

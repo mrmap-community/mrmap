@@ -202,8 +202,14 @@ class FeatureTypeFilterSet(GeoFilterSet):
         model = FeatureType
         fields = {
             'id': ['exact', 'icontains', 'contains', 'in'],
+            'identifier': ['exact', 'icontains', 'contains'],
             'title': ['exact', 'icontains', 'contains'],
-            'abstract': ['exact', 'icontains', 'contains']
+            'abstract': ['exact', 'icontains', 'contains'],
+            # the list of feature types links each row to its parent web feature
+            # service and offers it as a filter - mirrors LayerFilterSet
+            'service': ['exact'],
+            'is_active': ['exact'],
+            'is_broken': ['exact'],
         }
 
 

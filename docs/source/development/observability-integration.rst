@@ -417,46 +417,50 @@ no reader can empty it into a wildcard - and it is the *default* role name.
 a deployment which names its web tier differently has to write that name into
 the panels; until it does, its requests are not on this dashboard.
 
-The slow panels carry the dashboard's one business rule, and it is the same
-boundary the legacy ``LogSlowRequestsMiddleware`` draws: the cumulative
+The slow panels carry the dashboard's one business rule: the cumulative
 ``le="0.4"`` bucket counts what is *at or below* 0.4 s, so the total count
-minus that bucket is what is *strictly above* it - the same strictness as the
-middleware's ``request_duration_ms > threshold_ms`` at its 400 ms default
-(``MRMAP_SLOW_REQUEST_THRESHOLD_MS``). That equality is owed to the View of
-#1779, which pins ``0.4`` among the explicit buckets precisely for this
-comparison; a request of exactly 0.4 s is at-or-below on both sides.
+minus that bucket is what is *strictly above* it. The boundary is the one the
+middleware of #888 drew at 400 ms with ``request_duration_ms > threshold_ms``
+until #1782 retired it, so this panel continues those records without a gap.
+That equality was owed to the View of #1779, which pins ``0.4`` among the
+explicit buckets precisely for this comparison; a request of exactly 0.4 s is
+at-or-below on both sides.
 
-Four boundaries of comparison are worth knowing before a difference between the
-two counts is read as a discrepancy:
+Reading a pre-retirement ``Slow Request Detected`` record - still searchable
+in VictoriaLogs until the store's retention passes - against these panels has
+to know the four boundaries on which the two streams differed:
 
 * the instrumentor inserts its own middleware at the front of ``MIDDLEWARE``
   (``OTEL_PYTHON_DJANGO_MIDDLEWARE_POSITION``, which this deployment leaves
   unset and which defaults to ``0``), so its clock runs over every other
-  middleware of this project and the view. The legacy middleware is the *last*
-  entry of ``MIDDLEWARE``, so its clock runs over the view call alone: time
-  spent outside the view is slow on the dashboard and silent in the log line;
-* a view which raises never reaches the middleware's warning branch - it warns
+  middleware of this project and the view. The retired middleware was the
+  *last* entry of ``MIDDLEWARE``, so its clock ran over the view call alone:
+  time spent outside the view was slow on the dashboard and silent in the old
+  log line;
+* a view which raised never reached the middleware's warning branch - it warns
   only after ``get_response`` returned - while Django turns the exception into
   a ``500`` response before the instrumentor's response phase runs, so such a
-  request is counted here and not there;
-* both clocks stop at the returned response object, so neither times a
-  streaming body beyond its headers. That is a limitation the two share, not a
-  difference between them;
-* they are not the same clock either: the instrumentor records
+  request is counted here and was never counted there;
+* both clocks stopped at the returned response object, so neither timed a
+  streaming body beyond its headers. That is a limitation the two shared, not
+  a difference between them;
+* they were not the same clock either: the instrumentor records
   ``timeit.default_timer()`` seconds into the buckets, the middleware
-  subtracts ``timezone.now()`` and keeps whole milliseconds.
+  subtracted ``timezone.now()`` and kept whole milliseconds.
 
-Neither count is sampled: the histogram is recorded for every request the
+The histogram is not sampled: it is recorded for every request the
 instrumentor sees - the 0.01 sampler rate applies to spans only - apart from
 the paths an operator names in ``OTEL_PYTHON_DJANGO_EXCLUDED_URLS``. Each
 expression sums over the replicas of the role, so the panels are the whole
-population of the fleet, not one worker's share.
-
-The legacy dumps stay the authoritative slow-request evidence until #1782
-retires the middleware. The dashboard is the readable aggregate, not the
-record, and #1782 is the issue which has to compare the two counts on real
-traffic - with the four differences above explained rather than averaged away -
-before anything is retired.
+population of the fleet, not one worker's share. This is the slow-request view
+now that #1782 has retired the middleware - a readable aggregate, not the
+record - and it only exists on the optional telemetry path: a deployment
+which never enabled ``MRMAP_OTEL_ENABLED`` writes nothing here, which is
+missing visibility rather than a healthy zero. Detail records stay with the
+dumps of ``system.logging``, which the formatter still writes for records
+carrying detail beyond their code position, and the periodic sweep of #888
+keeps taking the historical slow-request dumps back until their retention
+passes.
 
 No-data never renders as a healthy zero, which ADR-0003 requires of any
 reader of this stream: no expression calls ``vector()``, and every stat leaves
@@ -474,10 +478,11 @@ rather than a dashboard which smiles.
 
 The panels carry no trace links. Exemplars are off by design (#1779) and
 traces arrive at the 0.01 sampler rate, so a link from a percentile to "the"
-trace would name a coincidence. The slow-request record of the legacy
-middleware is no link either: it names its path, duration, status, method and
-the SQL of the request, and carries no trace identifier, so the two streams
-are matched by route and by time rather than by an id. The dashboard's own
+trace would name a coincidence. The slow-request records of the retired
+middleware were no link either: they named their path, duration, status,
+method and the SQL of the request, and carried no trace identifier, so the
+historical streams can only be matched by route and by time rather than by an
+id. The dashboard's own
 text panel says both of these, so the reader learns it where they would
 otherwise look for the link.
 
@@ -537,7 +542,8 @@ to #1779, listed so that a later issue reads a decision rather than an oversight
      - nothing
      - not installed, so it cannot be enabled by configuration alone. The SQL
        evidence of a slow request stays with the existing dumps and the task SQL
-       guards until #1780 measures parity.
+       guards - #1780 measured the parity of the HTTP signal and #1782 retired
+       the legacy SQL capture rather than replacing it here.
    * - Redis instrumentation
      - nothing
      - as above; the broker and the cache stay untraced.
@@ -751,3 +757,20 @@ single command is the one above, so the workflow cannot drift from the check.
 There is no second probe script: what a probe once collected is asserted by the
 focused decoded-payload tests of ``backend/tests/django/system/test_telemetry.py``
 and by this stack run, not by a parallel harness.
+
+Integration verification (#1780)
+--------------------------------
+
+``scripts/otel_integration_verification.py`` verifies the integration around those
+checks without reinventing any of them: it inherits the matched protocol, budgets
+and arm content of the #1777 record, defines the off, enabled, unavailable and
+legacy arms as phases and environment of ``scripts/otel_runtime_smoke.py``, reuses
+the privacy proofs of #1779 by name, scans the hot path of ``system/telemetry.py``
+and the install points for synchronous work, and answers the safe default against
+the shipped module. It runs no load and measures nothing itself; the matched
+off/enabled comparison and the live halves belong to an admitted uncontended host
+and to the commands above. Its offline half runs in CI through
+``scripts/check_repo_tooling.sh`` with its own suite
+``scripts/test_otel_verification_1780.py``, and
+``docs/source/development/evidence/observability-1780-verification.json`` records
+what has and has not been verified on the revision it was written on.

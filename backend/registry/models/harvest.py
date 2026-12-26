@@ -59,9 +59,11 @@ from registry.settings import (HARVESTING_PAGE_LEASE_GRACE_SECONDS,
                                HARVESTING_REQUEST_TIMEOUT_MAX_SECONDS,
                                HARVESTING_REQUEST_TIMEOUT_PER_RECORD_SECONDS,
                                MIN_STEP_SIZE, MRMAP_CSW_PK)
-from registry.tasks.harvest import call_chord_md_metadata_file_to_db
+from registry.tasks.harvest import (TERMINAL_HARVESTING_PHASES,
+                                    call_chord_md_metadata_file_to_db)
 from requests import Response
 from simple_history.models import HistoricalRecords
+from system.retention_selection import select_eligible
 
 # A service which refuses a request answers with an exception report, and the prefix of its element
 # is the remote's own choice: a namespaced <ows:ExceptionReport> says the same as the unprefixed
@@ -2621,6 +2623,71 @@ class HarvestingLog(models.Model):
         is blankable - falls back to the name of its kind (#1045).
         """
         return f"{self.description or self._meta.verbose_name} ({self.pk})"
+
+    @classmethod
+    def for_retention(cls, *, cutoff, age_seconds=None, cap=None, floor=0,
+                      limit=None, pks=None, scope_offset=0):
+        """The log lines one bounded retention batch may consider (#1499).
+
+        The read plan of ``system.retention_cleanup`` on the rows of one run,
+        which is the scope the cap and the floor are counted in (#1397). The
+        arithmetic — age OR cap, the floor, the stable ``(timestamp, pk)``
+        order, the paging over runs — is
+        :func:`system.retention_selection.select_eligible`; what is this
+        table's business and lives here are the four holds, each named so the
+        preview of #1499 can tell an operator why a row stayed:
+
+        *   a line of a run which has not closed is live work. ``ABORT`` is
+            the request to stop, not a closed phase, so a run carrying it is
+            still winding down.
+        *   an ``ERROR`` or ``FATAL`` line is the trace of a failed harvest,
+            and ``registry/querys/alerts.py`` reads exactly those of the
+            newest run of a catalogue to decide a harvest alert.
+        *   a line of the short-page kind is what makes a run read as an
+            incomplete snapshot (#690) — the removal-detection evidence #1498
+            says a policy must not cut into.
+        *   a row which still names a stored extended description is file
+            lifecycle work, which #1501 owns: until the executor can take the
+            bytes with the row, the row stays. The reader which names those
+            bytes belongs to that issue, next to the field which owns the
+            path.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest rows per run the count protects.
+            floor (int): newest rows per run the protected floor protects.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead of
+                choosing new ones.
+            scope_offset (int): the first run scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids and
+            the counts of what each hold answered.
+        """
+        return select_eligible(
+            cls.objects.all(),
+            scope_field="harvesting_job",
+            time_field="timestamp",
+            protected=(
+                ("log of a run which has not closed: live work, and ABORT is "
+                 "the request to stop rather than a closed phase",
+                 ~Q(harvesting_job__phase__in=TERMINAL_HARVESTING_PHASES)),
+                ("error or fatal line: the trace of a failed harvest, and the "
+                 "reading of registry/querys/alerts.py (#690)",
+                 Q(level__lte=LogLevelEnum.ERROR.value)),
+                ("short-page line: what makes a run read as an incomplete "
+                 "snapshot, so removal detection still needs it (#690)",
+                 Q(kind=LogKindEnum.COUNT_MISSMATCH.value)),
+                ("line which still names a stored extended description: "
+                 "taking the bytes with the row is the file lifecycle of "
+                 "#1501, so until then the row stays",
+                 ~Q(extented_description="")
+                 & ~Q(extented_description=None)),
+            ),
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset)
 
 
 class PeriodicHarvestingJob(PeriodicTask):

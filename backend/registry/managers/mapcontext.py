@@ -9,3 +9,15 @@ class MapContextManager(DefaultHistoryManager, models.Manager):
 
 class MapContextLayerManager(DefaultHistoryManager, TreeManager):
     pass
+
+
+class MapContextEntryManager(DefaultHistoryManager, TreeManager):
+    pass
+
+
+class MapContextOfferingManager(DefaultHistoryManager, models.Manager):
+    pass
+
+
+class MapContextOperationManager(DefaultHistoryManager, models.Manager):
+    pass

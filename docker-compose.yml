@@ -741,7 +741,15 @@ services:
 
   # Log UI with login/RBAC in front of victoria-logs (which stays network-internal)
   grafana:
-    image: grafana/grafana:13.4.0-slim
+    # Derivative of grafana/grafana:13.4.0-slim: docker/grafana/Dockerfile
+    # upgrades busybox of the pinned base, whose 1.37.0-r31 carries three
+    # high findings Alpine fixes in r35 while upstream republishes the
+    # release tag only with a base move (#2240). Like postgis this is
+    # "build from a checkout"; the deployment builds it, and the daily
+    # monitoring scans the same build as its develop-wrapper-grafana target.
+    build:
+      context: ./docker/grafana
+    image: mrmap-grafana:13.4.0-slim-w1
     restart: unless-stopped
     hostname: "grafana"
     environment:

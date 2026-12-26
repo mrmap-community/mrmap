@@ -331,6 +331,15 @@ findings to one LOW (verified with the workflow's pinned Trivy); the
 ``vuln-expires`` marker in the Dockerfile retires the replacement once
 upstream ships a fixed build.
 
+``docker/grafana/Dockerfile`` is the second derivative: it upgrades busybox
+of ``grafana/grafana:13.4.0-slim``, whose 1.37.0-r31 carries three high
+findings (CVE-2026-12447, CVE-2026-29310, CVE-2026-33412) that Alpine fixes
+in r35 while Grafana republishes a release tag only with a base move of its
+own. An ``apk upgrade --no-cache`` of the pinned base is the smallest fix,
+the same OS-package rule #1958 pinned for the first-party images; the
+``vuln-expires`` marker retires the wrapper once upstream ships the fixed
+image.
+
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

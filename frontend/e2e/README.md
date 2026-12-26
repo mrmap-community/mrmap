@@ -484,3 +484,40 @@ workflow analyses the repository only where `vars.SONAR_ORGANIZATION`,
 without them skip it), and no accessibility-specific rules are visible from
 this repository — the machine accessibility gate of the frontend is therefore
 this axe audit, not the Sonar profile.
+
+## 7. The migration of the plain specs (issue #1695)
+
+Behaviour-oriented specs live as Gherkin scenarios; specs whose subject is the
+network, the artifact or the harness itself stay plain Playwright. The
+inventory of the migration, per source spec:
+
+| Plain spec | Where its behaviour lives now | What stays in the spec, and why |
+| --- | --- | --- |
+| `deep-links.spec.ts` | `features/deep-links.feature` — the anonymous hard navigations, answered 200 at the edge up to the login form | the per-asset `content-type` assertions and the missing-bundle 404s of #942: transfer facts of the edge, not states a business reader observes; the `text/html` check of #1036 beside the boot of the same route |
+| `map-geometry.spec.ts` | `features/map-geometry.feature` — the three show pages, the honest list, the MAP toggle with its zooms and legend, the service explorer over SEARCH THIS AREA, the viewer | nothing: the whole gate is behavioural; the GeoJSON watch moved into the world (`support/fixtures.ts` attaches it per scenario), the fixed 4 s wait of the area query became the state-based waiter on the logged `bbox_lat_lon__intersects` request |
+| `lists-and-contracts.spec.ts` | `features/record-lists.feature` — sorted Language/Keyword/background-process queries, the title sort flip with its ordering, the EXPORT download, the human filter labels of #945 | the `/api/schema` audit that every paginated endpoint documents `sort` (#944): a schema fact read without a browser |
+| `portal-search.spec.ts` | `features/portal-search.feature` — the result groups side by side, the term that filters and the cleared term that returns | the `/api/schema` check that `list_DatasetMetadataRecord` exists and `list_DatasetMetadata` does not (#1034), and the request-pattern polls the plain specs already assert |
+| `boot-metrics.spec.ts` | not migrated — reporting and comparability of the #946 numbers are the point of the file | everything |
+| `selector-contract.spec.ts`, `step-contract.spec.ts` | not migrated — they are the harness's own meta-gates of #1690/#1691 | everything |
+| `accessibility-gate.spec.ts`, `accessibility-pilots.spec.ts` | not migrated — the axe audit and its baselines of #1875 | everything |
+| `hostname-agnostic-boot.spec.ts`, `write-path-csrf.spec.ts` | not migrated — content-type/CSP/hostname and CSRF facts of #1873/#1910 are request/response assertions | everything |
+| `auth.setup.ts` | not migrated — it produces the storage state both layers share | everything |
+
+Two policies the table rests on:
+
+- **Parity before removal.** The migrated specs stay until a green CI run of
+  the generated scenarios proves the parity of each outcome (AC 4 of #1695).
+  Only then is a source spec deleted, in its own commit; until that run the
+  gate is intentionally redundant, never weaker.
+- **Selection tiers.** The scenarios added by the migration carry `@smoke`,
+  the tier `npm run bdd:smoke` selects and `npm test` runs — the regression
+  tier is the whole `bdd` project (`npm run bdd:test`), whose only exclusions
+  are the opt-in `@intentional-failure` canary and the `@pilot` baselines.
+  No new tag was invented: a scenario either belongs to the gate or it is one
+  of the two existing opt-in tiers.
+
+The map scenarios are the harness's one documented selector exception: Leaflet
+renders no roles and no accessible names, so `.leaflet-container` and the zoom
+controls are observed through the named methods of the UI adapter
+(`seesMap`, `zoomMap`, `seesCoverageLegend`) — inside `support/adapters/ui.ts`,
+never in a step or a feature file.

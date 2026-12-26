@@ -32,6 +32,9 @@ export class E2EWorld {
   private readonly latest = new Map<string, CreatedRecord>();
   lastAsyncObservation?: unknown;
   lastExport?: string;
+  /** The HTTP status the last navigation answered at the edge (#1695). */
+  lastNavigationStatus?: number;
+  private readonly geojsonErrors: string[] = [];
   private readonly tokens = new Map<string, string>();
   readonly ui: UiAdapter;
 
@@ -160,5 +163,25 @@ export class E2EWorld {
       rejected.map((entry) => `${entry.method} ${entry.url} -> ${entry.status}`),
       "no API call of the scenario answered 4xx/5xx"
     ).toEqual([]);
+  }
+
+  /**
+   * One face of the #947 defect seen by the page: the `watchGeoJsonErrors`
+   * collectors of the plain spec live here between scenarios, so a Gherkin
+   * scenario asserts the same rendered fact — neither the console error nor
+   * the uncaught exception may say "Invalid GeoJSON object." The listeners
+   * that feed this are attached once per scenario in `support/fixtures.ts`;
+   * matching is the spec's own, over the whole message.
+   */
+  recordGeoJsonError(kind: string, text: string) {
+    if (/invalid geojson/i.test(text)) this.geojsonErrors.push(`${kind}: ${text}`);
+  }
+
+  resetGeoJsonErrors() {
+    this.geojsonErrors.length = 0;
+  }
+
+  expectNoGeoJsonErrors() {
+    expect(this.geojsonErrors, 'the page reported an "Invalid GeoJSON" error').toEqual([]);
   }
 }

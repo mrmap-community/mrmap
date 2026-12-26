@@ -5,8 +5,8 @@
 docker-compose.yml runs it as a wrapper service (both `build:` and `image:`),
 which is what moves the service from the daily monitoring's pull lane to its
 `develop-wrapper-pgadmin` build lane. This suite pins that contract so a
-future edit cannot silently drop the patch, desynchronise the two pins, or
-declare a wrapper whose Dockerfile does not exist.
+future edit cannot silently drop the patch, desynchronise the two pins, ship a
+root-default image, or declare a wrapper whose Dockerfile does not exist.
 
 Run from the repository root: `python3 scripts/test_pgadmin_wrapper.py`.
 Needs no network and no docker. Exit 0 when every check passed, 1 otherwise.
@@ -93,6 +93,22 @@ def test_dockerfile_carries_the_krb5_libs_patch():
     if apk:
         check("the apk upgrade runs as root (the base defaults to USER 5050)",
               "USER root" in dockerfile[:apk.start()])
+    # Docker commits the last USER instruction to the image config, so a
+    # derivative that leaves USER root set would run pgAdmin as root: the
+    # wrapper must re-drop to the base's non-root uid after the apk patch.
+    users = [(m.start(), m.group(1))
+             for m in re.finditer(r"^USER (\S+)$", dockerfile, re.M)]
+    check("the last USER instruction is a non-root user, so the committed "
+          "image config never runs pgAdmin as root",
+          bool(users) and users[-1][1] not in ("root", "0"),
+          repr([user for _, user in users]))
+    if apk and users:
+        check("privileges are dropped again after the root krb5-libs patch "
+              "(the final USER is non-root and follows the apk RUN)",
+              users[-1][0] > apk.start()
+              and users[-1][1] not in ("root", "0"),
+              f"last USER {users[-1][1]!r} at {users[-1][0]} vs apk RUN at "
+              f"{apk.start()}")
     check("a vuln-expires marker promises retirement once upstream ships "
           "the fixed package", "vuln-expires:" in dockerfile)
 

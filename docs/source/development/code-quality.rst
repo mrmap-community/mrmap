@@ -331,6 +331,17 @@ findings to one LOW (verified with the workflow's pinned Trivy); the
 ``vuln-expires`` marker in the Dockerfile retires the replacement once
 upstream ships a fixed build.
 
+``docker/flower/Dockerfile`` is the second derivative: it upgrades the Alpine
+package set ``mher/flower:2.2`` was built with. That tag's busybox is
+1.38.0-r9, which carries CVE-2026-124747 (fixed upstream in 1.38.0-r12), and
+Flower publishes no patched release to move to - 2.2 is its newest tag, built
+automatically from the upstream branch - so waiting on the vendor means
+waiting on an idle release cycle. ``apk upgrade`` refreshes the whole
+installed set rather than busybox alone, because ``busybox-binsh`` and
+``ssl_client`` depend on busybox at its exact version; the ``vuln-expires``
+marker in the Dockerfile retires the derivative once an upstream auto-build
+carries a fixed busybox.
+
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

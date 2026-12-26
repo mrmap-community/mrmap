@@ -77,7 +77,10 @@ Left alone on purpose
     ``pgadmin4`` and ``flower`` are pinned to exact versions in
     ``docker-compose.yml`` and are versioned by their upstream and Renovate. A
     release build never writes them: a second place to change one is a second
-    way to be wrong.
+    way to be wrong. ``postgis`` and ``flower`` are additionally wrapped by
+    small derivative Dockerfiles that patch open findings into those pins, as
+    :ref:`development-code-quality` describes; the pins still name the only
+    base those builds start from.
 
 Names and tags
 ==============

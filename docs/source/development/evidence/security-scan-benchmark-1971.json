@@ -21,6 +21,21 @@
       "behaviour on the published mrmap-backend digest itself"
     ]
   },
+  "complement": {
+    "decision": "adopted as the one complement to Trivy, as an advisory lane only",
+    "issue": 1972,
+    "decided_at": "2026-12-25",
+    "tool": "earlylight",
+    "detector": "brotli",
+    "image": "ghcr.io/defectdojo/earlylight:v0.7.1",
+    "index_digest": "sha256:d9fd7a55b873e320ca85bf2d38c68ab12aa13e648f1e38b1e0345e6038d29f3d",
+    "linux_amd64_manifest_digest": "sha256:5c1f4158e5b0f95b93814892e61054c9633cd11784c30672da92bcf315742213",
+    "signer": "Sigstore, issued by DefectDojo/earlylight/.github/workflows/release.yml",
+    "runner": "scripts/vuln_native_scan.py",
+    "runs_where": "the daily vulnerability monitoring workflow, one bounded scan per image matrix entry; the case rows of this record stay unmeasured until that job has produced them",
+    "scope": "bundled native shared libraries of the first-party images, the one class Trivy does not decide from a package list",
+    "unsupported": "statically linked or fully stripped binaries, and any verdict that needs a distribution vulnerability database, which this scanner does not carry"
+  },
   "identity_pins": {
     "trivy_image": "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
     "trivy_image_source": ".github/workflows/vulnerability-monitoring.yml TRIVY_IMAGE",
@@ -309,7 +324,9 @@
       "distribution": "static binaries with checksums.txt signed through Sigstore, a GHCR image and a Homebrew tap",
       "documented_coverage": "a detector per emerging vulnerability, with fs, image and host targets; the brotli detector covers CVE-2026-111497 for Brotli 1.0.3 through 1.2.0",
       "strength": "it is the only candidate measured that looks at the decoder itself rather than at a package list, which is what the defect class requires",
-      "risk": "young project whose detector set is chosen by its own maintainers; its claims are corroborated here by Alpine secdb and the GitHub Advisory Database, not by MrMap"
+      "risk": "young project whose detector set is chosen by its own maintainers; its claims are corroborated here by Alpine secdb and the GitHub Advisory Database, not by MrMap",
+      "selected_as_complement": true,
+      "detector_of_interest": "brotli"
     },
     {
       "id": "auditwheel",
@@ -742,7 +759,8 @@
       "the embedded SBOM keeps omitting Brotli, which is the premise of the recommendation",
       "the Trivy pin cannot drift from the monitoring workflow's pin",
       "no vulnerable artifact is committed under the evidence directory",
-      "the page stays reachable from the development toctree and names every case"
+      "the page stays reachable from the development toctree and names every case",
+      "the adopted complement stays the one scripts/vuln_native_scan.py runs, at the digest and tag that file pins, and its runs stay attributed to the daily workflow rather than to this record"
     ],
     "does_not_run_scanners": true
   },

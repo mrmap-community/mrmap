@@ -543,3 +543,22 @@ Open for the maintainers:
    workflow, and with which timeout, given the existing 10-minute scan budget.
 3. Confirm that the Python lock-file coverage gap stays a separate issue rather
    than being merged into this one.
+
+Follow-up state (#1972)
+------------------------
+
+Issue #1972 built the advisory lane this page selects; it did not close the three
+open items above. ``scripts/vuln_native_scan.py`` now pins the selected image,
+verifies its release attestation, runs one bounded scan per image of the daily
+monitoring matrix, and writes SARIF under its own tool and upload category so it
+cannot move a Trivy alert; the scope, limits and cost of that lane are described
+in the ``Native binary lane (Early Light)`` subsection of
+:ref:`development-code-quality`. The wiring is a patch the script prints and a maintainer
+applies, so item 2 above is still decided by a human, and applying it is what
+makes the lane run on a schedule.
+
+That does not fill any ledger row: items 1 and 3 stay open, and C1 to C12 remain
+unmeasured until a host with a container runtime runs ``--plan`` and ``--score``.
+What the scheduled lane does produce is the scanner's own report for the published
+digests, retained per run, which is the first evidence a graded row can be filled
+from without a one-off harness.

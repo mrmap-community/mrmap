@@ -18,12 +18,12 @@ from django.test import TestCase, override_settings
 from guardian.shortcuts import assign_perm
 from lxml import etree
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
-from registry.helper.preview import PAGE_SIZE, PreviewError
+from registry.helper.preview import DOMAIN_VALUE_LIMIT, PAGE_SIZE, PreviewError
 from registry.models.metadata import MetadataContact
 from registry.models.service import CatalogueService, CatalogueServiceOperationUrl
 from registry.proxy.mixins import Http423
 from registry.views.service import CatalogueServiceViewSet, NestedWebMapServiceViewSet
-from requests.exceptions import ConnectionError, ReadTimeout
+from requests.exceptions import ConnectionError, ReadTimeout, RequestException
 from rest_framework.test import APIClient
 
 CSW_CAPABILITIES = b'''<csw:Capabilities version="2.0.2" xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
@@ -197,6 +197,20 @@ class CswPreviewTests(TestCase):
         self.assertIsNone(payload["records"][1]["abstract"])
         self.assertEqual(payload["records"][0]["previews"], [])
 
+    def test_record_without_an_identifier_has_no_preview_links(self):
+        # registered link services are keyed by the record identifier; without
+        # one the record is still listed, but nothing can point into the registry
+        node = md_metadata("id-gone", title="Drifting buoy")
+        for field in node.findall(f"{{{GMD}}}fileIdentifier"):
+            node.remove(field)
+        with send(document([node])):
+            response = self.get()
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertIsNone(payload["records"][0]["identifier"])
+        self.assertEqual(payload["records"][0]["title"], "Drifting buoy")
+        self.assertEqual(payload["records"][0]["previews"], [])
+
     def test_real_record_is_parsed(self):
         """A harvested ISO document yields identifier, title and abstract."""
         record = etree.fromstring(ISO_RECORD)
@@ -279,6 +293,14 @@ class CswPreviewTests(TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertEqual(json.loads(response.content), {"error": "limit"})
 
+    def test_a_start_beyond_the_upper_bound_is_refused(self):
+        # the bound which keeps the paging of a search inside an advertised
+        # index window; a client cannot ask for an offset deeper than that
+        with send(document([md_metadata("id-1")])):
+            response = self.get(start=1_000_001)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content), {"error": "limit"})
+
     def test_paging_mismatch_is_malformed(self):
         # numberOfRecordsReturned does not agree with the records read
         with send(document([md_metadata("id-1")], returned=3, matched=3)):
@@ -288,6 +310,13 @@ class CswPreviewTests(TestCase):
 
     def test_next_record_not_ahead_of_the_page_is_malformed(self):
         with send(document([md_metadata("id-1")], next_record=1, matched=5)):
+            response = self.get()
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(json.loads(response.content), {"error": "malformed"})
+
+    def test_matched_below_returned_is_malformed(self):
+        """A page claiming fewer matches than it returned cannot be paged."""
+        with send(document([md_metadata("m1")], next_record=11, matched=0, returned=1)):
             response = self.get()
         self.assertEqual(response.status_code, 422)
         self.assertEqual(json.loads(response.content), {"error": "malformed"})
@@ -355,3 +384,466 @@ class CswPreviewTests(TestCase):
             response = self.get()
         self.assertEqual(response.status_code, 422)
         self.assertEqual(json.loads(response.content), {"error": "schema"})
+
+
+# The capabilities of a catalogue which advertises both bindings of GetRecords
+# and the optional GetDomain, as the pycsw fixture of this repository does.
+LIVE_CAPABILITIES = b'''<csw:Capabilities version="2.0.2" xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
+xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:xlink="http://www.w3.org/1999/xlink">
+<ows:OperationsMetadata>
+<ows:Operation name="GetRecords"><ows:DCP><ows:HTTP>
+<ows:Get xlink:href="https://csw.example/records"/>
+<ows:Post xlink:href="https://csw.example/records"/>
+</ows:HTTP></ows:DCP></ows:Operation>
+<ows:Operation name="GetDomain"><ows:DCP><ows:HTTP>
+<ows:Get xlink:href="https://csw.example/domain"/>
+</ows:HTTP></ows:DCP>
+<ows:Parameter name="ParameterName"><ows:Value>type</ows:Value><ows:Value>Title</ows:Value></ows:Parameter>
+</ows:Operation>
+</ows:OperationsMetadata>
+</csw:Capabilities>'''
+
+# The same catalogue without the advertised Post: the filter must then take the
+# KVP binding, because the binding is decided by the document, never guessed.
+POSTLESS_CAPABILITIES = LIVE_CAPABILITIES.replace(
+    b'\n<ows:Post xlink:href="https://csw.example/records"/>', b'')
+
+# The same catalogue without the advertised GetRecords operation at all: the
+# search cannot be addressed and must never leave the deployment.
+RECORDSLESS_CAPABILITIES = LIVE_CAPABILITIES.replace(
+    b'<ows:Operation name="GetRecords"><ows:DCP><ows:HTTP>\n'
+    b'<ows:Get xlink:href="https://csw.example/records"/>\n'
+    b'<ows:Post xlink:href="https://csw.example/records"/>\n'
+    b'</ows:HTTP></ows:DCP></ows:Operation>\n', b'')
+
+TEST_DATA = Path(__file__).parent.parent / "test_data" / "csw"
+POST_DOCUMENT = (TEST_DATA / "get_records_post.xml").read_bytes()
+DOMAIN_ANSWER = (TEST_DATA / "get_domain.xml").read_bytes()
+OPERATION_NOT_SUPPORTED = (TEST_DATA / "exception_operation_not_supported.xml").read_bytes()
+
+# the filter of the POST document fixture; its structured form is why the XML
+# binding exists at all
+FILTER_CONSTRAINT = (
+    '<ogc:Filter xmlns:ogc="http://www.opengis.net/ogc">'
+    '<ogc:PropertyIsEqualTo><ogc:PropertyName>type</ogc:PropertyName>'
+    '<ogc:Literal>dataset</ogc:Literal></ogc:PropertyIsEqualTo></ogc:Filter>')
+
+
+def tree(element):
+    """The comparable shape of an element tree: tag, attributes and
+    non-whitespace text, recursively. Comments carry no contract and the
+    schema location hint is allowed but never followed, so both stay outside."""
+    return (
+        element.tag,
+        tuple(sorted((key, value) for key, value in element.attrib.items()
+                     if not key.endswith("}schemaLocation"))),
+        (element.text or "").strip() or None,
+        tuple(tree(child) for child in element if not callable(child.tag)),
+    )
+
+
+def values_answer(parameter_name, *values):
+    """A GetDomainResponse for one parameter, carrying the given value list."""
+    root = etree.Element(f"{{{CSW}}}GetDomainResponse", nsmap={"csw": CSW})
+    domain = etree.SubElement(root, f"{{{CSW}}}DomainValues")
+    domain.set("name", parameter_name)
+    listed = etree.SubElement(domain, f"{{{CSW}}}ListOfValues")
+    for value in values:
+        etree.SubElement(listed, f"{{{CSW}}}Value").text = value
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+
+def xml_syntax_error():
+    """A syntax error as lxml really produces it: the exception of a failed
+    parse, which is what the capabilities read raises for a broken document.
+    """
+    try:
+        etree.fromstring(b"<unreadable")
+    except etree.XMLSyntaxError as error:
+        return error
+    raise AssertionError("lxml accepted an unclosed tag")
+
+
+@override_settings(MEDIA_ROOT=TemporaryDirectory().name)
+class CswLiveExecutionTests(TestCase):
+    """The authorized and bounded live execution of #1539: the POST XML binding
+    of a filtered GetRecords and the optional GetDomain, both only on advertised
+    bindings and only to the persisted operation rows.
+    """
+
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create(username="executor")
+        contact = MetadataContact.objects.create(name="Live catalogue contact")
+        self.service = CatalogueService.objects.create(
+            title="Live catalogue",
+            version=202,
+            is_active=True,
+            service_url="https://csw.example/records",
+            metadata_contact=contact,
+            service_contact=contact,
+            xml_backup_file=ContentFile(LIVE_CAPABILITIES, name="csw.xml"),
+        )
+        self.service.xml_backup_file.seek(0)
+        CatalogueServiceOperationUrl.objects.create(
+            service=self.service, operation=OGCOperationEnum.GET_RECORDS,
+            method=HttpMethodEnum.GET, url="https://csw.example/records")
+        CatalogueServiceOperationUrl.objects.create(
+            service=self.service, operation=OGCOperationEnum.GET_RECORDS,
+            method=HttpMethodEnum.POST, url="https://stored.example/records-post")
+        CatalogueServiceOperationUrl.objects.create(
+            service=self.service, operation=OGCOperationEnum.GET_DOMAIN,
+            method=HttpMethodEnum.GET, url="https://stored.example/domain")
+        CatalogueServiceOperationUrl.objects.create(
+            service=self.service, operation=OGCOperationEnum.GET_DOMAIN,
+            method=HttpMethodEnum.POST, url="https://stored.example/domain-post")
+        assign_perm("registry.view_catalogueservice", self.user, self.service)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def get(self, **params):
+        return self.client.get(f"/api/registry/csw/{self.service.pk}/preview", params)
+
+    def ask_domain(self, parameter_name):
+        from registry.helper.preview import catalogue_get_domain
+        return catalogue_get_domain(self.service, parameter_name)
+
+    def answer(self):
+        return document([md_metadata("id-1", title="T")], matched=1)
+
+    # -- the POST XML binding of GetRecords
+
+    def test_filter_constraint_is_posted_as_bound_document(self):
+        with send(self.answer()) as request:
+            response = self.get(Constraint=FILTER_CONSTRAINT, CONSTRAINTLANGUAGE="FILTER")
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual([record["identifier"] for record in payload["records"]], ["id-1"])
+        sent = request.call_args[0][0]
+        self.assertEqual(sent.method, "POST")
+        # the request goes to the persisted POST row, not to a caller url
+        self.assertTrue(sent.url.startswith("https://stored.example/records-post"))
+        self.assertEqual(sent.headers["Content-Type"], "application/xml")
+        # the document is the normative one, comment aside
+        self.assertEqual(
+            tree(etree.fromstring(sent.data)),
+            tree(etree.fromstring(POST_DOCUMENT)))
+        self.assertEqual(payload["pageSize"], PAGE_SIZE)
+
+    def test_post_not_advertised_falls_back_to_the_get_binding(self):
+        self.service.xml_backup_file = ContentFile(POSTLESS_CAPABILITIES, name="csw.xml")
+        self.service.save()
+        with send(self.answer()) as request:
+            response = self.get(Constraint=FILTER_CONSTRAINT, CONSTRAINTLANGUAGE="filter")
+        self.assertEqual(response.status_code, 200)
+        sent = request.call_args[0][0]
+        self.assertEqual(sent.method, "GET")
+        # no body: ``Request`` normalizes a missing data to an empty list, so
+        # the contract is that nothing is sent, not that the attribute is None
+        self.assertFalse(sent.data)
+        self.assertTrue(sent.url.startswith("https://csw.example/records"))
+        params = {key.lower(): value for key, value in parse_qs(urlsplit(sent.url).query).items()}
+        self.assertEqual(params["constraintlanguage"], ["FILTER"])
+        self.assertIn("ogc:filter", params["constraint"][0].lower())
+
+    def test_unadvertised_records_operation_is_operation_without_request(self):
+        """Goal: a stored capabilities document which names no GetRecords
+        operation cannot address the search at all.
+        Expect: the InitialError of the operation lookup is answered as an
+        operation refusal (422) and no request ever leaves the deployment."""
+        # Arrange:
+        self.service.xml_backup_file = ContentFile(
+            RECORDSLESS_CAPABILITIES, name="csw.xml")
+        self.service.save()
+        # Act:
+        with send(self.answer()) as request:
+            response = self.get()
+        # Assert:
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(json.loads(response.content), {"error": "operation"})
+        request.assert_not_called()
+
+    def test_missing_post_operation_url_is_operation(self):
+        CatalogueServiceOperationUrl.objects.filter(
+            service=self.service, operation=OGCOperationEnum.GET_RECORDS,
+            method=HttpMethodEnum.POST).delete()
+        with send(self.answer()) as request:
+            response = self.get(Constraint=FILTER_CONSTRAINT, CONSTRAINTLANGUAGE="FILTER")
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(json.loads(response.content), {"error": "operation"})
+        request.assert_not_called()
+
+    def test_constraint_without_a_language_is_malformed_without_request(self):
+        with send(self.answer()) as request:
+            response = self.get(Constraint=FILTER_CONSTRAINT)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content), {"error": "malformed"})
+        request.assert_not_called()
+
+    def test_foreign_constraint_document_is_malformed_without_request(self):
+        with send(self.answer()) as request:
+            response = self.get(Constraint="<NotAFilter/>", CONSTRAINTLANGUAGE="FILTER")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content), {"error": "malformed"})
+        request.assert_not_called()
+
+    def test_unparsable_constraint_is_malformed_without_request(self):
+        with send(self.answer()) as request:
+            response = self.get(Constraint="<ogc:Filter", CONSTRAINTLANGUAGE="FILTER")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content), {"error": "malformed"})
+        request.assert_not_called()
+
+    def test_cql_constraint_stays_on_the_get_binding_without_body(self):
+        with send(self.answer()) as request:
+            response = self.get(Constraint="title = 'x'", CONSTRAINTLANGUAGE="CQL_TEXT")
+        self.assertEqual(response.status_code, 200)
+        sent = request.call_args[0][0]
+        self.assertEqual(sent.method, "GET")
+        # no body at all: ``Request`` normalizes a missing data to an empty
+        # list, so the contract of the GET binding is that it stays empty
+        self.assertFalse(sent.data)
+        self.assertNotIn("Content-Type", (sent.headers or {}))
+        params = {key.lower(): value for key, value in parse_qs(urlsplit(sent.url).query).items()}
+        self.assertEqual(params["constraintlanguage"], ["CQL_TEXT"])
+        self.assertEqual(params["constraint"], ["title = 'x'"])
+
+    def test_credentials_never_travel_on_the_request(self):
+        from registry.models.security import CatalogueServiceAuthentication
+        CatalogueServiceAuthentication.objects.create(
+            service=self.service, username="svc", password="s3cr3t",
+            auth_type="http_basic")
+        with send(self.answer()) as request:
+            response = self.client.get(
+                f"/api/registry/csw/{self.service.pk}/preview",
+                headers={"Authorization": "Bearer caller-token",
+                         "Cookie": "sessionid=caller-cookie"})
+        self.assertEqual(response.status_code, 200)
+        sent = request.call_args[0][0]
+        headers = {key.lower() for key in (sent.headers or {})}
+        self.assertNotIn("authorization", headers)
+        self.assertNotIn("cookie", headers)
+        self.assertNotIn("s3cr3t", str(sent.headers))
+        self.assertNotIn("caller-token", str(sent.headers))
+
+    # -- the optional GetDomain
+
+    def test_get_domain_answers_the_advertised_values_of_a_property(self):
+        with send(DOMAIN_ANSWER) as request:
+            answer = self.ask_domain("type")
+        self.assertEqual(answer, {"property": "type", "supported": True,
+                                  "values": ["dataset", "series", "non-geographic dataset"]})
+        sent = request.call_args[0][0]
+        self.assertEqual(sent.method, "GET")
+        self.assertEqual(sent.url.split("?")[0], "https://stored.example/domain")
+        params = {key.lower(): value for key, value in parse_qs(urlsplit(sent.url).query).items()}
+        self.assertEqual(params["request"], ["GetDomain"])
+        self.assertEqual(params["parametername"], ["type"])
+
+    def test_unadvertised_property_is_refused_without_a_request(self):
+        with send(DOMAIN_ANSWER) as request:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("secret")
+        self.assertEqual(failure.exception.code, "operation")
+        self.assertEqual(failure.exception.status, 400)
+        request.assert_not_called()
+
+    def test_service_without_getdomain_is_operation_without_a_request(self):
+        self.service.xml_backup_file = ContentFile(POSTLESS_CAPABILITIES.replace(
+            b"""<ows:Operation name="GetDomain"><ows:DCP><ows:HTTP>
+<ows:Get xlink:href="https://csw.example/domain"/>
+</ows:HTTP></ows:DCP>
+<ows:Parameter name="ParameterName"><ows:Value>type</ows:Value><ows:Value>Title</ows:Value></ows:Parameter>
+</ows:Operation>
+""", b''), name="csw.xml")
+        self.service.save()
+        with send(DOMAIN_ANSWER) as request:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "operation")
+        request.assert_not_called()
+
+    def test_missing_get_domain_url_is_operation_without_a_request(self):
+        CatalogueServiceOperationUrl.objects.filter(
+            service=self.service, operation=OGCOperationEnum.GET_DOMAIN,
+            method=HttpMethodEnum.GET).delete()
+        with send(DOMAIN_ANSWER) as request:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "operation")
+        request.assert_not_called()
+
+    def test_answer_without_domain_values_is_operation(self):
+        empty = (b'<csw:GetDomainResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"/>')
+        with send(empty):
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "operation")
+        self.assertIn("GetDomain", failure.exception.message)
+
+    def test_operation_not_supported_names_the_operation(self):
+        with send(OPERATION_NOT_SUPPORTED):
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "operation")
+        self.assertEqual(failure.exception.status, 422)
+        self.assertIn("GetDomain", failure.exception.message)
+
+    def test_search_is_not_disabled_by_a_refused_get_domain(self):
+        # the value list is optional: its refusal leaves the search untouched
+        CatalogueServiceOperationUrl.objects.filter(
+            service=self.service, operation=OGCOperationEnum.GET_DOMAIN).delete()
+        with send(DOMAIN_ANSWER):
+            with self.assertRaises(PreviewError):
+                self.ask_domain("type")
+        with send(self.answer()):
+            response = self.get()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(json.loads(response.content)["records"]), 1)
+
+    # -- the bounded answers
+
+    def test_a_refusal_without_the_operation_marker_is_the_generic_state(self):
+        """Only OperationNotSupported names a cause; any other report stays ogc.
+
+        The caller may not act on a body which names no cause, so the state
+        stays the generic one of the OGC answer family.
+        """
+        reports = (
+            b'<ExceptionReport version="1.0.0" xmlns="http://www.opengis.net/ogc">'
+            b'<Exception exceptionText="The catalogue is busy"/></ExceptionReport>',
+            # the 1.x spelling a legacy catalogue may still answer with
+            b'<ServiceExceptionReport version="1.0.0">'
+            b'<ServiceException code="NoApplicableCode">The catalogue is busy</ServiceException>'
+            b'</ServiceExceptionReport>',
+        )
+        for report in reports:
+            with self.subTest(report=report):
+                with send(report) as sent:
+                    response = self.get()
+                sent.assert_called_once()
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(json.loads(response.content), {"error": "ogc"})
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    def test_two_domain_value_lists_are_a_schema_state(self):
+        """One parameter is what a value list answers with; more is refused."""
+        answer = etree.fromstring(values_answer("type", "Hierarchie"))
+        other = etree.SubElement(answer, f"{{{CSW}}}DomainValues")
+        other.set("name", "Title")
+        listed = etree.SubElement(other, f"{{{CSW}}}ListOfValues")
+        etree.SubElement(listed, f"{{{CSW}}}Value").text = "T"
+        with send(etree.tostring(answer)):
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "schema")
+        self.assertEqual(failure.exception.status, 422)
+
+    def test_a_value_list_beyond_the_limit_is_refused(self):
+        """The bounded read bounds a value list too: it is refused, not trimmed."""
+        answer = values_answer(
+            "type", *(f"value-{number}" for number in range(DOMAIN_VALUE_LIMIT + 1)))
+        with send(answer):
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "limit")
+        self.assertEqual(failure.exception.status, 502)
+
+    def test_an_answer_which_is_no_domain_response_is_a_schema_state(self):
+        """The answer must be the document the operation writes; anything else
+        is refused rather than read as an empty value list."""
+        with send(self.answer()):
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "schema")
+        self.assertEqual(failure.exception.status, 422)
+
+    def test_a_domain_without_a_value_list_answers_an_empty_list(self):
+        """A DomainValues carrying no ListOfValues is an empty advertisement,
+        not a malformed answer: the property stays supported without values."""
+        root = etree.Element(f"{{{CSW}}}GetDomainResponse", nsmap={"csw": CSW})
+        domain = etree.SubElement(root, f"{{{CSW}}}DomainValues")
+        domain.set("name", "type")
+        with send(etree.tostring(root, xml_declaration=True, encoding="UTF-8")):
+            answer = self.ask_domain("type")
+        self.assertEqual(answer, {"property": "type", "supported": True, "values": []})
+
+    def test_a_value_list_at_the_limit_is_answered(self):
+        """The bound refuses beyond the limit and answers exactly at it; value
+        entries without a text carry no contract and are left out."""
+        answer = values_answer(
+            "type",
+            *(f"value-{number}" for number in range(DOMAIN_VALUE_LIMIT)),
+            "")
+        with send(answer):
+            values = self.ask_domain("type")
+        self.assertEqual(len(values["values"]), DOMAIN_VALUE_LIMIT)
+        self.assertTrue(values["supported"])
+
+    def test_capabilities_the_client_cannot_read_are_reported_as_malformed(self):
+        """A stored document the client fails to interpret stays a refusal: the
+        lxml and mapping errors of the capabilities read are reported to the
+        control as a malformed service state, never as an unhandled crash."""
+        with send(self.answer()):
+            with patch(
+                "registry.ows_lib.csw.csw.CatalogueServiceClient"
+                ".advertised_domain_parameters",
+                side_effect=xml_syntax_error(),
+            ):
+                with self.assertRaises(PreviewError) as failure:
+                    self.ask_domain("type")
+        self.assertEqual(failure.exception.code, "malformed")
+        self.assertEqual(failure.exception.status, 422)
+
+    def test_domain_of_an_inactive_catalogue_is_disabled_without_request(self):
+        """Goal: the domain read of a catalogue which is not active must not
+        touch the upstream service.
+        Expect: it is refused as a disabled state (423) before any request is
+        built or sent."""
+        # Arrange:
+        self.service.is_active = False
+        self.service.save()
+        # Act:
+        with send(DOMAIN_ANSWER) as request:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        # Assert:
+        self.assertEqual(failure.exception.code, "disabled")
+        self.assertEqual(failure.exception.status, 423)
+        request.assert_not_called()
+
+    def test_domain_transport_failure_is_unavailable(self):
+        """Goal: a transport failure of the upstream domain call is a state of
+        the service, not an unhandled crash.
+        Expect: the RequestException of the bounded session is reported to the
+        control as unavailable (502)."""
+        # Arrange:
+        with patch(
+            "registry.ows_lib.csw.csw.CatalogueServiceClient.send_request",
+            side_effect=RequestException("down"),
+        ) as request:
+            # Act:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        # Assert:
+        self.assertEqual(failure.exception.code, "unavailable")
+        self.assertEqual(failure.exception.status, 502)
+        request.assert_called_once()
+
+    def test_domain_blocked_by_the_proxy_is_disabled(self):
+        """Goal: a domain call which the security proxy blocks is a disabled
+        service state, not a transport failure.
+        Expect: the Http423 raised for the blocked request is reported to the
+        control as disabled (423)."""
+        # Arrange:
+        with patch(
+            "registry.ows_lib.csw.csw.CatalogueServiceClient.send_request",
+            side_effect=Http423("blocked"),
+        ) as request:
+            # Act:
+            with self.assertRaises(PreviewError) as failure:
+                self.ask_domain("type")
+        # Assert:
+        self.assertEqual(failure.exception.code, "disabled")
+        self.assertEqual(failure.exception.status, 423)
+        request.assert_called_once()

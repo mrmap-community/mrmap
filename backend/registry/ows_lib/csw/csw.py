@@ -3,12 +3,39 @@ from copy import copy
 
 from lxml import etree
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
+from registry.helper.xml import parse_untrusted
 from registry.ows_lib.client.core import OgcClient
+from registry.ows_lib.csw.builder import CSWBuilder
 from registry.ows_lib.request.utils import update_queryparams
 from registry.ows_lib.xml.consts import NAMESPACE_LOOKUP
 from requests import Request, Response
 from requests.exceptions import ChunkedEncodingError, ContentDecodingError
 from requests.structures import CaseInsensitiveDict
+
+# the application profile the client asks answers in: the ISO 19139 schema of
+# the CSW-ISO-AP profile, the one outputSchema our records are stored under
+GMD_OUTPUT_SCHEMA = 'http://www.isotc211.org/2005/gmd'  # NOSONAR normative ISO 19139 gmd outputSchema identifier sent as an OGC parameter value - not a network endpoint
+
+
+def parse_filter_constraint(xml_constraint):
+    """The parsed root of a constraint document meant for the ``FILTER`` language.
+
+    The document must be a wellformed ``ogc:Filter`` without a document type
+    declaration; entities a document declares are never expanded by the safe
+    parser and a DOCTYPE has no place in a constraint at all.
+
+    :raises ValueError: if the document is none of these.
+    """
+    try:
+        parsed = parse_untrusted(xml_constraint)
+    except etree.XMLSyntaxError as err:
+        raise ValueError(f'Constraint is not wellformed XML: {err}') from err
+    if parsed.getroottree().docinfo.doctype:
+        raise ValueError('Constraint must not declare a document type.')
+    if parsed.tag != f'{{{NAMESPACE_LOOKUP["ogc"]}}}Filter':
+        raise ValueError(
+            'Constraint must be an ogc:Filter element.')
+    return parsed
 
 
 class CatalogueServiceClient(OgcClient):
@@ -148,5 +175,104 @@ class CatalogueServiceClient(OgcClient):
             url=self.get_operation_url_by_name_and_method(
                 OGCOperationEnum.GET_RECORD_BY_ID, HttpMethodEnum.GET),
             params=params)
+
+        return Request(method="GET", url=url)
+
+    def get_records_post_request(
+        self,
+        type_names: str = "gmd:MD_Metadata",
+        xml_constraint: str = None,
+        max_records: int = None,
+        start_position: int = None,
+    ) -> Request:
+        """The XML binding of ``GetRecords`` for a caller given as a parsed
+        ``ogc:Filter``.
+
+        Only a filter can be carried this way: the request document is built by
+        ``CSWBuilder`` below the text-escaping form of the server side
+        ``OGCRequest``, so the constraint's elements arrive as structured XML, and
+        the body is only ever sent with the ``application/xml`` content type. The
+        operation is refused before the document is built unless the stored
+        capabilities advertise ``Post`` for ``GetRecords``; which persisted url the
+        document is sent to is the execution layer's decision, so no url is
+        produced here. An unparsable constraint or a document which is not an
+        ``ogc:Filter`` is a caller fault and raises ``ValueError``.
+        """
+        # raises InitialError when the document does not advertise the verb
+        self.get_operation_url_by_name_and_method(
+            OGCOperationEnum.GET_RECORDS, HttpMethodEnum.POST)
+
+        builder = CSWBuilder(service_version=self.service_version)
+        root = builder.build_get_records(
+            type_names=type_names,
+            result_type="results",
+            element_set="full",
+            output_schema=GMD_OUTPUT_SCHEMA,
+            max_records=max_records,
+            start_position=start_position,
+        )
+        if xml_constraint:
+            # the Constraint is a child of the Query and keeps its ogc:Filter
+            # element, the shape of tests/django/test_data/csw/get_records_post.xml
+            query = root.find(f'{{{NAMESPACE_LOOKUP["csw_2_0_2"]}}}Query')
+            constraint = builder.add_foreign_child(
+                query, NAMESPACE_LOOKUP['csw_2_0_2'], 'Constraint', version='1.1.0')
+            constraint.append(parse_filter_constraint(xml_constraint))
+
+        return Request(
+            method="POST",
+            url='',
+            data=etree.tostring(root, encoding='utf-8', xml_declaration=True),
+            headers={'Content-Type': 'application/xml'})
+
+    def advertised_domain_parameters(self) -> list:
+        """The ``ParameterName`` values the capabilities advertise for
+        ``GetDomain``.
+
+        These are the only properties a ``GetDomain`` may ask for: a catalogue
+        which does not name one rejects the request, and asking only what is
+        named is what keeps an exploratory UI query from being answered with an
+        exception report. An empty list means the service does not implement the
+        operation; the search must not depend on it.
+        """
+        nsmap = self._capabilities_etree.nsmap.copy()
+        if None in nsmap:
+            # the normalization of get_operation_url_by_name_and_method: a
+            # document which spells OWS as its default namespace is addressed
+            # by the same prefix
+            nsmap["ows"] = nsmap.pop(None)
+        return [
+            value.text for value in self._capabilities_etree.xpath(
+                "./ows:OperationsMetadata/ows:Operation[@name='GetDomain']"
+                "/ows:Parameter[@name='ParameterName']/ows:Value",
+                namespaces=nsmap,
+            ) if value.text
+        ]
+
+    def get_domain_request(self, parameter_name: str) -> Request:
+        """The KVP request which asks the catalogue for the values of one
+        property.
+
+        A property the capabilities do not name is a caller fault and raises
+        ``ValueError``; the operation not being advertised at all raises
+        ``InitialError`` before anything is built.
+        """
+        # raises InitialError when the document does not name the operation;
+        # its advertised url is the one the request is built on
+        url = self.get_operation_url_by_name_and_method(
+            OGCOperationEnum.GET_DOMAIN, HttpMethodEnum.GET)
+        if parameter_name not in self.advertised_domain_parameters():
+            raise ValueError(
+                f'The service does not advertise {parameter_name} as a GetDomain '
+                'ParameterName.')
+
+        url = update_queryparams(
+            url=url,
+            params={
+                "VERSION": self.service_version,
+                "SERVICE": "CSW",
+                "REQUEST": "GetDomain",
+                "ParameterName": parameter_name,
+            })
 
         return Request(method="GET", url=url)

@@ -201,6 +201,19 @@ describe("the thumbnail of a service", () => {
     expect(href).toContain("REQUEST=GetCapabilities");
   });
 
+  it("shows the placeholder when the stored document url cannot be read", () => {
+    prepare(
+      {
+        id: "wms-4",
+        title: "Unparseable",
+        operationUrls: [{ method: 1, operation: 1, url: "http://[" }],
+      },
+      "WMS",
+    );
+    expect(state.addServiceByUrl).not.toHaveBeenCalled();
+    expect(screen.getByText("serviceShow.previewNotAdvertised")).toBeInTheDocument();
+  });
+
   it("names the service in the placeholder when it stores no document at all", () => {
     prepare({ id: "wms-3", title: "Broken" }, "WMS");
     expect(state.addServiceByUrl).not.toHaveBeenCalled();

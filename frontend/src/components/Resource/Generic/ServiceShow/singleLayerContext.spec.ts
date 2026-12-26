@@ -21,6 +21,7 @@ import {
 } from "../../../../ows-lib/OwsContext/core";
 import {
   activateElement,
+  activateService,
   advertisedExtent,
   coverageExtent,
   elementCapabilitiesUrl,
@@ -391,6 +392,119 @@ describe("activateElement", () => {
       ]),
     ]);
     activateElement(undefined, undefined)(context, 0);
+    expect(
+      context.features[1].properties.offerings?.[0].operations?.[0]["x-authentication-id"],
+    ).toBe("missing:auth-1");
+  });
+});
+
+describe("activateService", () => {
+  it("activates every resource of the service and nothing beside them", () => {
+    const context = viewerContext(twoTrees());
+    const returned = activateService(undefined, undefined)(context, 0);
+    expect(returned).toBe(context);
+
+    const [groupZero, layerA, layerB, groupOne, layerC] = context.features;
+    expect(layerA.properties.active).toBe(true);
+    expect(layerB.properties.active).toBe(true);
+    expect(groupZero.properties.active).toBeUndefined();
+    expect(groupOne.properties.active).toBeUndefined();
+    expect(layerC.properties.active).toBeUndefined();
+
+    layerB.properties.offerings?.forEach((offering) =>
+      offering.operations?.forEach((operation) => {
+        expect(operation.active).toBe(true);
+      }),
+    );
+  });
+
+  it("navigates the preview to the area the registry stores for the service", () => {
+    const context = viewerContext(twoTrees());
+    activateService(undefined, {
+      id: "srv-1",
+      bboxLatLon: polygon(0, 0, 8, 4),
+    })(context, 0);
+    // the service stands for all of its layers: no element record is asked
+    expect(context.bbox).toEqual([0, 0, 8, 4]);
+  });
+
+  it("falls back to the extent the document advertises for its first resource", () => {
+    const context = viewerContext([
+      group("/0"),
+      layer("layer-a", "/0/0", undefined, { bbox: [1, 2, 3, 4] }),
+      layer("layer-b", "/0/1", undefined, { bbox: [5, 6, 7, 8] }),
+    ]);
+    activateService(undefined, { id: "srv-1" })(context, 0);
+    expect(context.bbox).toEqual([1, 2, 3, 4]);
+  });
+
+  it("keeps the world when neither the service nor its resources state an area", () => {
+    const context = viewerContext(twoTrees());
+    activateService(undefined, { id: "srv-1" })(context, 0);
+    expect(context.bbox).toEqual([-180, -90, 180, 90]);
+  });
+
+  it("asks the upstream operations of the document anonymously", () => {
+    const upstream = "https://upstream.example/wms";
+    const proxy = "https://mrmap.test/security/proxy";
+    const context = viewerContext([
+      group("/0"),
+      layer("layer-a", "/0/0", [
+        {
+          code: WMS_CODE,
+          operations: [
+            { code: "GetMap", method: "GET", href: upstream, "x-authentication-id": "missing:auth-1" },
+            { code: "GetFeatureInfo", method: "GET", href: upstream, "x-authentication-id": "assigned-1" },
+            { code: "GetMap", method: "GET", href: proxy, "x-authentication-id": "missing:auth-1" },
+          ],
+        },
+      ]),
+      group("/1", "other"),
+      layer("layer-c", "/1/0", [
+        {
+          code: WMS_CODE,
+          operations: [
+            { code: "GetMap", method: "GET", href: upstream, "x-authentication-id": "missing:auth-1" },
+          ],
+        },
+      ]),
+    ]);
+    activateService("https://mrmap.test/api/registry/wms/1/document", undefined)(
+      context,
+      0,
+    );
+
+    const operations = context.features[1].properties.offerings?.[0].operations ?? [];
+    // the upstream endpoint of the service: asked the way any other client of it would be
+    expect(operations[0]["x-authentication-id"]).toBeUndefined();
+    // a user assigned credentials of its own: they are kept
+    expect(operations[1]["x-authentication-id"]).toBe("assigned-1");
+    // the security proxy of this origin: it expects the session of the requester
+    expect(operations[2]["x-authentication-id"]).toBe("missing:auth-1");
+    // the other tree is not the document of this service
+    expect(
+      context.features[3].properties.offerings?.[0].operations?.[0]["x-authentication-id"],
+    ).toBe("missing:auth-1");
+  });
+
+  it("leaves the assignments alone without the document of the service", () => {
+    const context = viewerContext([
+      group("/0"),
+      layer("layer-a", "/0/0", [
+        {
+          code: WMS_CODE,
+          operations: [
+            {
+              code: "GetMap",
+              method: "GET",
+              href: "https://upstream.example/wms",
+              "x-authentication-id": "missing:auth-1",
+            },
+          ],
+        },
+      ]),
+    ]);
+    activateService(undefined, undefined)(context, 0);
     expect(
       context.features[1].properties.offerings?.[0].operations?.[0]["x-authentication-id"],
     ).toBe("missing:auth-1");

@@ -17,11 +17,13 @@ import {
 
 import CswResponseViewer from "./CswResponseViewer";
 import exceptionXml from "./exception.xml?raw";
+import getRecordByIdXml from "./get_record_by_id.xml?raw";
 import getRecordsCoreXml from "./get_records_core.xml?raw";
 import getRecordsIsoXml from "./get_records_iso.xml?raw";
 import hitsXml from "./hits.xml?raw";
 import maliciousXml from "./malicious.xml?raw";
 import { parseCswResponse } from "./response";
+import serviceExceptionXml from "./service_exception.xml?raw";
 
 // the key comes back verbatim; interpolation options are appended as JSON so
 // a spec can see the numbers the viewer actually passed on
@@ -116,7 +118,7 @@ describe("CswResponseViewer", () => {
     renderViewer({ response, model });
     expect(screen.getByText(/cswClient\.viewer\.status: 200 OK/)).toBeTruthy();
     expect(screen.getByText(/cswClient\.viewer\.duration: 12 ms/)).toBeTruthy();
-    expect(screen.getByText(/cswClient\.viewer\.size: 2\.0 kB/)).toBeTruthy();
+    expect(screen.getByText(/cswClient\.viewer\.size: 2 KB/)).toBeTruthy();
     expect(
       screen.getByText(/cswClient\.viewer\.contentType: application\/xml/),
     ).toBeTruthy();
@@ -225,6 +227,141 @@ describe("CswResponseViewer", () => {
         /cswClient\.viewer\.schemaRoot.*"root":"WMS_Capabilities"/,
       ),
     ).toBeTruthy();
+    unmount();
+
+    // an empty body is its own state, distinct from an answer in another format
+    renderViewer(view("   "));
+    expect(screen.getByText("cswClient.viewer.emptyBody")).toBeTruthy();
+  });
+
+  it("refuses to render an oversized page as records", () => {
+    const records = Array.from(
+      { length: 26 },
+      (_, i) =>
+        `    <csw:Record xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <dc:identifier>record-${i}</dc:identifier>
+    </csw:Record>`,
+    ).join("\n");
+    const { response, model } = view(`<?xml version="1.0" encoding="UTF-8"?>
+<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2">
+  <csw:SearchResults numberOfRecordsMatched="26" numberOfRecordsReturned="26"
+                     nextRecord="0">
+${records}
+  </csw:SearchResults>
+</csw:GetRecordsResponse>`);
+    renderViewer({ response, model });
+    expect(screen.getByText(/cswClient\.viewer\.limit.*"max":25/)).toBeTruthy();
+    // the page is not rendered as records, and offers no page to turn
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "cswClient.viewer.next" }),
+    ).toBeNull();
+  });
+
+  it("renders a ServiceExceptionReport with its statusCode", () => {
+    const { response, model } = view(serviceExceptionXml, 1, { status: 400 });
+    renderViewer({ response, model });
+    expect(
+      screen.getByText("cswClient.viewer.exception.serviceReport"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        /^cswClient\.viewer\.exception\.statusCode: NoApplicableCode$/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/cswClient\.viewer\.status: 400/)).toBeTruthy();
+  });
+
+  it("says no catalogue number for a GetRecordById answer", () => {
+    const { response, model } = view(getRecordByIdXml);
+    renderViewer({ response, model });
+    // the record itself is still shown
+    expect(screen.getByText("Einzelnes Dokument")).toBeTruthy();
+    expect(screen.getByText(/urn:example:iso:dataset-1/)).toBeTruthy();
+    // but the answer named no paging attributes, so none of the catalogue's
+    // numbers — nor a next page — is claimed for it
+    expect(screen.queryByText(/cswClient\.viewer\.recordsPage/)).toBeNull();
+    expect(screen.queryByText("cswClient.viewer.nextNone")).toBeNull();
+    expect(screen.queryByText(/cswClient\.viewer\.nextPosition/)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "cswClient.viewer.next" }),
+    ).toBeNull();
+  });
+
+  it("reads large answers in MB and names files after their content type", () => {
+    const large = view(getRecordsIsoXml, 1, { sizeBytes: 2_000_000 });
+    const { unmount } = renderViewer(large);
+    expect(screen.getByText(/cswClient\.viewer\.size: 1\.9 MB/)).toBeTruthy();
+    unmount();
+
+    // the largest answer the client accepts is 8 MiB — it must not read as
+    // thousands of kB
+    const atLimit = view(getRecordsIsoXml, 1, { sizeBytes: 8 * 1024 * 1024 });
+    const limited = renderViewer(atLimit);
+    expect(screen.getByText(/cswClient\.viewer\.size: 8\.0 MB/)).toBeTruthy();
+    expect(
+      screen.queryByText(/cswClient\.viewer\.size: [0-9]+(\.[0-9]+)? kB/),
+    ).toBeNull();
+    limited.unmount();
+
+    // jsdom navigates nowhere; the anchor the viewer builds is what names the
+    // downloaded file, so that name is what a curator's file system sees
+    const createElement = vi.spyOn(window.document, "createElement");
+    const click = vi
+      .spyOn(window.HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    const downloadName = () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /cswClient\.viewer\.download/ }),
+      );
+      const anchors = createElement.mock.results
+        .map((result) => result.value)
+        .filter(
+          (element): element is HTMLAnchorElement =>
+            element instanceof window.HTMLAnchorElement,
+        );
+      return anchors[anchors.length - 1]?.download;
+    };
+
+    const xml = renderViewer(view(getRecordsIsoXml));
+    expect(downloadName()).toBe("csw-response.xml");
+    xml.unmount();
+
+    // a parameter of the type does not hide what arrived
+    const withCharset = renderViewer(
+      view(getRecordsIsoXml, 1, {
+        contentType: "application/xml; charset=utf-8",
+      }),
+    );
+    expect(downloadName()).toBe("csw-response.xml");
+    withCharset.unmount();
+
+    // an HTML gateway page is handed out as HTML, never as an .xml
+    const html = renderViewer(
+      view("<html><body>login form</body></html>", 1, {
+        contentType: "text/html",
+      }),
+    );
+    expect(downloadName()).toBe("csw-response.html");
+    expect(downloadName()).not.toMatch(/\.xml$/);
+    html.unmount();
+
+    // a type nobody named is not claimed to be XML either
+    const opaque = renderViewer(
+      view(getRecordsIsoXml, 1, { contentType: "application/octet-stream" }),
+    );
+    expect(downloadName()).toBe("csw-response.txt");
+    opaque.unmount();
+
+    // no type at all is named the way the blob itself is typed: XML
+    const untitled = renderViewer(
+      view(getRecordsIsoXml, 1, { contentType: undefined }),
+    );
+    expect(downloadName()).toBe("csw-response.xml");
+    untitled.unmount();
+
+    createElement.mockRestore();
+    click.mockRestore();
   });
 
   it("renders malicious record content as text, never as markup", () => {

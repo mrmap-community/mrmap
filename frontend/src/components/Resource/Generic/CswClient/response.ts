@@ -8,9 +8,11 @@
  * but wrong document is `schema`, paging attributes that disagree with the
  * records they describe are `malformed`, an `ows:ExceptionReport` or
  * `ServiceExceptionReport` is `exception` even when the transport answered
- * 200, and a `hits` answer is read by its count path alone — its
- * `numberOfRecordsReturned` is 0 and it carries no children, so the page path
- * must never be asked to relax into believing it.
+ * 200, and a `hits` answer is read by its count path alone: a server spells it
+ * with `numberOfRecordsMatched` and no children while its sibling attributes
+ * still speak of a page (`hits.xml` names 10 returned and position 11), so
+ * the page path must never be asked to relax into believing it and the count
+ * path never compares anything with the children that are not there.
  *
  * Parsing is browser-only `DOMParser` (bounded, `parsererror` checked), the
  * lookup helpers of `ows-lib/XMLParser` match by localName so the prefix
@@ -84,9 +86,17 @@ export interface CswPaging {
 export type CswResponseModel =
   | {
       kind: "records";
-      responseElement: "GetRecordsResponse" | "GetRecordByIdResponse";
+      /** the answer's own paging numbers — only a `GetRecordsResponse` names any */
+      responseElement: "GetRecordsResponse";
       records: CswRecordSummary[];
       paging: CswPaging;
+    }
+  | {
+      kind: "records";
+      /** a `GetRecordByIdResponse` carries no paging attributes, so the model
+       *  invents none: how many documents arrived is the viewer's own view */
+      responseElement: "GetRecordByIdResponse";
+      records: CswRecordSummary[];
     }
   | { kind: "counted"; matched: number }
   | { kind: "empty"; matched: number }
@@ -204,31 +214,30 @@ const parseSearchResults = (
   const matched = integerAttribute(search, "numberOfRecordsMatched");
   const returned = integerAttribute(search, "numberOfRecordsReturned");
   const nextRecord = integerAttribute(search, "nextRecord");
+  if (matched === undefined || Number.isNaN(matched)) {
+    return malformed(
+      "numberOfRecordsMatched is absent or not a non-negative integer",
+    );
+  }
+  const children = Array.from(search.children);
+  if (children.length === 0) {
+    // the count path: a hits answer is believed by its count attribute alone.
+    // A server spells it with sibling attributes which speak of a page it never
+    // carries — hits.xml names 10 returned and position 11 — so neither is
+    // compared with the absent children here (docs/csw-client.md, and
+    // HarvestingJob.probe_max_step_size reads the same answer the same way)
+    return matched === 0
+      ? { kind: "empty", matched: 0 }
+      : { kind: "counted", matched };
+  }
   if (
-    matched === undefined ||
     returned === undefined ||
-    Number.isNaN(matched) ||
     Number.isNaN(returned) ||
     Number.isNaN(nextRecord)
   ) {
     return malformed(
       "the paging attributes are absent or not non-negative integers",
     );
-  }
-  const next = nextRecord ?? null;
-  const children = Array.from(search.children);
-  if (children.length === 0) {
-    if (returned !== 0) {
-      return malformed(
-        "numberOfRecordsReturned names records the answer does not carry",
-      );
-    }
-    // the count path: a hits answer is believed by its attribute, its missing
-    // children are no contradiction (HarvestingJob.probe_max_step_size reads
-    // the same answer the same way)
-    return matched === 0
-      ? { kind: "empty", matched: 0 }
-      : { kind: "counted", matched };
   }
   if (children.length > PAGE_SIZE) {
     return { kind: "limit", children: children.length };
@@ -238,9 +247,10 @@ const parseSearchResults = (
       "numberOfRecordsReturned disagrees with the records the answer carries",
     );
   }
-  if ((matched ?? 0) < returned) {
+  if (matched < returned) {
     return malformed("fewer records are matched than returned");
   }
+  const next = nextRecord ?? null;
   if (next !== null && next !== 0 && next <= requestStart) {
     return malformed("the next position does not lie behind this page");
   }
@@ -275,12 +285,6 @@ const parseRecordByIdResponse = (root: Element): CswResponseModel => {
     kind: "records",
     responseElement: "GetRecordByIdResponse",
     records,
-    paging: {
-      matched: children.length,
-      returned: children.length,
-      nextRecord: null,
-      requestStart: 1,
-    },
   };
 };
 

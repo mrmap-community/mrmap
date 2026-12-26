@@ -21,6 +21,7 @@ describe("parseCswResponse", () => {
     expect(model.kind).toBe("records");
     if (model.kind !== "records") return;
     expect(model.responseElement).toBe("GetRecordsResponse");
+    if (model.responseElement !== "GetRecordsResponse") return;
     expect(model.paging).toEqual({
       matched: 3,
       returned: 2,
@@ -58,6 +59,8 @@ describe("parseCswResponse", () => {
     const model = parse(getRecordsCoreXml);
     expect(model.kind).toBe("records");
     if (model.kind !== "records") return;
+    expect(model.responseElement).toBe("GetRecordsResponse");
+    if (model.responseElement !== "GetRecordsResponse") return;
     expect(model.paging.matched).toBe(2);
     expect(model.paging.nextRecord).toBe(0);
     expect(model.records[0]).toEqual({
@@ -72,6 +75,11 @@ describe("parseCswResponse", () => {
   it("tells a hits answer apart from an empty result", () => {
     const hits = parse(hitsXml);
     expect(hits).toEqual({ kind: "counted", matched: 447773 });
+    // the fixture is the real answer, not a sanitized one: its sibling
+    // attributes name a page the answer never carries
+    expect(hitsXml).toContain('numberOfRecordsMatched="447773"');
+    expect(hitsXml).toContain('numberOfRecordsReturned="10"');
+    expect(hitsXml).toContain('nextRecord="11"');
 
     const empty = parse(`<?xml version="1.0" encoding="UTF-8"?>
 <csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2">
@@ -81,17 +89,51 @@ describe("parseCswResponse", () => {
     expect(empty).toEqual({ kind: "empty", matched: 0 });
   });
 
-  it("synthesizes paging for a GetRecordById document", () => {
+  it("believes a hits answer whose sibling attributes speak of a page", () => {
+    // docs/csw-client.md documents this answer for a hits request, and
+    // backend/tests/django/test_data/csw/hits.xml spells it: the count is
+    // there, the records are not, and the sibling attributes still name a page.
+    // The count path believes the count and compares nothing with the children
+    // which are not there — not even the numbers the page path refuses
+    const pageless = (attributes: string, requestStart?: number) =>
+      parse(
+        `<?xml version="1.0" encoding="UTF-8"?>
+<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2">
+  <csw:SearchStatus timestamp="2022-01-27T13:13:54" />
+  <csw:SearchResults ${attributes} />
+</csw:GetRecordsResponse>`,
+        requestStart,
+      );
+    expect(
+      pageless(
+        'numberOfRecordsMatched="447773" numberOfRecordsReturned="10" elementSet="summary" nextRecord="11"',
+      ),
+    ).toEqual({ kind: "counted", matched: 447773 });
+    // a page would refuse these: returned contradicts the counted records, and
+    // the next position does not lie behind position 11
+    expect(
+      pageless(
+        'numberOfRecordsMatched="447773" numberOfRecordsReturned="0" nextRecord="1"',
+        11,
+      ),
+    ).toEqual({ kind: "counted", matched: 447773 });
+    // the count alone is enough — no returned, no nextRecord, never malformed
+    expect(pageless('numberOfRecordsMatched="7"')).toEqual({
+      kind: "counted",
+      matched: 7,
+    });
+  });
+
+  it("reads a GetRecordById document without inventing paging numbers", () => {
     const model = parse(getRecordByIdXml);
     expect(model.kind).toBe("records");
     if (model.kind !== "records") return;
     expect(model.responseElement).toBe("GetRecordByIdResponse");
-    expect(model.paging).toEqual({
-      matched: 1,
-      returned: 1,
-      nextRecord: null,
-      requestStart: 1,
-    });
+    // the answer names no paging attributes, so the model names none either —
+    // the viewer says no catalogue number for this answer
+    expect(model).not.toHaveProperty("paging");
+    expect(model.records).toHaveLength(1);
+    expect(nextPositionOf(model)).toBeNull();
   });
 
   it("reports a GetRecordById answer without a document as empty", () => {
@@ -160,11 +202,17 @@ describe("parseCswResponse", () => {
     const backwards = parse(getRecordsIsoXml, 3);
     expect(backwards.kind).toBe("malformed");
 
-    // returned names records the answer does not carry
+    // a page whose returned names records it does not carry — the refusal of
+    // the page path, which the count path of a childless answer never applies
     const phantom = parse(`<?xml version="1.0" encoding="UTF-8"?>
-<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2">
+<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
+                        xmlns:dc="http://purl.org/dc/elements/1.1/">
   <csw:SearchResults numberOfRecordsMatched="5" numberOfRecordsReturned="2"
-                     nextRecord="3"/>
+                     nextRecord="3">
+    <csw:Record>
+      <dc:identifier>a</dc:identifier>
+    </csw:Record>
+  </csw:SearchResults>
 </csw:GetRecordsResponse>`);
     expect(phantom.kind).toBe("malformed");
 
@@ -232,6 +280,30 @@ ${records}
   <csw:SearchResults/>
 </csw:GetRecordsResponse>`);
     expect(model.kind).toBe("malformed");
+
+    // a page — unlike a count — has to name what it returned and where it ends
+    const pageWithoutAttributes = parse(`<?xml version="1.0" encoding="UTF-8"?>
+<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
+                        xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <csw:SearchResults numberOfRecordsMatched="1">
+    <csw:Record>
+      <dc:identifier>a</dc:identifier>
+    </csw:Record>
+  </csw:SearchResults>
+</csw:GetRecordsResponse>`);
+    expect(pageWithoutAttributes.kind).toBe("malformed");
+
+    const pageWithJunk = parse(`<?xml version="1.0" encoding="UTF-8"?>
+<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
+                        xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <csw:SearchResults numberOfRecordsMatched="1" numberOfRecordsReturned="1"
+                     nextRecord="eleven">
+    <csw:Record>
+      <dc:identifier>a</dc:identifier>
+    </csw:Record>
+  </csw:SearchResults>
+</csw:GetRecordsResponse>`);
+    expect(pageWithJunk.kind).toBe("malformed");
   });
 
   it("does not mistake a foreign namespace's SearchResults for the CSW one", () => {

@@ -74,8 +74,37 @@ const monospace = {
   },
 };
 
-const formatBytes = (bytes: number): string =>
-  bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} kB`;
+const KIB = 1024;
+const MIB = KIB * 1024;
+
+/** The transport's size figure in a unit which stays readable at 8 MiB; the
+ * units are spelled as the monitoring inspector spells them. */
+const formatBytes = (bytes: number): string => {
+  if (bytes < KIB) return `${bytes} B`;
+  if (bytes < MIB) return `${Math.round(bytes / KIB)} KB`;
+  return `${(bytes / MIB).toFixed(1)} MB`;
+};
+
+/**
+ * The extension of the downloaded file follows what the transport says
+ * arrived: a gateway's HTML page is handed out as .html, never as an .xml
+ * which the next tool would fail to read.
+ */
+const EXTENSIONS: Record<string, string> = {
+  "application/xml": "xml",
+  "text/xml": "xml",
+  "application/gml+xml": "gml",
+  "text/html": "html",
+  "application/json": "json",
+  "text/plain": "txt",
+};
+
+const extensionFor = (contentType?: string): string => {
+  // no type at all means the blob is typed XML too, so the name says XML
+  if (!contentType) return "xml";
+  const type = contentType.split(";")[0].trim().toLowerCase();
+  return EXTENSIONS[type] ?? "txt";
+};
 
 interface CswResponseViewerProps {
   /** the answered request, or `undefined` while it is still on its way */
@@ -190,6 +219,67 @@ const ExceptionNotice = ({
   );
 };
 
+/** The records of one answer, as text rows; the page's own lines are the
+ * caller's, because only a `GetRecordsResponse` names paging numbers. */
+const RecordList = ({
+  records,
+  onGetRecordById,
+}: {
+  records: CswRecordSummary[];
+  onGetRecordById?: (record: CswRecordSummary) => void;
+}) => {
+  const translate = useTranslate();
+  return (
+    <List dense>
+      {records.map((record, index) => (
+        <ListItem
+          key={`${record.documentId ?? "record"}-${index}`}
+          disableGutters
+          secondaryAction={
+            onGetRecordById && (
+              <Tooltip
+                title={
+                  record.documentId
+                    ? translate("cswClient.viewer.record.getRecordByIdHint")
+                    : translate("cswClient.viewer.record.noIdentifier")
+                }
+              >
+                <span>
+                  <Button
+                    size="small"
+                    disabled={!record.documentId}
+                    onClick={() => onGetRecordById(record)}
+                  >
+                    {translate("cswClient.viewer.record.getRecordById")}
+                  </Button>
+                </span>
+              </Tooltip>
+            )
+          }
+        >
+          <ListItemText
+            primary={
+              record.title ?? translate("cswClient.viewer.record.noTitle")
+            }
+            secondary={
+              <>
+                {translate("cswClient.viewer.record.documentId")}:{" "}
+                {record.documentId ??
+                  translate("cswClient.viewer.record.noIdentifier")}
+                {" · "}
+                {translate("cswClient.viewer.record.type")}:{" "}
+                {record.type ?? translate("cswClient.viewer.unknown")}
+                {" · "}
+                {translate(PROFILE_LABELS[record.profile])}
+              </>
+            }
+          />
+        </ListItem>
+      ))}
+    </List>
+  );
+};
+
 const RecordsTab = ({
   model,
   positions,
@@ -208,89 +298,55 @@ const RecordsTab = ({
   const translate = useTranslate();
   switch (model.kind) {
     case "records": {
+      // a GetRecordById answer names no paging attributes at all, so the viewer
+      // says no catalogue number for it and offers no page to turn
+      if (model.responseElement === "GetRecordByIdResponse") {
+        return (
+          <RecordList
+            records={model.records}
+            onGetRecordById={onGetRecordById}
+          />
+        );
+      }
       const next = nextPositionOf(model);
+      const pageLabel = translate("cswClient.viewer.recordsPage", {
+        returned: model.paging.returned,
+        matched: model.paging.matched,
+      });
+      const nextLabel =
+        next === null
+          ? translate("cswClient.viewer.nextNone")
+          : translate("cswClient.viewer.nextPosition", { start: next });
       return (
         <Stack spacing={1}>
           <Typography variant="body2" color="text.secondary">
-            {translate("cswClient.viewer.recordsPage", {
-              returned: model.paging.returned,
-              matched: model.paging.matched,
-            })}
+            {pageLabel}
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            {next === null
-              ? translate("cswClient.viewer.nextNone")
-              : translate("cswClient.viewer.nextPosition", { start: next })}
+            {nextLabel}
           </Typography>
-          <List dense>
-            {model.records.map((record, index) => (
-              <ListItem
-                key={`${record.documentId ?? "record"}-${index}`}
-                disableGutters
-                secondaryAction={
-                  onGetRecordById && (
-                    <Tooltip
-                      title={
-                        record.documentId
-                          ? translate(
-                              "cswClient.viewer.record.getRecordByIdHint",
-                            )
-                          : translate("cswClient.viewer.record.noIdentifier")
-                      }
-                    >
-                      <span>
-                        <Button
-                          size="small"
-                          disabled={!record.documentId}
-                          onClick={() => onGetRecordById(record)}
-                        >
-                          {translate("cswClient.viewer.record.getRecordById")}
-                        </Button>
-                      </span>
-                    </Tooltip>
-                  )
-                }
-              >
-                <ListItemText
-                  primary={
-                    record.title ?? translate("cswClient.viewer.record.noTitle")
-                  }
-                  secondary={
-                    <>
-                      {translate("cswClient.viewer.record.documentId")}:{" "}
-                      {record.documentId ??
-                        translate("cswClient.viewer.record.noIdentifier")}
-                      {" · "}
-                      {translate("cswClient.viewer.record.type")}:{" "}
-                      {record.type ?? translate("cswClient.viewer.unknown")}
-                      {" · "}
-                      {translate(PROFILE_LABELS[record.profile])}
-                    </>
-                  }
-                />
-              </ListItem>
-            ))}
-          </List>
-          {model.responseElement === "GetRecordsResponse" && (
-            <Stack direction="row" spacing={1}>
-              <Button
-                size="small"
-                startIcon={<NavigateBeforeIcon />}
-                disabled={!canPage || positions.length <= 1}
-                onClick={onPrev}
-              >
-                {translate("cswClient.viewer.previous")}
-              </Button>
-              <Button
-                size="small"
-                endIcon={<NavigateNextIcon />}
-                disabled={!canPage || next === null}
-                onClick={onNext}
-              >
-                {translate("cswClient.viewer.next")}
-              </Button>
-            </Stack>
-          )}
+          <RecordList
+            records={model.records}
+            onGetRecordById={onGetRecordById}
+          />
+          <Stack direction="row" spacing={1}>
+            <Button
+              size="small"
+              startIcon={<NavigateBeforeIcon />}
+              disabled={!canPage || positions.length <= 1}
+              onClick={onPrev}
+            >
+              {translate("cswClient.viewer.previous")}
+            </Button>
+            <Button
+              size="small"
+              endIcon={<NavigateNextIcon />}
+              disabled={!canPage || next === null}
+              onClick={onNext}
+            >
+              {translate("cswClient.viewer.next")}
+            </Button>
+          </Stack>
         </Stack>
       );
     }
@@ -437,9 +493,10 @@ const CswResponseViewer = ({
     const url = URL.createObjectURL(blob);
     const link = window.document.createElement("a");
     link.href = url;
+    const extension = extensionFor(response.transport.contentType);
     link.download = truncated
-      ? "csw-response-incomplete.xml"
-      : "csw-response.xml";
+      ? `csw-response-incomplete.${extension}`
+      : `csw-response.${extension}`;
     window.document.body.appendChild(link);
     link.click();
     link.remove();

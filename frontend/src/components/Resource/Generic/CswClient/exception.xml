@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ows:ExceptionReport xmlns:ows="http://www.opengis.net/ogc" version="2.0.0" xml:lang="en">
+  <ows:Exception exceptionCode="OperationNotSupported" locator="GetRecords">
+    <ows:ExceptionText>Operation GetRecords is not supported by this catalogue.</ows:ExceptionText>
+  </ows:Exception>
+</ows:ExceptionReport>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ServiceExceptionReport version="1.2.1" xmlns="http://www.opengis.net/ogc" statusCode="NoApplicableCode">
+  <ServiceException code="InvalidParameterValue" locator="maxRecords">
+    The value of maxRecords is not accepted by this catalogue.
+  </ServiceException>
+</ServiceExceptionReport>

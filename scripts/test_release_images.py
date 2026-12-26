@@ -49,6 +49,8 @@ PROMOTION = ROOT / ".github" / "workflows" / "release-promotion.yml"
 COMPOSE = ROOT / "docker-compose.yml"
 BACKEND_DOCKERFILE = ROOT / "docker" / "backend" / "alpine.Dockerfile"
 NGINX_DOCKERFILE = ROOT / "docker" / "nginx" / "nginx.Dockerfile"
+SBOM_DOC = ROOT / "docs" / "source" / "development" / "release-sbom.rst"
+SBOM_DOCS_INDEX = ROOT / "docs" / "source" / "development" / "index.rst"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_steps  # noqa: E402  (same directory, same stdlib-only rule)
@@ -82,21 +84,33 @@ def code_only(text: str) -> str:
 
 
 class CheckRecorder:
-    """A check whose failure cannot abort the run, so a review sees every gap."""
+    """A check whose failure cannot abort the run, so a review sees every gap.
 
-    def __init__(self) -> None:
+    `quiet` is for the fixtures of `sbom_guard_selftests`: a fixture judges the
+    guard, it is not a check of the repository, so its own PASS and FAIL lines
+    would report a mutated workflow as if it were the real one.
+    """
+
+    def __init__(self, quiet: bool = False) -> None:
         self.failed = 0
         self.total = 0
+        self.failures: list = []
+        self.quiet = quiet
 
     def __call__(self, name: str, passed: bool, detail: str = "") -> None:
         self.total += 1
         if passed:
-            print(f"PASS  {name}")
+            self.log(f"PASS  {name}")
             return
         self.failed += 1
-        print(f"FAIL  {name}")
+        self.failures.append(name)
+        self.log(f"FAIL  {name}")
         if detail:
-            print(f"      {detail}")
+            self.log(f"      {detail}")
+
+    def log(self, line: str) -> None:
+        if not self.quiet:
+            print(line)
 
 
 check = CheckRecorder()
@@ -1004,6 +1018,604 @@ def handover_checks() -> None:
           "workflow_run" not in workflow and "workflow_dispatch: {}" not in workflow)
 
 
+# --------------------------------------------------------------------------
+# 9. release SBOMs (#1973)
+# --------------------------------------------------------------------------
+
+# Recognized maintained generators for the publishing contract; a generation
+# that runs none of them has not passed the tool decision of the doc page.
+SBOM_GENERATORS = ("syft", "sbom-tool", "cdxgen", "trivy")
+
+# A generator word is vocabulary, not a claim: `.github/workflows/vulnerability-
+# monitoring.yml` pins aquasec/trivy for SCANNING, so a tool name says nothing
+# about who publishes SBOMs. Activation is keyed on the pairing signal — the
+# `sbom:` settings and an SBOM predicate — and these words only drive the
+# pinning heuristic below (#1973 review, P3).
+GENERATOR_WORD = re.compile(r"\b(%s)\b" % "|".join(SBOM_GENERATORS), re.I)
+
+# What makes a line CLAIM an SBOM: the document formats and the attestation
+# predicate, never a tool name — a Trivy scan is not a claim, an unwired
+# "generate the SBOM" step is one. While generation is off no line of the
+# workflow may match this (#1973 review, P3).
+SBOM_CLAIM = re.compile(r"\bsbom\b|\bcdx\b|cyclonedx|spdx|predicate-type|predicate-path",
+                        re.I)
+
+# The predicate is what distinguishes an SBOM attestation from the SLSA
+# provenance attestation the build already signs. Requiring it unconditionally
+# is the point: `sbom: true` alone leaves the digest carrying provenance only,
+# while the page promises a CycloneDX/SPDX document to retrieve (review, P2).
+SBOM_PREDICATE = re.compile(
+    r"predicate-type:\s*\S*(?:cyclonedx|spdx)"
+    r"|predicate-path:\s*\S*(?:cyclonedx|spdx|\bsbom\b|\bcdx\b)", re.I)
+SUBJECT_DIGEST = "subject-digest: ${{ steps.push.outputs.digest }}"
+DIGEST_REFERENCE = re.compile(r"steps\.push\.outputs\.digest|sha256:[0-9a-f]{64}")
+
+# Every command that publishes an image NAME. The stable tag is written by the
+# one `publish` job of the promotion, behind the protected `release-stable`
+# environment, so a tag-writing pusher appearing in this workflow — a companion
+# SBOM job included — moves a published name outside that approval (review, P2).
+TAG_PUSHER = re.compile(
+    r"\bdocker\s+push\b"
+    r"|\boras\s+(?:push|cp|attach)\b|\bcrane\s+(?:cp|push)\b"
+    r"|\bskopeo\s+(?:copy|sync)\b", re.I)
+IMAGETOOLS_CREATE = re.compile(r"\bbuildx\s+imagetools\s+create\b", re.I)
+TAGGED_REFERENCE = re.compile(r"[\w.-]+/[\w./-]+:(?!sha256:)[\w][\w.-]*")
+TAG_FLAG = re.compile(r"(?:^|\s)(?:--tag|-t)(?:\s|=)")
+
+# The claim forms that state, un-negated, that a release carries an SBOM.
+# "no SBOM is published yet" is the honest sentence of #1973's current state and
+# stays (review, P1: the unfinished half may not be invisible outside the page).
+PUBLISHED_SBOM = re.compile(
+    r"(?<!no )\bsboms? (?:is|are|was|were|will be) published\b"
+    r"|\bpublished sboms?\b|\bsboms? published\b"
+    r"|\bpublish(?:es|ed|ing) (?:an? |the )?sbom\b", re.I)
+
+# The sibling of that half-truth: the issue recorded as finished while no digest
+# carries a document. A pull request titled `fix` and linked with a closing
+# keyword closes #1973 when it merges, and whoever audits the epic next reads a
+# closed security deliverable as coverage that exists (review, P1). "relate to
+# #1973" and "do not close" are the honest forms of the same sentence and stay.
+ISSUE_DELIVERED = re.compile(
+    r"\b(?:completes|closes|implements|fulfils|fulfills|resolves|fixes)\s+#1973\b"
+    r"|#1973\b[^.\n]{0,40}\b(?:is|was|has\s+been|now)\s+"
+    r"(?:complete|completed|delivered|done|implemented|shipped|merged|live)\b",
+    re.I)
+
+# GitHub's own closing keywords, applied to the head commit's subject — the line
+# GitHub obeys. The documentation scan above reaches every page an operator
+# reads, but the half of the record that closes an issue is written in commit
+# titles and pull request metadata, and a title of `fixes #1973` while no build
+# generates closes a security deliverable with no artifact behind it (#1973
+# review, P1). Deliberately narrow: the keyword has to sit directly in front of
+# the reference, so a conventional-commit type in front of a colon is not read as
+# a closing claim.
+CLOSING_KEYWORD = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#1973\b", re.I)
+
+# What the page owes instead of describing metadata it cannot read: the closing
+# decision named as the maintainer's, in the same breath as the keyword that
+# carries it (#1973 review, P1).
+CLOSING_HANDOFF = re.compile(
+    r"\bmaintainer\b[^.]{0,200}\b(?:closing|linking) keyword\b"
+    r"|\b(?:closing|linking) keyword\b[^.]{0,200}\bmaintainer\b", re.I)
+
+# The form that must not come back: a page that states which linking keyword or
+# change class the pull request carrying it uses. Title, commits and description
+# are human-owned metadata, no checkout can read them, and an unverified sentence
+# about them ships an untruth inside the deliverable it describes (#1973 reviews,
+# P1). The honest page hands that decision over instead of exercising it. The
+# class form deliberately ends at the closing markup: the page mentions the
+# classes it does not take, and only a sentence that claims one — "is a
+# ``docs(release)``" — is a statement about metadata nobody here can read.
+PR_LINK_CLAIM = re.compile(
+    r"\b(?:links?|linked|linking)\b[^.]{0,80}(?:``)?related to(?:``)?\b"
+    r"|\bis a\b[^.]{0,40}``(?:docs\(release\)|docs|fix)``", re.I)
+
+
+def head_commit_subject() -> str:
+    """The subject of the checked-out head commit, "" where there is no git.
+
+    Only the first line: that is the line whose closing keyword GitHub obeys, and
+    reading the whole body would let a quoted merge summary decide a check about
+    the change itself. A caller reports "" as not seen, never as passed.
+    """
+    try:
+        answer = subprocess.run(
+            ["git", "log", "-1", "--format=%s", "--no-show-signature"],
+            cwd=ROOT, capture_output=True, text=True, timeout=15)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    return answer.stdout.strip() if answer.returncode == 0 else ""
+
+
+def operator_docs() -> list:
+    """Every document an operator or auditor reads about a release, as
+    ``(label, text)``. The whole ``docs/source`` tree plus ``CHANGELOG.md``,
+    because the promotion quotes that file verbatim as a release's notes
+    (``.github/workflows/release-promotion.yml``), so a claim that a release
+    carries an SBOM is just as false in a release note as in a developer guide.
+    It is read, never written: ``CHANGELOG.md`` is release-please's output and
+    hand-editing it is forbidden.
+    """
+    source = ROOT / "docs" / "source"
+    paths = sorted(list(source.rglob("*.rst")) + list(source.rglob("*.md"))
+                   + [ROOT / "CHANGELOG.md"])
+    return [(str(p.relative_to(ROOT)), read(p))
+            for p in paths if p.is_file() and "_build" not in p.parts]
+
+
+def tag_writing_lines(code: str) -> list:
+    """The lines of a workflow that publish a name rather than address bytes."""
+    lines = []
+    for line in code.splitlines():
+        stripped = line.strip()
+        if TAG_PUSHER.search(stripped):
+            lines.append(stripped)
+        elif IMAGETOOLS_CREATE.search(stripped) and (
+                TAG_FLAG.search(stripped) or TAGGED_REFERENCE.search(stripped)):
+            lines.append(stripped)
+    return lines
+
+
+def sbom_checks(recorder=check, workflow_text: str | None = None,
+                page: str | None = None, docs: list | None = None,
+                commit_message: str | None = None) -> bool:
+    """The SBOM pairing of workflow and documentation (#1973, epic #1959).
+
+    The generating half of this feature lives in the protected workflow and
+    travels only through the trusted maintainer path. What this section pins is
+    the PAIRING: the page cannot claim an SBOM the workflow does not publish,
+    and a workflow patch cannot publish one while the page still carries its
+    pending notice. Today both builds state `sbom: false`, so the generating
+    contract runs as a loud skip — the honest-skip convention of
+    scripts/check_repo_tooling.sh — and activates as full assertions the moment
+    a build starts generating. `sbom_guard_selftests` runs that activated
+    branch against mutated fixtures, because nothing in the repository exercises
+    it today.
+
+    `workflow_text`, `page`, `docs` and `commit_message` are the fixture seam;
+    `recorder` lets a caller judge the guard without reporting a synthetic
+    workflow as the real one.
+    """
+    recorder.log("\n--- release SBOMs (#1973) ---")
+    text = read(WORKFLOW) if workflow_text is None else workflow_text
+    code = code_only(text)
+    blocks = {job: workflow_steps.job_block(text, job)
+              for job in ("build-backend", "build-frontend")}
+
+    settings = [line.strip() for line in code.splitlines()
+                if line.strip().startswith("sbom:")]
+    recorder("both builds state the SBOM setting explicitly and agree with each other",
+             len(settings) == 2 and len(set(settings)) == 1, str(settings))
+
+    # Activation is the pairing signal, not the tool vocabulary: a setting that
+    # is not `false`, or a step that attests an SBOM predicate.
+    generating = any(s != "sbom: false" for s in settings) or any(
+        SBOM_PREDICATE.search(line) for line in code.splitlines())
+
+    if page is None:
+        page = read(SBOM_DOC) if SBOM_DOC.is_file() else ""
+    recorder("the release SBOM page exists", bool(page), str(SBOM_DOC))
+    recorder("the page is reachable from the development toctree",
+             any(line.strip() == "release-sbom"
+                 for line in read(SBOM_DOCS_INDEX).splitlines()),
+             str(SBOM_DOC))
+    if not page:
+        return generating
+
+    lowered = page.lower()
+    # Line-wrapped prose must not decide a check, so the sentence-level rules
+    # read the page with its wrapping folded away.
+    flat = " ".join(page.split()).lower()
+    recorder("the page names both machine-readable interchange formats",
+             "cyclonedx" in lowered and "spdx" in lowered)
+    recorder("the page binds the SBOM to the digest and refuses the tag as an anchor",
+             "subject-digest" in lowered
+             and "by digest and never by tag" in lowered)
+    recorder("the page shows retrieval and verification with native tooling",
+             "gh attestation verify" in page and "gh attestation download" in page)
+    recorder("the page keeps embedded SBOM metadata below the file evidence",
+             "PEP 770" in page and "never overrules the files" in page)
+    recorder("the page states the SBOM never gates a release",
+             "never a release gate" in lowered)
+
+    # The contract that holds in BOTH states: no command of this workflow may
+    # write an image name. It is the release contract of versioned-images.rst,
+    # not an SBOM-only rule, so it is not waited on by activation.
+    pushers = tag_writing_lines(code)
+    recorder("no command of this workflow publishes an image name — one publisher only",
+             not pushers, str(pushers[:3]))
+
+    if not generating:
+        recorder.log("      SKIP  generating contract (no build generates yet; "
+                     "these checks activate with the sbom: setting or an SBOM "
+                     "predicate)")
+        recorder("while generation is off the page carries its pending notice",
+                 "not yet wired" in lowered and "sbom: false" in page)
+        # The scope of the change that owns this page, stated as far as a checkout
+        # can verify it: the page hands the closing decision to the maintainer who
+        # owns the pull request's metadata, and it does not describe that metadata
+        # as though it had read it. A sentence naming the keyword or the class the
+        # carrying pull request uses is unverifiable from here and false the
+        # moment the metadata differs from it, while a page that says nothing about
+        # the closing at all leaves the half-delivered issue honest nowhere but in
+        # its own prose (review, P1).
+        recorder("while generation is off the page hands the closing decision"
+                 " to a maintainer", bool(CLOSING_HANDOFF.search(flat)))
+        asserted = PR_LINK_CLAIM.search(flat)
+        recorder("while generation is off the page describes no pull request"
+                 " metadata it cannot read", not asserted,
+                 asserted.group(0) if asserted else "")
+        recorder("while generation is off the page lists what still stays open",
+                 "stays open" in flat and "#1971" in page)
+        claimed = [line.strip() for line in code.splitlines()
+                   if SBOM_CLAIM.search(line)
+                   and not line.strip().startswith("sbom:")]
+        recorder("no build names an SBOM document or predicate it does not produce",
+                 not claimed, str(claimed[:3]))
+        if docs is None:
+            docs = operator_docs()
+        ships = [f"{label}: {line.strip()}" for label, text in docs
+                 for line in text.splitlines() if PUBLISHED_SBOM.search(line)]
+        recorder("while generation is off no documentation or release note states"
+                 " that a release carries an SBOM", not ships, str(ships[:3]))
+        delivered = [f"{label}: {line.strip()}" for label, text in docs
+                     for line in text.splitlines() if ISSUE_DELIVERED.search(line)]
+        recorder("while generation is off no documentation or release note records"
+                 " #1973 as delivered", not delivered, str(delivered[:3]))
+        # The other half of the same record is not written in a file: the head
+        # commit's subject is the line GitHub turns into a closing keyword, so a
+        # title that hands the issue over while the artifact is missing closes a
+        # security deliverable of the epic on the strength of prose alone. Where
+        # the checkout has no git to ask, the check says so instead of passing.
+        if commit_message is None:
+            commit_message = head_commit_subject()
+        if commit_message:
+            titles = [line.strip() for line in commit_message.splitlines()
+                      if CLOSING_KEYWORD.search(line)]
+            recorder("while generation is off no commit title hands #1973 to a"
+                     " closing keyword", not titles, str(titles))
+        else:
+            recorder.log("      SKIP  commit title check (no head commit subject:"
+                         " this checkout has no git history to read)")
+        return False
+
+    # Activated contract: a build has started generating, so the whole pairing
+    # is enforced — the notice is gone, every document is a digest-bound SBOM
+    # predicate, nothing rebuilt on the way, and no second publisher.
+    recorder("the pending notice left in the same change that enabled generation",
+             "not yet wired" not in lowered)
+    native = any(re.fullmatch(r"sbom:\s*true", s) for s in settings)
+    for job, block in blocks.items():
+        # Unconditional, and not satisfiable by the provenance attestation that
+        # is already there: without a named predicate the digest carries no SBOM,
+        # however the document was produced (review, P2).
+        bound = bool(SBOM_PREDICATE.search(code_only(block))) and SUBJECT_DIGEST in block
+        recorder(f"{job} attests a CycloneDX/SPDX predicate bound to the digest it pushed",
+                 bound,
+                 [l.strip() for l in block.splitlines() if "predicate" in l.lower()])
+    recorder("the SBOM is of the pushed candidate, not of a rebuild",
+             all(block.count("uses: docker/build-push-action@") == 1
+                 and block.count("push: true") == 1
+                 and "steps.push.outputs.digest" in block
+                 for block in blocks.values())
+             and not re.search(r"docker\s+(?:buildx\s+)?build\b", code))
+    generator_lines = [line.strip() for line in code.splitlines()
+                       if GENERATOR_WORD.search(line)]
+    recorder("generation comes from a recognized maintained generator or BuildKit itself",
+             native or bool(generator_lines), str(settings))
+    # A generator line decides itself: an exact pin (@sha256:, @40-hex, @vX.Y.Z)
+    # is pinned, a mutable tag (`syft:latest`) is not, and a bare reference
+    # through `${{ env.X }}` is CI's to pin. Offline the guard forbids the
+    # mutable tag and demands the line name the digest it catalogs — an actual
+    # digest reference, not the word "digest", which a step name supplies too
+    # (review, P3).
+    mutable = re.compile(
+        r"(?:%s):(?![0-9a-f]{40,64}\b|sha256:|v?\d+\.\d+\.\d+)"
+        % "|".join(SBOM_GENERATORS))
+    unpinned = [line for line in generator_lines
+                if mutable.search(line) or not DIGEST_REFERENCE.search(line)]
+    recorder("every generator invocation is pinned exactly and names the digest",
+             not unpinned, str(unpinned))
+    return True
+
+
+# --------------------------------------------------------------------------
+# 9b. the SBOM guard, guarded (#1973 review)
+# --------------------------------------------------------------------------
+
+# Satisfies every page-level check of sbom_checks() and carries no pending
+# notice, so a fixture decides only about the workflow side.
+COMPLIANT_PAGE = """Release SBOMs
+=============
+
+CycloneDX and SPDX documents, attached with ``subject-digest`` and verified
+by digest and never by tag.
+
+.. code:: console
+
+    $ gh attestation verify "oci://ghcr.io/mrmap-community/mrmap-backend@${digest}"
+    $ gh attestation download "oci://ghcr.io/mrmap-community/mrmap-backend@${digest}"
+
+The PEP 770 documents a wheel carries are input data, and SBOM metadata
+never overrules the files. The SBOM is advisory evidence, never a release gate.
+"""
+
+# The step pair a compliant maintainer patch adds to BOTH build jobs, inserted
+# before the step that reports the digest, which is the one line both build jobs
+# share and each fixture therefore reaches in one replace().
+GENERATOR_STEP = """      - name: generate the SBOM of the pushed candidate
+        id: generate
+        run: |
+          syft packages "registry:${{ steps.plan.outputs.repository }}@${{ steps.push.outputs.digest }}" \\
+            --platform linux/amd64 -o cyclonedx-json=sbom.cdx.json
+          echo "sbom=sbom.cdx.json" >> "$GITHUB_OUTPUT"
+
+"""
+ATTEST_STEP = """      - name: attest the SBOM of the candidate
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.plan.outputs.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          predicate-type: https://cyclonedx.org/spec
+          predicate-path: ${{ steps.generate.outputs.sbom }}
+
+"""
+REPORT_STEP = "      - name: report the digest"
+
+# The same attestation for the BuildKit native path, where no generator step
+# produced the file: the predicate is bound to the pushed digest either way.
+ATTEST_NATIVE = ATTEST_STEP.replace("${{ steps.generate.outputs.sbom }}",
+                                    "./sbom.cdx.json")
+
+
+def companion_job(name: str, command: str) -> str:
+    """A third job that would publish something alongside the two builds."""
+    return f"""
+  {name}:
+    needs: [build-backend]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: publish it
+        run: |
+          set -euo pipefail
+          {command}
+"""
+
+
+# The page in the honest off state — pending notice and the closing decision
+# handed to a maintainer — so a documentation fixture decides only about the
+# claim it adds itself.
+PENDING_PAGE = COMPLIANT_PAGE + """
+**Status of this page.** Both builds state ``sbom: false``, so the publishing
+half of this contract is **not yet wired** and no document travels with a
+released digest.
+
+Before this pull request merges, a maintainer makes sure its description does not hand the issue to a closing keyword. #1973 stays open until a digest answers ``gh attestation download`` with a document, with #1971's inventory decision outstanding.
+"""
+
+# What the head commit's subject looks like while the artifact is missing: the
+# issue is cited, never handed to a keyword GitHub would obey. The commit-title
+# fixtures need it, and so does every fixture that is not about the title itself.
+CLEAN_TITLE = "docs(release): state the SBOM contract of a released digest"
+
+# What an honest neighbour page says about the same digest. The negated forms
+# are the state of the world, so the scan may not report them (#1973 review, P1).
+HONEST_DOC = """The candidate digest carries signed provenance only. As of #1973 the
+release publishes none, so no SBOM is published yet, and :ref:`release-sbom`
+holds the contract. #1973 stays open until a digest carries a document.
+"""
+
+
+def sbom_guard_selftests() -> None:
+    """The activated branch, exercised against mutated workflows (#1973 review).
+
+    No build generates today, so the generating contract is code that has never
+    run — and mutation testing of it showed it green-lighting exactly the two
+    violations it exists to prevent: a companion job that pushes a tag, and a
+    workflow whose only attestation on the candidate is provenance. A fixture
+    here is one such mutation plus the verdict the guard owes it.
+    """
+    print("\n--- the SBOM guard, against mutated workflows ---")
+    base = read(WORKFLOW)
+    # The compliant activated state: a pinned CLI generator plus a digest-bound
+    # SBOM predicate in both build jobs, with the notice gone.
+    compliant = base.replace(REPORT_STEP, GENERATOR_STEP + ATTEST_STEP + REPORT_STEP)
+    native_and_cli = compliant.replace("sbom: false", "sbom: true")
+    native_only = base.replace("sbom: false", "sbom: true")
+    native_attested = base.replace(
+        REPORT_STEP, ATTEST_NATIVE + REPORT_STEP).replace("sbom: false", "sbom: true")
+    unpinned_cli = compliant.replace(
+        REPORT_STEP,
+        """      - name: generate the SBOM with a mutable image tag
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \\
+            anchore/syft:latest packages \\
+            "registry:${{ steps.plan.outputs.repository }}@${{ steps.push.outputs.digest }}"
+
+""" + REPORT_STEP)
+    trivy_scan = base.replace(
+        REPORT_STEP,
+        """      - name: scan the candidate before promotion decides anything
+        run: |
+          set -euo pipefail
+          trivy image --severity HIGH --format json \\
+            "registry:${{ steps.plan.outputs.repository }}@${{ steps.push.outputs.digest }}"
+
+""" + REPORT_STEP)
+    named_digest = compliant.replace(
+        REPORT_STEP,
+        """      - name: syft catalogs the digest
+        run: |
+          set -euo pipefail
+          echo "the digest is the anchor"
+
+""" + REPORT_STEP)
+
+    fixtures = [
+        # label, workflow, page, activates, expected failing check substrings
+        ("a pinned generator plus a digest-bound predicate passes",
+         compliant, COMPLIANT_PAGE, True, []),
+        ("BuildKit native plus a predicate still passes (the switch is allowed)",
+         native_and_cli, COMPLIANT_PAGE, True, []),
+        ("BuildKit native with no generator step still needs the predicate bound",
+         native_attested, COMPLIANT_PAGE, True, []),
+        ("sbom: true alone attests provenance only, so it must go red",
+         native_only, COMPLIANT_PAGE, True,
+         ["attests a CycloneDX/SPDX predicate"]),
+        ("a companion SBOM job that runs `oras push` is a second publisher",
+         compliant + companion_job(
+             "publish-sbom",
+             "oras push ghcr.io/mrmap-community/mrmap-backend:sbom-$TAG ./sbom.cdx.json"),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("a companion job that runs `crane cp` onto :latest moves the stable tag",
+         compliant + companion_job(
+             "publish-sbom",
+             "crane cp ghcr.io/mrmap-community/mrmap-backend@" + DIGEST
+             + " ghcr.io/mrmap-community/mrmap-backend:latest"),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("a companion job that runs `skopeo copy` onto a version tag writes a name",
+         compliant + companion_job(
+             "publish-sbom",
+             "skopeo copy docker://ghcr.io/mrmap-community/mrmap-backend@" + DIGEST
+             + " docker://ghcr.io/mrmap-community/mrmap-backend:1.0.0-rc1"),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("a companion job that runs `docker push` is a second publisher",
+         compliant + companion_job(
+             "publish-sbom",
+             "docker push ghcr.io/mrmap-community/mrmap-backend:sbom-$TAG"),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("`imagetools create` naming a tag writes a name",
+         compliant + companion_job(
+             "publish-sbom",
+             "docker buildx imagetools create --tag "
+             "ghcr.io/mrmap-community/mrmap-backend:latest "
+             "ghcr.io/mrmap-community/mrmap-backend@" + DIGEST),
+         COMPLIANT_PAGE, True, ["publishes an image name"]),
+        ("`imagetools create` that names no tag writes no name",
+         compliant + companion_job(
+             "publish-sbom",
+             "docker buildx imagetools create --annotation idx:0=note=reviewed "
+             "ghcr.io/mrmap-community/mrmap-backend@" + DIGEST),
+         COMPLIANT_PAGE, True, []),
+        ("the notice may not survive the patch that starts generating",
+         compliant, None, True, ["pending notice left"]),
+        ("a Trivy scan of the digest is a scan, not a generation, and does not "
+         "activate the contract",
+         trivy_scan, None, False, []),
+        ("a generator line that only says the word digest does not name one",
+         named_digest, COMPLIANT_PAGE, True, ["pinned exactly and names the digest"]),
+        ("a generator pulled by a mutable tag is not an exact pin",
+         unpinned_cli, COMPLIANT_PAGE, True, ["pinned exactly and names the digest"]),
+    ]
+    for label, workflow_text, page, activates, expected in fixtures:
+        recorder = CheckRecorder(quiet=True)
+        generating = sbom_checks(recorder, workflow_text=workflow_text,
+                                 page=page, commit_message=CLEAN_TITLE)
+        # Every expected verdict must appear and nothing else may fail. A check
+        # reported per build job names both jobs, so it counts as one verdict.
+        missed = [needle for needle in expected
+                  if not any(needle in name for name in recorder.failures)]
+        extra = [name for name in recorder.failures
+                 if not any(needle in name for needle in expected)]
+        check(label,
+              generating == activates and not missed and not extra,
+              f"activates={generating} expected={expected} "
+              f"missed={missed} unexpected={extra}")
+
+    # The same for the documentation half: while no build generates, the record
+    # a reader trusts — any page of the docs, and CHANGELOG.md as the source of
+    # a release's notes — may not describe the deliverable as shipped. And the
+    # page may not describe what it cannot read. These fixtures are the
+    # mutations the reviews found unguarded: a page that closes the issue in
+    # prose, one that drops the maintainer's closing decision, and one that
+    # states the linking keyword or class of its own pull request.
+    doc_fixtures = [
+        # label, docs, page, expected failing check substrings
+        ("the honest off state of page and documentation stays green",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE, []),
+        ("a release note stating SBOMs are published goes red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC),
+          ("CHANGELOG.md", "### Features\n\n"
+           "* SBOMs are published for every released candidate image.\n")],
+         PENDING_PAGE, ["states that a release carries an SBOM"]),
+        ("a page stating an image publishes an SBOM goes red",
+         [("docs/source/admin-guide/images.rst",
+           "Each released image publishes an SBOM bound to its digest.\n")],
+         PENDING_PAGE, ["states that a release carries an SBOM"]),
+        ("a page that closes #1973 in prose goes red",
+         [("docs/source/development/release-promotion.rst",
+           "The documentation change closes #1973 for the epic.\n")],
+         PENDING_PAGE, ["records #1973 as delivered"]),
+        ("a page reporting #1973 as delivered goes red",
+         [("docs/source/development/versioned-images.rst",
+           "As of this release #1973 is delivered: candidates carry the"
+           " documents.\n")],
+         PENDING_PAGE, ["records #1973 as delivered"]),
+        ("a page that drops the maintainer's closing decision goes red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE.replace(
+             "a maintainer makes sure its description does not hand the issue"
+             " to a closing keyword", "the epic continues"),
+         ["hands the closing decision"]),
+        ("a page stating which linking keyword its own pull request uses goes"
+         " red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE + "\\nThe pull request links the issue with ``Related"
+         " to``, never with a closing keyword.\\n",
+         ["describes no pull request metadata"]),
+        ("a page claiming a change class for itself goes red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE + "\\nUnder commit classification this is a"
+         " ``docs(release)`` change, not a ``fix``.\\n",
+         ["describes no pull request metadata"]),
+        ("a page that drops its open-criteria list goes red",
+         [("docs/source/development/versioned-images.rst", HONEST_DOC)],
+         PENDING_PAGE.replace("#1973 stays open until a digest answers",
+                              "a digest answers"),
+         ["lists what still stays open"]),
+    ]
+    for label, docs, page, expected in doc_fixtures:
+        recorder = CheckRecorder(quiet=True)
+        sbom_checks(recorder, workflow_text=base, page=page, docs=docs,
+                    commit_message=CLEAN_TITLE)
+        missed = [needle for needle in expected
+                  if not any(needle in name for name in recorder.failures)]
+        extra = [name for name in recorder.failures
+                 if not any(needle in name for needle in expected)]
+        check(label, not missed and not extra,
+              f"expected={expected} missed={missed} unexpected={extra}")
+
+    # The half of the record that closes an issue is not in a file at all: the
+    # head commit's subject is the line GitHub turns into a closing keyword. It
+    # is decided like everything else here — by a fixture that mutates it — and
+    # a title that only cites the issue must stay green, so the guard cannot
+    # become a convention check on commit messages (#1973 review, P1).
+    title_fixtures = [
+        ("a commit title that hands #1973 to a closing keyword goes red",
+         "fix: address #1973 and closes #1973 in the docs",
+         ["hands #1973 to a closing keyword"]),
+        ("a commit title that fixes the issue by number goes red",
+         "Fixes #1973", ["hands #1973 to a closing keyword"]),
+        ("a commit title that only cites the issue stays green",
+         CLEAN_TITLE, []),
+    ]
+    for label, title, expected in title_fixtures:
+        recorder = CheckRecorder(quiet=True)
+        sbom_checks(recorder, workflow_text=base, page=PENDING_PAGE,
+                    docs=[("docs/source/development/versioned-images.rst",
+                           HONEST_DOC)], commit_message=title)
+        missed = [needle for needle in expected
+                  if not any(needle in name for name in recorder.failures)]
+        extra = [name for name in recorder.failures
+                 if not any(needle in name for needle in expected)]
+        check(label, not missed and not extra,
+              f"expected={expected} missed={missed} unexpected={extra}")
+
+
 def main() -> int:
     if not WORKFLOW.is_file():
         print(f"FAIL  {WORKFLOW} does not exist")
@@ -1017,6 +1629,8 @@ def main() -> int:
     alpine_package_checks()
     override_checks()
     handover_checks()
+    sbom_checks()
+    sbom_guard_selftests()
     print(f"\n{'FAILED' if check.failed else 'OK'} "
           f"({check.total - check.failed}/{check.total} checks passed)")
     return 1 if check.failed else 0

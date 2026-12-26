@@ -161,6 +161,12 @@ revision label the verifier checks against the candidate SHA.
 On a reusable call, the signing workflow and the reviewed source can be at
 different commits.
 
+The same signature path is the one an SBOM would travel on: a bill of materials
+is attached as a signed attestation to the candidate digest, never to a tag. As
+of #1973 both builds state ``sbom: false`` and sign nothing but SLSA provenance,
+so no SBOM is published yet; :ref:`release-sbom` holds the contract and the
+retrieval path for when that setting changes.
+
 The revision label is not git-derived. The exact-SHA checkout deliberately
 detaches HEAD, and metadata-action's ``git`` context inspects the tree for a
 ref and fails with "Cannot infer ref from detached HEAD" — which is how both

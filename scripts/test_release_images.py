@@ -1030,12 +1030,23 @@ def handover_checks() -> None:
 # that runs none of them has not passed the tool decision of the doc page.
 SBOM_GENERATORS = ("syft", "sbom-tool", "cdxgen", "trivy")
 
-# A generator word is vocabulary, not a claim: `.github/workflows/vulnerability-
+# A grype run catalogs the artifact too but is not one of the generators the doc
+# page's tool decision recognizes, so it names the surface the identity and pinning
+# rules judge without ever satisfying the requirement that a recognized generator
+# produced the document.
+SBOM_TOOLS = SBOM_GENERATORS + ("grype",)
+
+# A tool word is vocabulary, not a claim: `.github/workflows/vulnerability-
 # monitoring.yml` pins aquasec/trivy for SCANNING, so a tool name says nothing
 # about who publishes SBOMs. Activation is keyed on the pairing signal — the
 # `sbom:` settings and an SBOM predicate — and these words only drive the
 # pinning heuristic below (#1973 review, P3).
 GENERATOR_WORD = re.compile(r"\b(%s)\b" % "|".join(SBOM_GENERATORS), re.I)
+
+# Everything that points a tool at the artifact, generator or not: what gets
+# pulled has to be pinned exactly whatever names it, while only a recognized
+# generator satisfies the tool decision of the doc page.
+TOOL_WORD = re.compile(r"\b(?:%s)\b" % "|".join(SBOM_TOOLS), re.I)
 
 # What makes a line CLAIM an SBOM: the document formats and the attestation
 # predicate, never a tool name — a Trivy scan is not a claim, an unwired
@@ -1053,6 +1064,57 @@ SBOM_PREDICATE = re.compile(
     r"|predicate-path:\s*\S*(?:cyclonedx|spdx|\bsbom\b|\bcdx\b)", re.I)
 SUBJECT_DIGEST = "subject-digest: ${{ steps.push.outputs.digest }}"
 DIGEST_REFERENCE = re.compile(r"steps\.push\.outputs\.digest|sha256:[0-9a-f]{64}")
+
+# --- identity, not tokens (#1973 review, P2) ------------------------------------
+# Verifying that the right WORDS appear let two mutations through: a generator
+# pointed at `dir:/src/backend`, which catalogs the build directory rather than the
+# bytes that were pushed, and a frontend attestation whose `subject-name` named the
+# BACKEND repository. Both read as a compliant SBOM step while binding nothing to
+# the released artifact. So the artifact a job's SBOM work points at is checked to
+# BE the image that job's own plan decided, addressed by digest.
+SBOM_SURFACE = re.compile(
+    r"\b(?:%s)\b|\bsubject-name:" % "|".join(SBOM_TOOLS), re.I)
+
+# Lines naming the TOOL rather than the artifact — a generator image is pinned by
+# the pinning rule below, it is not the artifact an SBOM is about.
+TOOL_LINE = re.compile(r"^\s*(?:-\s+)?(?:uses|image|id|name):", re.I)
+
+# The line that PULLS the tool, narrower than the one above: its job is the pin, so
+# it is not also asked to name the artifact — the invocation does that.
+PULL_LINE = re.compile(r"^\s*(?:-\s+)?(?:uses|image)\s*:", re.I)
+
+# An artifact address as a tool is handed one: a registry path — or the template
+# standing in for one — followed by a digest, a template standing in for a digest,
+# or a tag. The tag branch exists so a tag is SEEN and rejected.
+ARTIFACT_ADDRESS = re.compile(
+    r"(?P<repo>\$\{\{[^}]*\}\}|[A-Za-z0-9][A-Za-z0-9._\-]*(?:/[A-Za-z0-9._\-]+)+)"
+    r"(?:@(?P<digest>sha256:[0-9a-f]{64}|[0-9a-f]{40}|\$\{\{[^}]*\}\})"
+    r"|:(?!sha256:)(?P<tag>[A-Za-z0-9._\-]+))")
+
+# A target that is no registry artifact at all: a build directory or a local OCI
+# layout describes bytes somebody else assembled, which is what "generated from the
+# final bytes, by digest" of the contract page refuses.
+DIRECTORY_TARGET = re.compile(r"\b(?:dir|oci|fs|file):[^\s\"']+", re.I)
+
+# The image name one build job's own plan step decides, in either form the release
+# workflow and its fixtures use: a literal handed to $GITHUB_OUTPUT, or a registry
+# composed with the job's REPOSITORY_NAME.
+PLAN_REPOSITORY = re.compile(r"""repository\s*=\s*["']?([^\s"']+)""")
+REPOSITORY_NAME = re.compile(r"""REPOSITORY_NAME\s*[:=]\s*["']?([A-Za-z0-9._\-/]+)""")
+# Whole values to the end of the line: an address is often a `${{ ... }}` template,
+# which has spaces in it and would be cut off by a token-wise match.
+SUBJECT_NAME = re.compile(r"^\s*subject-name:\s*(.+?)\s*$", re.M)
+SUBJECT_DIGEST_VALUE = re.compile(r"^\s*subject-digest:\s*(.+?)\s*$", re.M)
+
+# An exact pin is the only thing that says WHICH bytes: a digest or a version
+# behind `@` — or behind `:`, the form a container reference uses. A floating tag
+# or no reference at all is a pull the registry decides (#1973 review, P3).
+EXACT_PIN = re.compile(
+    r"(?:@|:)(?:sha256:[0-9a-f]{64}|[0-9a-f]{40,64}|v?\d+\.\d+(?:\.\d+)?)$", re.I)
+
+# What the guard cannot pin offline: a reference the runner resolves from a
+# repository or environment variable, which CI's own pinning is accountable for.
+VARIABLE_REFERENCE = re.compile(r"\$\{\{\s*(?:env|vars)\s*\.", re.I)
 
 # Every command that publishes an image NAME. The stable tag is written by the
 # one `publish` job of the promotion, behind the protected `release-stable`
@@ -1096,6 +1158,15 @@ ISSUE_DELIVERED = re.compile(
 CLOSING_KEYWORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#1973\b", re.I)
 
+# A merge summary is not a title anybody authored. GitHub's own is `Merge pull
+# request #N from <branch>`, this repository's integration merge reads `merge:
+# resolve #1973 against develop`, and `merge` is not one of the commit types
+# scripts/pr_classify permits — so a summary of that shape QUOTES a handoff while
+# judging it as though it were one. The line the check is about is the title of
+# the change, which a squash or rebase landing commit keeps and a merge ref only
+# inherits (#1973 review, P1).
+MERGE_SUMMARY = re.compile(r"^(?:merge|automerge)\b", re.I)
+
 # What the page owes instead of describing metadata it cannot read: the closing
 # decision named as the maintainer's, in the same breath as the keyword that
 # carries it (#1973 review, P1).
@@ -1116,20 +1187,41 @@ PR_LINK_CLAIM = re.compile(
     r"|\bis a\b[^.]{0,40}``(?:docs\(release\)|docs|fix)``", re.I)
 
 
-def head_commit_subject() -> str:
-    """The subject of the checked-out head commit, "" where there is no git.
+# How far back the authored titles of a change are read. A squash or rebase
+# landing commit is one title; a merge that kept its commits is that title plus
+# the few below it. Far enough back to see the change, near enough to stay on it.
+COMMIT_HISTORY = 5
 
-    Only the first line: that is the line whose closing keyword GitHub obeys, and
-    reading the whole body would let a quoted merge summary decide a check about
-    the change itself. A caller reports "" as not seen, never as passed.
+
+def change_commit_subjects() -> list:
+    """The authored commit subjects this checkout shows, newest first.
+
+    The subject is the line GitHub turns into a closing keyword, so it is the line
+    whose keyword closes #1973 — but the record of a change is written in the titles
+    anybody authored, and a merge ref only inherits them. `--no-merges` is git's own
+    answer to that; the wording filter is what does the same job where a history was
+    pruned, because a merge whose parents were dropped is no longer a merge to git,
+    only a summary that reads like one (#1973 review, P1). Only first lines: reading
+    a body would let quoted prose decide a check about the change. A caller reports
+    the empty list as not seen, never as passed.
     """
-    try:
-        answer = subprocess.run(
-            ["git", "log", "-1", "--format=%s", "--no-show-signature"],
-            cwd=ROOT, capture_output=True, text=True, timeout=15)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
-    return answer.stdout.strip() if answer.returncode == 0 else ""
+    def log(*args) -> list:
+        try:
+            answer = subprocess.run(
+                ["git", "log", "--format=%s", "--no-show-signature", *args],
+                cwd=ROOT, capture_output=True, text=True, timeout=15)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return []
+        return ([s.strip() for s in answer.stdout.splitlines() if s.strip()]
+                if answer.returncode == 0 else [])
+
+    authored = [s for s in log("--no-merges", "-n", str(COMMIT_HISTORY))
+                if not MERGE_SUMMARY.match(s)]
+    if authored:
+        return authored
+    # Nothing authored is readable — the head is a merge summary alone, which
+    # belongs to whoever merged and says nothing about the change it carried.
+    return [s for s in log("-n", "1") if not MERGE_SUMMARY.match(s)]
 
 
 def operator_docs() -> list:
@@ -1159,6 +1251,94 @@ def tag_writing_lines(code: str) -> list:
                 TAG_FLAG.search(stripped) or TAGGED_REFERENCE.search(stripped)):
             lines.append(stripped)
     return lines
+
+
+def plan_repository(block: str) -> str:
+    """The image name a build job names as its own, "" where it names none.
+
+    Either form the release workflow and its fixtures use counts: the literal a
+    plan step hands to `$GITHUB_OUTPUT`, or the `REPOSITORY_NAME` the job is
+    configured with, which is what its plan composes the address from.
+    """
+    decided = PLAN_REPOSITORY.search(block)
+    if decided and "$" not in decided.group(1):
+        return decided.group(1).rsplit("/", 1)[-1]
+    named = REPOSITORY_NAME.search(block)
+    return named.group(1).rsplit("/", 1)[-1] if named else ""
+
+
+def logical_lines(text: str) -> list:
+    """The lines of a script with a backslash continuation folded into one.
+
+    A command its author wrapped over three lines is one command to the shell, so a
+    pull and the artifact it names can sit on different physical lines: judging the
+    pin without folding would read `docker run --rm -v sock sock \\` as a command that
+    pulls nothing (#1973 review, P3).
+    """
+    folded = []
+    pending = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.endswith("\\"):
+            pending += line[:-1].strip() + " "
+            continue
+        folded.append((pending + line).strip())
+        pending = ""
+    if pending.strip():
+        folded.append(pending.strip())
+    return folded
+
+
+def pulled_images(line: str) -> list:
+    """The pulls in a line that decide WHICH bytes of a tool run, not the words naming it.
+
+    A pull is a reference the runner resolves: the value of an `image:` or `uses:`,
+    or the image operand of a `docker run`. A bare command name inside a `run: |`
+    script is not a pull — the step that runs it already pinned the tool by pulling
+    it as an image or action, so counting the command again would call the compliant
+    way to use a generator image unpinned (#1973 review, P3).
+    """
+    named = re.search(r"\b(?:uses|image)\s*:\s*(.+?)\s*$", line)
+    if named:
+        value = named.group(1).split(" #")[0].strip().strip("\"'")
+        return [value] if value else []
+    run = re.search(r"\bdocker\s+run\b(.*)", line)
+    if run:
+        # The image is docker run's first argument that is neither an option nor
+        # the value of one — and a `${{ ... }}` is one argument, spaces and all.
+        takes_value = {"-e", "--env", "--entrypoint", "--platform", "--user",
+                       "-v", "--volume", "--network", "--pull"}
+        args = re.findall(r"\$\{\{[^}]*\}\}|[^\s]+", run.group(1))
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg.startswith("-"):
+                index += 2 if "=" not in arg and arg in takes_value else 1
+                continue
+            return [arg]
+    return []
+
+
+def sbom_surface_lines(block: str) -> list:
+    """The lines of a job that point a tool at the artifact its SBOM work is about."""
+    return [line for line in logical_lines(code_only(block))
+            if SBOM_SURFACE.search(line) and not TOOL_LINE.match(line)]
+
+
+def names_own_image(address: str, repository: str) -> bool:
+    """Whether an address is this job's own image — not another's, not a directory.
+
+    Takes the repository part of an address or a whole `subject-name` value; the
+    reference behind it is not this question. The plan output names the repository
+    by construction; a literal is compared on its last path component, which is
+    what the plan's `REPOSITORY_NAME` fixes. Any other template in the repository
+    position names something this guard cannot identify, so it is not taken for the
+    job's image.
+    """
+    repo = re.split(r"[@:]", address, maxsplit=1)[0]
+    if "${{" in repo:
+        return "steps.plan.outputs.repository" in repo
+    return bool(repository) and repo.rsplit("/", 1)[-1] == repository
 
 
 def sbom_checks(recorder=check, workflow_text: str | None = None,
@@ -1267,21 +1447,30 @@ def sbom_checks(recorder=check, workflow_text: str | None = None,
                      for line in text.splitlines() if ISSUE_DELIVERED.search(line)]
         recorder("while generation is off no documentation or release note records"
                  " #1973 as delivered", not delivered, str(delivered[:3]))
-        # The other half of the same record is not written in a file: the head
-        # commit's subject is the line GitHub turns into a closing keyword, so a
-        # title that hands the issue over while the artifact is missing closes a
-        # security deliverable of the epic on the strength of prose alone. Where
-        # the checkout has no git to ask, the check says so instead of passing.
+        # The other half of the same record is not written in a file: a commit
+        # title is the line GitHub turns into a closing keyword, so a title that
+        # hands the issue over while the artifact is missing closes a security
+        # deliverable of the epic on the strength of prose alone. The authored
+        # titles are judged, never a merge summary: the landing commit keeps the
+        # title of the change, the merge ref only inherits it, and a summary whose
+        # own wording quotes a handoff is the integrator's sentence (#1973 review,
+        # P1). Where the checkout has no git to ask, the check says so instead of
+        # passing.
         if commit_message is None:
-            commit_message = head_commit_subject()
-        if commit_message:
-            titles = [line.strip() for line in commit_message.splitlines()
-                      if CLOSING_KEYWORD.search(line)]
+            subjects = change_commit_subjects()
+        elif isinstance(commit_message, str):
+            subjects = [commit_message]
+        else:
+            subjects = list(commit_message)
+        authored = [s for s in subjects if not MERGE_SUMMARY.match(s)]
+        if authored:
+            titles = [s for s in authored if CLOSING_KEYWORD.search(s)]
             recorder("while generation is off no commit title hands #1973 to a"
                      " closing keyword", not titles, str(titles))
         else:
-            recorder.log("      SKIP  commit title check (no head commit subject:"
-                         " this checkout has no git history to read)")
+            recorder.log("      SKIP  commit title check (no authored commit subject"
+                         " to read: no git history here, or only a merge summary,"
+                         " which is not the change's title)")
         return False
 
     # Activated contract: a build has started generating, so the whole pairing
@@ -1298,29 +1487,67 @@ def sbom_checks(recorder=check, workflow_text: str | None = None,
         recorder(f"{job} attests a CycloneDX/SPDX predicate bound to the digest it pushed",
                  bound,
                  [l.strip() for l in block.splitlines() if "predicate" in l.lower()])
+        # The identity of the artifact, not the vocabulary about it (review, P2).
+        # Everything the job's SBOM work points at has to be the image its own plan
+        # named, by digest, and the same digest the attestation binds.
+        own = plan_repository(block)
+        surface = sbom_surface_lines(block)
+        found = [mo for line in surface for mo in ARTIFACT_ADDRESS.finditer(line)]
+        # An address naming the tool is the generator's own image, which the pinning
+        # rule below judges — it is not the artifact an SBOM is about.
+        artifacts = [mo for mo in found if not TOOL_WORD.search(mo.group(0))]
+        directories = [m.group(0) for line in surface
+                       for m in DIRECTORY_TARGET.finditer(line)]
+        recorder(f"{job} points its SBOM work at a pushed artifact, never a"
+                 " directory", not directories, str(directories[:3]))
+        tagged = [mo.group(0) for mo in artifacts if mo.group("tag")]
+        recorder(f"{job} addresses its SBOM artifact by digest, never by a tag",
+                 not tagged, str(tagged[:3]))
+        foreign = [mo.group(0) for mo in artifacts
+                   if not names_own_image(mo.group("repo"), own)]
+        recorder(f"{job}'s SBOM artifact is the image its own plan names",
+                 bool(own) and not foreign,
+                 f"of {own or 'no repository its plan decides'}: {str(foreign[:3])}")
+        attested = SUBJECT_DIGEST_VALUE.search(block)
+        binds = attested.group(1).strip().strip('"').strip("'") if attested else ""
+        about = [v for v in (s.strip().strip('"').strip("'")
+                             for s in SUBJECT_NAME.findall(block))
+                 if v and not names_own_image(v, own)]
+        recorder(f"{job} attests about the image it builds", bool(own) and not about,
+                 f"{str(about[:3])} is not {own or 'a planned image'}")
+        drifting = [mo.group(0) for mo in artifacts
+                    if mo.group("digest") and binds and mo.group("digest") != binds]
+        recorder(f"{job} catalogs and attests the digest it pushed",
+                 not drifting, str(drifting[:3]))
     recorder("the SBOM is of the pushed candidate, not of a rebuild",
              all(block.count("uses: docker/build-push-action@") == 1
                  and block.count("push: true") == 1
                  and "steps.push.outputs.digest" in block
                  for block in blocks.values())
              and not re.search(r"docker\s+(?:buildx\s+)?build\b", code))
-    generator_lines = [line.strip() for line in code.splitlines()
+    generator_lines = [line for line in logical_lines(code)
                        if GENERATOR_WORD.search(line)]
     recorder("generation comes from a recognized maintained generator or BuildKit itself",
              native or bool(generator_lines), str(settings))
-    # A generator line decides itself: an exact pin (@sha256:, @40-hex, @vX.Y.Z)
-    # is pinned, a mutable tag (`syft:latest`) is not, and a bare reference
-    # through `${{ env.X }}` is CI's to pin. Offline the guard forbids the
-    # mutable tag and demands the line name the digest it catalogs — an actual
-    # digest reference, not the word "digest", which a step name supplies too
-    # (review, P3).
-    mutable = re.compile(
-        r"(?:%s):(?![0-9a-f]{40,64}\b|sha256:|v?\d+\.\d+\.\d+)"
-        % "|".join(SBOM_GENERATORS))
-    unpinned = [line for line in generator_lines
-                if mutable.search(line) or not DIGEST_REFERENCE.search(line)]
+    # Pinning is judged where a tool is PULLED — the value of `uses:` or `image:`,
+    # the image operand of `docker run`. There, anything but an exact pin
+    # (`@sha256:`, `@40-hex`, `@vX.Y.Z`, or the same forms behind `:`) is a floating
+    # pull: a mutable tag, or no reference at all, which is the registry's `latest`
+    # with nothing even naming it (#1973 review, P3). A command name inside a
+    # `run:` block is not a pull, so the compliant way to run a generator image
+    # stays readable, and a reference the runner resolves — `${{ env.X }}`,
+    # `${{ vars.X }}` — is left to CI's own pinning. Where the tool is handed the
+    # artifact instead, the line has to name the digest it catalogs: an actual
+    # digest reference, not the word "digest", which a step name supplies too.
+    tool_lines = [line for line in logical_lines(code) if TOOL_WORD.search(line)]
+    unpinned = [f"{line} -> pulls {token}"
+                for line in tool_lines
+                for token in pulled_images(line)
+                if not EXACT_PIN.search(token) and not VARIABLE_REFERENCE.search(token)]
+    unaddressed = [line for line in tool_lines
+                   if not PULL_LINE.match(line) and not DIGEST_REFERENCE.search(line)]
     recorder("every generator invocation is pinned exactly and names the digest",
-             not unpinned, str(unpinned))
+             not unpinned and not unaddressed, str((unpinned + unaddressed)[:3]))
     return True
 
 
@@ -1457,6 +1684,64 @@ def sbom_guard_selftests() -> None:
           echo "the digest is the anchor"
 
 """ + REPORT_STEP)
+    # The identity mutations a vocabulary check cannot see (#1973 review, P2): a
+    # generator pointed at the source tree or at a tag, at the release's other
+    # image, and an attestation bound to a digest nobody pushed.
+    dir_scan = base.replace(
+        REPORT_STEP,
+        GENERATOR_STEP.replace(
+            'packages "registry:${{ steps.plan.outputs.repository }}@'
+            '${{ steps.push.outputs.digest }}"',
+            'packages "dir:/src/backend"')
+        + ATTEST_STEP + REPORT_STEP)
+    foreign_attestation = compliant.replace(
+        "subject-name: ${{ steps.plan.outputs.repository }}",
+        "subject-name: ghcr.io/mrmap-community/mrmap-backend")
+    tagged_scan = compliant.replace(
+        'syft packages "registry:${{ steps.plan.outputs.repository }}@'
+        '${{ steps.push.outputs.digest }}"',
+        'syft packages "registry:${{ steps.plan.outputs.repository }}@'
+        '${{ steps.push.outputs.digest }}" '
+        'ghcr.io/mrmap-community/mrmap-frontend:candidate')
+    plan_output_by_tag = compliant.replace(
+        'syft packages "registry:${{ steps.plan.outputs.repository }}@'
+        '${{ steps.push.outputs.digest }}"',
+        'syft packages "registry:${{ steps.plan.outputs.repository }}:candidate"')
+    wrong_digest = compliant.replace(
+        '@${{ steps.push.outputs.digest }}"', '@' + OTHER_DIGEST + '"')
+    # A generator image the registry chooses (#1973 review, P3), and the three
+    # references that say which bytes: a digest, an exact version, or one the
+    # runner resolves out of CI's own configuration.
+    unpinned_image = compliant.replace(
+        REPORT_STEP,
+        """      - name: generate the SBOM in the generator's own image
+        image: anchore/syft
+        run: |
+          syft packages "registry:${{ steps.plan.outputs.repository }}@${{ steps.push.outputs.digest }}" -o cyclonedx-json=sbom.cdx.json
+          echo "sbom=sbom.cdx.json" >> "$GITHUB_OUTPUT"
+
+""" + REPORT_STEP)
+    digest_pinned_image = unpinned_image.replace(
+        "image: anchore/syft\n", "image: anchore/syft@" + DIGEST + "\n")
+    version_pinned_image = unpinned_image.replace(
+        "image: anchore/syft\n", "image: anchore/syft:v1.16.0\n")
+    variable_pinned_image = unpinned_image.replace(
+        "image: anchore/syft\n",
+        "image: anchore/syft@${{ env.SBOM_TOOL_DIGEST }}\n")
+    # The same pull the way a step that cannot use `image:` writes it: `docker run`,
+    # wrapped over three lines so the image sits behind a continuation.
+    run_untagged = compliant.replace(
+        REPORT_STEP,
+        """      - name: generate the SBOM in the generator's own image
+        run: |
+          docker run --rm \\
+            -v /var/run/docker.sock:/var/run/docker.sock \\
+            anchore/syft packages "registry:${{ steps.plan.outputs.repository }}@${{ steps.push.outputs.digest }}" -o cyclonedx-json=sbom.cdx.json
+          echo "sbom=sbom.cdx.json" >> "$GITHUB_OUTPUT"
+
+""" + REPORT_STEP)
+    run_pinned = run_untagged.replace("anchore/syft packages",
+                                      "anchore/syft:v1.16.0 packages")
 
     fixtures = [
         # label, workflow, page, activates, expected failing check substrings
@@ -1513,6 +1798,39 @@ def sbom_guard_selftests() -> None:
          named_digest, COMPLIANT_PAGE, True, ["pinned exactly and names the digest"]),
         ("a generator pulled by a mutable tag is not an exact pin",
          unpinned_cli, COMPLIANT_PAGE, True, ["pinned exactly and names the digest"]),
+        ("a generator image with no reference at all is a pull the registry decides",
+         unpinned_image, COMPLIANT_PAGE, True,
+         ["pinned exactly and names the digest"]),
+        ("a generator image pulled by digest is pinned",
+         digest_pinned_image, COMPLIANT_PAGE, True, []),
+        ("a generator image pulled by an exact version is pinned",
+         version_pinned_image, COMPLIANT_PAGE, True, []),
+        ("a generator image the runner resolves from CI's own configuration is CI's"
+         " to pin",
+         variable_pinned_image, COMPLIANT_PAGE, True, []),
+        ("a docker run of a generator image with no reference at all is a pull the"
+         " registry decides, however the command is wrapped",
+         run_untagged, COMPLIANT_PAGE, True,
+         ["pinned exactly and names the digest"]),
+        ("a docker run of a generator image by an exact version is pinned",
+         run_pinned, COMPLIANT_PAGE, True, []),
+        ("a generator pointed at the source tree catalogs no pushed artifact",
+         dir_scan, COMPLIANT_PAGE, True,
+         ["never a directory", "names the digest"]),
+        ("an attestation about the release's other image binds nothing",
+         foreign_attestation, COMPLIANT_PAGE, True,
+         ["attests about the image it builds"]),
+        ("a generator that also catalogs another image by a tag is neither exact"
+         " nor about its own build",
+         tagged_scan, COMPLIANT_PAGE, True,
+         ["never by a tag", "its own plan names"]),
+        ("a generator that catalogs a different digest than the one attested is"
+         " bound to nothing",
+         wrong_digest, COMPLIANT_PAGE, True,
+         ["catalogs and attests the digest"]),
+        ("the plan output behind a tag is still an artifact addressed by a tag",
+         plan_output_by_tag, COMPLIANT_PAGE, True,
+         ["never by a tag", "pinned exactly and names the digest"]),
     ]
     for label, workflow_text, page, activates, expected in fixtures:
         recorder = CheckRecorder(quiet=True)
@@ -1606,6 +1924,20 @@ def sbom_guard_selftests() -> None:
          "Fixes #1973", ["hands #1973 to a closing keyword"]),
         ("a commit title that only cites the issue stays green",
          CLEAN_TITLE, []),
+        # The line GitHub turns into a keyword is the landing commit's, but the
+        # record of the change is every title anybody authored: a merge summary
+        # that quotes a handoff is the integrator's sentence, while an authored
+        # title underneath it is the change's own (#1973 review, P1).
+        ("a merge summary quoting a handoff is not the change's title",
+         ["merge: resolve #1973 against develop"], []),
+        ("a merge summary does not hide the authored title that hands #1973 over",
+         ["merge: resolve #1973 against develop",
+          "fix(release): attest the SBOM, closes #1973"],
+         ["hands #1973 to a closing keyword"]),
+        ("a merge summary over an authored title that only cites the issue stays"
+         " green",
+         ["merge: pull request #1973 from lgz/mrmap/1973",
+          "fix(release): attest the SBOM of the pushed digest"], []),
     ]
     for label, title, expected in title_fixtures:
         recorder = CheckRecorder(quiet=True)

@@ -5,6 +5,7 @@ from registry.views import historical as historical_views
 from registry.views import mapcontext as mapcontext_views
 from registry.views import metadata as metadata_views
 from registry.views import monitoring as monitoring_views
+from registry.views import ows_import as ows_import_views
 from registry.views import scheduling as scheduling_views
 from registry.views import security as security_views
 from registry.views import service as service_views
@@ -409,6 +410,13 @@ urlpatterns = router.urls + [
         route=r'monitoring/probe-results/<str:probe_result_type>/<int:pk>/response',
         view=monitoring_views.ProbeResponseContentView.as_view(),
         name='probe-result-response'
+    ),
+    # the transient OWS Context of one external ATOM feed; plain JSON in both
+    # directions, nothing of it is persisted (#1891)
+    path(
+        route=r'ows-context-imports/atom',
+        view=ows_import_views.AtomFeedImportView.as_view(),
+        name='atom-feed-import'
     ),
     path(
         route=r'statistical/webmapservices',

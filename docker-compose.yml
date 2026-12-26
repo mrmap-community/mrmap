@@ -799,7 +799,15 @@ services:
     networks:
       - mrmap-internal
   flower:
-    image: mher/flower:2.2
+    # Derivative of mher/flower:2.2: docker/flower/Dockerfile upgrades the
+    # Alpine package set the tag was built with, whose busybox still carries
+    # CVE-2026-124747 (fixed in 1.38.0-r12) and no newer upstream tag exists
+    # to move to. Like backend, frontend and postgis this is "build from a
+    # checkout"; the deployment builds it, and the daily monitoring scans the
+    # same build as its develop-wrapper-flower target.
+    build:
+      context: ./docker/flower
+    image: mrmap-flower:2.2-w1
     restart: unless-stopped
     # #1473: the instance only answers an authenticated client since the
     # redis service got `--requirepass`, so the broker URL of the UI carries

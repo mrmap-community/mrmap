@@ -90,14 +90,14 @@ export default defineConfig({
       // it also runs on a runner where the stack is absent.
       name: 'contract',
       testDir: './specs',
-      testMatch: /(selector|step)-contract\.spec\.ts|accessibility-gate\.spec\.ts/,
+      testMatch: /(selector|step|worker-waiter)-contract\.spec\.ts|accessibility-gate\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] }
     },
     {
       name: 'chromium',
       // the contract specs are the project above — with their own browser and
       // without the login state they do not need
-      testIgnore: /(selector|step)-contract\.spec\.ts|accessibility-gate\.spec\.ts/,
+      testIgnore: /(selector|step|worker-waiter)-contract\.spec\.ts|accessibility-gate\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], storageState: '.output/state.json' },
       dependencies: ['setup']
     }

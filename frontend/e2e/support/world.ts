@@ -28,6 +28,14 @@ export type CreatedRecord = { readonly resource: string; readonly id: string; re
 
 export class E2EWorld {
   readonly responses: RecordedResponse[] = [];
+  /**
+   * A read of the background-process API which answered 4xx/5xx and was retried
+   * away by the bounded waiter (#1693 review, P3). A poll is an observation and
+   * so never joins `responses`, whose read exclusion is deliberate — but an
+   * error the retry hid is still an answer the scenario saw, so the waiter
+   * feeds it here and `expectNoRejectedApiCalls` reads both logs.
+   */
+  readonly pollRejections: RecordedResponse[] = [];
   readonly created: { resource: string; ids: string[] }[] = [];
   private readonly latest = new Map<string, CreatedRecord>();
   lastAsyncObservation?: unknown;
@@ -54,6 +62,19 @@ export class E2EWorld {
 
   resetResponses() {
     this.responses.length = 0;
+    this.pollRejections.length = 0;
+  }
+
+  /**
+   * The mutation a When step performs over the request context (#1693). The
+   * page's network never sees an `APIRequestContext` call — it is not browser
+   * traffic — so the layer which performs the action records its answer, and a
+   * Then can assert the observable HTTP result of the scenario's own call from
+   * the one response log. Reads are deliberately not recorded: polling the API
+   * is an observation, not an action of the scenario.
+   */
+  recordAction(method: string, url: string, status: number) {
+    this.responses.push({ url, method, status, headers: {} });
   }
 
   /** The screen the browser is on, for the message of a list assertion. */
@@ -143,6 +164,33 @@ export class E2EWorld {
     this.tokens.set(role, token);
   }
 
+  /**
+   * The job the scenario queued through a When step (#1693). The When records
+   * the correlation (process type, related id, the process ids that already
+   * existed *before* the POST); the matching Then waits on exactly that job —
+   * never on "the newest process of that type", which could be a leftover of a
+   * previous scenario. Kept apart from `created`, which drives the record
+   * read-back of dataset tables.
+   */
+  queued?: { processType: string; relatedId: string; knownJobIds: string[] };
+
+  rememberQueuedJob(processType: string, relatedId: string, knownJobIds: string[]) {
+    this.queued = { processType, relatedId, knownJobIds };
+  }
+
+  /** The queued job a Then waits for; a missing entry names the mistake loudly. */
+  queuedJob(processType: string) {
+    if (!this.queued)
+      throw new Error(
+        `no ${processType} job was queued in this scenario — run the "I queue the <type> job for the record named <name>" When first`,
+      );
+    if (this.queued.processType !== processType)
+      throw new Error(
+        `the scenario queued a "${this.queued.processType}" job, not a "${processType}" one — a Then asserts on the job its When queued`,
+      );
+    return this.queued;
+  }
+
   /** A client authenticated with the remembered machine token of a role (#835). */
   async asRole(role: string) {
     const token = this.tokens.get(role);
@@ -154,8 +202,24 @@ export class E2EWorld {
     return this.responses.filter((entry) => pattern.test(entry.url));
   }
 
+  /**
+   * A read the bounded waiter retried away after it was refused (#1693 review,
+   * P3). Only the waiter's read path calls this, and only for an answer which
+   * is not the tolerated absence of a row.
+   */
+  recordPollRejection(method: string, url: string, status: number) {
+    this.pollRejections.push({ url, method, status, headers: {} });
+  }
+
+  /**
+   * The Then "every API call of the scenario is answered below 400". Both logs
+   * count: the page's traffic and the scenario's own mutations (`responses`),
+   * and the polls the waiter retried away (`pollRejections`) — a 500 which the
+   * retry hid is still an answer the scenario saw, and a green run must not
+   * claim more of the wire than it actually observed.
+   */
   expectNoRejectedApiCalls() {
-    const rejected = this.responses.filter((entry) => entry.status >= 400);
+    const rejected = [...this.responses, ...this.pollRejections].filter((entry) => entry.status >= 400);
     expect(
       rejected.map((entry) => `${entry.method} ${entry.url} -> ${entry.status}`),
       "no API call of the scenario answered 4xx/5xx"

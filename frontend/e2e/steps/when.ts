@@ -6,6 +6,7 @@ import { fieldTableRows } from "../support/dataTable";
 import { resolveFormValue } from "../support/formValues";
 import { resolveNamedValue } from "../support/namedValues";
 import { SCREENS, SCREEN_NAMES, collectionOf, resourceScreen, screenPath, writableScreen } from "../support/paths";
+import { PROCESS_TYPES, queueJob, isProcessType } from "../support/waiters";
 import type { E2EWorld } from "../support/world";
 
 // The When category of the step grammar (#1688). Exactly one action per step,
@@ -131,6 +132,17 @@ When("I call the endpoint {string} with {word}", async ({ world }, path, method)
   world.resetResponses();
   const response = await world.request.fetch(path, { method: method.toUpperCase(), headers: { Accept: "application/vnd.api+json" } });
   expect(response.status(), `${method.toUpperCase()} ${path}`).toBeLessThan(400);
+});
+
+When("I queue the {word} job for the record named {string}", async ({ world }, processType, name) => {
+  // The one mutation which starts background work (#1693): the step queues the
+  // job over the API — the queueing itself is not what a UI test observes — and
+  // records the correlation the matching Then waits on. The record is addressed
+  // by its name through the API, never by a fixture constant in the step.
+  if (!isProcessType(processType))
+    throw new Error(`unknown process type "${processType}" — known: ${PROCESS_TYPES.join(", ")}`);
+  const queued = await queueJob(world, processType, resolveNamedValue(name));
+  world.rememberQueuedJob(processType, queued.relatedId, queued.knownJobIds);
 });
 
 When("I log out", async ({ world }) => {

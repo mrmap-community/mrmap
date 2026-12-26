@@ -258,6 +258,9 @@ route nor a selector.
      - ``When I create a record of keyword with values:`` and
        ``When I submit the create form of keyword`` of
        ``record-crud.feature``
+   * - When-async
+     - ``When I queue the {word} job for the record named {string}``
+     - ``When I queue the update job for the record named "{seed.wms.title}"``
    * - Then-outcome
      - ``Then I should see {string}``;
        ``Then the list answers with rows``;
@@ -276,9 +279,12 @@ route nor a selector.
    * - Then-async
      - ``Then every API call of the scenario is answered below 400``;
        ``Then a {word} request matching {string} is answered below 400``;
-       ``Then the {word} background process reaches {word}``
-     - ``Then every API call of the scenario is answered below 400`` -
-       the background-process step is #1693's
+       ``Then a {word} request matching {string} is answered with {int}``;
+       ``Then the {word} background process reaches {state}``
+     - ``Then every API call of the scenario is answered below 400``;
+       the wait and the answer check are written by
+       ``async-processing.feature`` (#1693), where ``{state}`` is the
+       observable vocabulary of ``notify/enums.py``
    * - Then-never
      - ``Then I should not see {string}``;
        ``Then the {string} action of the record {string} of {word} is missing``;

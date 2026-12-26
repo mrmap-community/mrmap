@@ -31,7 +31,6 @@ from registry.models.service import (CatalogueService,
                                      WebFeatureServiceOperationUrl,
                                      WebMapService, WebMapServiceOperationUrl)
 from registry.models.update import WebMapServiceUpdateSetting
-from registry.ows_lib.wms.wms import build_preview_url
 from registry.querys.alerts import SERVICE_KIND_OF
 from registry.querys.explorer import (HARVEST_COUNT_ATTRIBUTES,
                                       harvest_counts_requested)
@@ -46,13 +45,11 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.fields import (BooleanField, ChoiceField, DateTimeField,
                                    IntegerField, SerializerMethodField,
                                    URLField)
-from rest_framework.reverse import reverse
 from rest_framework_gis.fields import GeometryField
 from rest_framework_json_api.relations import (
     ResourceRelatedField, SerializerMethodResourceRelatedField)
 from rest_framework_json_api.serializers import (HyperlinkedIdentityField,
                                                  ModelSerializer)
-from rest_framework_json_api.utils import undo_format_field_name
 
 
 #: the read-only answer of the stored owner of #733, one text for the three
@@ -697,11 +694,6 @@ class WebMapServiceListSerializer(
         many=True,
         read_only=True,
     )
-    preview_url = SerializerMethodField(
-        label=_("preview url"),
-        help_text=_("the url to the preview image of the service."),
-        read_only=True,
-    )
     # the stored owner of #733, answered read-only: the relation is decided
     # at creation by the create serializer's validation and is not writable
     # through the update of a service
@@ -729,49 +721,9 @@ class WebMapServiceListSerializer(
         model = WebMapService
         fields = "__all__"
 
-    def get_fields(self):
-        # constructing the preview url reads and parses the whole stored
-        # capabilities document per row, so the field follows the opt-in rule
-        # of the explorer attributes: a request which narrows this resource
-        # type with a sparse fieldset gets it only when it names it, and a
-        # list which doesn't show a preview never pays for one. Without a
-        # request - the schema build - or without a fieldset for this type -
-        # the detail screens - the field is answered as always.
-        fields = super().get_fields()
-        request = self.context.get('request')
-        if request is None:
-            return fields
-        requested = request.query_params.get(f'fields[{self.Meta.model.__name__}]')
-        if requested is None:
-            return fields
-        names = {undo_format_field_name(name.strip()) for name in requested.split(',')}
-        if 'preview_url' not in names:
-            fields.pop('preview_url', None)
-        return fields
-
     def get_xml_backup_file_secured(self, instance):
         request = self.context.get("request")
         return instance.get_secured_capabilities_url(request=request)
-
-    @extend_schema_field({"type": "string", "format": "uri"})
-    def get_preview_url(self, instance) -> str | None:
-        # The preview image is asked by the details of a service and by the details
-        # panel beside the list of the services, so both serializers answer it. It is
-        # read from the stored capabilities only: a preview never needs more than the
-        # document the registry holds, and since #1044 the read of Service.capabilities
-        # answers that stored document or raises - a service whose file is gone from
-        # the storage simply has no preview here. A json:api request which doesn't name
-        # the attribute in its sparse fieldset never constructs it, so a list which
-        # doesn't show a preview doesn't pay for it. Which documents describe no
-        # preview is the decision of build_preview_url, which builds each stored
-        # document once per process (#2296).
-        if not instance.xml_backup_file:
-            return None
-        try:
-            capabilities = instance.xml_backup
-        except FileNotFoundError:
-            return None
-        return build_preview_url(capabilities)
 
 
 class WebMapServiceSerializer(
@@ -1054,13 +1006,6 @@ class WebFeatureServiceSerializer(
     url = HyperlinkedIdentityField(
         view_name="registry:wfs-detail",
     )
-    preview_url = SerializerMethodField(
-        label=_("preview image"), read_only=True)
-
-    @extend_schema_field({"type": "string", "format": "uri"})
-    def get_preview_url(self, instance) -> str | None:
-        return reverse("registry:wfs-preview-image", kwargs={"pk": instance.pk},
-                       request=self.context.get("request"))
 
     featuretypes = ResourceRelatedField(
         queryset=FeatureType.objects,

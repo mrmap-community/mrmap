@@ -1713,6 +1713,7 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     preview: "Vorschau von %{title}",
     previewLoading: "Dienstvorschau wird geladen",
     previewUnavailable: "Vorschau nicht verfügbar",
+    previewNotAdvertised: "Dieser Dienst bietet keine Operation an, die der Browser darstellen kann.",
     openMapViewer: "Kartenbetrachter öffnen",
     openSecuredMapViewer: "Gesicherten Kartenbetrachter öffnen",
     mapViewerOfElement: "Öffnet den Kartenbetrachter des Diensts, dem dieses Element gehört, mit diesem Element aktiviert auf der Karte.",

@@ -152,6 +152,35 @@ export const activateElement =
   };
 
 /**
+ * The activation of a whole service: every layer or feature type which the appended document
+ * advertises is drawn, which is what the card of the service itself shows. No element record is
+ * named, so the area of interest is the one stored for the service, falling back to what the
+ * document advertises for its first resource and finally to the world.
+ */
+export const activateService =
+  (capabilitiesHref?: string, service?: RaRecord) =>
+  (context: OWSContext, treeId: number): OWSContext => {
+    const resources = context.features.filter(
+      (feature) => ofTree(feature, treeId) && isResource(feature),
+    );
+    resources.forEach((feature) => {
+      feature.properties.active = true;
+      feature.properties.offerings?.forEach((offering) =>
+        offering.operations?.forEach((operation) => {
+          operation.active = true;
+        }),
+      );
+    });
+    // the same rule as the activation of one element: operations at their upstream origin are
+    // asked anonymously, the session of the browser belongs to this origin alone
+    if (capabilitiesHref !== undefined) {
+      dropUnassignedAuthentication(context, treeId, capabilitiesHref);
+    }
+    context.bbox = coverageExtent(service) ?? advertisedExtent(resources[0]);
+    return context;
+  };
+
+/**
  * Why the elements of an appended document cannot be rendered here, empty when they can. An
  * offering which is not WMS or WFS, an operation offered as POST, a feature type without a GeoJSON
  * answer or without a WGS 84 crs all answer a reason the caller shows instead of an empty map.

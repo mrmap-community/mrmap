@@ -578,12 +578,20 @@ def _post_request(preset):
                       data=preset["post"].encode("utf-8"))
 
 
+def _param_value(params, name):
+    """The value of a parameter whatever spelling its name has. The whitelist
+    of registry/ows_lib/request/ogc_request.py matches names case-insensitively
+    and stores each one under the spelling of its own entry, so the spelling a
+    name arrives in is no request contract and no assertion."""
+    return next(
+        (value for key, value in params.items()
+         if key.lower() == name.lower()), None)
+
+
 def _emitted_param(request, name):
     """The value of an emitted parameter, the parameter names of the KVP
     binding compared the case-insensitive way the endpoint reads them."""
-    return next(
-        (value for key, value in request.params.items()
-         if key.lower() == name.lower()), None)
+    return _param_value(request.params, name)
 
 
 def _kvp_value(request, label):
@@ -599,11 +607,11 @@ def _kvp_value(request, label):
     if label == "ids":
         return request.requested_entities
     if label == "type_name":
-        return params.get("TypeName")
+        return _param_value(params, "TypeName")
     if label == "output_format":
-        return params.get("outputFormat")
+        return _param_value(params, "outputFormat")
     if label == "schema_language":
-        return params.get("schemaLanguage")
+        return _param_value(params, "schemaLanguage")
     key = {
         "type_names": "typeNames",
         "output_schema": "outputSchema",
@@ -612,7 +620,7 @@ def _kvp_value(request, label):
         "max_records": "maxRecords",
         "start_position": "startPosition",
     }[label]
-    return params.get(key)
+    return _param_value(params, key)
 
 
 POST_ATTRS = {
@@ -683,11 +691,14 @@ class CswPresetKvpBindingTests(SimpleTestCase):
         for preset in PRESETS:
             with self.subTest(preset=preset["id"]):
                 params = _kvp_request(preset).ogc_query_params
+                # the whitelist answers a parameter under the spelling of its own
+                # entry, which is its internal decision, not the presets'
+                analyzed = {key.lower(): value for key, value in params.items()}
                 for key, value in preset.get("kvp_analysis", {}).items():
-                    self.assertEqual(params.get(key), value,
+                    self.assertEqual(analyzed.get(key.lower()), value,
                                      f"{key} of the {preset['id']} KVP url")
                 for key in preset.get("kvp_absent", []):
-                    self.assertNotIn(key, params,
+                    self.assertNotIn(key.lower(), analyzed,
                                      f"{key} of the {preset['id']} KVP url")
 
 

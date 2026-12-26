@@ -447,7 +447,7 @@ class OGCRequest(Request):
         """
         if not self._ogc_query_params:
             query_keys = ["SERVICE", "REQUEST", "LAYERS", "BBOX", "VERSION", "FORMAT",
-                          "SRS", "CRS", "SRSNAME", "WIDTH", "HEIGHT",
+                          "OUTPUTFORMAT", "SRS", "CRS", "SRSNAME", "WIDTH", "HEIGHT",
                           "TRANSPARENT", "EXCEPTIONS", "BGCOLOR", "TIME", "ELEVATION",
                           "QUERY_LAYERS", "INFO_FORMAT", "FEATURE_COUNT", "I", "J",
                           "NAMESPACE", "resultType", "requestId", "TypeName", "outputFormat",
@@ -579,7 +579,7 @@ class OGCRequest(Request):
             type_names=self.requested_entities,
             filter_xml=filter_element,
             srs_name=self.ogc_query_params.get("SRSNAME", None),
-            output_format=self.ogc_query_params.get("outputFormat", None),
+            output_format=self.ogc_query_params.get("OUTPUTFORMAT", None),
             # an empty COUNT or startIndex is no number to page with and is left
             # out of the document, which #1154 keeps in the query parameters now;
             # _int_param reads such an empty value as no paging at all

@@ -331,6 +331,15 @@ findings to one LOW (verified with the workflow's pinned Trivy); the
 ``vuln-expires`` marker in the Dockerfile retires the replacement once
 upstream ships a fixed build.
 
+The second patch in the same Dockerfile covers the other class the monitoring
+distinguishes: apk packages whose fixed build already sits in the alpine
+repository while the upstream image still ships the vulnerable one. The
+krb5-libs patch of issue #2037 (17 HIGH findings on ``1.22.2-r1``) is that
+case - ``RUN apk upgrade --no-cache krb5-libs`` takes the repository build
+under a ``vuln-expires`` marker, dropped once upstream ships an image with
+the fixed package. ``scripts/test_postgis_wrapper.py`` pins the contract
+between the Compose service and these patches offline.
+
 ``docker/pgadmin/Dockerfile`` is the second derivative: it rebuilds the
 ``krb5-libs`` apk package of ``dpage/pgadmin4:9.20``, whose 1.22.2-r1 carries
 the open HIGH CVE class (#2225, CVE-2026-40355 and 16 more) that the
@@ -352,9 +361,10 @@ mrmap-<service>:<version>-w<N>`` tag names a local build no registry
 resolves, so no bot can bump it. Moving a wrapper base is therefore a one-PR
 two-file change - the Dockerfile ``FROM`` plus the Compose tag (and the
 service's ``# Derivative of <upstream>:<version>`` comment).
-``scripts/test_pgadmin_wrapper.py`` keeps the pgadmin copies in lockstep, so a
-bump PR that moves only the Dockerfile stays red until the human step in this
-paragraph is taken.
+``scripts/test_pgadmin_wrapper.py`` keeps the pgadmin copies in lockstep and
+``scripts/test_postgis_wrapper.py`` pins postgis's base/tag pair, so a bump PR
+that moves only a Dockerfile stays red until the human step in this paragraph
+is taken.
 
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

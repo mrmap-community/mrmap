@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The answer of a catalogue which does implement the optional GetDomain
+     operation: DomainValues names the property, the parameterType of the
+     request is echoed as its subtype, and the values are plain characters.
+     docs/csw-client.md makes this document the happy path of a feature the
+     standard does not require - the refusal of the very same request is
+     exception_operation_not_supported.xml. -->
+<csw:GetDomainResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.opengis.net/cat/csw/2.0.2 http://schemas.opengis.net/csw/2.0.2/CSW-discovery.xsd">
+    <csw:DomainValues type="csw:Record">
+        <csw:PropertyName>type</csw:PropertyName>
+        <csw:ListOfValues>
+            <csw:Value>dataset</csw:Value>
+            <csw:Value>series</csw:Value>
+            <csw:Value>non-geographic dataset</csw:Value>
+        </csw:ListOfValues>
+    </csw:DomainValues>
+</csw:GetDomainResponse>

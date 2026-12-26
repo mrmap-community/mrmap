@@ -236,17 +236,45 @@ class WebMapServiceClient(OgcClient):
     def _preview_extent_size(self, crs, bbox):
         """The extent's size in the axis order the preview answers with."""
         dx, dy = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        if self.service_version == "1.3.0" and crs not in {"CRS:27", "CRS:83", CRS_84}:
-            try:
-                authority, code = get_epsg_srid(crs)
-                if not authority or not authority.isalnum() or type(code) is not int:
-                    raise ValueError(f"Cannot determine preview axis order for '{crs}'")
-                # Pass an authority/code to local GDAL, never a potentially remote URL.
-                if SpatialReference(srs_input=f"{authority}:{code}").is_yx_order:
-                    dx, dy = dy, dx
-            except GDALException:
-                raise ValueError(f"Cannot determine preview axis order for '{crs}'") from None
+        if self.is_yx_order(crs):
+            dx, dy = dy, dx
         return dx, dy
+
+    def is_yx_order(self, crs: str) -> bool:
+        """Whether this service answers the given CRS in lat/lon axis order.
+
+        Only 1.3.0 follows the CRS definition's axis order; the ``CRS:`` codes
+        are excluded because the authority's name is not a proj code and GDAL
+        does not resolve them reliably.
+        """
+        if self.service_version != "1.3.0" or crs in {"CRS:27", "CRS:83", CRS_84}:
+            return False
+        try:
+            authority, code = get_epsg_srid(crs)
+            if not authority or not authority.isalnum() or type(code) is not int:
+                raise ValueError(f"Cannot determine axis order for '{crs}'")
+            # Pass an authority/code to local GDAL, never a potentially remote URL.
+            return SpatialReference(srs_input=f"{authority}:{code}").is_yx_order
+        except GDALException:
+            raise ValueError(f"Cannot determine axis order for '{crs}'") from None
+
+    def advertised_get_map_formats(self) -> set:
+        """The response formats the capabilities advertise for GetMap."""
+        formats = self._capabilities_etree.findall(
+            "{*}Capability/{*}Request/{*}GetMap/{*}Format")
+        return {(value.text or "").strip() for value in formats} - {""}
+
+    def advertised_crs_names(self) -> set:
+        """The coordinate reference systems this service accepts for GetMap.
+
+        The request section is authoritative; the layer elements are scanned
+        additionally because servers often advertise the systems per layer.
+        """
+        names = {(value.text or "").strip() for value in self._capabilities_etree.findall(
+            f"{{*}}Capability/{{*}}Request/{{*}}GetMap/{{*}}{self.crs_qp}")} - {""}
+        names |= {(value.text or "").strip() for value in self._capabilities_etree.findall(
+            f"{{*}}Capability/{{*}}Layer//{{*}}{self.crs_qp}")} - {""}
+        return names
 
     @staticmethod
     def _apply_fixed_dimensions(fixed_width, fixed_height, result_width,
@@ -260,8 +288,7 @@ class WebMapServiceClient(OgcClient):
         return result_width, result_height
 
     def _get_preview_format(self):
-        formats = self._capabilities_etree.findall("{*}Capability/{*}Request/{*}GetMap/{*}Format")
-        advertised = {(value.text or "").strip() for value in formats}
+        advertised = self.advertised_get_map_formats()
         for value in ("image/png", "image/jpeg"):
             if value in advertised:
                 return value

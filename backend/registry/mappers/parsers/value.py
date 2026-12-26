@@ -235,7 +235,14 @@ def _parse_bounding_polygon(mapper, element):
             _, srid = get_epsg_srid(srs_name)
         else:
             srid = 4326  # default srs
-        geometries.append(GEOSGeometry(geo_input=geometry.wkt, srid=srid))
+        # OGR reads a gml:MultiSurface as a MultiPolygon, which the collection
+        # below only takes plain Polygon members of
+        members = (
+            [member for member in geometry if isinstance(member, Polygon)]
+            if isinstance(geometry, MultiPolygon)
+            else [geometry])
+        geometries.extend(
+            GEOSGeometry(geo_input=member.wkt, srid=srid) for member in members)
     return MultiPolygon(geometries)
 
 

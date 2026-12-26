@@ -177,7 +177,7 @@ class MapContextDefaultSerializer(
         return instance
 
     def get_ogc_mapcontext_url(self, instance):
-        return reverse('ows-context-detail', args=[instance.pk])
+        return reverse('ows-context-identifier-detail', args=[instance.identifier])
 
 
 class MapContextIncludeSerializer(

@@ -1,6 +1,4 @@
-import type { FeatureCollection } from "geojson";
-
-import { type PropsWithChildren } from "react";
+import type { PropsWithChildren } from "react";
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +8,7 @@ import PreviewMap from "./PreviewMap";
 const state = vi.hoisted(() => ({
   fit: vi.fn(),
   click: undefined as (() => void) | undefined,
-  image: vi.fn(),
+  rectangles: [] as { bounds: number[]; color: string }[],
 }));
 vi.mock("react-admin", () => ({ useTranslate: () => (key: string) => key }));
 vi.mock("../../../../MapContainer/ResizeAbleMapContainer", () => ({
@@ -20,76 +18,69 @@ vi.mock("react-leaflet", () => ({
   MapContainer: ({ children }: PropsWithChildren) => <div>{children}</div>,
   useMap: () => ({
     fitBounds: state.fit,
-    getBounds: () => ({
-      getWest: () => 0,
-      getEast: () => 4,
-      getSouth: () => 0,
-      getNorth: () => 8,
-    }),
-    getSize: () => ({ x: 600, y: 400 }),
   }),
-  useMapEvents: () => ({}),
-  ImageOverlay: (props: object) => {
-    state.image(props);
-    return null;
-  },
-  Rectangle: () => <span>metadata extent</span>,
-  GeoJSON: ({
-    data,
-    onEachFeature,
+  Rectangle: ({
+    bounds,
+    pathOptions,
+    eventHandlers,
   }: {
-    data: FeatureCollection;
-    onEachFeature: (feature: object, layer: object) => void;
+    bounds: number[][];
+    pathOptions: { color: string };
+    eventHandlers: { click: () => void };
   }) => {
-    data.features.forEach((feature) =>
-      onEachFeature(feature, {
-        on: (event: string, callback: () => void) => {
-          if (event === "click") state.click = callback;
-        },
-      }),
-    );
-    return <button onClick={() => state.click?.()}>Select feature</button>;
+    state.rectangles.push({
+      bounds: bounds[0] as number[],
+      color: pathOptions.color,
+    });
+    state.click = eventHandlers.click;
+    return <span>metadata extent</span>;
   },
 }));
 beforeEach(() => {
   vi.clearAllMocks();
   state.click = undefined;
+  state.rectangles = [];
 });
-describe("preview geometry and viewport", () => {
+describe("preview geometry", () => {
   it("fits the selected metadata extent and labels current-page coverage", () => {
     render(
       <PreviewMap
         records={[{ identifier: "r", extent: [0, -2, 4, 0], previews: [] }]}
+        selectedRecord={0}
         extent={[0, -2, 4, 0]}
-        onViewport={() => {}}
       />,
     );
     expect(state.fit).toHaveBeenCalled();
     expect(screen.getByText("livePreview.coverage")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "livePreview.zoom" }));
-    expect(state.fit.mock.calls.length).toBeGreaterThan(1);
+    expect(state.rectangles[0]?.color).toBe("#c14400");
   });
-  it("keeps missing extents usable and safely displays feature attributes as text", () => {
+  it("selects the record of a clicked rectangle", () => {
+    const onSelectRecord = vi.fn();
     render(
       <PreviewMap
-        onViewport={() => {}}
-        features={{
-          type: "FeatureCollection",
-          features: [
-            {
-              type: "Feature",
-              properties: { unsafe: "<img src=x onerror=alert(1)>" },
-              geometry: { type: "Point", coordinates: [0, 0] },
-            },
-          ],
-        }}
+        records={[
+          { identifier: "a", extent: [0, -2, 4, 0], previews: [] },
+          { identifier: "b", extent: [4, 0, 8, 2], previews: [] },
+        ]}
+        selectedRecord={1}
+        onSelectRecord={onSelectRecord}
+        extent={[4, 0, 8, 2]}
       />,
     );
+    expect(state.rectangles[1]?.color).toBe("#c14400");
+    state.click?.();
+    expect(onSelectRecord).toHaveBeenCalled();
+  });
+  it("grows the map on demand and shrinks it again", () => {
+    render(<PreviewMap records={[]} extent={[0, -2, 4, 0]} />);
+    fireEvent.click(screen.getByText("livePreview.expandMap"));
+    expect(screen.getByText("livePreview.collapseMap")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("livePreview.collapseMap"));
+    expect(screen.getByText("livePreview.expandMap")).toBeInTheDocument();
+  });
+  it("names a missing extent instead of fitting the map to it", () => {
+    render(<PreviewMap records={[]} extent={null} />);
     expect(screen.getByText("livePreview.noExtent")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Select feature" }));
-    expect(
-      screen.getByText("unsafe: <img src=x onerror=alert(1)>"),
-    ).toBeInTheDocument();
-    expect(document.querySelector("img")).toBeNull();
+    expect(state.fit).not.toHaveBeenCalled();
   });
 });

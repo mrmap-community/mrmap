@@ -86,3 +86,15 @@ class OwsContextView(JSONDetailView):
             if services:
                 checker.prefetch_perms(services)
         return map_context.as_ows_context(request=self.request, checker=checker)
+
+
+class OwsContextIdentifierView(OwsContextView):
+    """The export answered by the context's persistent identifier (#1282).
+
+    ``identifier`` is the identity the document's ``id`` names, so the URI
+    the export advertises resolves the very document it identifies; the
+    primary key route stays for callers which address the row by its key.
+    """
+
+    slug_url_kwarg = "identifier"
+    slug_field = "identifier"

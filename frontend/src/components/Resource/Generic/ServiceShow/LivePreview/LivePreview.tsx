@@ -6,10 +6,9 @@ import {
   useId,
   useMemo,
   useState,
-  type ReactNode,
 } from "react";
+import type { RaRecord } from "react-admin";
 import {
-  type RaRecord,
   useGetList,
   useRecordContext,
   useTranslate,
@@ -23,37 +22,38 @@ import {
   AccordionSummary,
   Alert,
   Button,
-  Checkbox,
-  FormControlLabel,
   LinearProgress,
-  Link,
   MenuItem,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableRow,
   TextField,
   Typography,
 } from "@mui/material";
 
 import { API_BASE_URL } from "../../../../../context/HttpClientContext";
+import { unsupportedReasonLabel } from "../../../../../ows-lib/OwsContext/capabilities";
 import {
   OwsContextBase,
   useOwsContextBase,
 } from "../../../../../react-ows-lib/ContextProvider/OwsContextBase";
+import MapPreview from "../../../../MapViewer/MapPreview";
+import { MapViewerBase } from "../../../../MapViewer/MapViewerBase";
 import { validExtent } from "../../../../MapViewer/utils";
-import PreviewMap, { type Viewport } from "./PreviewMap";
-import { propertyText } from "./propertyText";
 import {
-  PreviewFailure,
+  activateElement,
+  advertisedExtent,
+  coverageExtent,
+  elementCapabilitiesUrl,
+  isResource,
+  unsupportedOf,
+} from "../singleLayerContext";
+import PreviewMap from "./PreviewMap";
+import {
   serviceResource,
-  useIdentify,
   usePreview,
-  type Protocol,
+  type PreviewFailure,
   type PreviewLink,
   type PreviewResult,
+  type Protocol,
 } from "./usePreview";
 
 /** Loading and error state of a preview or identify request, whatever it answers with. */
@@ -104,282 +104,18 @@ const PreviewSource = ({ result }: { result?: PreviewResult }) => {
   );
 };
 
-const parseIdentify = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-};
-
-const entries = (value: unknown) =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? Object.entries(value as Record<string, unknown>)
-    : [];
-
-const identifyFeatures = (value: unknown) => {
-  const features = (value as { features?: unknown })?.features;
-  return Array.isArray(features) ? features : undefined;
-};
-
-/** Extract only text and table structure; upstream nodes never enter the live DOM. */
-const readIdentifyHtml = (text: string) => {
-  const document = new DOMParser().parseFromString(text, "text/html");
-  document
-    .querySelectorAll(
-      "script, style, template, noscript, iframe, object, embed, svg, math, form",
-    )
-    .forEach((node) => node.remove());
-  const tables = Array.from(document.querySelectorAll("table"), (table, tableIndex) => ({
-    id: `t${tableIndex}`,
-    caption: table.caption?.textContent?.trim(),
-    rows: Array.from(table.rows, (row, rowIndex) =>
-      Array.from(row.cells, (cell, cellIndex) => ({
-        id: `t${tableIndex}r${rowIndex}c${cellIndex}`,
-        text: cell.textContent?.trim() ?? "",
-        header: cell.tagName === "TH",
-      })),
-    ).filter((row) => row.some((cell) => cell.text)),
-  })).filter((table) => table.rows.length > 0);
-  document.querySelectorAll("table").forEach((node) => node.remove());
-  document.body
-    .querySelectorAll("br, p, div, li, h1, h2, h3, h4, h5, h6")
-    .forEach((node) => node.append("\n"));
-  return { tables, text: document.body.textContent?.trim() ?? "" };
-};
-
-/** Presents service data as React text and tables, with the original available on demand. */
-export const FeatureInfoResult = ({
-  text,
-  contentType,
-  paginate = false,
-}: {
-  text: string;
-  contentType: string;
-  paginate?: boolean;
-}) => {
-  const translate = useTranslate();
-  const [featureIndex, setFeatureIndex] = useState(0);
-  useEffect(() => setFeatureIndex(0), [text]);
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    const next = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [text]);
-  const mediaType = contentType.split(";")[0].trim().toLowerCase();
-  const html = useMemo(
-    () =>
-      mediaType === "text/html" || mediaType === "application/xhtml+xml"
-        ? readIdentifyHtml(text)
-        : undefined,
-    [mediaType, text],
-  );
-  const parsed =
-    mediaType === "application/json" || mediaType === "application/geo+json"
-      ? parseIdentify(text)
-      : undefined;
-  const features = parsed === undefined ? undefined : identifyFeatures(parsed);
-
-  let result: ReactNode;
-  if (html) {
-    result = (
-      <>
-        {!html.tables.length && !html.text && (
-          <Typography variant="body2" color="text.secondary">
-            {translate("livePreview.noFeatures")}
-          </Typography>
-        )}
-        {html.text && (
-          <Typography
-            variant="body2"
-            sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-          >
-            {html.text}
-          </Typography>
-        )}
-        {html.tables.map((table) => (
-          <TableContainer key={table.id} sx={{ maxHeight: 300 }}>
-            <Table
-              size="small"
-              sx={{
-                "& td, & th": {
-                  verticalAlign: "top",
-                  minWidth: 100,
-                  maxWidth: 280,
-                  overflowWrap: "anywhere",
-                },
-              }}
-            >
-              {table.caption && (
-                <caption style={{ captionSide: "top" }}>
-                  {table.caption}
-                </caption>
-              )}
-              <TableBody>
-                {table.rows.map((row) => (
-                  <TableRow key={row[0].id}>
-                    {row.map((cell) => (
-                      <TableCell
-                        key={cell.id}
-                        component={cell.header ? "th" : "td"}
-                        sx={
-                          cell.header
-                            ? { fontWeight: "bold", bgcolor: "action.hover" }
-                            : undefined
-                        }
-                      >
-                        {cell.text}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        ))}
-      </>
-    );
-  } else if (features) {
-    result =
-      features.length === 0 ? (
-        <Typography variant="body2" color="text.secondary">
-          {translate("livePreview.noFeatures")}
-        </Typography>
-      ) : (
-        <Stack spacing={1}>
-          {paginate && (
-            <Stack direction="row" sx={{ alignItems: "center" }} spacing={1}>
-              <Typography variant="caption" sx={{ flex: 1 }}>
-                {translate("viewerFeatureInfo.featurePage", {
-                  current: Math.min(featureIndex + 1, features.length),
-                  total: features.length,
-                })}
-              </Typography>
-              <Button
-                size="small"
-                disabled={featureIndex === 0}
-                onClick={() => setFeatureIndex((index) => index - 1)}
-                aria-label={translate("ra.navigation.previous")}
-              >
-                ‹
-              </Button>
-              <Button
-                size="small"
-                disabled={featureIndex >= features.length - 1}
-                onClick={() => setFeatureIndex((index) => index + 1)}
-                aria-label={translate("ra.navigation.next")}
-              >
-                ›
-              </Button>
-            </Stack>
-          )}
-          {(paginate
-            ? features.slice(featureIndex, featureIndex + 1)
-            : features
-          ).map((feature) => (
-            <Stack
-              key={features.indexOf(feature)}
-              sx={{
-                border: paginate ? 0 : 1,
-                borderColor: "divider",
-                p: paginate ? 0 : 1,
-              }}
-            >
-              {(entries((feature as { properties?: unknown })?.properties)
-                .length
-                ? entries((feature as { properties?: unknown }).properties)
-                : entries(feature)
-              ).map(([key, value]) => (
-                <Typography
-                  key={key}
-                  component="div"
-                  variant="body2"
-                  sx={
-                    paginate
-                      ? {
-                          display: "grid",
-                          gridTemplateColumns:
-                            "minmax(90px, .8fr) minmax(0, 1.2fr)",
-                          gap: 1,
-                          py: 1,
-                          borderTop: 1,
-                          borderColor: "divider",
-                          overflowWrap: "anywhere",
-                        }
-                      : undefined
-                  }
-                >
-                  {paginate ? (
-                    <>
-                      <span>{key}</span>
-                      <span>{propertyText(value)}</span>
-                    </>
-                  ) : (
-                    <>
-                      {key}:{" "}
-                      {propertyText(value)}
-                    </>
-                  )}
-                </Typography>
-              ))}
-            </Stack>
-          ))}
-        </Stack>
-      );
-  } else {
-    result = (
-      <Typography
-        component="pre"
-        sx={{ whiteSpace: "pre-wrap", maxHeight: 200, overflow: "auto" }}
-      >
-        {parsed === undefined ? text : JSON.stringify(parsed, null, 2)}
-      </Typography>
-    );
-  }
-
-  return (
-    <Stack spacing={1} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
-      {result}
-      <Accordion
-        slotProps={{ transition: { unmountOnExit: true } }}
-        disableGutters
-        elevation={0}
-        sx={{
-          "&:before": { display: "none" },
-          borderTop: 1,
-          borderColor: "divider",
-        }}
-      >
-        <AccordionSummary expandIcon={<ExpandMore />}>
-          <Typography variant="body2">
-            {translate("livePreview.rawResponse")}
-          </Typography>
-        </AccordionSummary>
-        <AccordionDetails>
-          {url && (
-            <Link href={url} download="getfeatureinfo.txt">
-              {translate("livePreview.featureInfo")}
-            </Link>
-          )}
-          <Typography
-            component="pre"
-            sx={{
-              fontFamily: "monospace",
-              fontSize: "0.75rem",
-              whiteSpace: "pre",
-              maxHeight: 200,
-              overflow: "auto",
-            }}
-          >
-            {text}
-          </Typography>
-        </AccordionDetails>
-      </Accordion>
-    </Stack>
-  );
-};
-
+/**
+ * The preview of one layer or feature type, asked by the service which owns it.
+ *
+ * The api answers a capabilities document for every element, generated out of the registry and
+ * advertising that element alone. The preview appends this document to a context of its own and
+ * lets the viewer render it: the same controls the full viewer mounts build the get map and the
+ * get feature requests out of the operations the document advertises, ask them for the viewport
+ * the map shows and report the attributes of the features the user clicks. A preview therefore
+ * cannot drift away from the viewer it imitates, and mrmap answers nothing but the document
+ * itself — which a secured service still answers camouflaged, so stored credentials and the
+ * spatial rules of the requester stay on the server side of the proxy.
+ */
 const DataPreview = ({
   protocol,
   serviceId,
@@ -389,70 +125,47 @@ const DataPreview = ({
   protocol: "WMS" | "WFS";
   serviceId: string;
   initialSelection?: string;
-  onViewer?: (selection: string, viewport: Viewport) => void;
+  onViewer?: (selection: string, extent?: number[]) => void;
 }) => {
   const translate = useTranslate();
+  const resource = protocol === "WMS" ? "Layer" : "FeatureType";
   const [selection, setSelection] = useState(initialSelection ?? "");
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
-  const [visible, setVisible] = useState(true);
-  const [viewport, setViewport] = useState<Viewport>();
-  const [identify, setIdentify] = useState<{ x: number; y: number }>();
-  const choices = useGetList<RaRecord>(
-    protocol === "WMS" ? "Layer" : "FeatureType",
+  const relatedResource = useMemo(
+    () => ({ resource: serviceResource[protocol], id: serviceId }),
+    [protocol, serviceId],
+  );
+  // the elements of the service, named and paged by the api: this list is what the
+  // user chooses from, while the document of the chosen element makes the preview
+  const choices = useGetList<RaRecord>(resource, {
+    pagination: { page, perPage: 25 },
+    sort: { field: "title", order: "ASC" },
+    filter: search ? { search } : {},
+    meta: { relatedResource },
+  });
+  // the chosen element alone, whatever page of the list it would be on: a linked
+  // preview names its selection by identifier, and its record names the document
+  const chosen = useGetList<RaRecord>(
+    resource,
     {
-      pagination: { page, perPage: 25 },
-      sort: { field: "title", order: "ASC" },
-      filter: search ? { search } : {},
-      meta: {
-        relatedResource: { resource: serviceResource[protocol], id: serviceId },
-      },
+      pagination: { page: 1, perPage: 1 },
+      filter: { identifier: selection },
+      meta: { relatedResource },
     },
+    { enabled: Boolean(selection) },
   );
-  const discovery = usePreview(
-    protocol,
-    serviceId,
-    { selection },
-    Boolean(selection),
-  );
-  const query = usePreview(
-    protocol,
-    serviceId,
-    { selection, ...viewport },
-    Boolean(
-      selection && visible && viewport && discovery.data && !discovery.error,
-    ),
-  );
-  const info = useIdentify(
-    discovery.data?.identify,
-    viewport,
-    visible ? identify : undefined,
-  );
-  const updateViewport = useCallback((next: Viewport) => {
-    setViewport((previous) =>
-      previous?.bbox === next.bbox &&
-      previous?.width === next.width &&
-      previous?.height === next.height
-        ? previous
-        : next,
-    );
-    setIdentify(undefined);
-  }, []);
   const namedChoices = useMemo(
     () => choices.data?.filter((record) => record.identifier) ?? [],
     [choices.data],
   );
+  const element = chosen.data?.[0];
   useEffect(() => {
     if (!selection && namedChoices[0])
       setSelection(String(namedChoices[0].identifier));
   }, [namedChoices, selection]);
   return (
     <Stack spacing={2}>
-      {!discovery.supported && (
-        <Alert severity="warning">
-          {translate("livePreview.errors.operation")}
-        </Alert>
-      )}
       <Typography variant="body2">
         {translate("livePreview.storedDiscovery")}
       </Typography>
@@ -491,15 +204,10 @@ const DataPreview = ({
           fullWidth
           size="small"
           label={translate(
-            protocol === "WMS"
-              ? "livePreview.layer"
-              : "livePreview.featureType",
+            protocol === "WMS" ? "livePreview.layer" : "livePreview.featureType",
           )}
           value={selection}
-          onChange={(event) => {
-            setSelection(event.target.value);
-            setIdentify(undefined);
-          }}
+          onChange={(event) => setSelection(event.target.value)}
         >
           <MenuItem value="">{translate("livePreview.select")}</MenuItem>
           {selection &&
@@ -525,79 +233,114 @@ const DataPreview = ({
           {translate("ra.navigation.next")}
         </Button>
       </Stack>
-      <Stack direction="row" spacing={1}>
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={visible}
-              onChange={(event) => {
-                setVisible(event.target.checked);
-                setIdentify(undefined);
-              }}
-            />
-          }
-          label={translate("livePreview.visible")}
-        />
-        <Button
-          disabled={!selection || query.isFetching}
-          onClick={() => {
-            discovery.refetch();
-            if (visible && viewport) query.refetch();
-          }}
-        >
-          {translate("ra.action.refresh")}
-        </Button>
-        {onViewer && (
-          <Button
-            disabled={!selection || !viewport || Boolean(discovery.error)}
-            onClick={() => viewport && onViewer(selection, viewport)}
-          >
-            {translate("ra.action.mapviewer")}
-          </Button>
-        )}
-      </Stack>
-      <PreviewStatus query={discovery} />
-      <PreviewStatus query={query} />
-      <PreviewSource result={query.data} />
-      {query.data?.limited && (
-        <Alert severity="info">
-          {translate("livePreview.limited", { count: query.data.limit })}
+      {selection && !chosen.isPending && !element && (
+        <Alert severity="warning">
+          {translate("livePreview.errors.stale")}
         </Alert>
       )}
-      {query.data?.features?.features.length === 0 && (
-        <Alert severity="info">{translate("livePreview.emptyFeatures")}</Alert>
+      {/* the document of one element is a state of its own, so the preview keeps a
+          context provider of its own: the map the user has open next door is not
+          touched by it and another element starts from an empty document instead of
+          keeping the layers of the one before */}
+      {element && (
+        <OwsContextBase key={`${protocol}:${String(element.id)}`}>
+          <PreviewOfElement
+            element={element}
+            onViewer={
+              onViewer &&
+              ((extent) => onViewer(selection, extent))
+            }
+          />
+        </OwsContextBase>
       )}
-      {protocol === "WMS" &&
-        discovery.data &&
-        !discovery.data.configuration?.queryable && (
-          <Typography variant="body2">
-            {translate("livePreview.noIdentify")}
-          </Typography>
-        )}
-      <PreviewMap
-        viewport={viewport}
-        onViewport={updateViewport}
-        extent={discovery.data?.configuration?.extent}
-        image={visible ? query.data?.image : undefined}
-        features={visible ? query.data?.features : undefined}
-        identifyAvailable={Boolean(
-          visible && discovery.data?.configuration?.queryable,
-        )}
-        onIdentify={
-          visible && discovery.data?.configuration?.queryable
-            ? (x, y) => setIdentify({ x, y })
-            : undefined
-        }
-      />
-      <PreviewStatus query={info} />
-      {visible && info.data?.info !== undefined && (
-        <FeatureInfoResult
-          text={info.data.info}
-          contentType={
-            info.data.contentType ?? discovery.data?.identify?.infoFormat ?? ""
+    </Stack>
+  );
+};
+
+/** The preview map of the element, fed by the document which advertises it alone. */
+const PreviewOfElement = ({
+  element,
+  onViewer,
+}: {
+  element: RaRecord;
+  onViewer?: (extent?: number[]) => void;
+}) => {
+  const translate = useTranslate();
+  const { addServiceByUrl, isLoading, errorMessage, owsContext } =
+    useOwsContextBase();
+  const [attempt, setAttempt] = useState(0);
+
+  const url = useMemo(() => elementCapabilitiesUrl(element), [element]);
+  const stored = useMemo(() => coverageExtent(element), [element]);
+  const href = url?.href;
+
+  useEffect(() => {
+    if (href === undefined) return;
+    // the document of the registry answers the operations of a service it does not
+    // secure at their upstream origin; the hook drops their unassigned credentials,
+    // activates exactly the element the document was generated for and navigates to
+    // the extent which is authoritative for it
+    addServiceByUrl(href, undefined, activateElement(href, [element]));
+  }, [href, element, addServiceByUrl, attempt]);
+
+  if (url === undefined) {
+    return (
+      <Alert severity="warning">
+        {translate("livePreview.errors.operation")}
+      </Alert>
+    );
+  }
+
+  // the area the map is navigated to: the document's own answer once it has arrived, which
+  // ranks the stored extent of the element above the one the service states, and the stored
+  // extent alone for as long as no document has arrived
+  const active = owsContext.getActiveFeatures();
+  const leaf = active.find(isResource);
+  const area = leaf === undefined ? stored : advertisedExtent(leaf);
+  const reasons = unsupportedOf(active);
+
+  return (
+    <Stack spacing={1}>
+      {isLoading && (
+        <LinearProgress aria-label={translate("livePreview.loading")} />
+      )}
+      {errorMessage !== undefined && (
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={() => setAttempt((value) => value + 1)}>
+              {translate("ra.action.retry")}
+            </Button>
           }
-        />
+        >
+          {translate("livePreview.errors.unavailable")} {errorMessage}
+        </Alert>
       )}
+      {!isLoading && errorMessage === undefined && active.length === 0 && (
+        <Alert severity="warning">
+          {translate("livePreview.errors.notAdvertised")}
+        </Alert>
+      )}
+      {reasons.length > 0 && (
+        <Alert severity="warning">
+          {translate("viewerUnsupported.resource")}{" "}
+          {reasons
+            .map((reason) => unsupportedReasonLabel(reason, translate))
+            .join("; ")}
+        </Alert>
+      )}
+      {onViewer && (
+        <Button
+          size="small"
+          onClick={() => onViewer(area ?? undefined)}
+          disabled={!validExtent(area)}
+        >
+          {translate("ra.action.mapviewer")}
+        </Button>
+      )}
+      <MapViewerBase previewExtent={area}>
+        <MapPreview />
+      </MapViewerBase>
     </Stack>
   );
 };
@@ -692,7 +435,6 @@ const CataloguePreview = ({ serviceId }: { serviceId: string }) => {
         </Stack>
       )}
       <PreviewMap
-        onViewport={() => {}}
         records={records}
         selectedRecord={selected}
         onSelectRecord={(index) => {
@@ -769,7 +511,7 @@ const LivePreview = ({ protocol }: { protocol: Protocol }) => {
   // operations of the delivered capabilities point back to this origin and the viewer will ask
   // the proxy, which bounds the requests, instead of the upstream service
   const transfer = useCallback(
-    (selection: string, viewport: Viewport) => {
+    (selection: string, extent?: number[]) => {
       const wms = protocol === "WMS";
       const url = new URL(
         `/mrmap-proxy/${wms ? "wms" : "wfs"}/${record?.id}`,
@@ -791,17 +533,12 @@ const LivePreview = ({ protocol }: { protocol: Protocol }) => {
           selection,
           wms,
         });
-        context.bbox = viewport.bbox.split(",").map(Number) as [
-          number,
-          number,
-          number,
-          number,
-        ];
+        if (validExtent(extent)) {
+          context.bbox = [...extent] as [number, number, number, number];
+        }
         return context;
       });
-      navigate("/viewer", {
-        state: { previewExtent: viewport.bbox.split(",").map(Number) },
-      });
+      navigate("/viewer", { state: { previewExtent: extent } });
     },
     [
       protocol,

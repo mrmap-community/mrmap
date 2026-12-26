@@ -23,9 +23,13 @@ const sanitizeHeaders = (headers: Record<string, string>) => {
   return kept;
 };
 
+/** One record the scenario brought into existence through the browser (#1692). */
+export type CreatedRecord = { readonly resource: string; readonly id: string; readonly name: string };
+
 export class E2EWorld {
   readonly responses: RecordedResponse[] = [];
   readonly created: { resource: string; ids: string[] }[] = [];
+  private readonly latest = new Map<string, CreatedRecord>();
   lastAsyncObservation?: unknown;
   lastExport?: string;
   private readonly tokens = new Map<string, string>();
@@ -95,10 +99,38 @@ export class E2EWorld {
   }
 
   /** Bookkeep a record the scenario created, so a later Then can read it back. */
-  remember(resource: string, id: string) {
+  remember(resource: string, id: string, name = "") {
     const entry = this.created.find((item) => item.resource === resource);
     if (entry) entry.ids.push(id);
     else this.created.push({ resource, ids: [id] });
+    this.latest.set(resource, { resource, id, name });
+  }
+
+  /**
+   * The record the scenario created last of this resource (#1692). The steps
+   * which open or delete "the record I created" name no value: a scenario
+   * creates a record under a generated unique name and refers to it
+   * anonymously afterwards, so the name is decided once, in the create step,
+   * and every later step reads the very same one from here.
+   */
+  lastCreated(resource: string): CreatedRecord {
+    const record = this.latest.get(resource);
+    if (!record)
+      throw new Error(`no ${resource} was created by this scenario — the create step of ${resource} must run first`);
+    return record;
+  }
+
+  /**
+   * Every record the scenario created, forgotten at once. The cleanup hook of
+   * #1692 takes the list at the end of a scenario, so a second scenario — or a
+   * second nightly run against one database — never inherits a row a previous
+   * scenario left behind, and a record is never deleted twice.
+   */
+  takeCreated(): { resource: string; id: string }[] {
+    const taken = this.created.flatMap((entry) => entry.ids.map((id) => ({ resource: entry.resource, id })));
+    this.created.length = 0;
+    this.latest.clear();
+    return taken;
   }
 
   createdIds(resource?: string) {

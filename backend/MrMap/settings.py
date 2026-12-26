@@ -209,7 +209,6 @@ MIDDLEWARE = [
     # which is the kind of hygiene which reads as configured and is not.
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",
-    "system.logging.middleware.LogSlowRequestsMiddleware",
 ]
 
 TEMPLATE_LOADERS = "django.template.loaders.app_directories.Loader"
@@ -1687,11 +1686,6 @@ else:
     # which is only acceptable when the deployment asked for it
     warn_without_syslog(SYSLOG_HOST, SYSLOG_PORT)
 
-# the request duration in ms which is worth a "Slow Request Detected" record; the
-# middleware of system/logging/middleware.py reads it while it builds itself
-LOG_LONG_RUNNING_REQUEST_THRESHOLD_MS = int(
-    os.getenv("MRMAP_SLOW_REQUEST_THRESHOLD_MS", "400"))
-
 # the records which the syslog handler formats and which carry detail beyond
 # their code position leave a json dump with that detail below the media root,
 # see system/logging/formatter.py; an ordinary record is answered by its syslog
@@ -1740,6 +1734,24 @@ BACKGROUND_PROCESS_RETENTION_DAYS = int(
 # operator removes it
 OPERATIONAL_INCIDENT_RETENTION_DAYS = int(
     os.getenv("MRMAP_OPERATIONAL_INCIDENT_RETENTION_DAYS", "90"))
+
+# the opt-in switch of the retention executor of #1499 (epic #1497). OFF by
+# default and staying off on upgrade: a new destructive policy is preview-only
+# until an operator says so, and this is the switch which makes "the registry
+# has no enabled policy today" hold for a deployment as a whole, independently
+# of what any single policy entry says. The preview path of
+# ``manage.py run_retention_policies`` ignores it - a dry run mutates nothing -
+# and the executor, the beat task and the ``--execute`` path all require it.
+RETENTION_CLEANUP_ENABLED = os.environ.get(
+    "MRMAP_RETENTION_CLEANUP_ENABLED", "").strip().lower() in ("on", "1", "true")
+# the interval of the beat task which fires the enabled policies, in minutes
+# (``system.tasks.run_retention_policies``). The bound of one fire is the
+# policy's own budget, so this cadence decides how fast a backlog drains and
+# not how much one fire may take; the row is created only while the switch
+# above is on, like the performance exporter of #1391, so a deployment which
+# never opted in pays no fire for it.
+RETENTION_CLEANUP_INTERVAL_MINUTES = int(
+    os.getenv("MRMAP_RETENTION_CLEANUP_INTERVAL_MINUTES", "60"))
 
 # how many stored metadata files a single import task takes. The fan-out which
 # writes harvested records to the database is one task per chunk instead of one per

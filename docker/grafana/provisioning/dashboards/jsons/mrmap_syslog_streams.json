@@ -1,0 +1,47 @@
+{
+  "uid": "mrmap-syslog-streams",
+  "title": "MrMap syslog streams",
+  "tags": ["mrmap"],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "",
+  "time": { "from": "now-6h", "to": "now" },
+  "description": "What the syslog stream of the stack carries, read from VictoriaLogs: log volume by level (a stream which stops is an exporter or store which died, not a quiet deployment) and the DB-side slow statements Postgres writes to its own log. Slow HTTP requests are not on this dashboard: the slow-request middleware of #888 was retired by #1782 and its \"Slow Request Detected\" panels with it - the native histogram dashboard mrmap_http_latency.json (#1781) is the slow-request view.",
+  "panels": [
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Syslog volume by level",
+      "datasource": { "type": "victoriametrics-logs-datasource", "uid": "victorialogs" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "victoriametrics-logs-datasource", "uid": "victorialogs" },
+          "editorMode": "code",
+          "queryType": "stats",
+          "expr": "* | stats by (level) count() as lines | sort by (lines desc)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Postgres slow statements (DB-side durations)",
+      "datasource": { "type": "victoriametrics-logs-datasource", "uid": "victorialogs" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 9 },
+      "options": { "showTime": true, "wrapLogMessage": false, "sortOrder": "Descending", "enableLogDetails": true },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "victoriametrics-logs-datasource", "uid": "victorialogs" },
+          "editorMode": "code",
+          "queryType": "raw",
+          "expr": "app_name:~\"postgis\" duration"
+        }
+      ]
+    }
+  ]
+}

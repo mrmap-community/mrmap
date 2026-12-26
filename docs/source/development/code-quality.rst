@@ -331,6 +331,61 @@ findings to one LOW (verified with the workflow's pinned Trivy); the
 ``vuln-expires`` marker in the Dockerfile retires the replacement once
 upstream ships a fixed build.
 
+The second patch in the same Dockerfile covers the other class the monitoring
+distinguishes: apk packages whose fixed build already sits in the alpine
+repository while the upstream image still ships the vulnerable one. The
+krb5-libs patch of issue #2037 (17 HIGH findings on ``1.22.2-r1``) is that
+case - ``RUN apk upgrade --no-cache krb5-libs`` takes the repository build
+under a ``vuln-expires`` marker, dropped once upstream ships an image with
+the fixed package. ``scripts/test_postgis_wrapper.py`` pins the contract
+between the Compose service and these patches offline.
+
+``docker/pgadmin/Dockerfile`` is the second derivative: it rebuilds the
+``krb5-libs`` apk package of ``dpage/pgadmin4:9.20``, whose 1.22.2-r1 carries
+the open HIGH CVE class (#2225, CVE-2026-40355 and 16 more) that the
+monitoring reported against ``develop-compose-pgadmin``. Alpine already ships
+the fix at 1.22.3-r0 / 1.22.4-r0, but no pgAdmin release has rebuilt its
+image against the fixed package, so no upstream bump clears the class and
+Renovate cannot close it by moving the pin. ``apk upgrade --no-cache
+krb5-libs`` takes that one package from open to gone at the root without
+forking pgAdmin (and the Dockerfile re-drops to the base's uid 5050 after the
+root patch); building the derivative moves the service out of the retired
+``develop-compose-pgadmin`` pull lane into the new ``develop-wrapper-pgadmin``
+build lane, and the ``vuln-expires`` marker in the Dockerfile retires the
+wrapper - back to a plain upstream ``image:`` - once upstream ships a build
+carrying the fixed package.
+
+``docker/flower/Dockerfile`` is the third derivative: it upgrades the Alpine
+package set ``mher/flower:2.2`` was built with. That tag's busybox is
+1.38.0-r9, which carries CVE-2026-124747 (fixed upstream in 1.38.0-r12), and
+Flower publishes no patched release to move to - 2.2 is its newest tag, built
+automatically from the upstream branch - so waiting on the vendor means
+waiting on an idle release cycle. ``apk upgrade`` refreshes the whole
+installed set rather than busybox alone, because ``busybox-binsh`` and
+``ssl_client`` depend on busybox at its exact version; the ``vuln-expires``
+marker in the Dockerfile retires the derivative once an upstream auto-build
+carries a fixed busybox.
+
+``docker/grafana/Dockerfile`` is the fourth derivative: it upgrades busybox
+of ``grafana/grafana:13.4.0-slim``, whose 1.37.0-r31 carries three high
+findings (CVE-2026-12447, CVE-2026-29310, CVE-2026-33412) that Alpine fixes
+in r35 while Grafana republishes a release tag only with a base move of its
+own. An ``apk upgrade --no-cache`` of the pinned base is the smallest fix,
+the same OS-package rule #1958 pinned for the first-party images; the
+``vuln-expires`` marker retires the wrapper once upstream ships the fixed
+image.
+
+Renovate maintains only the base side of a derivative: its dockerfile manager
+bumps the Dockerfile ``FROM``, while the Compose ``image:
+mrmap-<service>:<version>-w<N>`` tag names a local build no registry
+resolves, so no bot can bump it. Moving a wrapper base is therefore a one-PR
+two-file change - the Dockerfile ``FROM`` plus the Compose tag (and the
+service's ``# Derivative of <upstream>:<version>`` comment).
+``scripts/test_pgadmin_wrapper.py`` keeps the pgadmin copies in lockstep and
+``scripts/test_postgis_wrapper.py`` pins postgis's base/tag pair, so a bump PR
+that moves only a Dockerfile stays red until the human step in this paragraph
+is taken.
+
 Alert lifecycle verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

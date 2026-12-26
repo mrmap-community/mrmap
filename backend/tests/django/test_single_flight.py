@@ -7,11 +7,13 @@ out. The cache is the substrate, so these run on a local-memory cache and need n
 database.
 
 A lease of its own is never shorter than a second - which is the point of one of
-the tests below - so the fixtures which need an already expired lease plant the
-key in the cache directly and wait a few milliseconds over it.
+the tests below - so a fixture cannot wait its way to an expired one. It takes a
+lease of the length the flight under test takes and lets the cache bring that
+lease to its end, which is what ``EXPIRED_LEASE`` is for. Waiting a few
+milliseconds over a lease of a few milliseconds would leave the outcome of these
+tests with the runner rather than with the code.
 """
 
-from time import sleep
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -25,6 +27,10 @@ LOC_MEM = {
         "LOCATION": "single-flight-tests",
     },
 }
+
+#: the timeout which leaves a lease at its end: whatever is written down with it is
+#: expired on the spot, and a touch of it is false when the lease is not running
+EXPIRED_LEASE = 0
 
 
 @override_settings(CACHES=LOC_MEM)
@@ -71,10 +77,14 @@ class SingleFlightTest(SimpleTestCase):
     def test_a_holder_which_died_stops_keeping_the_work(self):
         """The crash of a holder costs one lease, not the work: whoever asks after
         it ran out takes the work over."""
-        cache.add("work/a", "a-holder-which-died", 0.01)
-        self.assertFalse(self.flight().acquire())
+        dead = "a-holder-which-died"
+        self.assertTrue(cache.add("work/a", dead, self.flight().lease_seconds),
+                        "the fixture takes a lease nobody holds yet")
+        self.assertFalse(self.flight().acquire(),
+                         "a lease which is still running keeps a second holder away")
 
-        sleep(0.05)
+        self.assertTrue(cache.touch("work/a", EXPIRED_LEASE),
+                        "the lease of the holder which died did run")
 
         self.assertFalse(self.flight().held())
         self.assertTrue(self.flight().acquire())
@@ -83,13 +93,17 @@ class SingleFlightTest(SimpleTestCase):
         """Its lease ran out while it was still working and a second holder took
         the work; handing the lease back afterwards must not free the work of that
         second holder."""
-        cache.add("work/a", "a-holder-which-is-still-working", 0.02)
-        sleep(0.05)
+        slow = "a-holder-which-is-still-working"
+        self.assertTrue(cache.add("work/a", slow, self.flight().lease_seconds),
+                        "the fixture takes a lease nobody holds yet")
+        self.assertTrue(cache.touch("work/a", EXPIRED_LEASE),
+                        "the slow holder outlived the lease it took")
+
         second = self.flight()
         self.assertTrue(second.acquire())
 
         SingleFlight(key="work/a", lease_seconds=60,
-                     token="a-holder-which-is-still-working").release()
+                     token=slow).release()
 
         self.assertTrue(second.held(), "the new holder still owns the work")
         self.assertFalse(self.flight().acquire(),

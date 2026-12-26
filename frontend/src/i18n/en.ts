@@ -280,7 +280,7 @@ const en = lodashMerge(
     },
     livePreview: {
       "title": "Live preview",
-      "storedDiscovery": "Layer and feature-type choices come from stored capabilities. Images, features and catalogue records are fetched live.",
+      "storedDiscovery": "Layer and feature-type choices come from the registry. Each preview is rendered from the capabilities document the api generates for the selected element.",
       "source": "Source: %{source} · Last successful fetch: %{time}",
       "loading": "Loading live preview",
       "search": "Search registered selections",
@@ -323,7 +323,8 @@ const en = lodashMerge(
             "stale": "The selected layer or feature type is missing from the stored service definition.",
             "discovery": "Unable to read the stored service definition or selections.",
             "operation": "The required registered operation endpoint is unavailable.",
-            "spatialVersion": "This spatially restricted WFS cannot be previewed with its registered version or geometry definition."
+            "spatialVersion": "This spatially restricted WFS cannot be previewed with its registered version or geometry definition.",
+            "notAdvertised": "The capabilities document does not advertise the selected layer or feature type. The preview cannot render it."
       }
 },
     layerInspection: {

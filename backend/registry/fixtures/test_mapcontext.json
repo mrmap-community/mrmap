@@ -27,7 +27,8 @@
       "history_relation": 1,
       "history_user": [
         "mrmap"
-      ]
+      ],
+      "identifier": "c048d885-f4ec-4db7-996e-19c317db2eee"
     }
   },
   {
@@ -48,7 +49,8 @@
       "history_relation": 2,
       "history_user": [
         "mrmap"
-      ]
+      ],
+      "identifier": "ad5be7e6-83bc-4f99-ba6a-5dedc2f30cec"
     }
   },
   {
@@ -61,7 +63,8 @@
       "bbox": "SRID=4326;POLYGON ((-180 -90, -180 90, 180 90, 180 -90, -180 -90))",
       "pixel_width": 1024,
       "pixel_height": 512,
-      "mm_per_pixel": 1.2
+      "mm_per_pixel": 1.2,
+      "identifier": "c048d885-f4ec-4db7-996e-19c317db2eee"
     }
   },
   {
@@ -70,7 +73,8 @@
     "fields": {
       "title": "MapContext2",
       "abstract": "MapContext2",
-      "language": "en"
+      "language": "en",
+      "identifier": "ad5be7e6-83bc-4f99-ba6a-5dedc2f30cec"
     }
   },
   {
@@ -101,7 +105,8 @@
       "history_relation": 1,
       "history_user": [
         "mrmap"
-      ]
+      ],
+      "iri": "urn:uuid:43914618-0b1d-4e43-9fe2-9a1a33a1bdc9"
     }
   },
   {
@@ -132,7 +137,8 @@
       "history_relation": 2,
       "history_user": [
         "mrmap"
-      ]
+      ],
+      "iri": "urn:uuid:48a8fda9-cab7-4594-933f-4769d62afc6f"
     }
   },
   {
@@ -163,7 +169,8 @@
       "history_relation": 3,
       "history_user": [
         "mrmap"
-      ]
+      ],
+      "iri": "urn:uuid:f059dea0-0c21-4302-ab97-424f71aad6b7"
     }
   },
   {
@@ -194,7 +201,8 @@
       "history_relation": 4,
       "history_user": [
         "mrmap"
-      ]
+      ],
+      "iri": "urn:uuid:0d4b1d28-87d4-45bd-bcbe-91fcdb25a210"
     }
   },
   {
@@ -225,7 +233,8 @@
       "history_relation": 5,
       "history_user": [
         "mrmap"
-      ]
+      ],
+      "iri": "urn:uuid:3bceee4c-482f-4aee-a592-9cdf8e503584"
     }
   },
   {
@@ -246,7 +255,8 @@
       "mptt_lft": 1,
       "mptt_rgt": 10,
       "mptt_tree": 1,
-      "mptt_depth": 0
+      "mptt_depth": 0,
+      "iri": "urn:uuid:43914618-0b1d-4e43-9fe2-9a1a33a1bdc9"
     }
   },
   {
@@ -267,7 +277,8 @@
       "mptt_lft": 2,
       "mptt_rgt": 7,
       "mptt_tree": 1,
-      "mptt_depth": 1
+      "mptt_depth": 1,
+      "iri": "urn:uuid:48a8fda9-cab7-4594-933f-4769d62afc6f"
     }
   },
   {
@@ -288,7 +299,8 @@
       "mptt_lft": 3,
       "mptt_rgt": 4,
       "mptt_tree": 1,
-      "mptt_depth": 2
+      "mptt_depth": 2,
+      "iri": "urn:uuid:f059dea0-0c21-4302-ab97-424f71aad6b7"
     }
   },
   {
@@ -309,7 +321,8 @@
       "mptt_lft": 5,
       "mptt_rgt": 6,
       "mptt_tree": 1,
-      "mptt_depth": 2
+      "mptt_depth": 2,
+      "iri": "urn:uuid:0d4b1d28-87d4-45bd-bcbe-91fcdb25a210"
     }
   },
   {
@@ -330,7 +343,8 @@
       "mptt_lft": 8,
       "mptt_rgt": 9,
       "mptt_tree": 1,
-      "mptt_depth": 1
+      "mptt_depth": 1,
+      "iri": "urn:uuid:3bceee4c-482f-4aee-a592-9cdf8e503584"
     }
   },
   {
@@ -351,7 +365,8 @@
       "mptt_lft": 1,
       "mptt_rgt": 12,
       "mptt_tree": 2,
-      "mptt_depth": 0
+      "mptt_depth": 0,
+      "iri": "urn:uuid:f4e13d41-9e6b-404c-b5c0-66371f2c5f88"
     }
   },
   {
@@ -372,7 +387,8 @@
       "mptt_lft": 2,
       "mptt_rgt": 3,
       "mptt_tree": 2,
-      "mptt_depth": 1
+      "mptt_depth": 1,
+      "iri": "urn:uuid:9b699cff-3ac0-4547-b445-6c7aeee47940"
     }
   },
   {
@@ -393,7 +409,8 @@
       "mptt_lft": 4,
       "mptt_rgt": 9,
       "mptt_tree": 2,
-      "mptt_depth": 1
+      "mptt_depth": 1,
+      "iri": "urn:uuid:f038d6d6-8ecd-488c-b336-e967518b1392"
     }
   },
   {
@@ -414,7 +431,8 @@
       "mptt_lft": 5,
       "mptt_rgt": 6,
       "mptt_tree": 2,
-      "mptt_depth": 2
+      "mptt_depth": 2,
+      "iri": "urn:uuid:7f20844b-a41b-42b4-91a0-078512279bbd"
     }
   },
   {
@@ -435,7 +453,8 @@
       "mptt_lft": 7,
       "mptt_rgt": 8,
       "mptt_tree": 2,
-      "mptt_depth": 2
+      "mptt_depth": 2,
+      "iri": "urn:uuid:81430151-e6f4-4f1b-bfd3-a59943465189"
     }
   },
   {
@@ -456,7 +475,8 @@
       "mptt_lft": 10,
       "mptt_rgt": 11,
       "mptt_tree": 2,
-      "mptt_depth": 1
+      "mptt_depth": 1,
+      "iri": "urn:uuid:1b4e1f5b-c39a-4e5b-81c8-6fe179b1547f"
     }
   },
   {

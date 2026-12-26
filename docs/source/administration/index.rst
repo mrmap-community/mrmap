@@ -42,6 +42,7 @@ which stored thing grows, who owns it and what bounds it today.
    :maxdepth: 2
 
    release-operator-runbook
+   retention-policies
    authentication
    permissions
    fetch-host-policy

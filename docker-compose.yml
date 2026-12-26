@@ -778,7 +778,16 @@ services:
       - mrmap-internal
 
   pgadmin:
-    image: dpage/pgadmin4:9.20
+    # Derivative of dpage/pgadmin4:9.20: docker/pgadmin/Dockerfile rebuilds
+    # the base's krb5-libs apk package, whose 1.22.2-r1 carries the open HIGH
+    # CVE class the daily monitoring reports and which no upstream pgAdmin
+    # release ships fixed yet. Like postgis this is "build from a checkout";
+    # the deployment builds it, and the daily monitoring scans the same build
+    # as its develop-wrapper-pgadmin target. The image tag below carries the
+    # same version as the Dockerfile's FROM.
+    build:
+      context: ./docker/pgadmin
+    image: mrmap-pgadmin:9.20-w1
     restart: unless-stopped
     hostname: "pgadmin"
     environment:

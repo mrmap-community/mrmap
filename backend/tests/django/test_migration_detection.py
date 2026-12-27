@@ -16,7 +16,6 @@ from django.test import SimpleTestCase
 from pgtrigger import Insert, Protect
 from pgtrigger.migrations import AddTrigger, MigrationAutodetectorMixin
 from pgtrigger.registry import registered
-from registry.models.monitoring import GetMapProbe
 
 
 def unique_pairs(model):
@@ -33,35 +32,6 @@ def unique_pairs(model):
         for constraint in model._meta.constraints
         if isinstance(constraint, models.UniqueConstraint)}
     return pairs
-
-
-class UnmigratedHelperProbe(GetMapProbe):
-    """A probe helper living in a test module but owned by the registry app.
-
-    The monitoring request tests define such helpers: a concrete subclass out-
-    side an installed app must name its app, which puts it in ``apps`` without
-    a migration of its own, so the autodetector reports it as a CreateModel.
-    This witness keeps that leak visible to the test below from the first im-
-    port, whatever order the suite runs in. The name carries no leading under-
-    score, since Django rejects model names which do (models.E023).
-    """
-
-    class Meta:
-        app_label = 'registry'
-
-
-def without_test_only_models(state):
-    """The state without the models which only test modules define.
-
-    Helper models below ``tests.`` are never migrated, so their creation is no
-    change the migration files could describe; they are dropped from the fu-
-    ture before the comparison. The state owns its model dict, while the model
-    classes belong to the test modules which define them.
-    """
-    for key in [key for key in state.models
-                if apps.get_model(*key).__module__.startswith('tests.')]:
-        del state.models[key]
-    return state
 
 
 class CommandLookupTest(SimpleTestCase):
@@ -171,10 +141,15 @@ class KeywordThroughMigrationStateTest(SimpleTestCase):
 
     def test_future_link_triggers_use_ordinary_migration_operations(self):
         loader = MigrationLoader(None)
-        # the witness above must be in the apps for the leak below to be real
-        self.assertIn(('registry', UnmigratedHelperProbe._meta.model_name),
-                      ProjectState.from_apps(apps).models)
-        future = without_test_only_models(ProjectState.from_apps(apps))
+        future = ProjectState.from_apps(apps)
+        # other test modules may register helper models in the registry app;
+        # the autodetector would report them as CreateModel operations which
+        # have nothing to do with the triggers under test
+        for key in [key for key in future.models
+                    if key[0] == 'registry'
+                    and getattr(apps.get_model(*key), '__module__', '')
+                    .startswith('tests.')]:
+            del future.models[key]
         link_names = {
             'datasetmetadatarecordkeywordslink',
             'servicemetadatarecordkeywordslink',

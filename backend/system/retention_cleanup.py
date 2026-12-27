@@ -246,8 +246,9 @@ def _hold_policy_batch_lock(policy):
     connection = transaction.get_connection()
     if connection.vendor != "postgresql":
         return
-    connection.execute(
-        "SELECT pg_advisory_xact_lock(hashtext(%s))", [_policy_lock_key(policy)])
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))", [_policy_lock_key(policy)])
 
 
 def _batch(policy, *, cutoff, age_seconds, cap, floor, limit, scope_offset,

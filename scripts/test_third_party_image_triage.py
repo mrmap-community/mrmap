@@ -66,7 +66,8 @@ DOCKERFILE = ROOT / "docker" / "postgis" / "Dockerfile"
 BUILDER = re.compile(r"(?m)^FROM\s+(?P<reference>[^\s@]+)@(?P<digest>sha256:"
                      r"[0-9a-f]{64})\s+AS\s+gosu-builder\s*$")
 BASE = re.compile(r"(?m)^FROM\s+(?:[^\s/]*/)?postgis/postgis:"
-                  r"(?P<tag>[A-Za-z0-9][A-Za-z0-9._+-]*)\s*$")
+                  r"(?P<tag>[A-Za-z0-9][A-Za-z0-9._+-]*)"
+                  r"(?:@sha256:[0-9a-f]{64})?\s*$")
 VOLUME = re.compile(r"source: db-data-(?P<major>\d+)\b")
 
 RUN = "48522677645"
@@ -457,8 +458,15 @@ def main():
               and "cve" not in reported_cell.lower(), reported_cell)
         check(f"{where} the row decides with a disposition of the enumeration",
               statuses[service] in DISPOSITIONS, cells[DECISION][:60])
+        # The Compose line pins the locally built wrapper image, whose tag is the
+        # scanned upstream tag plus a wrapper suffix (mrmap-pgadmin:9.20-w1 is
+        # built FROM dpage/pgadmin4:9.20).  The ledger and the fixture speak about
+        # the upstream reference, so the wrapper suffix is stripped before the
+        # comparison.  Drift of the wrapper's own FROM line is the wrapper suites'
+        # boundary, and a planted drift of the Compose pin still goes red.
+        compose_tag = re.sub(r"-w\d+$", "", images[service][1])
         check(f"{where} the pin of the branch the ledger calls develop is the "
-              "fixture's record of it", images[service][1] == pending_tag,
+              "fixture's record of it", compose_tag == pending_tag,
               f"Compose pins {images[service][1]}, the fixture records "
               f"{pending_tag}; a bump without a triage is what this checks for")
         if pending_tag != assessed_tag:

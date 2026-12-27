@@ -73,7 +73,7 @@ RUN set -eux; \
 # the existing volume: adopting a newer major is an operator decision taken
 # together with a fresh major-version volume and the backup and restore steps of
 # the operator runbook, not a base image bump in this file.
-FROM docker.io/postgis/postgis:18-3.6-alpine
+FROM docker.io/postgis/postgis:18-3.6-alpine@sha256:c53a483fc274072dfa02cd491efa79f3c8ae0a10774a0ece6c9c53b6a632cdef
 COPY --from=gosu-builder /out/usr/local/bin/gosu /usr/local/bin/gosu
 # vuln-expires: drop this COPY (and the stage above) once upstream ships a
 # gosu release built with a Go toolchain that fixes CVE-2025-68121.

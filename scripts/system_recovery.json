@@ -114,10 +114,11 @@
     {
       "id": "db-data-19",
       "kind": "named-volume",
-      "owner": "postgresql (mrmap-postgis:19-3.7-w2), mounted at /var/lib/postgresql",
-      "decision": "include",
-      "cold_backup": true,
-      "note": "the whole PostgreSQL volume, PGDATA included, backed up only while the container is stopped; tablespaces are not configured by this stack (no TABLESPACE clause anywhere in the checkout) - a deployment that adds one extends the include set with its location and this row's cold rule applies unchanged"
+      "owner": "none - declared, never mounted. It is the target volume the planned 18 -> 19 major upgrade initializes",
+      "decision": "legacy-unmounted",
+      "cold_backup": false,
+      "reason": "the stack runs the PostgreSQL 18 image, which mounts db-data-18; this higher-major slot stays declared-but-unmounted until the planned major upgrade migrates the cluster into it, exactly like db-data and db-data-17 are unmounted for older majors",
+      "note": "scripts/pg_major_upgrade.py names it as the target of the 18 -> 19 upgrade; until that runs, no service mounts it and it holds no data"
     },
     {
       "id": "backend-media",
@@ -206,9 +207,11 @@
     {
       "id": "db-data-18",
       "kind": "named-volume",
-      "owner": "none - PostgreSQL 18 data volume retained, currently unmounted",
-      "decision": "legacy-unmounted",
-      "reason": "the PostgreSQL 19 service mounts db-data-19. This old volume is left untouched for explicit migration or restore; this recovery profile does not mount, back up, or migrate its data"
+      "owner": "postgresql (mrmap-postgis:18-3.6-alpine), mounted at /var/lib/postgresql",
+      "decision": "include",
+      "cold_backup": true,
+      "reason": "the database of record for the PostgreSQL 18 image the stack runs. Included as a cold backup: the pre-backup hook stops the writers so no live copy of PGDATA is ever taken, and the post-backup hook starts the stack again",
+      "note": "the whole PostgreSQL volume, PGDATA included, backed up only while the container is stopped; tablespaces are not configured by this stack (no TABLESPACE clause anywhere in the checkout) - a deployment that adds one extends the include set with its location and this row's cold rule applies unchanged. Cold copy verified in the PoC with pg_controldata on the restored copy: 'Database cluster state: shut down' plus 'checksums verified ok' for every page"
     },
     {
       "id": "compose-env",

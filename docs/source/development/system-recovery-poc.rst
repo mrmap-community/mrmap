@@ -63,11 +63,11 @@ holds against the committed reality:
 
 ``mounted-volumes-match-decisions``
     Included volumes are really mounted by services
-    (``backend-media``, ``backend-import``, ``celery-state``, ``db-data-19``,
+    (``backend-media``, ``backend-import``, ``celery-state``, ``db-data-18``,
     ``mem-db-data``, plus the conditional ``grafana-data``); the legacy slots
-    ``db-data``, ``db-data-17`` and ``db-data-18`` stay declared-but-unmounted.
-    ``db-data-18`` is retained for explicit manual migration or restore and is
-    not included in the current backup profile.
+    ``db-data``, ``db-data-17`` and ``db-data-19`` stay declared-but-unmounted.
+    ``db-data-19`` is the target slot of the planned 18 -> 19 major upgrade and
+    is not included in the current backup profile.
 
 ``cold-policy-in-hooks``
     No unsupported live PGDATA copy: fatal pre-backup hooks stop the writer
@@ -87,7 +87,7 @@ holds against the committed reality:
     ``policy.writer_services``, so a hook cannot quietly drop a writer, and every
     snapshot carries a ``run-<id>`` tag so a restore can prove which run it came
     from instead of trusting repository recency. The database
-    volume (``db-data-19``) and the broker's RDB store (``mem-db-data``) are the
+    volume (``db-data-18``) and the broker's RDB store (``mem-db-data``) are the
     rows marked ``cold_backup``.
 
 ``no-inline-secrets`` / ``secret-custody-complete``

@@ -12,6 +12,7 @@ from django.contrib.gis.db import models as gis_models
 from django.contrib.gis.gdal import GDALException
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.db.models.fields import BooleanField, CharField
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
@@ -31,6 +32,7 @@ from registry.models.service import (CatalogueService, FeatureType, Layer,
 from registry.ows_lib.wms.wms import CRS_84, EPSG_4326
 from requests import Request, Response
 from requests.exceptions import ConnectTimeout, ReadTimeout, RequestException
+from system.retention_selection import select_eligible
 
 #: content types whose response body a probe keeps as an artifact of the
 #: execution (#682). Everything else stays out of the storage on purpose:
@@ -272,6 +274,50 @@ class MonitoringRun(models.Model):
             ProcessStatusEnum.FAILED,
             phase=f"An error occurred: {str(error)[:400]}")
 
+    @classmethod
+    def for_retention(cls, *, cutoff, age_seconds=None, cap=None, floor=0,
+                      limit=None, pks=None, scope_offset=0):
+        """The runs one bounded retention batch may consider (#1504).
+
+        The read plan of ``system.retention_cleanup`` on the runs of one
+        monitoring setting, which is the scope the cap and the floor are
+        counted in (#1397). The arithmetic — age OR cap, the floor, the stable
+        ``(timestamp, pk)`` order, the paging over settings — is
+        :func:`system.retention_selection.select_eligible`; what is this
+        table's business and lives here are the four holds of
+        :func:`_run_retention_guards`, each named so the preview of #1499 can
+        tell an operator why a run stayed: the run which has not closed, the
+        newest successful and the newest failing run of the setting, and the
+        run whose results still name stored response artifacts.
+
+        Taking a run takes its probe results with it, which is right for a
+        whole history rolling off: a run without results annotates as
+        successful, so only the selection of the results themselves
+        (:meth:`ProbeResult.for_retention`) must never cut the failing checks
+        out of a run which stays.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest runs per setting the count protects.
+            floor (int): newest runs per setting the protected floor protects.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead of
+                choosing new ones.
+            scope_offset (int): the first setting scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids and
+            the counts of what each hold answered.
+        """
+        return select_eligible(
+            cls.objects.all(),
+            scope_field="setting",
+            time_field="date_created",
+            protected=_run_retention_guards(cls),
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset)
+
 
 class WebMapServiceMonitoringRun(MonitoringRun):
     setting: WebMapServiceMonitoringSetting = models.ForeignKey(
@@ -486,6 +532,53 @@ class ProbeResult(models.Model):
         if self.date_created is None:
             return False
         return self.date_created < now() - timedelta(days=retention_days)
+
+    @classmethod
+    def for_retention(cls, *, cutoff, age_seconds=None, cap=None, floor=0,
+                      limit=None, pks=None, scope_offset=0):
+        """The results one bounded retention batch may consider (#1504).
+
+        The read plan of ``system.retention_cleanup`` on the results of one
+        run, which is the scope the cap and the floor are counted in (#1397),
+        built with :func:`system.retention_selection.select_eligible`. Next to
+        the holds of its run (:func:`_result_retention_guards` asks them as
+        membership of subqueries of the run table, so a result never outlives
+        the protection of its run) this table owns two more, each named for
+        the preview of #1499:
+
+        *   a failing check is what makes its run read as failed —
+            ``registry/managers/monitoring.py`` annotates the success of a run
+            by the **absence** of failing results, so taking the failing
+            results of a run which stays fabricates a healthy service. The
+            history of a failure leaves with its run, never row by row.
+        *   a result which still names its stored response body is file
+            lifecycle work: the sweep of the ``probe_responses`` namespace
+            (#682, #1501) takes the bytes and clears the name first, because
+            deleting the row alone would drop the file without a deletion
+            intent and leave the inventory pointing at a row which is gone.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest results per run the count protects.
+            floor (int): newest results per run the protected floor protects.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead of
+                choosing new ones.
+            scope_offset (int): the first run scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids and
+            the counts of what each hold answered.
+        """
+        run_model = cls._meta.get_field("run").related_model
+        return select_eligible(
+            cls.objects.all(),
+            scope_field="run",
+            time_field="date_created",
+            protected=_result_retention_guards(cls, run_model),
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset)
 
     @property
     def redacted_monitored_uri(self) -> str:
@@ -1313,3 +1406,214 @@ def purge_expired_probe_response_artifacts(retention_days=None) -> dict:
     for result_model in PROBE_RESULT_MODELS:
         purged += _purge_result_model(result_model, cutoff)
     return {"retention_days": days, "purged": purged}
+
+
+def _result_models_of(run_model):
+    """The concrete probe result tables whose rows belong to one run model.
+
+    The enumeration is the one the artifact sweep of
+    :func:`purge_expired_probe_response_artifacts` owns — the tables whose rows
+    can name a stored body — narrowed to this run model by the ``run`` foreign
+    key of each table, so no retention guard ever invents a list of tables of
+    its own (#1504).
+
+    Args:
+        run_model (type): the concrete monitoring run model.
+
+    Returns:
+        tuple: the result models whose ``run`` points at ``run_model``.
+    """
+    return tuple(
+        model for model in PROBE_RESULT_MODELS
+        if model._meta.get_field("run").related_model is run_model)
+
+
+def _unopened_run_q(run_model):
+    """The query of the runs of one model which are still live work.
+
+    The background process is the authority for this, never ``date_done``: the
+    column has ``default=now``, so a run carries a completion timestamp from
+    the moment it was created, and ``fail_process()`` reports an errored run by
+    aborting its process without touching the timestamp either. A run is live
+    while the process manager can still move its process away from itself —
+    which covers the probe still executing and the delayed dispatch waiting in
+    the queue of the beat — and a run whose process row the purge of #1208 took
+    back is ended, because that purge only ever takes processes which ended.
+
+    Args:
+        run_model (type): the concrete monitoring run model.
+
+    Returns:
+        Q: matches the runs which are not finished.
+    """
+    # imported here, because the process only reports a run and is not a part
+    # of its stored history (cf. build_process())
+    from notify.managers import BackgroundProcessManager
+
+    return Q(
+        background_process__status__in=BackgroundProcessManager.ACTIVE_STATUS)
+
+
+def _newest_run_ids(run_model, *, successful):
+    """The runs of one model which are the newest of their setting in one state.
+
+    Both states the preview of #1499 reads: the newest successful run is what
+    ``registry/querys/alerts.py`` answers the healthy state of a service from,
+    the newest failing one what keeps its monitoring alert raised — of a
+    service nobody has looked at for a long time too. The pk-set is spelled as
+    one self-contained subquery, whose correlation stays within the run table,
+    so both the run selection and the result selection can ask for it as a
+    plain membership test without any outer reference of their own.
+
+    "Newest" is the run which has no strictly newer one of the same state in
+    the same setting, in the ``(date_created, pk)`` order the selection itself
+    uses; a run without a ``date_created`` has no comparable timestamp and is
+    never the newer one of a pair.
+
+    Args:
+        run_model (type): the concrete monitoring run model.
+        successful (bool): which state of runs to answer.
+
+    Returns:
+        QuerySet: the ``pk`` values of the newest runs of each setting.
+    """
+    newer = (
+        run_model.objects.with_is_successful()
+        .filter(success=successful)
+        .filter(
+            Q(date_created__gt=OuterRef("date_created"))
+            | Q(date_created=OuterRef("date_created"), pk__gt=OuterRef("pk")),
+        )
+    )
+    return (
+        run_model.objects.with_is_successful()
+        .filter(
+            setting_id=OuterRef("setting_id"),
+            success=successful,
+        )
+        .exclude(Exists(newer))
+        .values("pk")
+    )
+
+
+def _run_retention_guards(run_model):
+    """The named guards which hold a monitoring run row back from retention.
+
+    Each guard is named for what breaks when it is ignored — that name is what
+    the preview of #1499 reports, and the executor only ever excludes them.
+    No guard joins the many results below a run to its rows: every hold over
+    a child table is an ``EXISTS``, because the scope counts of the selection
+    count rows and must not count join copies (#1504).
+
+    Args:
+        run_model (type): the concrete monitoring run model the guards decide
+            the success of; they read it through its own
+            ``failing_probe_checks()`` and ``with_is_successful()``.
+
+    Returns:
+        tuple: ``(reason, Q)`` pairs for ``select_eligible``.
+    """
+    artifacts = None
+    for result_model in _result_models_of(run_model):
+        stored = (
+            result_model.objects
+            .filter(run_id=OuterRef("pk"))
+            .exclude(response_body="")
+            .exclude(response_body=None)
+        )
+        hold = Exists(stored)
+        artifacts = hold if artifacts is None else artifacts | hold
+    # a run model without any result table cannot have rows naming artifacts,
+    # so that hold has nothing to answer for and drops out of the contract
+    return tuple((reason, query) for reason, query in (
+        (
+            "run which has not closed: its background process is still "
+            "pending or running — the probe executing and the delayed "
+            "dispatch waiting in the queue of the beat are live work — while "
+            "an errored run is terminal in its process status although "
+            "fail_process never touched its completion timestamp",
+            _unopened_run_q(run_model),
+        ),
+        (
+            "newest successful run of the setting: what reads the service as "
+            "healthy in registry/querys/alerts.py, also of a service nobody "
+            "has looked at for a long time",
+            Q(pk__in=_newest_run_ids(run_model, successful=True)),
+        ),
+        (
+            "newest failing run of the setting: what keeps the monitoring "
+            "alert of the service raised until a newer run answers",
+            Q(pk__in=_newest_run_ids(run_model, successful=False)),
+        ),
+        (
+            "run whose results still name stored response artifacts: the file "
+            "lifecycle of #1501 owns those bytes, and deleting the run "
+            "cascades over the results without ever naming the files for the "
+            "storage",
+            artifacts,
+        ),
+    ) if query is not None)
+
+
+def _result_retention_guards(result_model, run_model):
+    """The named guards which hold a probe result row back from retention.
+
+    The three holds of the run this result belongs to — each asked as
+    membership of a subquery of the run table, so no join reaches the selected
+    rows — plus the two which are this table's own business (#1504). A result
+    never outlives the protection of its run, and never leaves it row by row.
+
+    Args:
+        result_model (type): the concrete probe result model being selected.
+        run_model (type): its run model.
+
+    Returns:
+        tuple: ``(reason, Q)`` pairs for ``select_eligible``.
+    """
+    # the success of a run is annotated by the ABSENCE of failing results
+    # (registry/managers/monitoring.py), so this guard is the failing check of
+    # the asked row itself — the check its own model answers in the
+    # failing_probe_checks() of its run
+    failing = None
+    for _check, (checked_model, query) in (
+            run_model.failing_probe_checks().items()):
+        if checked_model is not result_model:
+            continue
+        check = Exists(
+            checked_model.objects.filter(pk=OuterRef("pk")).filter(query))
+        failing = check if failing is None else failing | check
+    # a result model which no check of its run answers for this table cannot
+    # hold a failing row of its own, so that hold drops out of the contract
+    return tuple((reason, query) for reason, query in (
+        (
+            "result of a run which has not closed: a result is never taken "
+            "from under live probes, nor from under a run the retention holds "
+            "for the alerts of the service",
+            Q(run__in=run_model.objects.filter(
+                _unopened_run_q(run_model)).values("pk")),
+        ),
+        (
+            "result of the newest successful run of the setting: the run "
+            "which reads the service as healthy keeps its detail",
+            Q(run__in=_newest_run_ids(run_model, successful=True)),
+        ),
+        (
+            "result of the newest failing run of the setting: the run the "
+            "monitoring alert of the service is built on keeps its detail",
+            Q(run__in=_newest_run_ids(run_model, successful=False)),
+        ),
+        (
+            "failing probe check: the success of the run is annotated by the "
+            "absence of its failing results, so the row of a failure may only "
+            "leave together with its run — taking it alone would fabricate a "
+            "healthy service",
+            failing,
+        ),
+        (
+            "result which still names its stored response body: the sweep of "
+            "the probe_responses namespace clears the name before the row may "
+            "go, because deleting the row alone would drop the file without a "
+            "deletion intent",
+            ~Q(response_body="") & ~Q(response_body=None),
+        ),
+    ) if query is not None)

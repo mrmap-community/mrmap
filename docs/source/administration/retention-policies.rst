@@ -168,6 +168,10 @@ them are committed migrations:
   without it both seq-scan the capped table (#1394).
 * ``registry.HarvestingLog`` — the existing index on ``harvesting_job``, since
   the scope of the cap and the floor is one run.
+* The monitoring tables of #1504 — the plain foreign key indexes Django gives
+  ``MonitoringRun.setting`` and every ``ProbeResult.run``, which are exactly the
+  scope columns the selection's aggregates and newest-hood subqueries filter on;
+  no new index was needed.
 
 Every batch locks its candidate ids in primary-key order. One global order for
 every policy and every worker is what keeps two fires from each holding rows the
@@ -188,9 +192,10 @@ explicit in code:
    and floor, the stable order, the bounded paging over scopes, the re-check of
    a locked id set. It reads no settings, imports no model, knows no policy,
    dispatches no task and deletes nothing. The proof it is allowed to exist is
-   the two datasets which select on the same shape — ``CeleryTaskAttempt`` and
-   ``HarvestingLog`` — and where writing that resolution twice would give the
-   deployment two definitions of "over the cap" that can drift apart.
+   the datasets which select on the same shape — ``CeleryTaskAttempt``,
+   ``HarvestingLog`` and the nine monitoring tables of #1504 — and where writing
+   that resolution twice or ten times would give the deployment definitions of
+   "over the cap" that can drift apart.
 ``<Model>.for_retention`` of the owning model
    the guards. Which rows may ever go is domain knowledge, so it lives beside the
    fields it reads and beside those rows' tests: an attempt without an end
@@ -210,9 +215,10 @@ validate.
 What is registered today
 ------------------------
 
-Both entries ship ``enabled=False``, and both are here to prove the contract
-works on a table with no foreign keys and on one with them — the datasets of the
-epic are the domain issues' own to declare.
+All entries ship ``enabled=False``. The two first ones were here to prove the
+contract works on a table with no foreign keys and on one with them; the
+monitoring entries of #1504 are the same machinery on the datasets the epic
+was written for.
 
 ``celery_task_attempts``
    the attempt samples of #1330, scoped by ``queue``. Preview-only also because
@@ -228,14 +234,58 @@ epic are the domain issues' own to declare.
    ``INFO`` lines of a closed run age out would rest on — and that reading is
    #1503's to make.
 
+The nine monitoring entries of #1504 — three run policies and six probe-result
+policies, one per concrete table — are all preview-only like the two above, and
+none of them has a ``decision_gate``: the operator opt-in is the gate. The ages
+are #1497's provisional 30 days.
+
+``wms_monitoring_runs`` / ``wfs_monitoring_runs`` / ``csw_monitoring_runs``
+   the runs of one monitoring setting, scoped by ``setting``, capped at the
+   10 000 newest runs per setting with a protected floor of 10. ``for_retention``
+   holds back four kinds of run whatever their age or the cap: a run whose
+   background process has not closed — pending, running, or the delayed dispatch
+   still in the queue of the beat (terminality is the *process* status: a run
+   ``fail_process`` reported is finished work although it never set
+   ``date_done``); the newest successful run of the setting, which is what
+   ``registry/querys/alerts.py`` reads the healthy state of the service from,
+   also of a service nobody has looked at for a long time; the newest failing
+   run, which keeps the monitoring alert raised; and a run whose results still
+   name stored response artifacts, because a run delete cascades over the
+   results *without* registering media intents. Deleting the monitoring
+   *settings* is not part of any of these policies — settings belong to their
+   service, and that question is #1484's.
+
+``wms_get_capabilities_results``, ``wms_get_map_results``,
+``wfs_get_capabilities_results``, ``wfs_get_feature_results``,
+``csw_get_capabilities_results``, ``csw_get_records_results``
+   the probe results of one run, scoped by ``run``, unbounded by count (the
+   checks of the setting already bound one run) with a floor of one row per run.
+   A result never outlives the protection of its run: the three run-side holds
+   above are asked as memberships of the run table. Two holds are the result
+   table's own: the row of a failing check leaves only with its run — the
+   success of a run is annotated by the *absence* of failing results, so taking
+   the failing rows of a run which stays would fabricate a healthy service — and
+   a row which still names its stored response body waits for the sweep of the
+   ``probe_responses`` namespace, which clears the name before the row may go.
+   The artifact *files* stay with ``purge_expired_probe_response_artifacts`` and
+   the #1501 ledger: no policy of this registry ever touches the storage, and
+   the legacy ``MONITORING_PROBE_RESPONSE_RETENTION_DAYS`` of that sweep is
+   untouched by these entries.
+
+Read the preview of these before enabling any of them: the report counts every
+held row under the guard's own sentence, so the preview is where you see that
+the alert of a long-inactive service or a stored GetMap response stayed.
+
 See also
 --------
 
 * :ref:`background-operations` — the sweeps which already exist.
 * :ref:`media-lifecycle` — the file side: the durable deletion intents the row
-  sweep of this executor registers for the files its deleted rows name (#1501).
+  sweep of this executor registers for the files its deleted rows name (#1501),
+  and the ``probe_responses`` namespace whose sweep the result guards wait for.
 * ``docs/source/development/environment.rst`` — the settings named above.
 * The tests of this feature are the specification:
   ``tests/django/system/test_retention_policies.py``,
   ``test_retention_selection.py``, ``test_retention_cleanup.py`` and
-  ``test_retention_operator_surface.py``.
+  ``test_retention_operator_surface.py``; the monitoring guards of #1504 are
+  specified by ``tests/django/registry/tests_monitoring_retention_selection.py``.

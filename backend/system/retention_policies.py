@@ -468,9 +468,10 @@ def assert_enablable(policy):
 #: Both shipped entries are **preview-only**: #1499 establishes the machinery,
 #: the domain issues (#1502 – #1506) own the policies of their own datasets, and
 #: #1508 migrates the housekeeping which already exists. What is registered here
-#: is one dataset of this app's own telemetry plus one whose decision #1498
-#: leaves open, so the registry proves it is not a single-use abstraction
-#: without reaching into a domain whose safety gates are unresolved.
+#: is one dataset of this app's own telemetry, one whose decision #1498 leaves
+#: open, and the monitoring telemetry of the bound services (#1504) — every one
+#: of them preview-only until an operator opts in, with the guards owned by the
+#: selection methods of the domain models.
 RETENTION_POLICIES = (
     RetentionPolicy(
         id="celery_task_attempts",
@@ -540,6 +541,305 @@ RETENTION_POLICIES = (
         notes="the age is #1497's provisional 30 d and the cap bounds one "
               "run's log, which a chatty catalogue can make longer than the "
               "retention window is worth",
+    ),
+    # the monitoring telemetry of the bound services (#1504): the runs of one
+    # setting and the probe results of one run are the two scopes the history
+    # grows in. All nine ship preview-only like the two above; the guards
+    # which keep the alerts, the healthy state, the live probes and the stored
+    # response artifacts intact are the selection methods of
+    # registry/models/monitoring.py, not prose here. The artifact FILES stay
+    # with purge_expired_probe_response_artifacts and the #1501 ledger: no
+    # policy of this registry ever touches the storage.
+    RetentionPolicy(
+        id="wms_monitoring_runs",
+        dataset_id="web_map_service_monitoring_run",
+        app_label="registry", model_name="WebMapServiceMonitoringRun",
+        time_field="date_created",
+        scope_field="setting",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=10_000,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.MonitoringRun.date_done+background_process.status:a run "
+            "which has not closed is live work, while a run fail_process "
+            "reported is terminal although it never set date_done — the "
+            "process status decides, never the missing timestamp",
+            "registry/managers/monitoring.py:the newest successful and the "
+            "newest failing run of the setting are what "
+            "registry/querys/alerts.py reads for the healthy state and the "
+            "alert of the service; both stay whatever their age",
+            "registry.ProbeResult.response_body:a run whose results still "
+            "name stored response artifacts is held — the run delete "
+            "cascades without media intents, and a run without results "
+            "annotates as successful (#1501 owns the files)",
+        ),
+        ordering_notes="ordered by date_created, the moment the run was "
+                       "dispatched, and by pk; a row without a creation time "
+                       "never matches an age cutoff and is only ever reached "
+                       "by the cap",
+        decision_gate=None,
+        notes="the age is #1497's provisional 30 d and the cap bounds one "
+              "setting's run history; deleting the setting's rows is not part "
+              "of any policy here — settings belong to their service (#1484)",
+    ),
+    RetentionPolicy(
+        id="wfs_monitoring_runs",
+        dataset_id="web_feature_service_monitoring_run",
+        app_label="registry", model_name="WebFeatureServiceMonitoringRun",
+        time_field="date_created",
+        scope_field="setting",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=10_000,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.MonitoringRun.date_done+background_process.status:a run "
+            "which has not closed is live work, while a run fail_process "
+            "reported is terminal although it never set date_done — the "
+            "process status decides, never the missing timestamp",
+            "registry/managers/monitoring.py:the newest successful and the "
+            "newest failing run of the setting are what "
+            "registry/querys/alerts.py reads for the healthy state and the "
+            "alert of the service; both stay whatever their age",
+            "registry.ProbeResult.response_body:a run whose results still "
+            "name stored response artifacts is held — the run delete "
+            "cascades without media intents, and a run without results "
+            "annotates as successful (#1501 owns the files)",
+        ),
+        ordering_notes="ordered by date_created, the moment the run was "
+                       "dispatched, and by pk; a row without a creation time "
+                       "never matches an age cutoff and is only ever reached "
+                       "by the cap",
+        decision_gate=None,
+        notes="the age is #1497's provisional 30 d and the cap bounds one "
+              "setting's run history; deleting the setting's rows is not part "
+              "of any policy here — settings belong to their service (#1484)",
+    ),
+    RetentionPolicy(
+        id="csw_monitoring_runs",
+        dataset_id="catalogue_service_monitoring_run",
+        app_label="registry", model_name="CatalogueServiceMonitoringRun",
+        time_field="date_created",
+        scope_field="setting",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=10_000,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.MonitoringRun.date_done+background_process.status:a run "
+            "which has not closed is live work, while a run fail_process "
+            "reported is terminal although it never set date_done — the "
+            "process status decides, never the missing timestamp",
+            "registry/managers/monitoring.py:the newest successful and the "
+            "newest failing run of the setting are what "
+            "registry/querys/alerts.py reads for the healthy state and the "
+            "alert of the service; both stay whatever their age",
+            "registry.ProbeResult.response_body:a run whose results still "
+            "name stored response artifacts is held — the run delete "
+            "cascades without media intents, and a run without results "
+            "annotates as successful (#1501 owns the files)",
+        ),
+        ordering_notes="ordered by date_created, the moment the run was "
+                       "dispatched, and by pk; a row without a creation time "
+                       "never matches an age cutoff and is only ever reached "
+                       "by the cap",
+        decision_gate=None,
+        notes="the age is #1497's provisional 30 d and the cap bounds one "
+              "setting's run history; deleting the setting's rows is not part "
+              "of any policy here — settings belong to their service (#1484)",
+    ),
+    RetentionPolicy(
+        id="wms_get_capabilities_results",
+        dataset_id="get_capabilities_probe_result",
+        app_label="registry", model_name="GetCapabilitiesProbeResult",
+        time_field="date_created",
+        scope_field="run",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=None,
+        protected_min=1,
+        protected_dependencies=(
+            "registry.MonitoringRun.for_retention:a result never outlives the "
+            "protection of its run — the run which has not closed, the newest "
+            "successful and the newest failing run of the setting are all "
+            "held, guards joined over run__",
+            "registry.MonitoringRun.failing_probe_checks:the row of a failing "
+            "check is what makes its run read as failed, since the success of "
+            "a run is annotated by the absence of failing results; a failure "
+            "leaves with its run, never row by row",
+            "registry.ProbeResult.response_body:a row which still names a "
+            "stored body waits for the sweep of the probe_responses namespace "
+            "(#682, #1501), which clears the name before the row may go",
+        ),
+        ordering_notes="ordered by date_created, the moment the result row "
+                       "was written, and by pk",
+        decision_gate=None,
+        notes="no cap: the results of one run are bounded by the probes of "
+              "the setting, so only the age bounds them; the row count of a "
+              "run which stays must not fabricate a healthy service, which "
+              "is why the floor is one and the failing rows are guarded at "
+              "all",
+    ),
+    RetentionPolicy(
+        id="wms_get_map_results",
+        dataset_id="get_map_probe_result",
+        app_label="registry", model_name="GetMapProbeResult",
+        time_field="date_created",
+        scope_field="run",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=None,
+        protected_min=1,
+        protected_dependencies=(
+            "registry.MonitoringRun.for_retention:a result never outlives the "
+            "protection of its run — the run which has not closed, the newest "
+            "successful and the newest failing run of the setting are all "
+            "held, guards joined over run__",
+            "registry.MonitoringRun.failing_probe_checks:the row of a failing "
+            "check is what makes its run read as failed, since the success of "
+            "a run is annotated by the absence of failing results; a failure "
+            "leaves with its run, never row by row",
+            "registry.ProbeResult.response_body:a row which still names a "
+            "stored body waits for the sweep of the probe_responses namespace "
+            "(#682, #1501), which clears the name before the row may go",
+        ),
+        ordering_notes="ordered by date_created, the moment the result row "
+                       "was written, and by pk",
+        decision_gate=None,
+        notes="the GetMap results are the results which name stored artifacts "
+              "most often, so this is the policy whose rows are most often "
+              "held by the artifact guard until the purge sweep cleared the "
+              "name",
+    ),
+    RetentionPolicy(
+        id="wfs_get_capabilities_results",
+        dataset_id="web_feature_service_get_capabilities_probe_result",
+        app_label="registry",
+        model_name="WebFeatureServiceGetCapabilitiesProbeResult",
+        time_field="date_created",
+        scope_field="run",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=None,
+        protected_min=1,
+        protected_dependencies=(
+            "registry.MonitoringRun.for_retention:a result never outlives the "
+            "protection of its run — the run which has not closed, the newest "
+            "successful and the newest failing run of the setting are all "
+            "held, guards joined over run__",
+            "registry.MonitoringRun.failing_probe_checks:the row of a failing "
+            "check is what makes its run read as failed, since the success of "
+            "a run is annotated by the absence of failing results; a failure "
+            "leaves with its run, never row by row",
+            "registry.ProbeResult.response_body:a row which still names a "
+            "stored body waits for the sweep of the probe_responses namespace "
+            "(#682, #1501), which clears the name before the row may go",
+        ),
+        ordering_notes="ordered by date_created, the moment the result row "
+                       "was written, and by pk",
+        decision_gate=None,
+        notes="no cap: the results of one run are bounded by the probes of "
+              "the setting, so only the age bounds them",
+    ),
+    RetentionPolicy(
+        id="wfs_get_feature_results",
+        dataset_id="web_feature_service_get_feature_probe_result",
+        app_label="registry",
+        model_name="WebFeatureServiceGetFeatureProbeResult",
+        time_field="date_created",
+        scope_field="run",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=None,
+        protected_min=1,
+        protected_dependencies=(
+            "registry.MonitoringRun.for_retention:a result never outlives the "
+            "protection of its run — the run which has not closed, the newest "
+            "successful and the newest failing run of the setting are all "
+            "held, guards joined over run__",
+            "registry.MonitoringRun.failing_probe_checks:the row of a failing "
+            "check is what makes its run read as failed, since the success of "
+            "a run is annotated by the absence of failing results; a failure "
+            "leaves with its run, never row by row",
+            "registry.ProbeResult.response_body:a row which still names a "
+            "stored body waits for the sweep of the probe_responses namespace "
+            "(#682, #1501), which clears the name before the row may go",
+        ),
+        ordering_notes="ordered by date_created, the moment the result row "
+                       "was written, and by pk",
+        decision_gate=None,
+        notes="no cap: the results of one run are bounded by the probes of "
+              "the setting, so only the age bounds them",
+    ),
+    RetentionPolicy(
+        id="csw_get_capabilities_results",
+        dataset_id="catalogue_service_get_capabilities_probe_result",
+        app_label="registry",
+        model_name="CatalogueServiceGetCapabilitiesProbeResult",
+        time_field="date_created",
+        scope_field="run",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=None,
+        protected_min=1,
+        protected_dependencies=(
+            "registry.MonitoringRun.for_retention:a result never outlives the "
+            "protection of its run — the run which has not closed, the newest "
+            "successful and the newest failing run of the setting are all "
+            "held, guards joined over run__",
+            "registry.MonitoringRun.failing_probe_checks:the row of a failing "
+            "check is what makes its run read as failed, since the success of "
+            "a run is annotated by the absence of failing results; a failure "
+            "leaves with its run, never row by row",
+            "registry.ProbeResult.response_body:a row which still names a "
+            "stored body waits for the sweep of the probe_responses namespace "
+            "(#682, #1501), which clears the name before the row may go",
+        ),
+        ordering_notes="ordered by date_created, the moment the result row "
+                       "was written, and by pk",
+        decision_gate=None,
+        notes="no cap: the results of one run are bounded by the probes of "
+              "the setting, so only the age bounds them",
+    ),
+    RetentionPolicy(
+        id="csw_get_records_results",
+        dataset_id="catalogue_service_get_records_probe_result",
+        app_label="registry",
+        model_name="CatalogueServiceGetRecordsProbeResult",
+        time_field="date_created",
+        scope_field="run",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=None,
+        protected_min=1,
+        protected_dependencies=(
+            "registry.MonitoringRun.for_retention:a result never outlives the "
+            "protection of its run — the run which has not closed, the newest "
+            "successful and the newest failing run of the setting are all "
+            "held, guards joined over run__",
+            "registry.MonitoringRun.failing_probe_checks:the row of a failing "
+            "check is what makes its run read as failed, since the success of "
+            "a run is annotated by the absence of failing results; a failure "
+            "leaves with its run, never row by row",
+            "registry.ProbeResult.response_body:a row which still names a "
+            "stored body waits for the sweep of the probe_responses namespace "
+            "(#682, #1501), which clears the name before the row may go",
+        ),
+        ordering_notes="ordered by date_created, the moment the result row "
+                       "was written, and by pk",
+        decision_gate=None,
+        notes="no cap: the results of one run are bounded by the probes of "
+              "the setting, so only the age bounds them",
     ),
 )
 

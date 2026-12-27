@@ -7,6 +7,7 @@ from django.core.files.base import ContentFile
 from django.db import models
 from django.db.models import Q
 from django.db.models.deletion import Collector
+from django.db.models.query import QuerySet
 from django.db.transaction import atomic, on_commit
 from django.utils.functional import cached_property
 from django.utils.timezone import now
@@ -30,6 +31,7 @@ from registry.models.service import (CatalogueService, FeatureType, Layer,
 from registry.tasks.update import (run_csw_update, run_wfs_update,
                                    run_wms_update)
 from simple_history.utils import bulk_update_with_history
+from system.retention_selection import select_eligible
 
 
 def default_wms_update_config() -> dict[str, dict[str, UpdateModeEnum]]:
@@ -233,6 +235,152 @@ class CatalogueServiceUpdateConfig(models.Model):
         verbose_name_plural = _("Web Catalogue Service Update Configs")
 
 
+class ServiceUpdateJobQuerySet(QuerySet):
+    """The selection queries of the update job aggregate (#1505).
+
+    Follows the model-local manager pattern of #1397: the retention selection
+    of the three job types lives with the models, together with every guard
+    deciding what a bounded cleanup may never take back. The generic
+    eligibility arithmetic — age OR cap, the protected floor, the stable
+    ``(done_at, pk)`` order, the paging over services, the re-check under the
+    row lock — is :func:`system.retention_selection.select_eligible`'s.
+    """
+
+    def for_retention(self, *, cutoff, age_seconds=None, cap=None, floor=0,
+                      limit=None, pks=None, scope_offset=0):
+        """Select the pruneable completed jobs of one policy fire.
+
+        Only a job whose run has *finished* is base material at all: a null
+        ``done_at`` means the run has not reported an end, whatever its
+        status column says — which covers every pending, running, suspended
+        or under review job and, since #1274, a job whose update is decided
+        while its collection of the advertised metadata is still open
+        (``still_works``). The status alone never decides, so the three
+        holds below are named apart for the preview of #1499:
+
+        *   a review decision outstanding — a job whose mapping a human has
+            not confirmed is never cleanup material, even if a late
+            callback ever closed it;
+        *   a service whose update flow runs an unfinished job — the queue
+            of a service is reconciled as a whole, rows of a service with
+            work in flight are kept together with it;
+        *   the newest reported outcome per service — the last word a
+            service has said about itself is what the alert summary of
+            ``registry/querys/alerts.py`` reads and what an operator
+            audits, so it is protected independent of the floor.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest jobs per service the count protects.
+            floor (int): newest jobs per service the protected floor protects.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead
+                of choosing new ones.
+            scope_offset (int): the first service scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids
+            and the counts of what each hold answered.
+        """
+        # the newest reported outcome of each service: the same order the
+        # alert rules read a service's jobs by, reduced to one row per
+        # service, over the completed jobs the base already narrows to
+        newest_outcome = self.model.objects.filter(
+            done_at__isnull=False,
+        ).order_by(
+            'service_id', '-date_created', '-pk',
+        ).distinct('service_id').values('pk')
+
+        return select_eligible(
+            self.filter(done_at__isnull=False, done_at__lt=cutoff),
+            scope_field="service_id",
+            time_field="done_at",
+            protected=(
+                ("review decision outstanding",
+                 Q(status=UpdateJobStatusEnum.REVIEW_REQUIRED.value)),
+                ("service runs an unfinished job of its own: the update "
+                 "flow of the service is not over",
+                 Q(service_id__in=self.model.objects.filter(
+                     done_at__isnull=True).values('service_id'))),
+                ("newest reported outcome of its service: the alert "
+                 "summary and the operator audit read it (#1030)",
+                 Q(pk__in=newest_outcome)),
+            ),
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset)
+
+    def for_candidate_reconciliation(self, *, cutoff, age_seconds=None,
+                                     limit=None, pks=None, scope_offset=0):
+        """Select the jobs whose update candidate is genuinely abandoned.
+
+        A candidate is the service an update stores next to the published one
+        while it compares the advertised document with the live one (#1030).
+        A run which decides takes its candidate back itself; a run which
+        interrupts keeps it for the review which may still adopt it. What
+        stays behind after a crash is a service which is published by nobody:
+        this selection answers the jobs whose candidate is that debris, which
+        the reconciliation command of #1505 previews and an operator applies.
+        The answer is the *job*, because ownership — which run the candidate
+        and its element mappings belong to — is what decides. The holds name
+        what makes a candidate live work rather than debris:
+
+        *   a review decision outstanding: confirming a mapping adopts the
+            candidate's elements into the published service;
+        *   a service whose update flow runs an unfinished job: such a run
+            reuses the candidate of its service, so the row is live work;
+        *   a candidate which is active: an activated service is a published
+            resource, whatever the column beside it says;
+        *   an element mapping which is not confirmed — the same decision
+            seen from the element, and the only owner of the copies.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead
+                of choosing new ones.
+            scope_offset (int): the first service scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids
+            and the counts of what each hold answered.
+        """
+        service_field = self.model._meta.get_field("service")
+        candidate = (
+            f"{service_field.related_model._meta.model_name}"
+            f"_update_candidate")
+        unfinished = self.model.objects.filter(done_at__isnull=True)
+        protected = [
+            ("review decision outstanding: confirming a mapping adopts "
+             "the candidate",
+             Q(status=UpdateJobStatusEnum.REVIEW_REQUIRED.value)),
+            ("service runs an unfinished job of its own: such a run reuses "
+             "the candidate of its service",
+             Q(service_id__in=unfinished.values('service_id'))),
+            ("candidate is active: an activated service is a published "
+             "resource",
+             Q(**{f"service__{candidate}__is_active": True})),
+        ]
+        if hasattr(self.model, "mappings"):
+            # only the WMS and WFS jobs map elements; a CSW update compares
+            # records without owning copies of them
+            protected.append(
+                ("element mapping of the candidate awaits its confirmation",
+                 Q(mappings__is_confirmed=False)))
+
+        return select_eligible(
+            self.filter(
+                done_at__isnull=False,
+                done_at__lt=cutoff,
+                **{f"service__{candidate}__isnull": False}),
+            scope_field="service_id",
+            time_field="done_at",
+            protected=tuple(protected),
+            cutoff=cutoff, age_seconds=age_seconds,
+            limit=limit, pks=pks, scope_offset=scope_offset)
+
+
 class ServiceUpdateJob(models.Model):
     date_created = models.DateTimeField(auto_now_add=True, editable=False)
     done_at = models.DateTimeField(null=True, editable=False)
@@ -290,6 +438,25 @@ class ServiceUpdateJob(models.Model):
                     "There is an existing noncompleted job for this service."),
             )
         ]
+
+    #: the selection queries of the aggregate, including the retention
+    #: selection of #1505 (see :class:`ServiceUpdateJobQuerySet`)
+    objects = ServiceUpdateJobQuerySet.as_manager()
+
+    @classmethod
+    def for_retention(cls, *, cutoff, age_seconds=None, cap=None, floor=0,
+                      limit=None, pks=None, scope_offset=0):
+        """Return the :class:`~system.retention_selection.RetentionSelection`
+        of this job type for one policy fire.
+
+        The entry point named by the retention policy. All safety guards —
+        live runs, reviews, pending queues, the newest relevant outcome — are
+        this model's decision; the executor only applies the rows this
+        returns. A policy may only narrow the result further.
+        """
+        return cls.objects.for_retention(
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset)
 
     def save(self, *args, **kwargs):
         """Keep the background process of this job in sync with the job.

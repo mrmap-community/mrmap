@@ -69,9 +69,11 @@ COREISH = {"postgis": {"image": "postgis/postgis", "restart": "unless-stopped"},
            "flower": {"image": "example/flower"}}
 
 # What the full deployment of docker-compose.yml alone runs: the one-off check
-# containers belong to the development file, so they are not in this set.
+# containers belong to the development file and the backup runner of #1747 to
+# docker-compose.backup.yml, so neither is in this set.
 FULL_EXPECT = smoke.CORE | (smoke.TIER_SERVICES
-                            - frozenset(smoke.TIERS["testing"]))
+                            - frozenset(smoke.TIERS["testing"])
+                            - frozenset(smoke.OPT_IN["backup"]))
 
 
 def full_like():
@@ -149,8 +151,10 @@ def active_set_checks():
 
 def classification_checks():
     check("every tier of the matrix is a set of distinct services",
-          len(smoke.TIER_SERVICES) == sum(len(members) for members in smoke.TIERS.values()),
-          f"{smoke.TIERS}")
+          len(smoke.TIER_SERVICES) == sum(
+              len(members) for table in (smoke.TIERS, smoke.OPT_IN)
+              for members in table.values()),
+          f"{smoke.TIERS} + {smoke.OPT_IN}")
     check("the core tier is exactly the services which must come back after a reboot",
           smoke.CORE == frozenset(smoke.ALWAYS_ON), f"{smoke.CORE}")
     check("both OpenTelemetry stores of #1778 sit in the observability tier",
@@ -164,6 +168,29 @@ def classification_checks():
           & next(c["expect"] for c in smoke.COMBINATIONS
                  if c["files"] == (smoke.BASE,)),
           "docker-compose.yml does not define the one-off containers")
+    # #1747: the runner is only ever met by a deployment which layers the
+    # overlay and names the profile; both halves gate, in the matrix as well
+    # as in the compose file
+    check("the full deployment documents no backup runner",
+          not frozenset(smoke.OPT_IN["backup"])
+          & next(c["expect"] for c in smoke.COMBINATIONS
+                 if c["files"] == (smoke.BASE,)),
+          "docker-compose.yml does not define the backup service")
+    check("the backup overlay layered without its profile still runs no runner",
+          next(c["expect"] for c in smoke.COMBINATIONS
+               if c["files"] == (smoke.BASE, smoke.BACKUP)
+               and not c["profiles"])
+          == next(c["expect"] for c in smoke.COMBINATIONS
+                  if c["files"] == (smoke.BASE,)),
+          "layering the overlay must change nothing until the profile is named")
+    check("the backup profile brings exactly the runner",
+          next(c["expect"] for c in smoke.COMBINATIONS
+               if c["files"] == (smoke.BASE, smoke.BACKUP)
+               and c["profiles"] == ("backup",))
+          == next(c["expect"] for c in smoke.COMBINATIONS
+                  if c["files"] == (smoke.BASE,))
+          | frozenset(smoke.OPT_IN["backup"]),
+          "the profile must add the runner and nothing else")
     check("a service nobody classified is reported",
           smoke.unclassified(config(backend={}, jaeger={"image": "x"})) == ["jaeger"],
           f"got {smoke.unclassified(config(backend={}, jaeger={'image': 'x'}))}")

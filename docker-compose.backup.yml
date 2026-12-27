@@ -1,0 +1,101 @@
+# Opt-in backup add-on for the Mr.Map stack (issue #1747, epic #1745).
+#
+# One `backup` service on the pinned resticprofile image, built on the
+# validated PoC of #1746 (docs/source/development/system-recovery-poc.rst):
+# the engine pair is restic 0.19.0 on resticprofile 0.34.0 as shipped by
+# resticprofile/resticprofile, and the include set is the `decision: include`
+# rows of scripts/system_recovery.json.  Nothing in this file runs during a
+# normal deployment: the service lives in the Compose profile `backup`, so
+# `docker compose up -d` of the base stack does not know it exists.  The
+# profile gate is the same opt-in pattern #1614 established with
+# docker-compose.lightweight.yml (scripts/compose_profiles_smoke.py is the
+# authority on which service belongs to which tier and fails the build when
+# this file and that classification drift).
+#
+# Shape, and why (each is asserted offline by scripts/backup_service_smoke.py):
+#   * the runner reaches the repository through `services`/`environment` only -
+#     never the Docker socket, never a cache or repository path inside a
+#     bind-mounted checkout, and it has no `depends_on`: `up`-ing or `run`-ing
+#     it must never pull Django or Redis up with it;
+#   * every source volume is mounted read-only - the last line of defence
+#     between a backup tool and the live state it reads;
+#   * configuration, cache and repository live outside the mounted sources and
+#     outside the checkout: separate operator-owned directories given by
+#     MRMAP_BACKUP_CONFIG_DIR, MRMAP_BACKUP_CACHE_DIR and MRMAP_BACKUP_REPO_DIR;
+#   * the repository password is referenced through
+#     ${MRMAP_BACKUP_PASSWORD_FILE:?}, so a run without the credential fails
+#     loudly, and the file itself - 0600, outside this project - never enters
+#     a tracked file, an image layer or the environment.
+#
+# The profile's command is `check`: inspection is the default, backups are a
+# deliberate `run`.  No schedule is configured anywhere, in this file or in
+# docker/backup/resticprofile.yaml: the scheduled real run waits for
+# the lifecycle hooks of issue #1748 (the #1746 record shows why - a file copy
+# taken without pre-freeze/quiescing restored corrupted).
+#
+# Enable (inspection), from the repository root:
+#   export MRMAP_BACKUP_PASSWORD_FILE=/etc/mrmap/backup/restic_password   # 0600, outside the checkout
+#   export MRMAP_BACKUP_CONFIG_DIR=... MRMAP_BACKUP_CACHE_DIR=... MRMAP_BACKUP_REPO_DIR=...
+#   docker compose -f docker-compose.yml -f docker-compose.backup.yml \
+#     --profile backup run --rm backup                # restic check on the repository
+# The operator runbook (docs/source/administration/backup-operator-runbook.rst)
+# walks through init, snapshots, an explicit backup run and the retention preview.
+
+services:
+  backup:
+    # pinned as one pair with restic 0.19.0 by scripts/system_recovery.json
+    # (the #1746 validation matrix); backup_service_smoke.py fails if the tag
+    # and the inventory drift apart
+    image: resticprofile/resticprofile:0.34.0
+    profiles: ["backup"]
+    # inspection is the default: `up` of the profile must never take a backup
+    # on its own, and #1748's unverified lifecycle hooks must not be reachable
+    # accidentally. An explicit backup is `run --rm backup --name mrmap backup`
+    command: ["--config", "/etc/resticprofile/resticprofile.yaml", "--name", "mrmap", "check"]
+    # `up -d` must not look at anything else: no dependency pulls Django or
+    # Redis up (issue #1747: inspect, check and list without them), and never
+    # a restart loop against a repository that is not initialized yet
+    restart: "no"
+    # resticprofile evaluates cron-style schedules in local time; the operator
+    # runbook sets the instance's timezone deliberately (issue #1619 established
+    # the same rule for the schedulers)
+    environment:
+      TZ: ${MRMAP_BACKUP_TZ:-UTC}
+    # resticprofile schedules, retention, check, logging and failure hooks all
+    # live in docker/backup/resticprofile.yaml; the container carries
+    # no notifier and no custom scheduler
+    volumes:
+      # the operator-owned configuration: the profile YAML and the status file
+      # resticprofile writes for the freshness threshold to read
+      - ${MRMAP_BACKUP_CONFIG_DIR:?set MRMAP_BACKUP_CONFIG_DIR to the operator backup configuration directory}:/etc/resticprofile:ro
+      # the repository cache is separate from configuration and from the
+      # repository itself (#1746 decision 2); a lost cache costs re-scan, never state
+      - ${MRMAP_BACKUP_CACHE_DIR:?set MRMAP_BACKUP_CACHE_DIR to the operator backup cache directory}:/var/cache/resticprofile
+      # the repository lives outside every mounted source; for production this
+      # points at off-host storage (runbook), never the source host alone
+      - ${MRMAP_BACKUP_REPO_DIR:?set MRMAP_BACKUP_REPO_DIR to the repository directory on its own storage}:/repositories
+      # the password file: 0600, outside the checkout, referenced not copied;
+      # missing it fails the run with the message below, not a silent unencrypted run
+      - ${MRMAP_BACKUP_PASSWORD_FILE:?set MRMAP_BACKUP_PASSWORD_FILE to the 0600 file holding the repository password - custody is the operator's, off this host}:/run/secrets/restic_password:ro
+      # the include set: every `decision: include` volume of
+      # scripts/system_recovery.json, read-only (backup_service_smoke.py
+      # cross-checks this list against the inventory and fails on drift)
+      - backend-media:/mnt/backend-media:ro
+      - backend-import:/mnt/backend-import:ro
+      - celery-state:/mnt/celery-state:ro
+      - db-data-19:/mnt/postgres:ro
+      - mem-db-data:/mnt/memcached:ro
+      # part of the tier that is off by default; mounting a never-created named
+      # volume is fine - Docker creates it empty and restic stores nothing
+      - grafana-data:/mnt/grafana:ro
+    # deliberately on no application network: the runner reaches a repository
+    # over its own outbound connection only, and has nothing to say to the
+    # containers on `mrmap-internal` (issue #1747: inspect without Django/Redis)
+    # bounded so a check or backup pass cannot starve the serving stack
+    # (compose_profiles_smoke.py forbids mem_limit on any non-observer and any
+    # ceiling in full mode; deploy.resources carries the ceilings)
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g

@@ -11,10 +11,12 @@ itself could not run (no docker, an unreadable compose file).
 Why the matrix is checked, and nowhere else
 -------------------------------------------
 `docker-compose.lightweight.yml` (#1614) moves the observability, admin and
-testing tier out of the default deployment by way of Compose profiles, and the
+testing tier out of the default deployment by way of Compose profiles, and
+since #1747 `docker-compose.backup.yml` adds the opt-in resticprofile runner
+as a fourth overlay gated the same way; the
 combination that is supposed to work is not one file but a stack of them: the
 production file, the development file, the prebuilt-image file, the worktree
-overlay an orchestrator generates, and now this one - in an order which
+overlay an orchestrator generates, and these two - in an order which
 matters, each merged over the previous. Three of the properties that make that
 usable are invisible from any single file:
 
@@ -92,6 +94,7 @@ BASE = "docker-compose.yml"
 DEV = "docker-compose.dev.yml"
 PREBUILT = "docker-compose.prebuilt.yml"
 LITE = "docker-compose.lightweight.yml"
+BACKUP = "docker-compose.backup.yml"
 LOG_STORE = "victoria-logs"
 
 # The matrix of #1614: which service belongs to which tier. Services with no
@@ -107,7 +110,16 @@ TIERS = {
     # one-off check containers, defined by docker-compose.dev.yml
     "testing": ("pre-commit-check", "behave", "django-tests", "frontend-tests"),
 }
-TIER_SERVICES = frozenset(name for members in TIERS.values() for name in members)
+
+# Profile-gated services which are not part of the low-memory tier matrix
+# above: the resticprofile runner of #1747, defined by
+# docker-compose.backup.yml, is an opt-in add-on gated the same way, not a
+# tier of #1614 - low_memory_deployment.json mirrors exactly that table.
+# It is classified here because this file is the authority on which service
+# belongs to which tier, and an ordinary `up -d` must never meet the runner.
+OPT_IN = {"backup": ("backup",)}
+TIER_SERVICES = frozenset(name for table in (TIERS, OPT_IN)
+                          for members in table.values() for name in members)
 
 # The memory ceilings of #1622 - and, since #1778, of the two OpenTelemetry
 # stores - and the band each has to stay inside. Only the observers of the two
@@ -144,17 +156,27 @@ ALWAYS_ON = ("postgis", "redis", "docker-api", "backend", "celery-worker",
 # and the socket proxy the status UI reads container health through.
 CORE = frozenset(ALWAYS_ON)
 
+# What the full deployment of `docker-compose.yml` alone runs: every tier
+# except the one-off check containers (the development file's) and the backup
+# runner (docker-compose.backup.yml's), which that file does not define.
+FULL = (frozenset(CORE) | TIER_SERVICES
+        - frozenset(TIERS["testing"]) - frozenset(OPT_IN["backup"]))
+
 # Every combination this repository supports, with the profiles it activates
 # and the services it then runs. `defines` names the files a combination needs
 # to be asked about at all: the testing tier belongs to docker-compose.dev.yml,
 # so the combinations which do not layer that file do not get to activate it -
 # activating it there is the one combination #1614 documents as not existing.
+# The resticprofile runner of #1747 lives in docker-compose.backup.yml, so
+# only the combinations layering that file carry it - and one of those
+# documents the profile being off, which is what keeps a plain `up` from ever
+# meeting the runner.
 COMBINATIONS = (
     {
         "name": "full deployment (the documented contract)",
         "files": (BASE,),
         "profiles": (),
-        "expect": frozenset(CORE) | TIER_SERVICES - frozenset(TIERS["testing"]),
+        "expect": FULL,
     },
     {
         "name": "full development stack",
@@ -208,6 +230,20 @@ COMBINATIONS = (
         "files": (BASE, DEV, LITE),
         "profiles": ("observability", "admin", "testing"),
         "expect": "all",
+    },
+    {
+        "name": "full deployment, backup overlay layered but profile off",
+        "files": (BASE, BACKUP),
+        "profiles": (),
+        # the point of #1747's gating: `-f docker-compose.backup.yml` alone
+        # stays exactly the full deployment; the runner needs to be asked for
+        "expect": FULL,
+    },
+    {
+        "name": "full deployment + backup runner",
+        "files": (BASE, BACKUP),
+        "profiles": ("backup",),
+        "expect": FULL | frozenset(OPT_IN["backup"]),
     },
 )
 

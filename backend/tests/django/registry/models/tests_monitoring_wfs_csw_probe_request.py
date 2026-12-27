@@ -73,8 +73,10 @@ class ConfigurableGetFeatureProbe(WebFeatureServiceGetFeatureProbe):
     class Meta:
         # a concrete subclass outside any installed app must say who owns it,
         # or importing this module raises and the whole module is skipped by
-        # test discovery
-        app_label = "registry"
+        # test discovery; the label names no installed app on purpose, like
+        # Django's own test models, so the shell stays out of the app registry
+        # and the migration autodetector does not ask for a table for it
+        app_label = "tests"
 
     # a plain attribute instead of a property: a property would clash with the
     # accessor of the inherited m2m field (fields.E025), while this shadows the

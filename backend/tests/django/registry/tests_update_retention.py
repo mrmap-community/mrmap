@@ -187,11 +187,17 @@ class UpdateJobRetentionTests(TestCase):
                         UpdateJobStatusEnum.ERROR):
             self.closed_run(WebMapServiceUpdateJob, self.published,
                             status=outcome)
+        # the selection never takes the newest run of a scope: it is the row
+        # the alerts read for the last answer, so the fire ages out the three
+        # outcomes of the fixture next to one run which stays by the floor
+        survivor = self.closed_run(WebMapServiceUpdateJob, self.published)
 
         summary = self.fires(max_per_scope=3)
 
         self.assertEqual(summary["rows_deleted"], 3)
-        self.assertEqual(WebMapServiceUpdateJob.objects.count(), 0)
+        self.assertEqual(
+            list(WebMapServiceUpdateJob.objects.values_list("pk", flat=True)),
+            [survivor.pk])
         # the jobs themselves own no file — only the companion may write an
         # intent on this fire, and nothing was staged
         self.assertEqual(PendingMediaDeletion.objects.count(), 0)
@@ -242,8 +248,11 @@ class UpdateJobRetentionTests(TestCase):
                 WebMapService, "open process"),
             status=UpdateJobStatusEnum.UPDATED, done_at=True)
         del reported  # named to document the shape only
-        closed = self.closed_run(WebMapServiceUpdateJob,
-                                 self.new_service(WebMapService, "closed"))
+        closed_service = self.new_service(WebMapService, "closed")
+        closed = self.closed_run(WebMapServiceUpdateJob, closed_service)
+        # the floor keeps the newest run of the scope: the fire retires
+        # exactly the older closed run next to it
+        survivor = self.closed_run(WebMapServiceUpdateJob, closed_service)
 
         self.fires(max_per_scope=10)
 
@@ -253,24 +262,34 @@ class UpdateJobRetentionTests(TestCase):
                 f"{run.get_status_display()} is live work")
         self.assertFalse(
             WebMapServiceUpdateJob.objects.filter(pk=closed.pk).exists())
+        self.assertTrue(
+            WebMapServiceUpdateJob.objects.filter(pk=survivor.pk).exists())
 
     def test_a_run_whose_process_the_sweep_took_still_ages_out(self):
         # the SET_NULL of #1208 must not turn a closed run into live work
         run = self.closed_run(WebMapServiceUpdateJob, self.published)
         WebMapServiceUpdateJob.objects.filter(pk=run.pk).update(
             background_process=None)
+        # the floor keeps the newest closed run: the fire retires exactly the
+        # run whose process the sweep took
+        survivor = self.closed_run(WebMapServiceUpdateJob, self.published)
 
         summary = self.fires()
 
         self.assertEqual(summary["rows_deleted"], 1)
         self.assertFalse(
             WebMapServiceUpdateJob.objects.filter(pk=run.pk).exists())
+        self.assertTrue(
+            WebMapServiceUpdateJob.objects.filter(pk=survivor.pk).exists())
 
     # -- the candidate and everything it owns ----------------------------------
 
     def test_the_candidate_goes_with_the_run_which_staged_it(self):
         candidate, element, name = self.candidate_of(self.published)
         run = self.closed_run(WebMapServiceUpdateJob, self.published)
+        # the floor keeps the newest run of the scope: the fire retires
+        # exactly the run which staged the candidate
+        self.closed_run(WebMapServiceUpdateJob, self.published)
         mapping = LayerMapping.objects.create(job=run, new_layer=element)
         incident = OperationalIncident.objects.create(
             dedup_key="update|pruned", code="update",
@@ -310,6 +329,9 @@ class UpdateJobRetentionTests(TestCase):
         # candidate another, open run of it still owns
         candidate, element, name = self.candidate_of(self.published)
         abandoned = self.closed_run(WebMapServiceUpdateJob, self.published)
+        # the floor keeps the newest closed run: the fire retires exactly the
+        # abandoned one, while the open run below keeps the candidate
+        self.closed_run(WebMapServiceUpdateJob, self.published)
         open_run = self.open_run(
             WebMapServiceUpdateJob, self.published,
             status=UpdateJobStatusEnum.REVIEW_REQUIRED)
@@ -340,6 +362,9 @@ class UpdateJobRetentionTests(TestCase):
         WebMapService.objects.filter(pk=candidate.pk).update(
             xml_backup_file=name)
         self.closed_run(WebMapServiceUpdateJob, self.published)
+        # the floor keeps the newest closed run: the fire retires exactly the
+        # run which staged the candidate
+        self.closed_run(WebMapServiceUpdateJob, self.published)
 
         summary = self.fires()
 
@@ -360,6 +385,9 @@ class UpdateJobRetentionTests(TestCase):
         # never stop being said
         self.candidate_of(self.published)
         self.closed_run(WebMapServiceUpdateJob, self.published)
+        # the floor keeps the newest closed run: the fire retires the older
+        # one, and the companion takes the candidate with it
+        self.closed_run(WebMapServiceUpdateJob, self.published)
 
         def awaits_review():
             return list(alert_annotations(
@@ -378,6 +406,9 @@ class UpdateJobRetentionTests(TestCase):
         # table that is the difference between a report and an orphan
         candidate, element, name = self.candidate_of(self.published)
         run = self.closed_run(WebMapServiceUpdateJob, self.published)
+        # the floor keeps the newest closed run: the report names the older
+        # one and touches neither the run nor the candidate below it
+        self.closed_run(WebMapServiceUpdateJob, self.published)
 
         summary = self.fire(execute=False)
 
@@ -398,6 +429,9 @@ class UpdateJobRetentionTests(TestCase):
         wfs_candidate, wfs_element, _ = self.candidate_of(wfs)
         wfs_mapping = FeatureTypeMapping.objects.create(
             job=wfs_run, new_featuretype=wfs_element)
+        # the floor keeps the newest run of the wfs scope: the fire retires
+        # exactly the run which staged the candidate
+        wfs_survivor = self.closed_run(WebFeatureServiceUpdateJob, wfs)
         wms_run = self.closed_run(WebMapServiceUpdateJob, self.published)
         wms_candidate, _, _ = self.candidate_of(self.published)
         contact = self.published.metadata_contact
@@ -406,6 +440,8 @@ class UpdateJobRetentionTests(TestCase):
             service_url="https://example.com/csw",
             metadata_contact=contact, service_contact=contact)
         csw_run = self.closed_run(CatalogueServiceUpdateJob, catalogue)
+        # the floor keeps the newest run of the csw scope alike
+        csw_survivor = self.closed_run(CatalogueServiceUpdateJob, catalogue)
 
         summary = self.fires("wfs_update_jobs")
 
@@ -420,6 +456,9 @@ class UpdateJobRetentionTests(TestCase):
             FeatureType.objects.filter(pk=wfs_element.pk).exists())
         self.assertFalse(
             FeatureTypeMapping.objects.filter(pk=wfs_mapping.pk).exists())
+        self.assertTrue(
+            WebFeatureServiceUpdateJob.objects.filter(
+                pk=wfs_survivor.pk).exists())
         # the other tables are not this policy's business — not even the
         # candidate which the other kind of service staged
         self.assertTrue(
@@ -436,3 +475,6 @@ class UpdateJobRetentionTests(TestCase):
         self.assertFalse(
             CatalogueServiceUpdateJob.objects.filter(
                 pk=csw_run.pk).exists())
+        self.assertTrue(
+            CatalogueServiceUpdateJob.objects.filter(
+                pk=csw_survivor.pk).exists())

@@ -277,7 +277,10 @@ class NestedFailureTests(TestCase):
     def test_a_failing_policy_prints_its_report_and_exits_two(self):
         rows = seed(4, oldest_seconds=OLD)
         out = StringIO()
-        with reviewed_registry(ATTEMPTS, max_per_scope=1), mock.patch.object(
+        # the cap of 1 needs a floor of 0 or the registry itself would refuse
+        # the entry before the walk, which is an exit-1 case, not this one
+        with reviewed_registry(ATTEMPTS, max_per_scope=1,
+                               protected_min=0), mock.patch.object(
                 CeleryTaskAttempt, "for_retention",
                 new=raising_selector(RetentionSelectionError(
                     "a scope always keeps at least 1 row"))):

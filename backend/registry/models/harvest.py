@@ -1,6 +1,6 @@
 import hashlib
 import json
-import sys
+import logging
 import time
 from dataclasses import dataclass
 from datetime import timedelta
@@ -64,6 +64,8 @@ from registry.tasks.harvest import (TERMINAL_HARVESTING_PHASES,
 from requests import Response
 from simple_history.models import HistoricalRecords
 from system.retention_selection import select_eligible
+
+logger = logging.getLogger(__name__)
 
 # A service which refuses a request answers with an exception report, and the prefix of its element
 # is the remote's own choice: a namespaced <ows:ExceptionReport> says the same as the unprefixed
@@ -2106,12 +2108,15 @@ class TemporaryMdMetadataFile(models.Model):
             except OperationalError:
                 raise
             except Exception as e:
-                import traceback
-                exc_info = sys.exc_info()
-                self.import_error = ''.join(
-                    traceback.format_exception(*exc_info))
+                # the import_error ledger is answered verbatim by the API,
+                # so the row names the failing answer and no more: the
+                # traceback stays in the server log (#2030)
+                self.import_error = f"{type(e).__name__}: {e}"
                 self.has_import_error = True
                 self.save()
+                logger.exception(
+                    f'importing the metadata document of temporary file '
+                    f'{self.pk} into the db failed')
                 raise e
             finally:
                 # the next reader of these parsed instances is another

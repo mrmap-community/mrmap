@@ -1659,10 +1659,17 @@ def call_fetch_total_records(*args, **kwargs):
         # a something-which-went-wrong would read like a crash of MrMap instead of a
         # catalogue which does not answer (#1100, read together with #1088)
         raise
-    except Exception:
+    except Exception as e:
         from registry.enums.harvesting import LogLevelEnum
         from registry.models.harvest import HarvestingLog
 
+        # the stored response of a log line is read over the API, so the
+        # file names the failing answer and no more: the traceback belongs
+        # to the worker log, where the whole chain stays readable (#2030)
+        logger.error(
+            f"something went wrong during call_fetch_total_records() of job "
+            f"{kwargs.get('harvesting_job_id')}: {type(e).__name__}: {e}",
+            exc_info=True)
         log = HarvestingLog.objects.create(
             harvesting_job_id=kwargs.get("harvesting_job_id"),
             level=LogLevelEnum.ERROR,
@@ -1670,7 +1677,7 @@ def call_fetch_total_records(*args, **kwargs):
         )
         log.extented_description.save(
             name=f"harvesting_log_{log.pk}.txt",
-            content=ContentFile(content=traceback.format_exc()),
+            content=ContentFile(content=f"{type(e).__name__}: {e}"),
         )
         raise
 
@@ -1925,11 +1932,13 @@ def import_md_metadata_file(md_metadata_file_id, on_handled=None,
         # status, and the backlog stays unflagged for the resumed run.
         raise
     except Exception as e:
+        # the ledger is answered verbatim by the API, so it names the failing
+        # decision and no more: the traceback stays in the worker log (#2030)
         TemporaryMdMetadataFile.objects.filter(pk=md_metadata_file_id).update(
             has_import_error=True,
-            import_error=traceback.format_exc()
+            import_error=f"{type(e).__name__}: {e}"
         )
-        logger.error(msg=e)
+        logger.exception(msg=e)
         # the documented error is terminal: the file is accounted for even though
         # it never became a record, and the total of the harvest counts it
         if on_handled is not None:

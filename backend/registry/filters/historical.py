@@ -1,10 +1,11 @@
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
-from django_filters import BooleanFilter, ChoiceFilter, NumberFilter
+from django_filters import (BooleanFilter, ChoiceFilter, Filter,
+                            NumberFilter)
 from django_filters.filterset import FilterSet
 from registry.models.service import (CatalogueService, FeatureType, Layer,
                                      WebFeatureService, WebMapService)
-from registry.querys.historical import with_delta_size
+from registry.querys.historical import with_delta_size, with_prev_record_id
 
 
 class HistoricalFilterSet(FilterSet):
@@ -88,11 +89,9 @@ class LayerHistoricalFilterSet(HistoricalFilterSet):
     def filter_change_type(self, queryset, name, value):
         if value == "removed":
             return queryset.filter(history_type="-")
-        # only the marker simple_history wrote answers "added": a row must not
-        # read as an addition because the row before it is gone -- a thinned
-        # audit trail (#1502) removes versions, it does not retroactively
-        # create layers
-        added = Q(history_type="+")
+        # a row without a predecessor reads as the creation of the object,
+        # even when it was written without a "+" marker, e.g. an audit hold
+        added = Q(history_type="+") | Q(prev_record_id__isnull=True)
         if value == "added":
             return queryset.exclude(history_type="-").filter(added)
         queryset = with_delta_size(queryset.filter(history_type="~").exclude(added))
@@ -125,3 +124,45 @@ class FeatureTypeHistoricalFilterSet(HistoricalFilterSet):
 class CatalogueServiceHistoricalFilterSet(HistoricalFilterSet):
     class Meta(HistoricalFilterSet.Meta):
         model = CatalogueService.change_log.model
+
+
+class HistoryFilter(Filter):
+    """Answer which history rows of one object record which kind of change.
+
+    Unlike :attr:`LayerHistoricalFilterSet.change_type` this filter annotates
+    the queryset it is handed, so it also answers from a bare history
+    manager which no view pre-annotated. The categories follow what the
+    audit trail itself wrote -- the marker of ``simple_history`` and the
+    diff size of the insert trigger -- because retention (#1502) may thin
+    the chain: a row must not read as the creation of the object only
+    because the row before it is gone, and an orphaned snapshot is neither
+    an addition nor an update which changed nothing.
+
+    - ``added`` and ``removed`` are only what ``simple_history`` marked;
+    - ``modified`` is every snapshot row which differs from its surviving
+      predecessor, plus the orphaned rows;
+    - ``unchanged`` is every surviving snapshot row, i.e. the audit view
+      as a whole, which contains the modified rows of a thinned trail.
+    """
+
+    def filter_change_type(self, queryset, name, value):
+        if not value or value == "all":
+            return queryset
+        if value in ("modified", "unchanged"):
+            if "prev_record_id" not in queryset.query.annotations:
+                queryset = with_prev_record_id(queryset)
+            if "_delta_size" not in queryset.query.annotations:
+                queryset = with_delta_size(queryset)
+        if value == "added":
+            return queryset.filter(history_type="+")
+        if value == "removed":
+            return queryset.filter(history_type="-")
+        if value == "modified":
+            return queryset.filter(
+                Q(history_type="~", prev_record_id__isnull=True)
+                | (Q(history_type="~")
+                   & ~Q(_delta_size=0) & ~Q(_delta_size__isnull=True))
+            )
+        if value == "unchanged":
+            return queryset.filter(history_type="~")
+        return queryset

@@ -93,6 +93,14 @@ the fields an engineer reviewed:
 ``scope_field``           what "per scope" means (``queue``, ``harvesting_job``).
 ``selection_method``      the classmethod of the owning model which selects the
                           ids and counts the guards. The only door to the rows.
+``cleanup_method``        the classmethod of the *same* model which retires what
+                          a deleted row owns only logically — rows no foreign key
+                          of the swept row points at, so its cascade never reaches
+                          them (#1505's update candidates). Called with the ids
+                          the batch confirmed, inside the same transaction, and
+                          its file intents join the batch's own. Optional: a table
+                          whose rows own nothing beyond their cascade names
+                          nothing.
 ``decision_gate``         an unanswered decision of #1497. Non-empty keeps the
                           entry preview-only whatever ``enabled`` says.
 ========================= ====================================================
@@ -137,7 +145,13 @@ commits. So:
   what the dead fire deleted is gone for both;
 * a batch whose database read fails rolls back as a unit and is reported in
   ``failures`` — the rows of a failed batch are all still there, and the answer
-  is nothing taken rather than a partial number.
+  is nothing taken rather than a partial number;
+* a policy which names a ``cleanup_method`` retires the rows its deleted rows own
+  only logically in that same transaction — the companion asks its question of
+  the batch's own rows while they still answer, and counts them as gone already
+  by excluding them from its guards; the files of those rows are removed after
+  the commit by the same hook which removes the batch's own files, through the
+  ledger of #1501 (#1505).
 
 Scheduling
 ----------
@@ -160,14 +174,18 @@ that is the budget of the policy itself.
 Indexing and lock ordering
 --------------------------
 
-Both shipped selections read a windowed, ordered range, and the indexes behind
-them are committed migrations:
+The shipped selections all read a windowed, ordered range, and the indexes
+behind them are committed migrations:
 
 * ``system.CeleryTaskAttempt`` — ``attempt_recorded_idx`` on ``recorded_at``,
   which both the retention delete and the housekeeping sweep of #1330 need;
   without it both seq-scan the capped table (#1394).
 * ``registry.HarvestingLog`` — the existing index on ``harvesting_job``, since
   the scope of the cap and the floor is one run.
+* the three concrete update-job tables — the index on ``done_at`` the abstract
+  base declares, which is the window of #1505's age bound, and the
+  ``(service, -date_created)`` index of each concrete table, which is the
+  newest-run read of the alerts the protected floor exists for.
 
 Every batch locks its candidate ids in primary-key order. One global order for
 every policy and every worker is what keeps two fires from each holding rows the
@@ -188,16 +206,19 @@ explicit in code:
    and floor, the stable order, the bounded paging over scopes, the re-check of
    a locked id set. It reads no settings, imports no model, knows no policy,
    dispatches no task and deletes nothing. The proof it is allowed to exist is
-   the two datasets which select on the same shape — ``CeleryTaskAttempt`` and
-   ``HarvestingLog`` — and where writing that resolution twice would give the
-   deployment two definitions of "over the cap" that can drift apart.
+   the datasets which select on the same shape — ``CeleryTaskAttempt``,
+   ``HarvestingLog`` and the three concrete update-job tables of #1505 — and
+   where writing that resolution four times would give the deployment four
+   definitions of "over the cap" that can drift apart.
 ``<Model>.for_retention`` of the owning model
    the guards. Which rows may ever go is domain knowledge, so it lives beside the
    fields it reads and beside those rows' tests: an attempt without an end
    belongs to the abandon sweep of #1330, an ``ERROR`` line to the harvest alert
    of ``registry/querys/alerts.py``, a short-page line to the removal detection
    of #690, a row which still names a stored file to the file lifecycle of
-   #1501. A policy can only ever *narrow* that selection — there is no field on
+   #1501, and an update run which waits for a worker, for a review, to be
+   resumed or for the metadata step of #1274 to the open runs of its service
+   (#1505). A policy can only ever *narrow* that selection — there is no field on
    a policy which reaches a queryset, and the executor's only door to the rows is
    the method the entry names.
 
@@ -210,9 +231,11 @@ validate.
 What is registered today
 ------------------------
 
-Both entries ship ``enabled=False``, and both are here to prove the contract
-works on a table with no foreign keys and on one with them — the datasets of the
-epic are the domain issues' own to declare.
+Five entries ship ``enabled=False``. The first two were #1499's proof that the
+contract works on a table with no foreign keys and on one with them; the three
+update-job entries are the reviewed policy #1505 declares for its own dataset.
+None of them deletes anything until an operator opts in, and a preview names the
+one which does not act and why.
 
 ``celery_task_attempts``
    the attempt samples of #1330, scoped by ``queue``. Preview-only also because
@@ -227,6 +250,41 @@ epic are the domain issues' own to declare.
    exclude every line which names a problem, which is what letting the routine
    ``INFO`` lines of a closed run age out would rest on — and that reading is
    #1503's to make.
+
+``wms_update_jobs``, ``wfs_update_jobs``, ``csw_update_jobs``
+   the finished runs of one kind of service update (#1505), scoped by
+   ``service``: 180 days, at most 100 per service, the newest 5 of a service
+   always kept. One entry per concrete table, because the base
+   ``ServiceUpdateJob`` is abstract and a policy selects rows of one model. What
+   an operator needs to know before enabling one of them:
+
+   *   only a run which *answered* is material — ``NO_UPDATE_NEEDED``,
+       ``UPDATED``, ``ERROR`` — and its answer is the moment its age is measured
+       from (``done_at``). A run which waits for a worker, for a review, to be
+       resumed, or for the metadata step of #1274 is current work and is held by
+       the model's own guard, whatever its status column says; so is a run whose
+       background process has not closed.
+   *   the floor is a read guard, not a storage knob: ``registry/querys/alerts.py``
+       reads the newest runs of a service as its newest outcome and its newest
+       failing run, which is what the alerts and the service screens answer with.
+   *   the companion method ``prune_update_candidates`` also takes the *candidate*
+       of a service whose runs this batch retired — the temporary service under
+       update, its elements and its stored document — because no foreign key of a
+       candidate points at the run that staged it and an orphaned candidate keeps
+       reporting an update nobody owns anymore. A service which still has an open
+       run keeps its candidate, and a candidate whose run the floor or the age
+       kept stays with that run. The published service and everything below it is
+       never selected: only rows which belong to a candidate are.
+   *   the document of a candidate goes through :ref:`media-lifecycle`: the intent
+       is written while the row still names the bytes, the storage is asked only
+       after the commit, and a name a live row or the history of a living row
+       still claims is voided before any file is touched.
+   *   what goes with the row is the per-element review record
+       (``LayerMapping``/``FeatureTypeMapping``) and the ``OperationalIncident``
+       rows which named it, both by ``on_delete=CASCADE``. That is the boundary
+       ADR-0004 records for this dataset: the run's own answer stays in the
+       process history of #1208 and in the history rows the delete writes, and
+       the newest runs of a service stay by the floor.
 
 See also
 --------

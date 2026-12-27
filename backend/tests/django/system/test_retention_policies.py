@@ -15,7 +15,10 @@ refuses:
 *   the contract fields, which are asked of Django's own metadata: a model
     which does not resolve, a field which does not exist and — the one which
     keeps the design honest — a selection method the owning manager does not
-    have. A policy without a domain owner cannot be added at all.
+    have. A policy without a domain owner cannot be added at all. The same
+    rule holds for the companion method of #1505: what a row owns beyond its
+    cascade is retired by a callable of the owning model which takes the
+    confirmed ids, and a name which is not one is refused before the fire.
 
 Plus the two invariants the registry has to keep for as long as it exists: ids
 are unique, and every shipped policy validates against its model.
@@ -24,6 +27,7 @@ are unique, and every shipped policy validates against its model.
 import inspect
 from datetime import datetime, timedelta, timezone as dt_timezone
 
+from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
@@ -315,6 +319,31 @@ class SchemaValidationTests(TestCase):
                 self.assertIn("cutoff",
                               inspect.signature(selector).parameters)
 
+    def test_cleanup_method_the_model_lacks_is_refused(self):
+        # the companion of #1505 is the same contract as the selection: what a
+        # swept row owns beyond its cascade is retired by the model which owns
+        # the row, so an entry naming a method nobody wrote is a bug
+        message = self.assert_refused(cleanup_method="prune_something")
+        self.assertIn("does not exist", message)
+        self.assertIn("which owns the row", message)
+
+    def test_a_callable_without_the_confirmed_ids_is_refused(self):
+        # the companion is told which ids the batch confirmed under the row
+        # locks; ``__str__`` is callable on every model and cannot be
+        message = self.assert_refused(cleanup_method="__str__")
+        self.assertIn("pks", message)
+
+    def test_shipped_companion_methods_exist_on_their_models(self):
+        for entry in policies():
+            if entry.cleanup_method is None:
+                continue
+            with self.subTest(policy=entry.id):
+                companion = getattr(entry.model_class(),
+                                    entry.cleanup_method, None)
+                self.assertTrue(callable(companion))
+                self.assertIn("pks",
+                              inspect.signature(companion).parameters)
+
     def test_registry_validates_as_a_whole(self):
         self.assertEqual(validate_registry(), [])
 
@@ -419,13 +448,14 @@ class DuplicateRegistryTests(SimpleTestCase):
 
 
 class ShippedRegistryTests(SimpleTestCase):
-    """The two entries a deployment inherits, as an operator meets them.
+    """The entries a deployment inherits, as an operator meets them.
 
     The safety promise of #1499 is about the shipped content, not about the
-    machinery: nothing this pull request merges deletes anything. These are the
-    tests which fail the moment somebody flips an ``enabled=`` or adds an entry
-    whose guards nobody reviewed, which is what the "preview-only" claim in the
-    documentation has to rest on.
+    machinery: nothing this registry merges deletes anything — neither the two
+    proof entries of #1499 nor the three update-job entries of #1505. These
+    are the tests which fail the moment somebody flips an ``enabled=`` or adds
+    an entry whose guards nobody reviewed, which is what the "preview-only"
+    claim in the documentation has to rest on.
     """
 
     def test_the_shipped_registry_deletes_nothing(self):
@@ -449,3 +479,66 @@ class ShippedRegistryTests(SimpleTestCase):
                     if entry.max_per_scope is not None:
                         self.assertGreaterEqual(entry.max_per_scope,
                                                 ABSOLUTE_MIN_PER_SCOPE)
+
+
+class UpdateJobPoliciesTests(TestCase):
+    """The three entries of R8 (#1505), as the reviewed content they are.
+
+    The three concrete update-job tables share one safety argument, so the
+    registry builds them from one factory; what these tests hold the shipped
+    content to is that each of the three names its own table, the same
+    reviewed bounds, and the companion which retires the candidate a job
+    staged — and that none of them is enabled.
+    """
+
+    reviewed = (
+        ("wms_update_jobs", "WebMapServiceUpdateJob"),
+        ("wfs_update_jobs", "WebFeatureServiceUpdateJob"),
+        ("csw_update_jobs", "CatalogueServiceUpdateJob"),
+    )
+
+    def test_the_three_tables_are_registered(self):
+        for policy_id, model_name in self.reviewed:
+            with self.subTest(policy=policy_id):
+                entry = get_policy(policy_id)
+                self.assertIs(entry.model_class(),
+                              apps.get_model("registry", model_name))
+                # one inventory row for the three tables: their columns are
+                # the fields of one abstract base and their guard is one answer
+                self.assertEqual(entry.dataset_id, "service_update_job")
+                # the age of a run is the moment it closed, and "newest" is
+                # newest per service — the read of the alerts and the frame of
+                # the candidate question
+                self.assertEqual(entry.time_field, "done_at")
+                self.assertEqual(entry.scope_field, "service")
+                self.assertEqual(entry.selection_method, "for_retention")
+                self.assertEqual(entry.cleanup_method,
+                                 "prune_update_candidates")
+
+    def test_the_reviewed_bounds(self):
+        for policy_id, _model in self.reviewed:
+            with self.subTest(policy=policy_id):
+                entry = get_policy(policy_id)
+                self.assertEqual(entry.bounds(), (180, 100, 5))
+                self.assertFalse(entry.enabled,
+                                 "a new destructive policy ships preview-only")
+                self.assertIsNone(entry.decision_gate)
+                self.assertTrue(entry.protected_dependencies)
+
+    def test_the_guards_name_the_boundary_of_the_dataset(self):
+        # the sentences an operator weighs before opting in, and the record
+        # ADR-0004 keeps for R8: what never goes and why
+        for policy_id, _model in self.reviewed:
+            with self.subTest(policy=policy_id):
+                guards = " ".join(get_policy(policy_id).protected_dependencies)
+                for named in ("OPEN_RUN", "update_candidate_of",
+                              "OperationalIncident", "xml_backup_file",
+                              "OgcService"):
+                    self.assertIn(named, guards)
+
+    def test_the_three_entries_validate_against_their_models(self):
+        # model, fields, the selection and the companion — asked of the real
+        # classes rather than of a fake, because this is shipped content
+        for policy_id, _model in self.reviewed:
+            with self.subTest(policy=policy_id):
+                get_policy(policy_id).validate()

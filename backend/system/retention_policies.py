@@ -146,6 +146,20 @@ class RetentionPolicy:
             to the rows: it is owned by the domain and is where every guard
             lives. Its contract is spelled out in
             :mod:`system.retention_cleanup`.
+        cleanup_method (str|None): the method of the same model which retires
+            what a row owns *logically* but no foreign key cascade reaches, and
+            returns the media intents of the files those rows name. A job owns
+            its mappings through the schema, so the cascade takes them; the
+            update candidate of #1505 hangs below the *published* service and no
+            key of it points at the job, so the cascade of a job delete leaves
+            the candidate row, its elements and its stored document behind — an
+            orphan which keeps reporting an update awaiting review for a service
+            whose update nobody owns anymore. The method is called with the
+            confirmed ids as ``pks`` after the row delete and inside the same
+            transaction, and its intents join that transaction's
+            commit-then-remove hook. A *name* is the only door, as with the
+            selection: a policy is configuration, and one which could hand in a
+            callable could name any code the executor would run.
         enabled (bool): the operator's opt-in. ``False`` is the shipped state of
             every new destructive policy (#1497).
         max_age_days (int|None): the age bound; None is unbounded, 0 is
@@ -175,6 +189,7 @@ class RetentionPolicy:
     time_field: str
     scope_field: Optional[str]
     selection_method: str
+    cleanup_method: Optional[str] = None
     order_field: Optional[str] = None
     enabled: bool = False
     max_age_days: Optional[int] = None
@@ -322,6 +337,22 @@ class RetentionPolicy:
                 f"policy {self.id}: {self.label}.{self.selection_method} is not "
                 "a domain selection method: it must take the keyword-only "
                 "``cutoff`` of the fire")
+        if self.cleanup_method is not None:
+            # the same door as the selection, for the rows the cascade does not
+            # reach: a name which is not a callable, or which is one that cannot
+            # be told which ids the batch confirmed, is a wrong contract and is
+            # refused before the fire rather than in the middle of a delete
+            companion = getattr(model, self.cleanup_method, None)
+            if not callable(companion):
+                raise RetentionPolicyError(
+                    f"policy {self.id}: {self.label}.{self.cleanup_method}() "
+                    "does not exist; what a row owns beyond its own cascade is "
+                    "retired by the model which owns the row")
+            if "pks" not in inspect.signature(companion).parameters:
+                raise RetentionPolicyError(
+                    f"policy {self.id}: {self.label}.{self.cleanup_method} is "
+                    "not a domain cleanup method: it must take the keyword-only "
+                    "``pks`` the batch confirmed")
 
     def _check_number(self, name, value, minimum, allow_none):
         """One bound of this policy as a whole number of the given bound."""
@@ -455,6 +486,76 @@ def assert_enablable(policy):
             "it would take nothing back")
 
 
+def _update_job_policy(policy_id, model_name):
+    """One entry of R8, told for one kind of service-update job (#1505).
+
+    The three concrete job tables are one row of the #1498 inventory and share
+    one safety argument, so the argument is written once and the three entries
+    below differ only in the table they name — three copies of the same bounds
+    would be three things to forget when the guard changes.
+
+    Args:
+        policy_id (str): the key an operator asks this policy by
+        model_name (str): the concrete job model this entry selects rows of
+
+    Returns:
+        RetentionPolicy: the reviewed entry for that table
+    """
+    return RetentionPolicy(
+        id=policy_id,
+        # one inventory row for the three tables: their columns are the same
+        # fields of the abstract JobMeta and their guard is one answer
+        dataset_id="service_update_job",
+        app_label="registry", model_name=model_name,
+        # the age of a run is the moment it closed: a row which never closed is
+        # not old, it is unfinished, and ``__lt`` of a NULL never holds
+        time_field="done_at",
+        # the run of one service, which is what "newest" means for the alerts
+        # of registry/querys/alerts.py and for the candidate of #1505
+        scope_field="service",
+        selection_method="for_retention",
+        cleanup_method="prune_update_candidates",
+        # preview-only as every new destructive policy (#1497): an operator
+        # opts in per policy, and RETENTION_CLEANUP_ENABLED gates the whole
+        # feature before that question is even asked
+        enabled=False,
+        max_age_days=180,
+        max_per_scope=100,
+        protected_min=5,
+        protected_dependencies=(
+            "registry.ServiceUpdateJob.OPEN_RUN:a run which waits for a worker, "
+            "for a review, to be resumed or for the metadata step of #1274 is "
+            "live work — the guard of the selection method, not of these numbers",
+            "registry.ServiceUpdateJob.mappings:the mapped pairs are the review "
+            "material of a job and hang below it, so they can only go with the "
+            "run they were made for",
+            "registry.OgcService.update_candidate_of:the candidate of a service "
+            "whose newest run still stands goes with that run and never before "
+            "it, which is what the companion method of the policy enforces",
+            "notify.OperationalIncident:an ACTIVE incident is the open question "
+            "of the notification center; a resolved one under the floor is "
+            "history of a run the floor already keeps",
+            "registry.DocumentModelMixin.xml_backup_file:the stored document of "
+            "a candidate goes through the two-phase protocol of #1501, whose "
+            "revalidation voids a name a live row or the history of a living "
+            "row still claims",
+            "registry.OgcService:the published service and everything below it "
+            "is never retention material — only rows which belong to a "
+            "candidate are ever selected",
+        ),
+        ordering_notes="ordered by done_at, the moment the run closed and the "
+                       "instant the outcome of alerts.py was decided, and by "
+                       "pk; date_created would order a retried run by when it "
+                       "was asked for rather than by when it answered",
+        decision_gate=None,
+        notes="the process rows a job reported to stay the authoritative trace "
+              "of its steps: the foreign key is SET_NULL and the sweep of #1208 "
+              "owns their age, so a policy here never reads or takes a process, "
+              "and a job whose process that sweep already took is still a "
+              "closed run rather than live work",
+    )
+
+
 #: every retention policy of the deployment, in registry order.
 #:
 #: An entry is reviewed content: the pull request which adds or changes one IS
@@ -465,12 +566,12 @@ def assert_enablable(policy):
 #: which could delete names the selection method of that model — so a policy
 #: without a domain owner for its guards cannot be added.
 #:
-#: Both shipped entries are **preview-only**: #1499 establishes the machinery,
+#: Every shipped entry is **preview-only**: #1499 establishes the machinery,
 #: the domain issues (#1502 – #1506) own the policies of their own datasets, and
 #: #1508 migrates the housekeeping which already exists. What is registered here
-#: is one dataset of this app's own telemetry plus one whose decision #1498
-#: leaves open, so the registry proves it is not a single-use abstraction
-#: without reaching into a domain whose safety gates are unresolved.
+#: is one dataset of this app's own telemetry, one whose decision #1498 leaves
+#: open, and the three update-job tables #1505 reviewed — all of them disabled
+#: until an operator says so, which is the point of the opt-in of #1497.
 RETENTION_POLICIES = (
     RetentionPolicy(
         id="celery_task_attempts",
@@ -541,6 +642,12 @@ RETENTION_POLICIES = (
               "run's log, which a chatty catalogue can make longer than the "
               "retention window is worth",
     ),
+    # R8 of the inventory: the finished runs of the three kinds of service
+    # update, one entry per concrete table because a policy selects rows of one
+    # model and the executor locks the rows of one table per batch.
+    _update_job_policy("wms_update_jobs", "WebMapServiceUpdateJob"),
+    _update_job_policy("wfs_update_jobs", "WebFeatureServiceUpdateJob"),
+    _update_job_policy("csw_update_jobs", "CatalogueServiceUpdateJob"),
 )
 
 _BY_ID = _unique_by_id(RETENTION_POLICIES)

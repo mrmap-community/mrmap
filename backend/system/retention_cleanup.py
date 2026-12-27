@@ -25,6 +25,17 @@ the two halves leaves a durable promise which a later fire of the ledger
 keeps, rather than an orphan nobody remembers. Preview never registers or
 removes anything.
 
+Step 4.7 is the companion of the selection for a table which owns rows the
+*schema* does not reach: a policy may name a second method of the same model,
+which is called with the confirmed ids inside the same transaction, while the
+batch's own rows still answer its questions, and returns further media
+intents — the ones of rows which hang below the swept row only logically and
+are not part of its cascade (#1505's update candidates); the batch's rows
+count as gone because the companion excludes the confirmed ids from its own
+guards. Like the rows of the batch, those intents are written
+before the commit and their files are removed after it, by the same hook: the
+ledger of #1501 stays the only door to the storage.
+
 The two paths of the issue
 ##########################
 
@@ -260,11 +271,27 @@ def _batch(policy, *, cutoff, age_seconds, cap, floor, limit, scope_offset,
             # once the commit happened; a process which dies in that window
             # leaves an open ledger row which a later fire finishes.
             intents = register_row_deletion_intents(model, confirmed.eligible)
+            if policy.cleanup_method:
+                # step 4.7: what the cascade of the batch does not reach. The
+                # companion runs while the batch's rows still exist, because
+                # what those rows were is a question only they can answer —
+                # on the update-job table, which service each retired run
+                # belonged to. They still count as gone: the companion asks
+                # its open-run question with the confirmed ids excluded. Its
+                # rows go inside this same transaction, and the intents of
+                # their files join the list whose storage removal waits for
+                # the commit below.
+                intents.extend(
+                    getattr(model, policy.cleanup_method)(
+                        pks=list(confirmed.eligible)) or ())
+            deleted = model.objects.filter(
+                pk__in=list(confirmed.eligible)).delete()
+            # registered after the companion: a table whose own rows name no
+            # file — an update job carries none — still has to hand the files of
+            # the companion's rows over
             if intents:
                 transaction.on_commit(
                     lambda i=intents, f=failures: _remove_files(i, f))
-            deleted = model.objects.filter(
-                pk__in=list(confirmed.eligible)).delete()
             taken = deleted[1].get(model._meta.label, 0)
             if taken != len(confirmed.eligible):
                 failures.append(

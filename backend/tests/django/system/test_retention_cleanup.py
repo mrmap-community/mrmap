@@ -657,3 +657,103 @@ class SummaryTests(TestCase):
     def test_a_small_reason_set_is_reported_verbatim(self):
         reasons = {"a guard": 1, "another guard": 2}
         self.assertEqual(_reasons(reasons), reasons)
+
+
+@override_settings(RETENTION_CLEANUP_ENABLED=True)
+class CompanionCleanupTests(TestCase):
+    """Step 4.7 of #1505: what the cascade of the batch does not reach.
+
+    The companion is exercised on a table with no file column at all — which
+    is the shape of the update-job table that motivated the step. That shape
+    is also the regression these tests guard: a batch over such a table
+    registers no intent of its own, so an on_commit registration made from
+    the batch's own list alone, before the companion had added to it, would
+    silently never ask the storage about the companion's files.
+    """
+
+    @staticmethod
+    def companion(recorder):
+        """A companion classmethod which records its call and answers nothing."""
+        def call(cls, *, pks):
+            recorder.append({
+                "pks": sorted(pks),
+                # the batch's rows still answer while the companion asks:
+                # what those rows *were* is the question the step exists for
+                # — on the update-job table, which service each retired run
+                # belonged to; they count as gone because the companion
+                # excludes the confirmed ids from its own guards
+                "rows_visible": CeleryTaskAttempt.objects.filter(
+                    pk__in=list(pks)).exists(),
+            })
+            return []
+        return classmethod(call)
+
+    def test_companion_runs_with_the_batch_rows_and_confirmed_ids(self):
+        rows = seed(5)
+        seen = []
+        with mock.patch.object(CeleryTaskAttempt, "prune_extra",
+                               self.companion(seen), create=True):
+            summary = run_policy(policy(cleanup_method="prune_extra"),
+                                 execute=True)
+        self.assertEqual(summary["rows_deleted"], 5)
+        self.assertEqual(seen, [{"pks": sorted(row.pk for row in rows),
+                                 "rows_visible": True}])
+
+    def test_companion_intents_are_removed_by_the_commit_hook(self):
+        # the batch itself registers no intent (the table carries no file);
+        # the companion's list is what must still reach the storage — and
+        # only after the commit which removed the rows that owned them
+        seed(3)
+        intents = [object(), object()]
+        companion = classmethod(lambda cls, *, pks: list(intents))
+        with mock.patch.object(CeleryTaskAttempt, "prune_extra", companion,
+                               create=True), \
+                mock.patch("system.retention_cleanup.delete_intents") as remove:
+            with self.captureOnCommitCallbacks(execute=True):
+                summary = run_policy(policy(cleanup_method="prune_extra"),
+                                     execute=True)
+                # storage is silent while the rows are only deleted-uncommitted
+                remove.assert_not_called()
+        self.assertEqual(summary["rows_deleted"], 3)
+        remove.assert_called_once()
+        self.assertEqual(list(remove.call_args.args[0]), intents)
+
+    def test_companion_answerling_nothing_registers_no_hook(self):
+        # the hook exists for files, not for ceremony: no intents, no storage
+        seed(3)
+        companion = classmethod(lambda cls, *, pks: None)
+        with mock.patch.object(CeleryTaskAttempt, "prune_extra", companion,
+                               create=True), \
+                mock.patch("system.retention_cleanup.delete_intents") as remove:
+            with self.captureOnCommitCallbacks(execute=True):
+                run_policy(policy(cleanup_method="prune_extra"), execute=True)
+        remove.assert_not_called()
+
+    def test_preview_never_calls_the_companion(self):
+        # the companion deletes rows of its own; a dry run which predicted the
+        # fire may not retire a single one of them
+        seed(4)
+        calls = []
+        companion = classmethod(
+            lambda cls, *, pks: calls.append(list(pks)) or [])
+        with mock.patch.object(CeleryTaskAttempt, "prune_extra", companion,
+                               create=True):
+            summary = run_policy(policy(cleanup_method="prune_extra"),
+                                 execute=False)
+        self.assertEqual(summary["would_delete"], 4)
+        self.assertEqual(calls, [])
+
+    def test_a_failing_companion_rolls_the_whole_batch_back(self):
+        # the swept rows and the rows the companion retires are one unit: a
+        # fire which cannot answer the companion question takes neither —
+        # an orphan is the failure mode of #1505, and this is its refusal
+        seed(4)
+        def call(cls, *, pks):
+            raise DatabaseError("the companion question could not be answered")
+        with mock.patch.object(CeleryTaskAttempt, "prune_extra",
+                               classmethod(call), create=True):
+            summary = run_policy(policy(cleanup_method="prune_extra"),
+                                 execute=True)
+        self.assertTrue(summary["failures"])
+        self.assertIn("could not be answered", summary["failures"][0])
+        self.assertEqual(CeleryTaskAttempt.objects.count(), 4)

@@ -30,6 +30,32 @@ from registry.models.service import (CatalogueService, FeatureType, Layer,
 from registry.tasks.update import (run_csw_update, run_wfs_update,
                                    run_wms_update)
 from simple_history.utils import bulk_update_with_history
+from system.retention_selection import select_eligible
+
+
+def delete_rows_with_reason(queryset, model, reason):
+    """Delete ``queryset``'s rows and say why in the history of each of them.
+
+    A deleted row is only auditable if the history row which records its death
+    carries a reason; ``simple_history`` reads that from the instance it is
+    about to delete, which a bulk delete never instantiates. Collecting first
+    is therefore the domain's one way of deleting a queryset of a
+    history-bearing model, and the reason is the sentence which names the
+    decision behind the deletion.
+
+    Args:
+        queryset (QuerySet): the rows to delete, of ``model``
+        model (type[models.Model]): the model whose instances carry the reason
+        reason (str): what the history row of a deleted row will say
+
+    Returns:
+        tuple: what :meth:`QuerySet.delete` answers
+    """
+    collector = Collector(using=queryset.db, origin=queryset)
+    collector.collect(queryset)
+    for instance in collector.data.get(model, ()):
+        instance._change_reason = reason
+    return collector.delete()
 
 
 def default_wms_update_config() -> dict[str, dict[str, UpdateModeEnum]]:
@@ -265,6 +291,34 @@ class ServiceUpdateJob(models.Model):
         UpdateJobStatusEnum.ERROR: ProcessStatusEnum.FAILED,
     }
 
+    #: the rows which stand for a run which is not over, as the ``(reason, Q)``
+    #: pairs the retention of #1505 holds back. This is the domain's single
+    #: answer to "is this run still going", and it has two readers:
+    #: :meth:`for_retention` hands the pairs to the selection, which reports the
+    #: reason to an operator, and :meth:`prune_update_candidates` asks the same
+    #: question of a service before it takes the candidate of its runs.
+    #:
+    #: ``done_at`` is the marker a closed run leaves behind: it is what the
+    #: constraint of one unfinished job per service reads, and a decided status
+    #: does not set it — the metadata step of #1274 keeps it empty while the
+    #: outcome is already written (``still_works``). A job which waits for a
+    #: worker, for a review or to be resumed all carry it empty too. The process
+    #: is asked second: a job whose steps still report to it is working whatever
+    #: its own columns say. The key of the process has to be asked for
+    #: explicitly, because the join of a nullable foreign key answers all NULL
+    #: for a row which points at nothing: a job whose process the sweep of #1208
+    #: already took would otherwise read as an open process and be held forever,
+    #: while it is exactly the row a retention window is for.
+    OPEN_RUN = (
+        ("job whose run has not closed: it waits for a worker, for a review, "
+         "to be resumed, or for the metadata step of #1274",
+         Q(done_at__isnull=True)),
+        ("job whose background process has not closed: a step of this run "
+         "still reports to it",
+         Q(background_process__isnull=False,
+           background_process__done_at__isnull=True)),
+    )
+
     #: whether an update of this kind collects the metadata its service
     #: advertises, as a step of the update itself (#1274). A WMS and a WFS
     #: reference ISO documents in their capabilities and their registration
@@ -482,6 +536,137 @@ class ServiceUpdateJob(models.Model):
         self.status = UpdateJobStatusEnum.REVIEW_REQUIRED.value
         self.save()
 
+    @classmethod
+    def for_retention(cls, *, cutoff, age_seconds=None, cap=None, floor=0,
+                      limit=None, pks=None, scope_offset=0):
+        """The update jobs one bounded retention batch may consider (#1505).
+
+        The read plan of ``system.retention_cleanup`` on the finished runs of
+        one kind of service, which is the scope the cap and the floor are
+        counted in (#1397). The arithmetic — age OR cap, the floor, the stable
+        ``(done_at, pk)`` order, the paging over runs — is
+        :func:`system.retention_selection.select_eligible`; what is this
+        table's business and lives here is the question of which run is still
+        going, answered once by :attr:`OPEN_RUN` and named there so the preview
+        of #1499 can tell an operator why a row stayed.
+
+        What is left to take is therefore the *outcome* rows of a service: a run
+        which answered "nothing changed", "updated" or "failed" and closed. The
+        newest ones of a service are what ``registry/querys/alerts.py`` reads as
+        its newest run and its newest failing run, and the protected floor keeps
+        them answerable whatever the age or the cap says — that is why the floor
+        is a guard of a read and not a storage knob.
+
+        A finished job of a service which still carries an update candidate is
+        deliberately *not* held back: that combination is an update whose review
+        nobody owns anymore, and holding the row would keep the candidate, its
+        elements and its stored document alive forever. They go with the row,
+        through :meth:`prune_update_candidates`, which the same policy names.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest rows per service the count protects.
+            floor (int): newest rows per service the protected floor protects.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead of
+                choosing new ones.
+            scope_offset (int): the first service scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids and
+            the counts of what each hold answered.
+        """
+        return select_eligible(
+            cls.objects.all(),
+            scope_field="service",
+            time_field="done_at",
+            protected=cls.OPEN_RUN,
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset)
+
+    @classmethod
+    def prune_update_candidates(cls, *, pks):
+        """Take the candidates of the services whose runs this batch retired.
+
+        The companion of :meth:`for_retention` which the retention policy of
+        this table names (#1505); ``system.retention_cleanup`` calls it inside
+        the same transaction as the job delete, for the ids the batch confirmed
+        under the row locks.
+
+        A candidate is the service under update which a run staged. It hangs
+        below the published service through ``update_candidate_of``, but below
+        the run of it only *logically*: no foreign key of the candidate points
+        at the job, so the cascade of a job delete leaves the candidate row, its
+        layers or featuretypes and its stored document behind.
+        ``registry/querys/alerts.py`` reads exactly that row to keep reporting
+        an update which awaits review for a service whose update nobody owns
+        anymore — an orphan which no screen answers and no review can close.
+
+        Which services that leaves is the same question the selection asks,
+        answered of the service instead of of the job: a service keeps its
+        candidate while any run of it is open, because the review, the resume
+        and the metadata step of #1274 all read the candidate; the runs of this
+        batch count as gone already. A candidate whose owning run is held by the
+        floor or the age stays with it, which is what makes a candidate and the
+        run which staged it age out together instead of one of them leaking.
+
+        The rows go the way the publish path deletes a candidate — a queryset
+        delete of the service model, which cascades its elements and the
+        mappings which named them — and their documents go through the two-phase
+        protocol of #1501: the intent is written here, while the columns still
+        name the bytes, and the storage is asked only after the caller's commit.
+        A name which a live row or the history of a living row still claims is
+        voided by the protocol's own revalidation, so a document which was
+        adopted and is shared with the published service is never taken. The
+        reason of the delete reaches the audit trail of a candidate which has
+        one; a wms or wfs candidate is excluded from auditing by
+        ``ServiceHistoricalRecords`` and leaves no row to say it in.
+
+        Args:
+            pks (list): the job ids the batch confirmed under the row locks
+
+        Returns:
+            list: the media deletion intents written for the candidates which
+            went, in the spelling of ``register_row_deletion_intents`` — the
+            caller removes those files after its commit
+        """
+        from system.media_lifecycle import (  # local import: cycle
+            register_row_deletion_intents)
+
+        job_pks = list(pks or ())
+        if not job_pks:
+            return []
+        service_model = cls._meta.get_field("service").related_model
+        parent_ids = list(
+            cls._default_manager.filter(pk__in=job_pks)
+            .values_list("service_id", flat=True).distinct())
+        if not parent_ids:
+            return []
+        open_run = Q(pk__in=[])
+        for _reason, query in cls.OPEN_RUN:
+            open_run |= query
+        owned = set(
+            cls._default_manager.exclude(pk__in=job_pks)
+            .filter(service_id__in=parent_ids).filter(open_run)
+            .values_list("service_id", flat=True))
+        abandoned = [pk for pk in parent_ids if pk not in owned]
+        if not abandoned:
+            return []
+        candidates = service_model._default_manager.filter(
+            update_candidate_of_id__in=abandoned)
+        candidate_pks = list(candidates.values_list("pk", flat=True))
+        if not candidate_pks:
+            return []
+        # the intent is written while the row still names the bytes; asking the
+        # storage is the caller's business after its commit (#1501)
+        intents = register_row_deletion_intents(service_model, candidate_pks)
+        delete_rows_with_reason(
+            candidates, service_model,
+            reason="update job retention (#1505): no run of the service owns "
+                   "this candidate anymore")
+        return intents
+
     @property
     def default_change_reason(self):
         return f"updatejob_id: {self.pk}"
@@ -690,11 +875,7 @@ class ServiceUpdateJob(models.Model):
                 references, ["describes_id"], batch_size=500)
 
     def delete_with_reason(self, queryset, model):
-        collector = Collector(using=queryset.db, origin=queryset)
-        collector.collect(queryset)
-        for instance in collector.data.get(model, ()):
-            instance._change_reason = self.default_change_reason
-        collector.delete()
+        return delete_rows_with_reason(queryset, model, self.default_change_reason)
 
     @cached_property
     def update_config(self) -> dict[str, dict[str, UpdateModeEnum]]:

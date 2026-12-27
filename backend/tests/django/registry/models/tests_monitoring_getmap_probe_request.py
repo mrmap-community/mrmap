@@ -63,8 +63,12 @@ class ConfigurableGetMapProbe(GetMapProbe):
     class Meta:
         # a concrete subclass outside any installed app must say who owns it,
         # or importing this module raises and the whole module is skipped by
-        # test discovery
-        app_label = "registry"
+        # test discovery. it must not be the real "registry" app though: once
+        # discovered, a concrete model of an installed app makes the migration
+        # autodetector report a pending CreateModel for it on every later
+        # makemigrations, so it lives under a label of its own which no app
+        # config owns and which therefore stays invisible to the autodetector
+        app_label = "testutils"
 
     # a plain attribute instead of a property: a property would clash with the
     # accessor of the inherited m2m field (fields.E025), while this shadows the

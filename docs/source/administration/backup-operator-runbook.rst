@@ -186,7 +186,7 @@ the first backup, and do the first one yourself, while you are watching.
     $ docker compose -f docker-compose.yml -f docker-compose.backup.yml \
         --profile backup run --rm backup --name mrmap key add
 
-    # 3. inspect without the application: this is the service's own default
+    # 3. inspect without the application: the default command is check
     $ docker compose -f docker-compose.yml -f docker-compose.backup.yml \
         --profile backup run --rm backup                     # restic check
     $ docker compose -f docker-compose.yml -f docker-compose.backup.yml \

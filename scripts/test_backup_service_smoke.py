@@ -501,6 +501,19 @@ def tracked_file_checks():
 def real_files_checks():
     """The same rules over this checkout, and the honest report of what could
     not be asked without docker."""
+    if smoke.yaml is None:
+        # Every rule above answers over plain dictionaries; only the three
+        # documents of this checkout need PyYAML, so their absence is
+        # reported as the skip it is, the way the sibling suites of
+        # check_repo_tooling.sh handle a missing host dependency.
+        print("SKIP  the three documents of the add-on are not read here "
+              "(PyYAML is not installed for this interpreter)")
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed):
+            code = smoke.main()
+        check("without PyYAML the check refuses to answer and exits 2",
+              code == 2 and "PyYAML" in printed.getvalue(), printed.getvalue())
+        return
     try:
         pinned, included = smoke.load_inventory()
         base = smoke.load_yaml(smoke.ROOT / smoke.BASE)

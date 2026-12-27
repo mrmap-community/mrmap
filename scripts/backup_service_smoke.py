@@ -64,10 +64,9 @@ from pathlib import Path
 try:
     import yaml
 except ModuleNotFoundError:  # pragma: no cover - host preparation
-    print("backup_service_smoke: PyYAML is not installed, so the compose and "
-          "profile documents cannot be read; install it (the repository "
-          "tooling suites need it) and run again", file=sys.stderr)
-    raise SystemExit(2)
+    # The rule functions answer over plain dictionaries, so only the checks
+    # which read the three documents need PyYAML; load_yaml says so when asked.
+    yaml = None
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE = "docker-compose.yml"
@@ -128,6 +127,11 @@ class HarnessError(Exception):
 
 
 def load_yaml(path):
+    if yaml is None:
+        raise HarnessError(
+            f"{shown(path)} cannot be read: PyYAML is not installed for this "
+            "interpreter, so the compose and profile documents cannot be "
+            "read; install it (the repository tooling suites need it)")
     if not path.is_file():
         raise HarnessError(f"{shown(path)} is missing")
     try:

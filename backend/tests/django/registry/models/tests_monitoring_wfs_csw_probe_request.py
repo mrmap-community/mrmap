@@ -66,27 +66,30 @@ class _ScopedFeatureTypes:
         return list(self._feature_types)
 
 
-class ConfigurableGetFeatureProbe(WebFeatureServiceGetFeatureProbe):
+class ConfigurableGetFeatureProbe:
     """A get feature probe whose scoped feature types are given instead of
-    queried, like the scoped layers of a get map probe."""
+    queried, like the scoped layers of a get map probe.
 
-    class Meta:
-        # a concrete subclass outside any installed app must say who owns it,
-        # or importing this module raises and the whole module is skipped by
-        # test discovery
-        app_label = "registry"
+    Deliberately no model subclass: ``WebFeatureServiceGetFeatureProbe`` is a
+    concrete model, so a subclass of it registers an own database table in the
+    app registry. That makes the model state of a test run differ from the
+    migrated state and lets the autodetector plan ``CreateModel`` operations
+    for the test doubles in unrelated migration tests. A probe instance built
+    from the same field values provides the real fields with their real
+    defaults; only the scoped relation is answered from memory.
+    """
 
-    # a plain attribute instead of a property: a property would clash with the
-    # accessor of the inherited m2m field (fields.E025), while this shadows the
-    # m2m descriptor in the subclass and lets the instance value below answer
-    # ``probe.feature_types`` without a database
-    feature_types = None
-
-    def __init__(self, feature_types=(), **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, feature_types=(), **fields):
+        self.probe = WebFeatureServiceGetFeatureProbe(**fields)
         self.feature_types = _ScopedFeatureTypes(*(
             SimpleNamespace(identifier=identifier)
             for identifier in feature_types))
+
+    def __getattr__(self, name):
+        return getattr(self.probe, name)
+
+    def build_request(self, service):
+        return WebFeatureServiceGetFeatureProbe.build_request(self, service)
 
 
 class GetFeatureProbeRequestTest(SimpleTestCase):

@@ -14,7 +14,7 @@ the database, so the probe, its layers and the few referenced rows are unsaved
 instances, while the service is a real ``WebMapServiceClient`` over a capabili-
 ties document.
 """
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 from unittest.mock import Mock
@@ -57,24 +57,32 @@ def _mime_type(mime_type):
     return MimeType(mime_type=mime_type)
 
 
-class ConfigurableGetMapProbe(GetMapProbe):
-    """A GetMap probe whose scoped layers are given instead of queried."""
+class ConfigurableGetMapProbe:
+    """A GetMap probe whose scoped layers are given instead of queried.
 
-    class Meta:
-        # a concrete subclass outside any installed app must say who owns it,
-        # or importing this module raises and the whole module is skipped by
-        # test discovery
-        app_label = "registry"
+    Deliberately no model subclass: ``GetMapProbe`` is a concrete model, so a
+    subclass of it registers an own database table in the app registry. That
+    makes the model state of a test run differ from the migrated state and lets
+    the autodetector plan ``CreateModel`` operations for the test doubles in
+    unrelated migration tests. A probe instance built from the same field
+    values provides the real fields with their real defaults; only the scoped
+    relation is answered from memory.
+    """
 
-    # a plain attribute instead of a property: a property would clash with the
-    # accessor of the inherited m2m field (fields.E025), while this shadows the
-    # m2m descriptor in the subclass and lets the instance value below answer
-    # ``probe.layers`` without a database
-    layers = None
-
-    def __init__(self, layers=(), **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, layers=(), **fields):
+        self.probe = GetMapProbe(**fields)
         self.layers = _ScopedLayers(*layers)
+
+    def __getattr__(self, name):
+        value = getattr(self.probe, name)
+        if isinstance(value, MethodType):
+            # bind methods of the production model to this double: they must
+            # read the scoped relation of this instance, not the inner probe
+            return MethodType(value.__func__, self)
+        return value
+
+    def build_request(self, service):
+        return GetMapProbe.build_request(self, service)
 
 
 def _client(version="1.3.0", formats=("image/png", "image/jpeg"),

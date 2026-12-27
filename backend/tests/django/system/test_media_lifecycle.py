@@ -1166,8 +1166,8 @@ class CommandTests(StorageTestCase):
         call_command(COMMAND, *args, "--json", stdout=out)
         return json.loads(out.getvalue())
 
-    def _drop_rows_seeded_elsewhere(self):
-        """Take the rows a re-run data migration leaves on this database.
+    def _seeded_stranger_rows(self):
+        """Drop the rows a re-run data migration leaves on this database.
 
         The migration test classes sharing this shard's parallel database
         drive ``migrate`` backwards and forwards, which re-runs ``0002_data``
@@ -1175,10 +1175,22 @@ class CommandTests(StorageTestCase):
         the persistent media root (see the note in
         tests_keyword_migrations about the seeded catalogue). The scan of the
         missing report reads every row of the table, so its tally is this
-        test's rows only once the stranger is gone.
+        test's rows only once the stranger is gone; discovery reads the audit
+        rows too, whose owner check passes for a deleted stranger — so the
+        audit rows go as well, after the row delete, since that delete is
+        what appends the owner's final record. Committed rows survive this
+        class's transaction rollback, so every count-based test has to ask
+        for the sweep itself.
         """
         CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
         PendingMediaDeletion.objects.all().delete()
+        namespace = next(ns for ns in inventory.namespaces()
+                         if ns.id == "xml_documents")
+        for model in inventory.storage_models(namespace):
+            historical = inventory._history_model_of(model)
+            if historical is not None:
+                historical.objects.filter(
+                    **{model._meta.pk.attname: MRMAP_CSW_PK}).delete()
 
     def test_default_preview_is_read_only(self):
         # no patched bounds here: the preview must be safe on the reviewed
@@ -1205,7 +1217,7 @@ class CommandTests(StorageTestCase):
         # findings are rows, so the text has to name the file the storage
         # lacks — a counter alone would hide which document is broken
         self._patched_config()
-        self._drop_rows_seeded_elsewhere()
+        self._seeded_stranger_rows()
         contact = MetadataContact.objects.create(name="command text")
         gone = "xml_documents/1/never-stored.xml"
         create_record(contact, "gone", gone)
@@ -1229,6 +1241,10 @@ class CommandTests(StorageTestCase):
         self.assertEqual(intent.state, PendingMediaDeletion.DONE)
 
     def test_execute_discover_registers_the_orphan(self):
+        # a committed stranger from a re-run data migration would register
+        # as a second history-sourced candidate (its owner is gone, so no
+        # reference can protect it) and inflate the tally
+        self._seeded_stranger_rows()
         # the file was written this second: only the minimum age is relaxed,
         # the same bound the library's own discovery tests relax.
         self._patched_config(min_age=timedelta(0))
@@ -1243,6 +1259,7 @@ class CommandTests(StorageTestCase):
         # file is discovered, then the fire takes it. No grace, no minimum
         # age: the files are created this second, and the two bounds are
         # what the command is asked to relax, not what this pins.
+        self._seeded_stranger_rows()
         self._patched_config(grace=timedelta(0), min_age=timedelta(0))
         discovered = save("xml_documents/7/new.xml")
         adopted = save("xml_documents/8/taken.xml")

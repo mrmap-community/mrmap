@@ -19,7 +19,8 @@ from django.utils.translation import gettext_lazy as _
 from epsg_cache.registry import Registry
 from extras.managers import (ChoiceManager, DefaultHistoryManager)
 from extras.models import (AdditionalTimeFieldsHistoricalModel, ChoiceModel,
-                           DeltaSizeHistoricalModel)
+                           DeltaSizeHistoricalModel,
+                           RetentionEligibleHistoricalModel)
 from registry.enums.iso import (CategoryChoices, LanguageChoices,
                                 MetadataCharsetChoices, UpdateFrequencyChoices)
 from registry.enums.metadata import (DatasetFormatEnum, MetadataOriginEnum,
@@ -1846,7 +1847,8 @@ class DatasetMetadataRecord(MetadataRecord):
     change_log = HistoricalRecords(
         related_name="change_logs",
         excluded_fields=("keywords_list", "search_vector",),
-        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
+        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
 
     objects = DatasetMetadataRecordManager()
@@ -1915,7 +1917,8 @@ class ServiceMetadataRecord(MetadataRecord):
     change_log = HistoricalRecords(
         related_name="change_logs",
         excluded_fields=("keywords_list", "search_vector",),
-        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
+        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
     change_stats = DefaultHistoryManager()
 
@@ -1970,7 +1973,8 @@ class ApplicationMetadataRecord(MetadataRecord):
     change_log = HistoricalRecords(
         related_name="change_logs",
         excluded_fields=("keywords_list", "search_vector",),
-        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
+        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
 
     objects = ApplicationMetadataRecordManager()

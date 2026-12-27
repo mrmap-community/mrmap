@@ -88,7 +88,11 @@ class LayerHistoricalFilterSet(HistoricalFilterSet):
     def filter_change_type(self, queryset, name, value):
         if value == "removed":
             return queryset.filter(history_type="-")
-        added = Q(history_type="+") | Q(prev_record_id__isnull=True)
+        # only the marker simple_history wrote answers "added": a row must not
+        # read as an addition because the row before it is gone -- a thinned
+        # audit trail (#1502) removes versions, it does not retroactively
+        # create layers
+        added = Q(history_type="+")
         if value == "added":
             return queryset.exclude(history_type="-").filter(added)
         queryset = with_delta_size(queryset.filter(history_type="~").exclude(added))

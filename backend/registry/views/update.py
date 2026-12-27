@@ -1,5 +1,5 @@
-from django.db.models import (Case, IntegerField, OuterRef, Prefetch, Q,
-                              Subquery, Sum, Value, When)
+from django.db.models import (Case, IntegerField, Prefetch, Q, Sum, Value,
+                              When)
 from extras.permissions import DjangoObjectPermissionsOrAnonReadOnly
 from extras.viewsets import NestedModelViewSet, PreloadNotIncludesMixin
 from registry.filters.update import (CatalogueServiceUpdateJobFilterSet,
@@ -28,7 +28,6 @@ from registry.serializers.update import (
 from rest_framework.response import Response
 from registry.views.schedule_warnings import ScheduleWarningsViewsetMixin
 from rest_framework_json_api.views import ModelViewSet
-from simple_history.utils import get_history_manager_for_model
 
 
 class WebMapServiceUpdateSettingViewSetMixin(ScheduleWarningsViewsetMixin):
@@ -187,25 +186,19 @@ class WebMapServiceUpdateJobViewSetMixin(PreloadNotIncludesMixin):
             return
 
         reasons = [f"updatejob_id: {job.pk}" for job in jobs]
-        previous_records = (
-            get_history_manager_for_model(Layer)
-            .filter(
-                id=OuterRef("id"),
-                history_date__lt=OuterRef("history_date"),
-            )
-            .order_by("-history_date")
-        )
         history_qs = Layer.change_log.model.objects.filter(
             history_change_reason__in=reasons,
-        ).annotate(
-            prev_record_id=Subquery(previous_records.values("history_id")[:1])
         )
         aggregates = (
             with_delta_size(history_qs)
             .annotate(
                 is_added=Case(
-                    When(Q(history_type="+") |
-                         Q(prev_record_id__isnull=True), then=Value(1)),
+                    # only the marker simple_history wrote answers "created":
+                    # a row must not read as a creation because the row
+                    # before it is gone -- a thinned audit trail (#1502)
+                    # removes versions, it does not retroactively create
+                    # layers
+                    When(Q(history_type="+"), then=Value(1)),
                     default=Value(0),
                     output_field=IntegerField(),
                 ),

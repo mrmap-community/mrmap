@@ -15,7 +15,7 @@ from registry.models import (CatalogueService, CatalogueServiceUpdateJob,
 from registry.models.update import (CatalogueServiceUpdateSetting,
                                     WebFeatureServiceUpdateSetting,
                                     WebMapServiceUpdateSetting)
-from registry.querys.historical import with_delta_size, with_prev_record_id
+from registry.querys.historical import with_delta_size
 from registry.serializers.service import (CatalogueServiceSerializer,
                                           WebFeatureServiceSerializer,
                                           WebMapServiceSerializer)
@@ -330,12 +330,14 @@ class WebMapServiceUpdateJobSerializer(UpdateJobBaseSerializer, ModelSerializer)
             return cache
 
         history = Layer.change_log.all()
-        history = with_prev_record_id(history)
         history = with_delta_size(history)
         queryset = history.annotate(
             is_added=Case(
-                When(Q(history_type="+") |
-                     Q(prev_record_id__isnull=True), then=Value(1)),
+                # only the marker simple_history wrote answers "created": a
+                # row must not read as a creation because the row before it
+                # is gone -- a thinned audit trail (#1502) removes versions,
+                # it does not retroactively create layers
+                When(Q(history_type="+"), then=Value(1)),
                 default=Value(0),
                 output_field=DjangoIntegerField(),
             ),

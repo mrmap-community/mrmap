@@ -61,10 +61,13 @@ class ConfigurableGetMapProbe(GetMapProbe):
     """A GetMap probe whose scoped layers are given instead of queried."""
 
     class Meta:
-        # a concrete subclass outside any installed app must say who owns it,
-        # or importing this module raises and the whole module is skipped by
-        # test discovery
-        app_label = "registry"
+        # a model outside any installed app must say who owns it, or
+        # importing this module raises and the whole module is skipped by
+        # test discovery. the owner is deliberately not an installed app:
+        # the probe only exists as an in-memory instance, and a real app
+        # label would register it app-wide, making the autodetector see a
+        # model that no migration ever creates
+        app_label = "probe_request_tests"
 
     # a plain attribute instead of a property: a property would clash with the
     # accessor of the inherited m2m field (fields.E025), while this shadows the

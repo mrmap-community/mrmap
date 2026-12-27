@@ -35,14 +35,15 @@ def unique_pairs(model):
     return pairs
 
 
-class _UnmigratedHelperProbe(GetMapProbe):
+class UnmigratedHelperProbe(GetMapProbe):
     """A probe helper living in a test module but owned by the registry app.
 
     The monitoring request tests define such helpers: a concrete subclass out-
     side an installed app must name its app, which puts it in ``apps`` without
     a migration of its own, so the autodetector reports it as a CreateModel.
     This witness keeps that leak visible to the test below from the first im-
-    port, whatever order the suite runs in.
+    port, whatever order the suite runs in. The name carries no leading under-
+    score, since Django rejects model names which do (models.E023).
     """
 
     class Meta:
@@ -171,7 +172,7 @@ class KeywordThroughMigrationStateTest(SimpleTestCase):
     def test_future_link_triggers_use_ordinary_migration_operations(self):
         loader = MigrationLoader(None)
         # the witness above must be in the apps for the leak below to be real
-        self.assertIn(('registry', _UnmigratedHelperProbe._meta.model_name),
+        self.assertIn(('registry', UnmigratedHelperProbe._meta.model_name),
                       ProjectState.from_apps(apps).models)
         future = without_test_only_models(ProjectState.from_apps(apps))
         link_names = {

@@ -31,6 +31,7 @@ from registry.models.service import (CatalogueService, FeatureType, Layer,
 from registry.ows_lib.wms.wms import CRS_84, EPSG_4326
 from requests import Request, Response
 from requests.exceptions import ConnectTimeout, ReadTimeout, RequestException
+from system.retention_selection import select_eligible
 
 #: content types whose response body a probe keeps as an artifact of the
 #: execution (#682). Everything else stays out of the storage on purpose:
@@ -205,6 +206,61 @@ class MonitoringRun(models.Model):
                 query which matches failing results of this kind.
         """
         raise NotImplementedError
+
+    @classmethod
+    def for_retention(cls, *, cutoff, age_seconds=None, cap=None, floor=0,
+                      limit=None, pks=None, scope_offset=0):
+        """The run rows one bounded retention batch may consider (#1504).
+
+        The read plan of ``system.retention_cleanup`` on the runs of one
+        kind of service, which counts its age and its cap per ``setting``
+        (#1397). The arithmetic — age OR cap, the floor, the stable
+        ``(date_created, pk)`` order, the paging over settings — is
+        :func:`system.retention_selection.select_eligible`; what is this
+        table's business and lives here are the holds of
+        :meth:`registry.managers.monitoring.MonitoringRunQuerySet.holding_retention`,
+        each named so the preview of #1499 can tell an operator why a run
+        stayed:
+
+        *   a run which has not closed is live work — dispatched or delayed
+            probes, the running process, the retry window of a failed probe;
+        *   the newest runs the readers need stay (run list, schedule
+            warnings, and the newest failing run of the service which
+            decides the monitoring alert of a long-inactive service);
+        *   a run whose results still name a stored response body waits for
+            the artifact sweep of #682, so a taken row never orphans a file.
+
+        Result rows are never selected on their own: ``with_is_successful``
+        derives the health of a run from them, so they leave with their run
+        by CASCADE — the deletion resolved in #1484 — and never dangling
+        behind a kept run, where they would fabricate health and statistics.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest runs per setting the count protects.
+            floor (int): newest runs per setting the protected floor protects.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead of
+                choosing new ones.
+            scope_offset (int): the first setting scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids and
+            the counts of what each hold answered.
+        """
+        return select_eligible(
+            cls.objects.all(),
+            scope_field="setting",
+            time_field="date_created",
+            protected=cls.objects.holding_retention(),
+            cutoff=cutoff,
+            age_seconds=age_seconds,
+            cap=cap,
+            floor=floor,
+            limit=limit,
+            pks=pks,
+            scope_offset=scope_offset)
 
     def save(self, *args, **kwargs) -> None:
         adding = self._state.adding

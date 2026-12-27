@@ -1,5 +1,36 @@
+from django.core.exceptions import FieldDoesNotExist
 from django.db import models
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef, Q, Window
+from django.db.models.functions import RowNumber
+from notify.managers import BackgroundProcessManager
+
+
+def _newest_ids_per_group(queryset, group_field: str,
+                          time_field: str = "date_created"):
+    """Primary keys of the newest row of every group, answered by one query.
+
+    The same ranking rule ``registry.querys.alerts.newest_run`` applies per
+    service — a ``RowNumber`` window partitioned per group over the time
+    column, the row numbered 1 being the newest. Retention spells its holds
+    with it rather than carrying a second definition of "newest" (#1397).
+
+    Args:
+        queryset: the rows to rank, of one concrete model
+        group_field (str): the column the rows are grouped in, as a field
+            path relative to the model (``setting``, or
+            ``setting__service_id`` for a group one step further up)
+        time_field (str): the column which decides which row is the newest
+
+    Returns:
+        QuerySet: the primary keys of the newest row of every group
+    """
+    ranked = queryset.annotate(
+        _retention_rank=Window(
+            expression=RowNumber(),
+            partition_by=[F(group_field)],
+            order_by=F(time_field).desc(),
+        ))
+    return ranked.filter(_retention_rank=1).values("pk")
 
 
 class MonitoringRunQuerySet(models.QuerySet):
@@ -50,6 +81,97 @@ class MonitoringRunQuerySet(models.QuerySet):
         if failing is None:
             return queryset.annotate(success=models.Value(True))
         return queryset.annotate(success=~failing)
+
+    def get_open(self):
+        """The runs which have not closed — the carrier of live work.
+
+        A run is terminal only once ``finish_run`` has written its
+        ``date_done``; until then it carries dispatched or delayed probes
+        and its retry window, and the background process still reporting it
+        makes it live work even when the date was written by the closing of
+        a probe-less run.
+        """
+        return self.filter(
+            Q(date_done__isnull=True)
+            | Q(background_process__status__in=BackgroundProcessManager.ACTIVE_STATUS))
+
+    def get_closed(self):
+        """The runs which have closed — the complement of :meth:`get_open`."""
+        return self.exclude(
+            Q(date_done__isnull=True)
+            | Q(background_process__status__in=BackgroundProcessManager.ACTIVE_STATUS))
+
+    def holding_retention(self) -> tuple:
+        """The named holds which monitoring retention must not take (#1504).
+
+        Every hold is a reader which still needs the row, spelled by the very
+        rule that reader applies so the fire and the screens it serves cannot
+        hold two definitions of "newest run" (#1397):
+
+        *   an open run is live work — dispatched or delayed probes, the
+            running process and the retry window of a failed probe;
+        *   the newest run of a setting answers the run list and the top-N
+            of #1030, and the newest *closed* one answers the schedule
+            warnings, which are read while a newer run is still open;
+        *   the newest failing run of a service is the rule of
+            ``registry.querys.alerts.newest_run``, which keeps the alert
+            state of a long-inactive service alive;
+        *   a run whose results still name a stored response body waits for
+            the artifact sweep of #682, so deleting the row never orphans
+            the file — the result rows themselves are never selected, they
+            die with the run by CASCADE, because ``with_is_successful``
+            derives the health of a run from them and deleting them apart
+            from a kept run would fabricate health.
+
+        Returns:
+            tuple: ``(reason, Q)`` pairs in the shape
+                :func:`system.retention_selection.select_eligible` guards
+                with, the reason naming the hold in the preview of #1499.
+        """
+        return (
+            ("run which has not closed: dispatched or delayed probes, the "
+             "open process and its retry window (#1504)",
+             Q(pk__in=self.get_open().values("pk"))),
+            ("newest run of the setting: the run list and the top-N of "
+             "#1030",
+             Q(pk__in=_newest_ids_per_group(self.all(), "setting"))),
+            ("newest closed run of the setting: the schedule warnings read "
+             "it even while a newer run is open",
+             Q(pk__in=_newest_ids_per_group(self.get_closed(), "setting"))),
+            ("newest failing run of the service: the rule of "
+             "registry/querys/alerts.py newest_run, keeping the alert state "
+             "of a long-inactive service",
+             Q(pk__in=_newest_ids_per_group(
+                 self.with_is_successful().filter(success=False),
+                 "setting__service_id"))),
+            ("run whose results still name a stored response body: the "
+             "artifact sweep of #682 takes the bytes back before the row "
+             "may go, never the other way round (#1501)",
+             self._holding_response_bodies()),
+        )
+
+    def _holding_response_bodies(self):
+        """The runs which still hold at least one stored response body.
+
+        A run carries no file column of its own — the bodies live in the
+        ``response_body`` of its probe results. Which reverse relations those
+        are differs per concrete run model, so they are taken from the
+        model's own metadata and recognised by the inherited ``response_body``
+        column rather than by a name which would have to be kept in step with
+        the result models (#1397).
+        """
+        with_bodies = Q()
+        for relation in self.model._meta.related_objects:
+            try:
+                relation.related_model._meta.get_field("response_body")
+            except FieldDoesNotExist:
+                continue
+            with_bodies |= Q(
+                **{f"{relation.related_query_name}"
+                   f"__response_body__isnull": False})
+        if not with_bodies:
+            return self.none()
+        return self.filter(with_bodies)
 
 
 class ProbeQuerySet(models.QuerySet):
@@ -110,6 +232,11 @@ class MonitoringRunManager(models.Manager):
     def with_is_successful(self):
         """QuerySet of all runs of this model with annotated success state."""
         return self.get_queryset().with_is_successful()
+
+    def holding_retention(self):
+        """The named holds of monitoring retention for this model's runs
+        (see `MonitoringRunQuerySet.holding_retention`)."""
+        return self.get_queryset().holding_retention()
 
 
 class ProbeResultQuerySet(models.QuerySet):

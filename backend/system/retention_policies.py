@@ -455,6 +455,57 @@ def assert_enablable(policy):
             "it would take nothing back")
 
 
+def _monitoring_run_policy(policy_id, dataset_id, model_name):
+    """One run policy of #1504, spelled once for all three kinds of service.
+
+    The three concrete run tables share every reviewed decision — the holds
+    are the inherited ``holding_retention`` of ``registry.managers.monitoring``,
+    the bounds are #1497's provisional ones — so only the addressed table
+    differs; three copies of the same review would be three chances to drift.
+    """
+    return RetentionPolicy(
+        id=policy_id,
+        dataset_id=dataset_id,
+        app_label="registry", model_name=model_name,
+        time_field="date_created",
+        scope_field="setting",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=30,
+        max_per_scope=10_000,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.MonitoringRun.date_done:a run which has not closed "
+            "carries dispatched or delayed probes, the open process and the "
+            "retry window of a failed probe (#1504)",
+            "registry.MonitoringRun.setting:the newest run of a setting "
+            "answers the run list and the top-N of #1030, the newest closed "
+            "one the schedule warnings",
+            "registry/querys/alerts.py:the newest failing run of a service "
+            "is the monitoring alert state of a long-inactive service — the "
+            "holds follow newest_run exactly",
+            "registry.ProbeResult.response_body:a run whose results still "
+            "name a stored body waits for the artifact sweep of #682, so a "
+            "taken row never orphans a file (#1501)",
+            "registry.ProbeResult:a result row never goes on its own — "
+            "with_is_successful derives the health of a run from them, so "
+            "they leave by CASCADE with the run (#1484) and never dangle "
+            "behind a kept run, fabricating health and statistics",
+        ),
+        ordering_notes="ordered by date_created, which start_run writes once, "
+                       "and by pk; date_done answers terminality through the "
+                       "holds rather than age — a delayed run closes late and "
+                       "would otherwise jump the age order",
+        decision_gate=None,
+        notes="bounds are #1497's provisional 30 d / 10000 per setting / "
+              "floor 10 until operators confirm. MONITORING_PROBE_RESPONSE_"
+              "RETENTION_DAYS must stay below this age (7 d proposed): a run "
+              "still naming a stored body is held until the artifact sweep "
+              "has taken the bytes back, so retention takes rows and never "
+              "deletes files of its own — no second sweeper (#1504)",
+    )
+
+
 #: every retention policy of the deployment, in registry order.
 #:
 #: An entry is reviewed content: the pull request which adds or changes one IS
@@ -465,12 +516,14 @@ def assert_enablable(policy):
 #: which could delete names the selection method of that model — so a policy
 #: without a domain owner for its guards cannot be added.
 #:
-#: Both shipped entries are **preview-only**: #1499 establishes the machinery,
+#: Both #1499 entries are **preview-only**: #1499 establishes the machinery,
 #: the domain issues (#1502 – #1506) own the policies of their own datasets, and
 #: #1508 migrates the housekeeping which already exists. What is registered here
 #: is one dataset of this app's own telemetry plus one whose decision #1498
 #: leaves open, so the registry proves it is not a single-use abstraction
-#: without reaching into a domain whose safety gates are unresolved.
+#: without reaching into a domain whose safety gates are unresolved. The three
+#: run entries of #1504 are the reviewed domain content of that issue: their
+#: gates are answered, and they ship disabled until an operator opts in.
 RETENTION_POLICIES = (
     RetentionPolicy(
         id="celery_task_attempts",
@@ -541,6 +594,23 @@ RETENTION_POLICIES = (
               "run's log, which a chatty catalogue can make longer than the "
               "retention window is worth",
     ),
+    # the three run policies of #1504: one per concrete run model, because
+    # scope, floor and cap are counted per table and the selection method is
+    # the inherited classmethod of the abstract MonitoringRun. Probes are
+    # settings of a monitoring setting — configuration, never run history —
+    # and result rows leave with their run by CASCADE (#1484), so neither is
+    # retention material of its own; the stored response bodies are bounded
+    # by the artifact sweep of #682, which each entry below holds runs to
+    # until it has taken the bytes back.
+    _monitoring_run_policy(
+        "monitoring_runs_wms", "webmapservicemonitoringrun",
+        "WebMapServiceMonitoringRun"),
+    _monitoring_run_policy(
+        "monitoring_runs_wfs", "webfeatureservicemonitoringrun",
+        "WebFeatureServiceMonitoringRun"),
+    _monitoring_run_policy(
+        "monitoring_runs_csw", "catalogueservicemonitoringrun",
+        "CatalogueServiceMonitoringRun"),
 )
 
 _BY_ID = _unique_by_id(RETENTION_POLICIES)

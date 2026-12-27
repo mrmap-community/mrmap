@@ -104,7 +104,7 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
     # helpers
 
-    def run(self, setting=None, *, when=None,
+    def create_run(self, setting=None, *, when=None,
             status=ProcessStatusEnum.COMPLETED, with_process=True,
             failing=False):
         """Create a WMS run, closed and aged by default."""
@@ -144,9 +144,9 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
     def test_keeps_newest_successful_run(self):
         """The last proof of health survives any amount of older history."""
-        first = self.run(when=age(33))
-        second = self.run(when=age(32))
-        newest = self.run(when=age(31))
+        first = self.create_run(when=age(33))
+        second = self.create_run(when=age(32))
+        newest = self.create_run(when=age(31))
         # without the guard the two oldest of the three would go; the newest
         # success is held, and a scope is never emptied, so only the oldest
         # goes
@@ -156,14 +156,14 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
         # a newer success takes over the hold, the aged ones are reached up
         # to the row the selection always keeps per scope
-        recent = self.run(when=self.recent)
+        recent = self.create_run(when=self.recent)
         self.assertEqual(self.eligible(), [first.pk, second.pk])
         self.assertNotIn(recent.pk, self.eligible())
 
     def test_keeps_newest_successful_run_of_inactive_service(self):
         """A service monitored long ago keeps its last proof of health."""
-        success = self.run(when=age(400))
-        self.run(when=age(399), failing=True)
+        success = self.create_run(when=age(400))
+        self.create_run(when=age(399), failing=True)
         # the failing run is held by the newest failure, the successful run
         # is the only proof of health — with the floor off, nothing may go
         self.assertEqual(self.eligible(floor=0), [])
@@ -173,10 +173,10 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
     def test_keeps_newest_failing_run(self):
         """The newest failing run backs the live alert of the service."""
-        first_failure = self.run(when=age(32), failing=True)
-        self.run(when=age(31), failing=True)
-        self.run(when=self.recent, failing=True)
-        self.run(when=self.recent)
+        first_failure = self.create_run(when=age(32), failing=True)
+        self.create_run(when=age(31), failing=True)
+        self.create_run(when=self.recent, failing=True)
+        self.create_run(when=self.recent)
         # only the alert carrying run stays among the failures; the older
         # failure is reached, the newer of them kept by the bound
         self.assertEqual(self.eligible(), [first_failure.pk])
@@ -189,18 +189,18 @@ class MonitoringRunRetentionSelectionTest(TestCase):
         carries the alert state. Terminality is the process status, never the
         completion timestamp.
         """
-        alone = self.run(when=age(33), failing=True)
+        alone = self.create_run(when=age(33), failing=True)
         WebMapServiceMonitoringRun.objects.filter(
             pk=alone.pk).update(date_done=None)
         # alone it is the newest failing run: held although it was born with
         # a completion timestamp the abort never cleared
         self.assertEqual(self.eligible(), [])
 
-        first = self.run(when=age(32), failing=True)
-        second = self.run(when=age(31), failing=True)
+        first = self.create_run(when=age(32), failing=True)
+        second = self.create_run(when=age(31), failing=True)
         WebMapServiceMonitoringRun.objects.filter(
             pk__in=[first.pk, second.pk]).update(date_done=None)
-        self.run(when=self.recent, failing=True)  # carries the alert state
+        self.create_run(when=self.recent, failing=True)  # carries the alert state
         # all three aged failures are finished work whatever their missing
         # completion timestamp says: the two oldest go, the newest stays as
         # the one row the scope always keeps
@@ -210,8 +210,8 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
     def test_drops_live_runs(self):
         """Pending and running runs are live work, however old they are."""
-        self.run(when=self.old, status=ProcessStatusEnum.PENDING)
-        self.run(when=self.old, status=ProcessStatusEnum.RUNNING)
+        self.create_run(when=self.old, status=ProcessStatusEnum.PENDING)
+        self.create_run(when=self.old, status=ProcessStatusEnum.RUNNING)
         self.assertEqual(self.eligible(), [])
 
     def test_offers_closed_and_processless_runs(self):
@@ -223,15 +223,15 @@ class MonitoringRunRetentionSelectionTest(TestCase):
         aged runs below is held by the newest-state guards; the newest of the
         candidates stays because a scope is never emptied.
         """
-        processless = self.run(when=age(500), with_process=False)
-        completed = self.run(when=age(499))
-        failed = self.run(when=age(498), status=ProcessStatusEnum.FAILED,
+        processless = self.create_run(when=age(500), with_process=False)
+        completed = self.create_run(when=age(499))
+        failed = self.create_run(when=age(498), status=ProcessStatusEnum.FAILED,
                           failing=True)
-        aborted = self.run(when=age(497), status=ProcessStatusEnum.ABORTED,
+        aborted = self.create_run(when=age(497), status=ProcessStatusEnum.ABORTED,
                            failing=True)
-        self.run(when=age(496))
-        self.run(when=age(495))
-        self.run(when=age(494), failing=True)
+        self.create_run(when=age(496))
+        self.create_run(when=age(495))
+        self.create_run(when=age(494), failing=True)
         self.assertEqual(
             self.eligible(),
             [processless.pk, completed.pk, failed.pk, aborted.pk])
@@ -245,15 +245,15 @@ class MonitoringRunRetentionSelectionTest(TestCase):
         intent, so the sweep of the `probe_responses` namespace must clear
         the stored body first.
         """
-        self.run(when=self.recent)  # the newest success of the setting
-        artifact_run = self.run(when=age(32))
+        self.create_run(when=self.recent)  # the newest success of the setting
+        artifact_run = self.create_run(when=age(32))
         result = GetMapProbeResult.objects.create(run=artifact_run,
                                                   **map_passing_kwargs())
         result.response_body = (
             'probe_responses/registry.getmapproberesult/%s/response'
             % result.pk)
         result.save()
-        self.run(when=age(31))  # only kept by the bound
+        self.create_run(when=age(31))  # only kept by the bound
 
         # the plain run is only kept by the bound, the artifact run by its
         # result: nothing goes
@@ -265,13 +265,13 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
     def test_run_released_once_artifact_purged(self):
         """A cleared or NULL body no longer pins the run of the result."""
-        self.run(when=self.recent)  # the newest success of the setting
-        artifact_run = self.run(when=age(32))
+        self.create_run(when=self.recent)  # the newest success of the setting
+        artifact_run = self.create_run(when=age(32))
         result = GetCapabilitiesProbeResult.objects.create(
             run=artifact_run, **xml_passing_kwargs())
         result.response_body = 'probe_responses/x/response'
         result.save()
-        self.run(when=age(31))  # only kept by the bound
+        self.create_run(when=age(31))  # only kept by the bound
         self.assertEqual(self.eligible(), [])
         # the purge cleared the field to NULL — the run becomes a candidate
         GetCapabilitiesProbeResult.objects.filter(pk=result.pk).update(
@@ -288,10 +288,10 @@ class MonitoringRunRetentionSelectionTest(TestCase):
         failing rows are gone — so the failing run stays held by the newest
         failure guard while it carries the alert state.
         """
-        self.run(when=self.recent)  # the newest success
-        failing_run = self.run(when=age(33), failing=True)
-        first = self.run(when=age(32))
-        self.run(when=age(31))
+        self.create_run(when=self.recent)  # the newest success
+        failing_run = self.create_run(when=age(33), failing=True)
+        first = self.create_run(when=age(32))
+        self.create_run(when=age(31))
         # only the oldest healthy run goes; the failing run stays, no matter
         # the floor or cap
         self.assertEqual(self.eligible(cap=None, floor=0), [first.pk])
@@ -301,8 +301,8 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
     def test_offers_oldest_prefix_up_to_cap(self):
         """The capacity keeps the newest rows and releases the oldest."""
-        self.run(when=self.recent)  # the newest success of the setting
-        runs = [self.run(when=age(500 - i)) for i in range(5)]
+        self.create_run(when=self.recent)  # the newest success of the setting
+        runs = [self.create_run(when=age(500 - i)) for i in range(5)]
         # the cap of 2 would release three of the five, but a scope always
         # keeps its newest unprotected row: four go, the newest stays
         self.assertEqual(
@@ -315,8 +315,8 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
     def test_floor_protects_newest_rows(self):
         """The floor keeps the newest rows of the setting alive."""
-        self.run(when=self.recent)  # the newest success of the setting
-        runs = [self.run(when=age(500 - i)) for i in range(4)]
+        self.create_run(when=self.recent)  # the newest success of the setting
+        runs = [self.create_run(when=age(500 - i)) for i in range(4)]
         self.assertEqual(
             self.eligible(cap=None, floor=2),
             [runs[0].pk, runs[1].pk])
@@ -324,7 +324,7 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
     def test_recent_runs_are_never_offered(self):
         """Nothing younger than the cutoff is a candidate."""
-        self.run(when=timezone.now())
+        self.create_run(when=timezone.now())
         self.assertEqual(self.eligible(cap=None, floor=0), [])
 
     def test_selection_is_scoped_per_setting(self):
@@ -333,12 +333,12 @@ class MonitoringRunRetentionSelectionTest(TestCase):
             service=self.wms_service, interval=self.interval)
         # the guards of this setting never reach into the other one: the
         # rows of the other setting answer to its own guards only
-        self.run(when=self.recent)
-        orphan = self.run(setting=other_setting, when=age(34))
-        self.run(setting=other_setting, when=age(33))
-        failing_orphan = self.run(
+        self.create_run(when=self.recent)
+        orphan = self.create_run(setting=other_setting, when=age(34))
+        self.create_run(setting=other_setting, when=age(33))
+        failing_orphan = self.create_run(
             setting=other_setting, when=age(32), failing=True)
-        self.run(setting=other_setting, when=age(31))
+        self.create_run(setting=other_setting, when=age(31))
         self.assertEqual(self.eligible(cap=None, floor=0), [orphan.pk])
         self.assertNotIn(failing_orphan.pk, self.eligible(cap=None, floor=0))
 
@@ -356,7 +356,7 @@ class MonitoringRunRetentionSelectionTest(TestCase):
 
         def seed(setting, runs, results_per_run):
             for _ in range(runs):
-                run = self.run(setting=setting, when=self.old)
+                run = self.create_run(setting=setting, when=self.old)
                 for _ in range(results_per_run):
                     GetMapProbeResult.objects.create(
                         run=run, **map_passing_kwargs())

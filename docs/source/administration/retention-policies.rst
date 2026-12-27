@@ -255,9 +255,7 @@ are #1497's provisional 30 days.
    *settings* is not part of any of these policies — settings belong to their
    service, and that question is #1484's.
 
-``wms_get_capabilities_results``, ``wms_get_map_results``,
-``wfs_get_capabilities_results``, ``wfs_get_feature_results``,
-``csw_get_capabilities_results``, ``csw_get_records_results``
+``wms_get_capabilities_results`` / ``wms_get_map_results`` / ``wfs_get_capabilities_results`` / ``wfs_get_feature_results`` / ``csw_get_capabilities_results`` / ``csw_get_records_results``
    the probe results of one run, scoped by ``run``, unbounded by count (the
    checks of the setting already bound one run) with a floor of one row per run.
    A result never outlives the protection of its run: the three run-side holds

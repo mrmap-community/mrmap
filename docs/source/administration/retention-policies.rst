@@ -236,9 +236,7 @@ operator reads their preview and opts in.
    ``INFO`` lines of a closed run age out would rest on — and that reading is
    #1503's to make.
 
-``monitoring_runs_wms`` /
-``monitoring_runs_wfs`` /
-``monitoring_runs_csw``
+``monitoring_runs_wms`` / ``monitoring_runs_wfs`` / ``monitoring_runs_csw``
    the finished monitoring runs of one kind of service, scoped by ``setting``,
    with #1497's provisional bounds 30 d / 10000 per setting / floor 10 until
    operators confirm (#1504). One entry per concrete run model, because the cap

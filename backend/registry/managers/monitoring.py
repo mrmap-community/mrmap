@@ -151,7 +151,7 @@ class MonitoringRunQuerySet(models.QuerySet):
         )
 
     def _holding_response_bodies(self):
-        """The runs which still hold at least one stored response body.
+        """The condition naming the runs which still hold a stored response body.
 
         A run carries no file column of its own — the bodies live in the
         ``response_body`` of its probe results. Which reverse relations those
@@ -159,19 +159,25 @@ class MonitoringRunQuerySet(models.QuerySet):
         model's own metadata and recognised by the inherited ``response_body``
         column rather than by a name which would have to be kept in step with
         the result models (#1397).
+
+        Returns:
+            Q: matching the runs with a stored body, naming the empty set
+                when the model has no body-carrying result relation, since
+                :meth:`holding_retention` combines it as a guard
         """
-        with_bodies = Q()
+        with_bodies = None
         for relation in self.model._meta.related_objects:
             try:
                 relation.related_model._meta.get_field("response_body")
             except FieldDoesNotExist:
                 continue
-            with_bodies |= Q(
+            query = Q(
                 **{f"{relation.related_query_name}"
                    f"__response_body__isnull": False})
-        if not with_bodies:
-            return self.none()
-        return self.filter(with_bodies)
+            with_bodies = query if with_bodies is None else with_bodies | query
+        # an empty Q() would match every row and an empty disjunction match
+        # none of the intended ones, so name the empty set explicitly
+        return Q(pk__in=[]) if with_bodies is None else with_bodies
 
 
 class ProbeQuerySet(models.QuerySet):

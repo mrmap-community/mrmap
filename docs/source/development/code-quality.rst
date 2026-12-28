@@ -361,11 +361,17 @@ package set ``mher/flower:2.2`` was built with. That tag's busybox is
 1.38.0-r9, which carries CVE-2026-124747 (fixed upstream in 1.38.0-r12), and
 Flower publishes no patched release to move to - 2.2 is its newest tag, built
 automatically from the upstream branch - so waiting on the vendor means
-waiting on an idle release cycle. ``apk upgrade`` refreshes the whole
-installed set rather than busybox alone, because ``busybox-binsh`` and
-``ssl_client`` depend on busybox at its exact version; the ``vuln-expires``
+waiting on an idle release cycle. The blanket ``apk upgrade`` refreshes the
+whole installed set, but the scan of that first (w1) build still reported
+``busybox-binsh`` (#2252), ``sqlite-libs`` (#2253) and ``ssl_client`` (#2254):
+those two busybox children pin busybox at its exact version, so a blanket pass
+that resolves the family inconsistently leaves them at the pinned revision,
+and ``sqlite-libs`` needed its own forced bump. The patch therefore names the
+family and ``sqlite-libs`` explicitly - one ``apk upgrade`` of the whole
+group, so apk resolves their exact-version dependencies together - and keeps
+the blanket upgrade behind it for the rest of the set; the ``vuln-expires``
 marker in the Dockerfile retires the derivative once an upstream auto-build
-carries a fixed busybox.
+carries all of the fixed packages.
 
 ``docker/grafana/Dockerfile`` is the fourth derivative: it apk-upgrades the
 busybox family and the OpenSSL libraries of ``grafana/grafana:13.4.0-slim``,

@@ -1180,13 +1180,18 @@ class CommandTests(StorageTestCase):
         The delete itself is an ORM write, so simple_history records a
         deletion row naming the stranger's backup document — exactly the
         residue the orphan scan is built to find in a deletion which
-        bypassed the cleanup. The row is the helper's own footprint, not a
-        fact under test, so the historical rows of that pk go with it.
+        bypassed the cleanup. The scan reads the history tables of every
+        inventoried column, so those rows are part of the stranger's trace
+        and go too, last, through the same manager the scan reads; the
+        helper's own footprint is not a fact under test either.
         """
         CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
-        historical = inventory._history_model_of(CatalogueService)
-        if historical is not None:
-            historical.objects.filter(id=MRMAP_CSW_PK).delete()
+        for namespace in inventory.MEDIA_NAMESPACES:
+            for model in inventory.models_for(
+                    namespace.app_label, namespace.field_name):
+                historical = inventory._history_model_of(model)
+                if historical is not None:
+                    historical.objects.all().delete()
         PendingMediaDeletion.objects.all().delete()
 
     def test_default_preview_is_read_only(self):

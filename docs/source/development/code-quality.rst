@@ -367,14 +367,20 @@ installed set rather than busybox alone, because ``busybox-binsh`` and
 marker in the Dockerfile retires the derivative once an upstream auto-build
 carries a fixed busybox.
 
-``docker/grafana/Dockerfile`` is the fourth derivative: it upgrades busybox
-of ``grafana/grafana:13.4.0-slim``, whose 1.37.0-r31 carries three high
-findings (CVE-2026-12447, CVE-2026-29310, CVE-2026-33412) that Alpine fixes
-in r35 while Grafana republishes a release tag only with a base move of its
-own. An ``apk upgrade --no-cache`` of the pinned base is the smallest fix,
-the same OS-package rule #1958 pinned for the first-party images; the
+``docker/grafana/Dockerfile`` is the fourth derivative: it apk-upgrades the
+busybox family and the OpenSSL libraries of ``grafana/grafana:13.4.0-slim``,
+whose busybox 1.37.0-r31 carries three high findings (CVE-2026-12447,
+CVE-2026-29310, CVE-2026-33412) that Alpine fixes in r35 while Grafana
+republishes a release tag only with a base move of its own. The monitor later
+reported the same class for busybox-binsh, ssl_client - which pin busybox at
+its exact version, so they must move with it - and for libcrypto3 and
+libssl3; #2347 consolidated those five packages (#2116, #2117, #2237, #2238,
+#2239) into the one ``apk upgrade`` line. That single
+``apk upgrade --no-cache`` of the pinned base is the smallest fix, the same
+OS-package rule #1958 pinned for the first-party images; the
 ``vuln-expires`` marker retires the wrapper once upstream ships the fixed
-image.
+image, and each widened patch set bumps the Compose ``-w<N>`` suffix so a
+deployment can tell the wrapper builds apart.
 
 Renovate maintains only the base side of a derivative: its dockerfile manager
 bumps the Dockerfile ``FROM``, while the Compose ``image:

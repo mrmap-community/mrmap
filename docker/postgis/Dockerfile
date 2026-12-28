@@ -14,9 +14,10 @@
 # root without forking PostGIS, and unlike a blanket ignore it stays
 # verifiable: the monitoring scan of this build (category develop-wrapper-
 # postgis) proves the findings are gone.
-# The second patch below covers the other class the monitoring distinguishes:
-# apk packages whose fixed build already sits in the alpine repository while
-# the upstream image still ships the vulnerable one (#2037: krb5-libs).
+# The patches below cover the other class the monitoring distinguishes: apk
+# packages whose fixed build already sits in the alpine repository while the
+# upstream image still ships the vulnerable one (#2037: krb5-libs; #2353: the
+# nine busybox/openssl/libxml2-class packages patched at the very bottom).
 #
 # Keep the base in lockstep with the Compose pin; Renovate updates both.
 FROM golang:1.27-alpine AS gosu-builder
@@ -40,3 +41,17 @@ COPY --from=gosu-builder /go/bin/gosu /usr/local/bin/gosu
 # vuln-expires: drop once upstream ships an image with krb5-libs >= 1.22.4-r0,
 # then let Renovate bump the base.
 RUN apk upgrade --no-cache krb5-libs
+
+# The consolidated class-C patch of issue #2353 (merging #2039 libexpat,
+# #2041 libxml2, #2042 libxslt, #2043 sqlite-libs, #2255 busybox,
+# #2256 busybox-binsh, #2257 libcrypto3, #2258 libssl3, #2259 ssl_client):
+# the monitoring reported 31 CVEs on these base packages while the alpine
+# repository already carries the fixed builds, the same situation as
+# krb5-libs above. They move in ONE apk transaction on purpose -
+# busybox-binsh and ssl_client depend on busybox at its exact version (see
+# docker/flower/Dockerfile), so a subset upgrade would leave a version-pinned
+# dependency tree behind, and libcrypto3/libssl3 must not diverge either.
+# --no-cache fetches a current index instead of reusing the base's stale one.
+# vuln-expires: drop once upstream ships an image with the fixed packages,
+# then let Renovate bump the base.
+RUN apk upgrade --no-cache busybox busybox-binsh libcrypto3 libexpat libssl3 libxml2 libxslt sqlite-libs ssl_client

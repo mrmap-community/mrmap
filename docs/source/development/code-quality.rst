@@ -338,8 +338,14 @@ repository while the upstream image still ships the vulnerable one. The
 krb5-libs patch of issue #2037 (17 HIGH findings on ``1.22.2-r1``) is that
 case - ``RUN apk upgrade --no-cache krb5-libs`` takes the repository build
 under a ``vuln-expires`` marker, dropped once upstream ships an image with
-the fixed package. ``scripts/test_postgis_wrapper.py`` pins the contract
-between the Compose service and these patches offline.
+the fixed package. The consolidated patch of issue #2353 (merging #2039,
+#2041, #2042, #2043, #2255, #2256, #2257, #2258 and #2259 - 31 CVEs) applies
+the same recipe to ``busybox``, ``busybox-binsh``, ``libcrypto3``,
+``libexpat``, ``libssl3``, ``libxml2``, ``libxslt``, ``sqlite-libs`` and
+``ssl_client`` in one apk transaction, because ``busybox-binsh`` and
+``ssl_client`` pin ``busybox`` at its exact version and ``libcrypto3`` and
+``libssl3`` are one openssl build. ``scripts/test_postgis_wrapper.py`` pins
+the contract between the Compose service and these patches offline.
 
 ``docker/pgadmin/Dockerfile`` is the second derivative: it rebuilds the
 ``krb5-libs`` apk package of ``dpage/pgadmin4:9.20``, whose 1.22.2-r1 carries

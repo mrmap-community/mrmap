@@ -654,7 +654,7 @@ class TwoWorkerTests(TransactionTestCase):
         # true and the five become two.
         rows = seed(9)
         held = [row.pk for row in rows[4:7]]
-        entry = policy(max_per_scope=4, protected_min=5, batch_size=3,
+        entry = policy(max_per_scope=5, protected_min=5, batch_size=3,
                        max_rows_per_run=100, max_batches_per_run=40)
 
         from system import retention_cleanup

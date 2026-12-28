@@ -73,8 +73,11 @@ class ConfigurableGetFeatureProbe(WebFeatureServiceGetFeatureProbe):
     class Meta:
         # a concrete subclass outside any installed app must say who owns it,
         # or importing this module raises and the whole module is skipped by
-        # test discovery
-        app_label = "registry"
+        # test discovery; it must not name an installed app either: a test
+        # model registered in "registry" leaks into ProjectState.from_apps
+        # and makes the migration autodetector of test_migration_detection
+        # detect an extra CreateModel for the whole test worker
+        app_label = "tests_monitoring"
 
     # a plain attribute instead of a property: a property would clash with the
     # accessor of the inherited m2m field (fields.E025), while this shadows the

@@ -628,16 +628,59 @@ class ReadOnlyPreviewTests(TransactionTestCase):
 # ---------------------------------------------------------------------------
 
 
+def _drop_seeded_orphan_residue():
+    """Remove owner-less history rows the seeded CSW leaves behind.
+
+    ``registry/migrations/0002_data.py`` seeds the Mr. Map CSW and names its
+    ``xml_backup_file``. When the row is gone — the shard's migration test
+    classes drive ``migrate`` over this seed, and committed sweeps remove it
+    — simple_history keeps a historical row naming the file. Discovery
+    counts such rows as history-source candidates, which bypass the age
+    hold and survive a refused storage walk, so one stray row skews the
+    exact counts asserted below; this sweeps the same seeded stranger
+    ``CommandTests._drop_rows_seeded_elsewhere`` removes for the same data.
+    """
+    namespace = next(ns for ns in inventory.namespaces()
+                     if ns.id == "xml_documents")
+    models = inventory.storage_models(namespace)
+    current = set()
+    for model in models:
+        current.update(
+            name for name in model._default_manager.values_list(
+                namespace.field_name, flat=True) if name)
+    try:
+        orphans = inventory.history_orphan_names(
+            namespace, current, max_reference_names=5000)
+    except inventory.MediaInventoryError:  # pragma: no cover
+        return
+    names = {n for n in orphans if n.startswith(namespace.prefix)}
+    if not names:
+        return
+    for model in models:
+        historical = inventory._history_model_of(model)
+        if historical is None:
+            continue
+        historical.objects.filter(
+            **{f"{namespace.field_name}__in": names}).delete()
+
+
 class DiscoveryTests(StorageTestCase):
     """Ledger arithmetic against a fake storage — no deployment bytes.
 
     A real MEDIA_ROOT nevertheless: the history-residue fixture writes its
     rows through ``DatasetMetadataRecord``, whose document field touches the
     storage on create.
+
+    The exact counts below hold against the shard's shared database, which
+    the migrations fill with seeded data the same way.
     """
 
     def setUp(self):
         super().setUp()
+        # the migrate-built database carries owner-less history rows from
+        # the seed data; the history source bypasses the age hold, so one
+        # stray row breaks the exact counts of several tests here
+        _drop_seeded_orphan_residue()
         self.now = timezone.now()
         self.storage = FakeStorage({
             "xml_documents/1/old.xml": self.now - timedelta(days=40),

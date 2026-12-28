@@ -744,14 +744,16 @@ services:
   # Log UI with login/RBAC in front of victoria-logs (which stays network-internal)
   grafana:
     # Derivative of grafana/grafana:13.4.0-slim: docker/grafana/Dockerfile
-    # upgrades busybox of the pinned base, whose 1.37.0-r31 carries three
-    # high findings Alpine fixes in r35 while upstream republishes the
-    # release tag only with a base move (#2240). Like postgis this is
-    # "build from a checkout"; the deployment builds it, and the daily
-    # monitoring scans the same build as its develop-wrapper-grafana target.
+    # apk-upgrades the busybox family (busybox, busybox-binsh, ssl_client)
+    # and the OpenSSL libraries (libcrypto3, libssl3) of the pinned base,
+    # whose builds carry 13 findings Alpine already fixes while upstream
+    # republishes the release tag only with a base move (#2240, #2347).
+    # Like postgis this is "build from a checkout"; the deployment builds it,
+    # and the daily monitoring scans the same build as its
+    # develop-wrapper-grafana target.
     build:
       context: ./docker/grafana
-    image: mrmap-grafana:13.4.0-slim-w1
+    image: mrmap-grafana:13.4.0-slim-w2
     restart: unless-stopped
     hostname: "grafana"
     environment:
@@ -809,13 +811,15 @@ services:
   flower:
     # Derivative of mher/flower:2.2: docker/flower/Dockerfile upgrades the
     # Alpine package set the tag was built with, whose busybox still carries
-    # CVE-2026-124747 (fixed in 1.38.0-r12) and no newer upstream tag exists
-    # to move to. Like backend, frontend and postgis this is "build from a
-    # checkout"; the deployment builds it, and the daily monitoring scans the
-    # same build as its develop-wrapper-flower target.
+    # CVE-2026-124747 (fixed in 1.38.0-r12), plus the busybox-binsh,
+    # sqlite-libs and ssl_client findings of that set (#2252, #2253, #2254)
+    # that the blanket pass of the w1 build left behind, and no newer upstream
+    # tag exists to move to. Like backend, frontend and postgis this is
+    # "build from a checkout"; the deployment builds it, and the daily
+    # monitoring scans the same build as its develop-wrapper-flower target.
     build:
       context: ./docker/flower
-    image: mrmap-flower:2.2-w1
+    image: mrmap-flower:2.2-w2
     restart: unless-stopped
     # #1473: the instance only answers an authenticated client since the
     # redis service got `--requirepass`, so the broker URL of the UI carries

@@ -361,20 +361,32 @@ package set ``mher/flower:2.2`` was built with. That tag's busybox is
 1.38.0-r9, which carries CVE-2026-124747 (fixed upstream in 1.38.0-r12), and
 Flower publishes no patched release to move to - 2.2 is its newest tag, built
 automatically from the upstream branch - so waiting on the vendor means
-waiting on an idle release cycle. ``apk upgrade`` refreshes the whole
-installed set rather than busybox alone, because ``busybox-binsh`` and
-``ssl_client`` depend on busybox at its exact version; the ``vuln-expires``
+waiting on an idle release cycle. The blanket ``apk upgrade`` refreshes the
+whole installed set, but the scan of that first (w1) build still reported
+``busybox-binsh`` (#2252), ``sqlite-libs`` (#2253) and ``ssl_client`` (#2254):
+those two busybox children pin busybox at its exact version, so a blanket pass
+that resolves the family inconsistently leaves them at the pinned revision,
+and ``sqlite-libs`` needed its own forced bump. The patch therefore names the
+family and ``sqlite-libs`` explicitly - one ``apk upgrade`` of the whole
+group, so apk resolves their exact-version dependencies together - and keeps
+the blanket upgrade behind it for the rest of the set; the ``vuln-expires``
 marker in the Dockerfile retires the derivative once an upstream auto-build
-carries a fixed busybox.
+carries all of the fixed packages.
 
-``docker/grafana/Dockerfile`` is the fourth derivative: it upgrades busybox
-of ``grafana/grafana:13.4.0-slim``, whose 1.37.0-r31 carries three high
-findings (CVE-2026-12447, CVE-2026-29310, CVE-2026-33412) that Alpine fixes
-in r35 while Grafana republishes a release tag only with a base move of its
-own. An ``apk upgrade --no-cache`` of the pinned base is the smallest fix,
-the same OS-package rule #1958 pinned for the first-party images; the
+``docker/grafana/Dockerfile`` is the fourth derivative: it apk-upgrades the
+busybox family and the OpenSSL libraries of ``grafana/grafana:13.4.0-slim``,
+whose busybox 1.37.0-r31 carries three high findings (CVE-2026-12447,
+CVE-2026-29310, CVE-2026-33412) that Alpine fixes in r35 while Grafana
+republishes a release tag only with a base move of its own. The monitor later
+reported the same class for busybox-binsh, ssl_client - which pin busybox at
+its exact version, so they must move with it - and for libcrypto3 and
+libssl3; #2347 consolidated those five packages (#2116, #2117, #2237, #2238,
+#2239) into the one ``apk upgrade`` line. That single
+``apk upgrade --no-cache`` of the pinned base is the smallest fix, the same
+OS-package rule #1958 pinned for the first-party images; the
 ``vuln-expires`` marker retires the wrapper once upstream ships the fixed
-image.
+image, and each widened patch set bumps the Compose ``-w<N>`` suffix so a
+deployment can tell the wrapper builds apart.
 
 Renovate maintains only the base side of a derivative: its dockerfile manager
 bumps the Dockerfile ``FROM``, while the Compose ``image:

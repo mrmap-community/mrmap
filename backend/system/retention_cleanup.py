@@ -9,11 +9,9 @@ One fire of one policy walks one path, and the path is the safety guarantee:
 3.  the selection method of the owning model answers candidate ids, in the one
     stable order and bounded by the row budget
     (:mod:`system.retention_selection`);
-4.  executing only: the policy's advisory lock is taken, then those ids are
-    locked with ``select_for_update(skip_locked=True)`` **in primary-key order**
-    and re-checked against the domain guards inside the same short transaction,
-    so the re-check and the delete of one policy are one critical section
-    across workers;
+4.  executing only: those ids are locked with ``select_for_update(skip_locked=
+    True)`` **in primary-key order** and re-checked against the domain guards
+    inside the same short transaction;
 5.  executing only: the surviving ids are deleted by key set, the transaction
     commits, and the next batch begins — so no fire holds a table or a long
     transaction.
@@ -203,54 +201,6 @@ def _remove_files(intents, failures):
             f"{type(error).__name__}: {error}")
 
 
-def _policy_lock_key(policy):
-    """The text the batch lock of one policy is derived from.
-
-    Args:
-        policy (RetentionPolicy): the policy about to delete
-
-    Returns:
-        str: the text ``hashtext`` derives the advisory lock number from; the
-            id of the policy is what identifies it, so two fires of one policy
-            meet on one lock and policies never wait for each other
-    """
-    return f"retention-batch:{policy.id}"
-
-
-def _hold_policy_batch_lock(policy):
-    """Wait for the other fires of one policy to finish their check-and-delete.
-
-    The row locks of a batch order workers against each other row by row, but
-    the floor of the re-check is a *count*, and an uncommitted delete of a
-    concurrent fire is invisible to a counting read under MVCC: two fires which
-    count the same live rows at the same moment can each answer "the floor
-    still stands" and take it between them. A transaction-scoped advisory lock
-    — the ``pg_advisory_xact_lock`` precedent of ``extras/tasks.py``, on the
-    session of the batch's own transaction — makes the locked re-check and the
-    delete of one policy one critical section: the waiting fire is released by
-    the commit itself and its counting statements, taking fresh snapshots as
-    every PostgreSQL statement does, meet the rows as the commit left them.
-    The choosing pass stays outside the lock and batches are short by the
-    policy's own bounds, so fires still overlap everywhere the floor is not at
-    stake; a hash collision between two policy ids only ever makes two policies
-    take turns, it never lets the floor be breached.
-
-    A non-PostgreSQL deployment has no advisory lock to take and no concurrent
-    worker pool against which to need one (the unit suite answers the behaviour
-    of the executor, the guarantee is a deployment guarantee), so this is a
-    no-op there.
-
-    Args:
-        policy (RetentionPolicy): the policy whose batch is about to delete
-    """
-    connection = transaction.get_connection()
-    if connection.vendor != "postgresql":
-        return
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT pg_advisory_xact_lock(hashtext(%s))", [_policy_lock_key(policy)])
-
-
 def _batch(policy, *, cutoff, age_seconds, cap, floor, limit, scope_offset,
            execute, failures):
     """One bounded batch of one policy: choose, (lock, re-check), delete.
@@ -258,10 +208,6 @@ def _batch(policy, *, cutoff, age_seconds, cap, floor, limit, scope_offset,
     The two selection calls of an executing batch live inside one
     ``transaction.atomic()`` together with the delete, so the re-check sees
     exactly the rows the delete then takes and no window opens between them.
-    The batch's first statement is the policy's advisory lock
-    (:func:`_hold_policy_batch_lock`), which closes the same window against the
-    *other* fires of the policy: the floor is a count, and only a critical
-    section makes the answer of the count hold until the delete commits.
     ``skip_locked`` is what makes a second worker answer "nothing here" instead
     of waiting: a row another fire is holding is not lost, it is simply not
     this fire's work, and the next fire meets it again.
@@ -290,11 +236,6 @@ def _batch(policy, *, cutoff, age_seconds, cap, floor, limit, scope_offset,
         if not execute or not chosen.eligible:
             return chosen, chosen
         with transaction.atomic():
-            # the policy lock before any row is touched: every fire takes the
-            # advisory lock first and the row locks after it, so no fire can
-            # hold rows another one waits for while it waits for that one's
-            # lock — one order for every policy and every worker
-            _hold_policy_batch_lock(policy)
             # locked in primary-key order: one global order for every policy
             # and every worker is what keeps two fires from each holding rows
             # the other one waits for

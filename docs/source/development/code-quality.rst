@@ -388,6 +388,19 @@ OS-package rule #1958 pinned for the first-party images; the
 image, and each widened patch set bumps the Compose ``-w<N>`` suffix so a
 deployment can tell the wrapper builds apart.
 
+``docker/victoria-metrics/Dockerfile`` is the fifth derivative: it apk-upgrades
+the busybox family - ``busybox``, ``busybox-binsh`` and ``ssl_client``, the two
+children pinning busybox at its exact version so all three move together - of
+``victoriametrics/victoria-metrics:v1.158.0``, on which the monitoring reported
+one open CVE per package (#2260, #2261, #2262, consolidated into the one
+wrapper change #2355) while Alpine ships the fixes and no newer release exists
+to move to. Unlike the flower and grafana wrappers this one carries no ``USER``
+instruction: the upstream release Dockerfile ships none, so the image runs as
+root and changing the runtime user would reach past the patched packages. The
+``vuln-expires`` marker retires the wrapper once upstream ships the fixed
+image, and ``scripts/test_victoria_metrics_wrapper.py`` pins the Compose
+service, the lockstep tag pair and the patch set offline.
+
 Renovate maintains only the base side of a derivative: its dockerfile manager
 bumps the Dockerfile ``FROM``, while the Compose ``image:
 mrmap-<service>:<version>-w<N>`` tag names a local build no registry

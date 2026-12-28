@@ -77,6 +77,14 @@ class ConfigurableGetMapProbe(GetMapProbe):
         self.layers = _ScopedLayers(*layers)
 
 
+# only the class body is needed here, never a row of a table: keeping the
+# subclass in the registry's app registry would leak its definition as a
+# pending CreateModel into every migration autodetector run, e.g. the drift
+# checks of tests/django/test_migration_detection.py
+del ConfigurableGetMapProbe._meta.apps.all_models["registry"][
+    ConfigurableGetMapProbe._meta.model_name]
+
+
 def _client(version="1.3.0", formats=("image/png", "image/jpeg"),
             crs_names=("CRS:84", "EPSG:4326", "EPSG:3857"), layers=""):
     """A web map service client over a minimal capabilities document.

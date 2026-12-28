@@ -89,6 +89,14 @@ class ConfigurableGetFeatureProbe(WebFeatureServiceGetFeatureProbe):
             for identifier in feature_types))
 
 
+# only the class body is needed here, never a row of a table: keeping the
+# subclass in the registry's app registry would leak its definition as a
+# pending CreateModel into every migration autodetector run, e.g. the drift
+# checks of tests/django/test_migration_detection.py
+del ConfigurableGetFeatureProbe._meta.apps.all_models["registry"][
+    ConfigurableGetFeatureProbe._meta.model_name]
+
+
 class GetFeatureProbeRequestTest(SimpleTestCase):
     """What the get feature probe actually asks the service for."""
 

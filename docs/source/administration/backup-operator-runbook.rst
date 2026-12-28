@@ -22,10 +22,8 @@ platform does not own.
 
 Nothing here is enabled by default. A deployment which never hears about this
 page keeps exactly the stack it had — the add-on is one Compose file and
-four variables; the base ``docker-compose.yml`` registers the backup service
-only as its ``backup`` profile gate, an entry with nothing but a name, so
-nothing of the runner exists until the overlay is layered and the profile is
-named.
+four variables, and the base ``docker-compose.yml`` does not know a backup
+service exists.
 
 Sources
 ========
@@ -159,10 +157,9 @@ activation; the profile is.
         --profile backup run --rm backup
 
 Without ``--profile backup`` the runner does not exist as far as Compose is
-concerned. To go back, stop using the overlay: the base file keeps nothing of
-the runner but its inert profile-gate registration, no volume was created by
-the overlay, no service was added to the default set, so removing the two
-``-f`` arguments restores the previous deployment exactly. The
+concerned. To go back, stop using the overlay: no base file was changed, no
+volume was created by it, no service was added to the default set, so removing
+the two ``-f`` arguments restores the previous deployment exactly. The
 container has ``restart: "no"`` — a run which cannot reach its repository
 fails once with a red exit code rather than looping against it.
 

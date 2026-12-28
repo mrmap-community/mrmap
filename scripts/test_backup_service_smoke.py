@@ -156,7 +156,7 @@ def mount_parsing_checks():
 
 def gate_checks():
     """Opt-in is the whole point: what does not opt in must never meet the
-    runner, and the base file may hold nothing of it but the profile gate."""
+    runner, and the base file must not know it either."""
     check("the add-on as designed violates nothing",
           smoke.overlay_problems(designed_overlay(), {"services": {"backend": {}}}) == [],
           smoke.overlay_problems(designed_overlay(), {"services": {"backend": {}}}))

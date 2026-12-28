@@ -27,6 +27,11 @@ import subprocess  # nosec B404 - probing for docker is a check of the environme
 import sys
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:  # only the paper merge of the backup overlay needs it
+    yaml = None
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 
@@ -372,6 +377,58 @@ def seam_checks():
     check("the lightweight default as designed passes", ok == [], f"{ok}")
 
 
+def backup_overlay_seam_checks():
+    """Docker-free twin of the combinations which layer
+    docker-compose.backup.yml.
+
+    The runner of #1747 lives only in that overlay, so it is the one service
+    whose presence in the matrix the offline checks cannot see: without the
+    docker CLI the real-files checks skip, and a runner removed from the
+    overlay - or stripped of its profile, so a plain up meets it - leaves the
+    offline suite green while the docker-backed matrix goes red with
+    `missing: backup`. Only service names answer these combinations, and the
+    YAML gives them without docker: merging the files on paper replays each
+    layering combination exactly as `config` would resolve it."""
+    if yaml is None:
+        print("SKIP  the backup overlay seam (PyYAML not installed)")
+        return
+    if smoke.BACKUP not in {file for combo in smoke.COMBINATIONS
+                            for file in combo["files"]}:
+        print("SKIP  the backup overlay seam (no combination layers the overlay)")
+        return
+    docs = {}
+    for file in (smoke.BASE, smoke.BACKUP):
+        path = ROOT / file
+        if not path.is_file():
+            print(f"SKIP  the backup overlay seam ({file} is not in this checkout)")
+            return
+        try:
+            docs[file] = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as error:
+            check(f"the backup overlay seam parses {file}", False, str(error))
+            return
+    merged = {"services": {
+        **docs[smoke.BASE].get("services", {}),
+        **docs[smoke.BACKUP].get("services", {})}}
+    for combo in smoke.COMBINATIONS:
+        if smoke.BACKUP not in combo["files"]:
+            continue
+        expected = combo["expect"]
+        if expected == "all":
+            expected = set(merged["services"])
+        running = smoke.active_services(merged, combo["profiles"])
+        problems = []
+        if running != set(expected):
+            missing = ", ".join(sorted(set(expected) - running)) or "-"
+            extra = ", ".join(sorted(running - set(expected))) or "-"
+            problems.append(
+                f"runs {len(running)} service(s), not the {len(expected)} "
+                f"the combination documents (missing: {missing}; "
+                f"unexpected: {extra})")
+        check(f"the real {combo['name']} agrees with the matrix on paper",
+              not problems, "; ".join(problems))
+
+
 def real_files_checks():
     """The rules over this checkout's real compose files, where a docker CLI
     can resolve them."""
@@ -404,6 +461,7 @@ def main():
     policy_checks()
     ceiling_checks()
     seam_checks()
+    backup_overlay_seam_checks()
     if shutil.which("docker") and subprocess.run(  # nosec B603 - a fixed argv
             ["docker", "compose", "version"], capture_output=True,
             text=True).returncode == 0:

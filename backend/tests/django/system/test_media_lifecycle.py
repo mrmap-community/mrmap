@@ -132,19 +132,31 @@ def sweep_seeded_stranger_rows():
     the seeded catalogue). Discovery reads the audit rows too, whose owner
     check passes for a deleted stranger, so one committed stranger becomes
     one history-sourced candidate no assertion of this module accounts for.
-    The audit rows go after the row delete, since that delete is what
-    appends the owner's final record. Committed rows survive a ``TestCase``
-    rollback, so every count-based class has to ask for the sweep itself.
+    The inventory reports residue for every deletable namespace, not just
+    the seeded catalogue's, so the sweep purges on the inventory's own
+    terms: every audit row naming a document whose owner row no longer
+    stands, as ``history_orphan_names`` decides it. The audit rows go after
+    the row delete, since that delete is what appends the owner's final
+    record. Committed rows survive a ``TestCase`` rollback, so every
+    count-based class has to ask for the sweep itself; a sweep at the start
+    of a test leaves the rows the test itself lays down afterwards alone.
     """
     CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
     PendingMediaDeletion.objects.all().delete()
-    namespace = next(ns for ns in inventory.namespaces()
-                     if ns.id == "xml_documents")
-    for model in inventory.storage_models(namespace):
-        historical = inventory._history_model_of(model)
-        if historical is not None:
-            historical.objects.filter(
-                **{model._meta.pk.attname: MRMAP_CSW_PK}).delete()
+    for namespace in inventory.namespaces():
+        if not namespace.deletable:
+            continue
+        for model in inventory.storage_models(namespace):
+            historical = inventory._history_model_of(model)
+            if historical is None:
+                continue
+            pk_attr = model._meta.pk.attname
+            alive = list(model._default_manager.values_list(
+                pk_attr, flat=True))
+            historical.objects.exclude(
+                **{namespace.field_name: ""}).exclude(
+                **{namespace.field_name: None}).exclude(
+                **{f"{pk_attr}__in": alive}).delete()
 
 
 class FakeStorage:

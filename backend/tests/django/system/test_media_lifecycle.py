@@ -1231,6 +1231,11 @@ class CommandTests(StorageTestCase):
     def test_execute_discover_registers_the_orphan(self):
         # the file was written this second: only the minimum age is relaxed,
         # the same bound the library's own discovery tests relax.
+        # Migration-driven TransactionTestCases sharing this shard's parallel
+        # database can leave committed seeded rows whose history points at
+        # storage files; drop them first so discovery sees only this test's
+        # orphan, as the text-output command test above already does.
+        self._drop_rows_seeded_elsewhere()
         self._patched_config(min_age=timedelta(0))
         save("xml_documents/9/loose.xml")
         payload = self._json("discover", "--execute")

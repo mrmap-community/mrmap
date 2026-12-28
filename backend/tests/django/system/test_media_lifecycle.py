@@ -122,6 +122,31 @@ def history_row_naming(record, name):
     return historical.objects.create(**row)
 
 
+def sweep_seeded_stranger_rows():
+    """Drop the rows a re-run data migration leaves on this database.
+
+    The migration test classes sharing this shard's parallel database drive
+    ``migrate`` backwards and forwards, which re-runs ``0002_data`` and
+    commits a fresh Mr. Map CSW whose backup file was named against the
+    persistent media root (see the note in tests_keyword_migrations about
+    the seeded catalogue). Discovery reads the audit rows too, whose owner
+    check passes for a deleted stranger, so one committed stranger becomes
+    one history-sourced candidate no assertion of this module accounts for.
+    The audit rows go after the row delete, since that delete is what
+    appends the owner's final record. Committed rows survive a ``TestCase``
+    rollback, so every count-based class has to ask for the sweep itself.
+    """
+    CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
+    PendingMediaDeletion.objects.all().delete()
+    namespace = next(ns for ns in inventory.namespaces()
+                     if ns.id == "xml_documents")
+    for model in inventory.storage_models(namespace):
+        historical = inventory._history_model_of(model)
+        if historical is not None:
+            historical.objects.filter(
+                **{model._meta.pk.attname: MRMAP_CSW_PK}).delete()
+
+
 class FakeStorage:
     """A storage which can be asked to refuse, forget, or stop answering.
 
@@ -638,6 +663,10 @@ class DiscoveryTests(StorageTestCase):
 
     def setUp(self):
         super().setUp()
+        # the ledger tallies below are exact counts, so the committed
+        # stranger of a re-run data migration goes first — its audit row
+        # alone would register as one unaccounted history candidate
+        sweep_seeded_stranger_rows()
         self.now = timezone.now()
         self.storage = FakeStorage({
             "xml_documents/1/old.xml": self.now - timedelta(days=40),
@@ -1167,30 +1196,10 @@ class CommandTests(StorageTestCase):
         return json.loads(out.getvalue())
 
     def _seeded_stranger_rows(self):
-        """Drop the rows a re-run data migration leaves on this database.
-
-        The migration test classes sharing this shard's parallel database
-        drive ``migrate`` backwards and forwards, which re-runs ``0002_data``
-        and commits a fresh Mr. Map CSW whose backup file was named against
-        the persistent media root (see the note in
-        tests_keyword_migrations about the seeded catalogue). The scan of the
-        missing report reads every row of the table, so its tally is this
-        test's rows only once the stranger is gone; discovery reads the audit
-        rows too, whose owner check passes for a deleted stranger — so the
-        audit rows go as well, after the row delete, since that delete is
-        what appends the owner's final record. Committed rows survive this
-        class's transaction rollback, so every count-based test has to ask
-        for the sweep itself.
-        """
-        CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
-        PendingMediaDeletion.objects.all().delete()
-        namespace = next(ns for ns in inventory.namespaces()
-                         if ns.id == "xml_documents")
-        for model in inventory.storage_models(namespace):
-            historical = inventory._history_model_of(model)
-            if historical is not None:
-                historical.objects.filter(
-                    **{model._meta.pk.attname: MRMAP_CSW_PK}).delete()
+        """Drop the committed stranger of a re-run ``0002_data`` — see
+        :func:`sweep_seeded_stranger_rows`, the one implementation shared
+        with the discovery tallies."""
+        sweep_seeded_stranger_rows()
 
     def test_default_preview_is_read_only(self):
         # no patched bounds here: the preview must be safe on the reviewed

@@ -1176,8 +1176,17 @@ class CommandTests(StorageTestCase):
         tests_keyword_migrations about the seeded catalogue). The scan of the
         missing report reads every row of the table, so its tally is this
         test's rows only once the stranger is gone.
+
+        The delete itself is an ORM write, so simple_history records a
+        deletion row naming the stranger's backup document — exactly the
+        residue the orphan scan is built to find in a deletion which
+        bypassed the cleanup. The row is the helper's own footprint, not a
+        fact under test, so the historical rows of that pk go with it.
         """
         CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
+        historical = inventory._history_model_of(CatalogueService)
+        if historical is not None:
+            historical.objects.filter(id=MRMAP_CSW_PK).delete()
         PendingMediaDeletion.objects.all().delete()
 
     def test_default_preview_is_read_only(self):

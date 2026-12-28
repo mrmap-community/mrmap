@@ -50,6 +50,7 @@ COMPOSE = ROOT / "docker-compose.yml"
 BACKEND_DOCKERFILE = ROOT / "docker" / "backend" / "alpine.Dockerfile"
 NGINX_DOCKERFILE = ROOT / "docker" / "nginx" / "nginx.Dockerfile"
 GRAFANA_DOCKERFILE = ROOT / "docker" / "grafana" / "Dockerfile"
+HAPROXY_DOCKERFILE = ROOT / "docker" / "docker-api" / "Dockerfile"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_steps  # noqa: E402  (same directory, same stdlib-only rule)
@@ -833,10 +834,12 @@ def alpine_package_checks() -> None:
     # `apk update` that is followed by no upgrade refreshes the index and
     # installs nothing newer - the fixed versions never reach the digest.
     # The grafana derivative of #2240 ships the same class of base-image
-    # package set, so the same gate covers its `apk upgrade` too.
+    # package set, so the same gate covers its `apk upgrade` too, and so does
+    # the busybox set of the docker-api derivative of #2348.
     for dockerfile, final_stage in ((BACKEND_DOCKERFILE, "runtime-image"),
                                     (NGINX_DOCKERFILE, "production-image"),
-                                    (GRAFANA_DOCKERFILE, "runtime-image")):
+                                    (GRAFANA_DOCKERFILE, "runtime-image"),
+                                    (HAPROXY_DOCKERFILE, "runtime-image")):
         stages = {}
         for stage, head, text, lineno in dockerfile_instructions(dockerfile):
             stages.setdefault(stage, []).append((head, text, lineno))

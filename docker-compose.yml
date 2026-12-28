@@ -189,7 +189,18 @@ services:
       start_period: 2s
 
   docker-api:
-    image: haproxy:3.5-alpine
+    # Derivative of haproxy:3.5-alpine: docker/docker-api/Dockerfile apk
+    # upgrades the busybox set of the pinned base - busybox, busybox-binsh and
+    # ssl_client each carry one open CVE (#2245, #2246, #2247) that Alpine
+    # fixes in a later -r build no HAProxy release has rebuilt its image
+    # against yet. Like postgis this is "build from a checkout"; the deployment
+    # builds it, and the daily monitoring scans the same build as its
+    # develop-wrapper-docker-api target. The image keeps the base's unprivileged
+    # user; this service overrides it to root deliberately (see
+    # scripts/system_recovery.json: the stack's one root container).
+    build:
+      context: ./docker/docker-api
+    image: mrmap-docker-api:3.5-w1
     user: "0:0"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

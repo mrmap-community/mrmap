@@ -27,7 +27,9 @@ overlay only ever references.
 What is checked follows from that record and the issue's acceptance criteria:
 
   * the service is the only one the overlay adds, and the Compose profile gate
-    is what makes it opt-in - the base file must not know it;
+    is what makes it opt-in - the base file registers the name behind that
+    gate, so a named-service command resolves it, and nothing else of the
+    runner may live there;
   * the image is the pinned resticprofile, the pair the #1746 matrix validated,
     read from scripts/system_recovery.json rather than repeated here;
   * the runner inspects without the application: no `depends_on`, no Docker
@@ -215,10 +217,13 @@ def overlay_problems(overlay, base):
             f"the overlay defines {sorted(services)}; exactly one service, "
             f"{SERVICE}, is what makes the add-on opt-in")
         return problems
-    if SERVICE in (base.get("services") or {}):
+    registered = (base.get("services") or {}).get(SERVICE)
+    if registered not in (None, {"profiles": [GATE]}):
         problems.append(
-            f"{BASE} defines a {SERVICE} service: the add-on would run in "
-            f"every deployment and stop being opt-in")
+            f"{BASE} defines more of the {SERVICE} service than its profile "
+            f"gate: the add-on would run in every deployment and stop being "
+            f"opt-in, and the overlay would no longer be the one definition "
+            f"of the runner")
     return problems
 
 

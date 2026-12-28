@@ -827,6 +827,19 @@ services:
       REDIS_PASSWORD: "${REDIS_PASSWORD:?Please configure REDIS_PASSWORD in the .env file}"
     networks:
       - mrmap-internal
+  # The opt-in restic runner of #1747 is defined in docker-compose.backup.yml
+  # alone. This registration holds nothing but its profile gate, so that
+  # Compose resolves the service name in a single-file command like
+  # `docker compose -f docker-compose.yml up -d backup`, which activates the
+  # "backup" profile through the named service: without a definition here the
+  # name is unresolvable and Compose refuses the command before the overlay
+  # enters the picture. Everything the runner IS - image, mounts, credential
+  # bindings - stays in the overlay, and an up of the base file alone with
+  # this profile named fails on the missing image, which is the honest error
+  # for a deployment that asked for the runner without layering its file.
+  backup:
+    profiles:
+      - "backup"
 
 volumes:
   # No frontend-static / backend-static: build artifacts do not belong in

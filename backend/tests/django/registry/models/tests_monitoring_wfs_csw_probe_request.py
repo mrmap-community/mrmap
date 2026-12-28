@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlparse
 
+from django.apps import apps
 from django.test import SimpleTestCase
 from registry.models.metadata import ReferenceSystem
 from registry.models.monitoring import (
@@ -87,6 +88,39 @@ class ConfigurableGetFeatureProbe(WebFeatureServiceGetFeatureProbe):
         self.feature_types = _ScopedFeatureTypes(*(
             SimpleNamespace(identifier=identifier)
             for identifier in feature_types))
+
+
+def _set_double_registered(registered):
+    """Keep the double out of the app registry except while running.
+
+    ``ConfigurableGetFeatureProbe`` only feeds prepared values into
+    ``WebFeatureServiceGetFeatureProbe.get_request`` and is never queried.
+    Django registers a model at class creation, so while the double stays in
+    the registry the migration autodetector sees a new registry model
+    carrying the triggers inherited from its base and reports them as pending
+    operations - which breaks every migration plan assertion in the suite,
+    not just this module's. Hence it is dropped from the registry at import
+    and put back only for the duration of this module's tests, where the
+    instances are built.
+    """
+    model_name = ConfigurableGetFeatureProbe._meta.model_name
+    app_models = apps.all_models[ConfigurableGetFeatureProbe._meta.app_label]
+    if registered:
+        app_models[model_name] = ConfigurableGetFeatureProbe
+    else:
+        app_models.pop(model_name, None)
+    apps.clear_cache()
+
+
+_set_double_registered(False)
+
+
+def setUpModule():
+    _set_double_registered(True)
+
+
+def tearDownModule():
+    _set_double_registered(False)
 
 
 class GetFeatureProbeRequestTest(SimpleTestCase):

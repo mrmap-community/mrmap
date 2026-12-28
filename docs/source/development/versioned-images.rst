@@ -73,12 +73,13 @@ Left alone on purpose
     must not disturb the prebuilt cache every agent stack resolves through. That
     contract, its tags and its workflow are untouched here.
 
-    ``redis``, ``haproxy``, ``victoria-logs`` and ``grafana`` are
+    ``haproxy`` and ``victoria-logs`` are
     pinned to exact versions in ``docker-compose.yml`` and are versioned by
     their upstream and Renovate. A release build never writes them: a second
     place to change one is a second way to be wrong.
 
-    ``postgis``, ``pgadmin4`` and ``flower`` are locally built derivatives, not
+    ``postgis``, ``pgadmin4``, ``flower``, ``grafana`` and ``redis`` are
+    locally built derivatives, not
     upstream pulls: their Compose services carry no upstream image reference at
     all - a ``build:`` context plus a local ``mrmap-<service>:<version>-w<N>``
     tag - and the upstream pins live in their Dockerfiles, which still name the

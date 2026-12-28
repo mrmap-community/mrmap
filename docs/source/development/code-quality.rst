@@ -376,6 +376,21 @@ the same OS-package rule #1958 pinned for the first-party images; the
 ``vuln-expires`` marker retires the wrapper once upstream ships the fixed
 image.
 
+``docker/redis/Dockerfile`` is the fifth derivative, and the one where the
+patch is a package *set*: the broker image ``library/redis:8.12.2-alpine``
+carries nine findings across ``busybox`` (#2248), ``busybox-binsh`` (#2249)
+and ``ssl_client`` (#2250). The two latter packages are built from the busybox
+source and depend on busybox at its exact version, so the three are upgraded
+in one ``apk upgrade --no-cache`` transaction - patching busybox alone would
+leave a version-pinned tree behind, the same reason the flower derivative
+names the set. Redis republishes a release tag only with a base move of its
+own, so no pin bump reaches the fixed builds and the ``vuln-expires`` marker
+retires the wrapper. It also shows when a derivative needs no ``USER`` pair:
+the official Redis image declares no user at all and steps down with gosu in
+its entrypoint, so the patch already builds as root and declaring a ``USER``
+would freeze a runtime identity upstream does not ship (the entrypoint's
+step-down requires starting as uid 0).
+
 Renovate maintains only the base side of a derivative: its dockerfile manager
 bumps the Dockerfile ``FROM``, while the Compose ``image:
 mrmap-<service>:<version>-w<N>`` tag names a local build no registry

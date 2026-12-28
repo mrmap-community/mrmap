@@ -1232,6 +1232,10 @@ class CommandTests(StorageTestCase):
         # the file was written this second: only the minimum age is relaxed,
         # the same bound the library's own discovery tests relax.
         self._patched_config(min_age=timedelta(0))
+        # discover counts what the whole table offers, and a re-run data
+        # migration can leave a CSW history orphan on this database (see
+        # _drop_rows_seeded_elsewhere): only this file may be registered
+        self._drop_rows_seeded_elsewhere()
         save("xml_documents/9/loose.xml")
         payload = self._json("discover", "--execute")
         self.assertEqual(payload["subcommand"], "discover")
@@ -1244,6 +1248,7 @@ class CommandTests(StorageTestCase):
         # age: the files are created this second, and the two bounds are
         # what the command is asked to relax, not what this pins.
         self._patched_config(grace=timedelta(0), min_age=timedelta(0))
+        self._drop_rows_seeded_elsewhere()
         discovered = save("xml_documents/7/new.xml")
         adopted = save("xml_documents/8/taken.xml")
         self._intent(adopted)

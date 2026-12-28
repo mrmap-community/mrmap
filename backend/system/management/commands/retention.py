@@ -157,25 +157,7 @@ class Command(BaseCommand):
 
     def _cleanup(self, options):
         """One preview or, on all the permissions, one bounded fire."""
-        policy_id = options["policy"]
-        all_policies = options["all_policies"]
-        confirm = options["confirm"]
-        if policy_id and all_policies:
-            raise CommandError(
-                "--policy and --all are mutually exclusive: name the one "
-                "policy or ask for every declared one")
-        if options["dry_run"] and confirm:
-            raise CommandError(
-                "--dry-run and --confirm contradict each other: a run "
-                "either reports or takes back")
-        if confirm and all_policies:
-            raise CommandError(
-                "--confirm needs exactly one --policy: a confirmed run never "
-                "sweeps the whole registry")
-        if not policy_id and not all_policies:
-            raise CommandError(
-                "nothing was selected: name one policy with --policy ID, or "
-                "select every declared one for the preview with --all")
+        policy_id, confirm = self._selection(options)
         try:
             cutoff = resolve_cutoff(options["cutoff"])
         except RetentionPolicyError as error:
@@ -184,6 +166,8 @@ class Command(BaseCommand):
         if confirm:
             report = self._confirmed(policy_id, cutoff)
         else:
+            # the one named policy, or every declared one when --all was the
+            # selection: None is how the executor of #1499 spells the latter
             try:
                 report = preview((policy_id,) if policy_id else None,
                                  cutoff=cutoff)
@@ -211,6 +195,36 @@ class Command(BaseCommand):
                 report["mode"], ", ".join(failed)))
             raise SystemExit(EXIT_INCOMPLETE)
         return status
+
+    @staticmethod
+    def _selection(options):
+        """The one policy and mode the flags asked for, or the refusal why not.
+
+        Selection is decided here and nowhere else, in the order an operator
+        is likely to hit the conflicts; every refusal is the native Django
+        answer for wrong usage, so it leaves as exit 1. A returned policy of
+        ``None`` means ``--all``: the conflicts above leave no other way here.
+        """
+        policy_id = options["policy"]
+        all_policies = options["all_policies"]
+        confirm = options["confirm"]
+        if policy_id and all_policies:
+            raise CommandError(
+                "--policy and --all are mutually exclusive: name the one "
+                "policy or ask for every declared one")
+        if options["dry_run"] and confirm:
+            raise CommandError(
+                "--dry-run and --confirm contradict each other: a run "
+                "either reports or takes back")
+        if confirm and all_policies:
+            raise CommandError(
+                "--confirm needs exactly one --policy: a confirmed run never "
+                "sweeps the whole registry")
+        if not policy_id and not all_policies:
+            raise CommandError(
+                "nothing was selected: name one policy with --policy ID, or "
+                "select every declared one for the preview with --all")
+        return policy_id, confirm
 
     def _confirmed(self, policy_id, cutoff):
         """The narrow executing path, gated by the registry's own answers."""

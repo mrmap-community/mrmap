@@ -344,17 +344,21 @@ between the Compose service and these patches offline.
 ``docker/pgadmin/Dockerfile`` is the second derivative: it rebuilds the
 ``krb5-libs`` apk package of ``dpage/pgadmin4:9.20``, whose 1.22.2-r1 carries
 the open HIGH CVE class (#2225, CVE-2026-40355 and 16 more) that the
-monitoring reported against ``develop-compose-pgadmin``. Alpine already ships
-the fix at 1.22.3-r0 / 1.22.4-r0, but no pgAdmin release has rebuilt its
-image against the fixed package, so no upstream bump clears the class and
-Renovate cannot close it by moving the pin. ``apk upgrade --no-cache
-krb5-libs`` takes that one package from open to gone at the root without
-forking pgAdmin (and the Dockerfile re-drops to the base's uid 5050 after the
-root patch); building the derivative moves the service out of the retired
+monitoring reported against ``develop-compose-pgadmin``, together with the
+Alpine userland the same lane reports against that base - ``shadow``,
+``busybox``, ``busybox-binsh``, ``sqlite-libs`` and ``ssl_client`` (#2112,
+#2230, #2231, #2232, #2233, consolidated in #2352). Alpine already ships the
+fixes, but no pgAdmin release has rebuilt its image against the fixed packages,
+so no upstream bump clears the classes and Renovate cannot close them by moving
+the pin. One ``apk upgrade --no-cache`` of exactly those packages takes them
+from open to gone at the root without forking pgAdmin (and the Dockerfile
+re-drops to the base's uid 5050 after the root patch); ``busybox-binsh`` and
+``ssl_client`` are named with ``busybox`` because they depend on it at its exact
+version. Building the derivative moves the service out of the retired
 ``develop-compose-pgadmin`` pull lane into the new ``develop-wrapper-pgadmin``
 build lane, and the ``vuln-expires`` marker in the Dockerfile retires the
 wrapper - back to a plain upstream ``image:`` - once upstream ships a build
-carrying the fixed package.
+carrying every patched package fixed.
 
 ``docker/flower/Dockerfile`` is the third derivative: it upgrades the Alpine
 package set ``mher/flower:2.2`` was built with. That tag's busybox is

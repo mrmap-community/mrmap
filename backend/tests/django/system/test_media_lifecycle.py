@@ -1178,14 +1178,18 @@ class CommandTests(StorageTestCase):
         test's rows only once the stranger is gone.
         """
         CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
-        # the deletion leaves the history rows the migration wrote behind,
-        # and the discovery rule of history_orphan_names reads exactly those
-        # as orphan evidence — without this the seeded backup file would
-        # register as a second candidate alongside this test's orphan
-        historical = inventory._history_model_of(CatalogueService)
-        if historical is not None:
-            historical.objects.filter(
-                **{CatalogueService._meta.pk.attname: MRMAP_CSW_PK}).delete()
+        # the deletion above and the committed rows the migrating classes
+        # leave behind come with history rows, and the discovery rule of
+        # history_orphan_names reads exactly those as orphan evidence for
+        # every owner pk not alive on this database — the replayed migrations
+        # and the other test classes' flushed fixture rows can name any
+        # storage field of the namespace, so the history tables of all of
+        # them are emptied to keep the tally this test's orphan only
+        for model in inventory.storage_models(
+                media_lifecycle.MEDIA_NAMESPACES["xml_documents"]):
+            historical = inventory._history_model_of(model)
+            if historical is not None:
+                historical.objects.all().delete()
         PendingMediaDeletion.objects.all().delete()
 
     def test_default_preview_is_read_only(self):

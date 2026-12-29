@@ -49,6 +49,7 @@ PROMOTION = ROOT / ".github" / "workflows" / "release-promotion.yml"
 COMPOSE = ROOT / "docker-compose.yml"
 BACKEND_DOCKERFILE = ROOT / "docker" / "backend" / "alpine.Dockerfile"
 NGINX_DOCKERFILE = ROOT / "docker" / "nginx" / "nginx.Dockerfile"
+GRAFANA_DOCKERFILE = ROOT / "docker" / "grafana" / "Dockerfile"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_steps  # noqa: E402  (same directory, same stdlib-only rule)
@@ -831,8 +832,11 @@ def alpine_package_checks() -> None:
     # package set of their Alpine base image plus their own `apk add`, so an
     # `apk update` that is followed by no upgrade refreshes the index and
     # installs nothing newer - the fixed versions never reach the digest.
+    # The grafana derivative of #2240 ships the same class of base-image
+    # package set, so the same gate covers its `apk upgrade` too.
     for dockerfile, final_stage in ((BACKEND_DOCKERFILE, "runtime-image"),
-                                    (NGINX_DOCKERFILE, "production-image")):
+                                    (NGINX_DOCKERFILE, "production-image"),
+                                    (GRAFANA_DOCKERFILE, "runtime-image")):
         stages = {}
         for stage, head, text, lineno in dockerfile_instructions(dockerfile):
             stages.setdefault(stage, []).append((head, text, lineno))
@@ -872,6 +876,32 @@ def alpine_package_checks() -> None:
                 check(f"{dockerfile.name} stage {stage}: the apk upgrade runs before the first "
                       "apk add", bool(events) and events[0][2] == "upgrade",
                       f"{[(kind, lineno) for lineno, _, kind in events]}")
+
+    # #2350: the `stable-frontend` lane of the monitoring kept finding the
+    # busybox set of the nginx base vulnerable while the Alpine repositories
+    # carried the fixes. The blanket upgrade is the general rule of #1958; the
+    # named request is what makes this patch a testable contract:
+    # busybox-binsh and ssl_client depend on busybox at its exact revision, so
+    # only a request naming the trio together resolves (the rule
+    # docker/flower/Dockerfile states for its own patch).
+    frontend_upgrade = next(
+        (text for stage, head, text, _ in dockerfile_instructions(NGINX_DOCKERFILE)
+         if stage == "production-image" and head == "RUN" and APK_UPGRADE.search(text)),
+        "")
+    named = set()
+    for match in re.finditer(r"\bapk\s+upgrade\s+--no-cache((?:\s+[\w.\-]+)+)",
+                             frontend_upgrade):
+        named.update(match.group(1).split())
+    for package in ("busybox", "busybox-binsh", "ssl_client"):
+        check(f"the frontend apk upgrade names {package}", package in named,
+              f"the trio must move together, {frontend_upgrade}")
+    check("the frontend production stage keeps the blanket upgrade of #1958",
+          re.search(r"\bapk\s+upgrade\s+--no-cache\b(?! [\w.\-])",
+                    frontend_upgrade) is not None,
+          frontend_upgrade)
+    check("the frontend busybox patch carries its retirement marker",
+          "vuln-expires" in read(NGINX_DOCKERFILE),
+          "the named request must be dropped once the base ships the fixed set")
 
     # Inspect the actual inputs of each release build-push step.
     for job in ("build-backend", "build-frontend"):

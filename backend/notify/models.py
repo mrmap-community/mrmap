@@ -19,6 +19,7 @@ from notify.enums import (IncidentSeverityEnum, IncidentSourceEnum,
                           ProcessStatusEnum)
 from notify.managers import (BackgroundProcessManager,
                              OperationalIncidentManager)
+from system.retention_selection import select_eligible
 
 logger: Logger = settings.ROOT_LOGGER
 
@@ -431,6 +432,44 @@ class BackgroundProcessLog(models.Model):
         verbose_name=_("Extented Description"),
         help_text=_("this can be the response content for example"),
         upload_to=extented_description_file_path)
+
+    @classmethod
+    def eligible_for_sweep(cls, *, cutoff, age_seconds=None, cap=None,
+                           floor=0, limit=None, pks=None, scope_offset=0):
+        """The log rows one bounded retention batch may take back (#1501).
+
+        The read plan of ``system.retention_cleanup``, on the model it selects
+        (#1397). The selection itself — age OR cap, floor, the stable order,
+        the paging — is the arithmetic of
+        :func:`system.retention_selection.select_eligible`; what is *this
+        table's* business and lives here is the scope: a log row is pure
+        history of an ended step, so the age of its ``date`` decides alone,
+        and the whole table is one scope — there is no per-process floor, the
+        owning process is the unit a deployment ages out. A row carrying bytes
+        goes with them: the row-sweep hook of #1501 registers its
+        ``extented_description`` in the deletion ledger, so the file is taken
+        with the row and never left behind as an orphan.
+
+        Args:
+            cutoff (datetime): the one instant the fire decides against.
+            age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest rows the count protects.
+            floor (int): newest rows the protected floor protects.
+            limit (int|None): the most ids this batch may answer.
+            pks (iterable|None): the ids to re-check under the lock instead of
+                choosing new ones.
+            scope_offset (int): the first scope of the page.
+
+        Returns:
+            system.retention_selection.RetentionSelection: the eligible ids
+            and the counts of what held rows back.
+        """
+        return select_eligible(
+            cls.objects.all(),
+            scope_field=None,
+            time_field="date",
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset)
 
 
 def _delete_registration_files(names):

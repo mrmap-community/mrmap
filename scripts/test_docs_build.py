@@ -60,6 +60,7 @@ DOCKERFILE = ROOT / "docker" / "docs" / "Dockerfile"
 READTHEDOCS = ROOT / ".readthedocs.yaml"
 WORKFLOW = ROOT / ".github" / "workflows" / "docs.yml"
 GENERATOR = ROOT / "scripts" / "gen_docs_design.py"
+TUTORIALS_SCRIPT = ROOT / "scripts" / "docs_tutorials.py"
 GENERATED = ("design", "release_notes")
 SKIP_DIRS = {"_ext", "_static", "_templates", "locale", "build", "_build"}
 
@@ -223,6 +224,25 @@ def test_generated_pages_match_the_generator() -> None:
         | {str(key) for key in produced if produced[key] != committed.get(key)})
     check("the generated pages are what scripts/gen_docs_design.py writes",
           produced == committed, ", ".join(difference))
+
+
+# ---------------------------------------------------------------- tutorials ---
+def test_tutorials_still_agree_with_the_harness() -> None:
+    """The generated tutorial page matches the scenarios, steps and pictures (#1602).
+
+    The walkthroughs quote the acceptance harness verbatim, so the harness is
+    their source of truth: a reworded step, a route that left ``support/paths.ts``,
+    a picture without its manifest entry or a manifest that left the page all
+    build successfully and publish a page that quietly stopped describing the
+    product. The checks are the harness's own files read offline — no node, no
+    stack, milliseconds.
+    """
+    spec = importlib.util.spec_from_file_location("docs_tutorials", TUTORIALS_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    problems = module.check()
+    check("the tutorial page agrees with the features, the step library and the pictures",
+          not problems, "; ".join(problems))
 
 
 # ----------------------------------------------------------------- coverage ---
@@ -1436,6 +1456,7 @@ def _test_provenance_names_the_requested_revision() -> None:
 
 def main() -> int:
     test_generated_pages_match_the_generator()
+    test_tutorials_still_agree_with_the_harness()
     test_every_authored_note_is_rendered_exactly_once()
     test_every_document_is_reachable_from_the_root()
     test_no_directive_is_written_in_the_wrong_dialect()

@@ -50,6 +50,7 @@ COMPOSE = ROOT / "docker-compose.yml"
 BACKEND_DOCKERFILE = ROOT / "docker" / "backend" / "alpine.Dockerfile"
 NGINX_DOCKERFILE = ROOT / "docker" / "nginx" / "nginx.Dockerfile"
 GRAFANA_DOCKERFILE = ROOT / "docker" / "grafana" / "Dockerfile"
+HAPROXY_DOCKERFILE = ROOT / "docker" / "docker-api" / "Dockerfile"
 SBOM_DOC = ROOT / "docs" / "source" / "development" / "release-sbom.rst"
 SBOM_DOCS_INDEX = ROOT / "docs" / "source" / "development" / "index.rst"
 
@@ -847,10 +848,12 @@ def alpine_package_checks() -> None:
     # `apk update` that is followed by no upgrade refreshes the index and
     # installs nothing newer - the fixed versions never reach the digest.
     # The grafana derivative of #2240 ships the same class of base-image
-    # package set, so the same gate covers its `apk upgrade` too.
+    # package set, so the same gate covers its `apk upgrade` too, and so does
+    # the busybox set of the docker-api derivative of #2348.
     for dockerfile, final_stage in ((BACKEND_DOCKERFILE, "runtime-image"),
                                     (NGINX_DOCKERFILE, "production-image"),
-                                    (GRAFANA_DOCKERFILE, "runtime-image")):
+                                    (GRAFANA_DOCKERFILE, "runtime-image"),
+                                    (HAPROXY_DOCKERFILE, "runtime-image")):
         stages = {}
         for stage, head, text, lineno in dockerfile_instructions(dockerfile):
             stages.setdefault(stage, []).append((head, text, lineno))
@@ -890,6 +893,55 @@ def alpine_package_checks() -> None:
                 check(f"{dockerfile.name} stage {stage}: the apk upgrade runs before the first "
                       "apk add", bool(events) and events[0][2] == "upgrade",
                       f"{[(kind, lineno) for lineno, _, kind in events]}")
+
+    # A bare `apk upgrade` makes current versions a property of the build day.
+    # Where Alpine names a fixed version for a reported CVE, the backend
+    # Dockerfile pins it as an apk add floor - the way 'brotli-libs>=1.2.1'
+    # pins #1971's fix - so no build date can ship the vulnerable package
+    # again. #2349: busybox 1.37.0-r31 carried CVE-2026-124747 and
+    # CVE-2026-38755 (fixed in 1.37.0-r35), whose split packages
+    # busybox-binsh and ssl_client pin busybox at its exact version, and
+    # sqlite-libs below 3.54.1-r0 carried CVE-2026-119374.
+    floors = {
+        "busybox": "1.37.0-r35",
+        "busybox-binsh": "1.37.0-r35",
+        "ssl_client": "1.37.0-r35",
+        "sqlite-libs": "3.54.1-r0",
+    }
+    runtime_adds = " ".join(
+        text for stage, head, text, _ in dockerfile_instructions(BACKEND_DOCKERFILE)
+        if stage == "runtime-image" and head == "RUN" and APK_ADD.search(text))
+    for package, fixed in floors.items():
+        check(f"the backend runtime stage floors {package} at Alpine's fixed version",
+              f"'{package}>={fixed}'" in runtime_adds,
+              f"expected '{package}>={fixed}' in the runtime apk add, which is how "
+              "the fixed version survives a build against an older repository index")
+
+    # #2350: the `stable-frontend` lane of the monitoring kept finding the
+    # busybox set of the nginx base vulnerable while the Alpine repositories
+    # carried the fixes. The blanket upgrade is the general rule of #1958; the
+    # named request is what makes this patch a testable contract:
+    # busybox-binsh and ssl_client depend on busybox at its exact revision, so
+    # only a request naming the trio together resolves (the rule
+    # docker/flower/Dockerfile states for its own patch).
+    frontend_upgrade = next(
+        (text for stage, head, text, _ in dockerfile_instructions(NGINX_DOCKERFILE)
+         if stage == "production-image" and head == "RUN" and APK_UPGRADE.search(text)),
+        "")
+    named = set()
+    for match in re.finditer(r"\bapk\s+upgrade\s+--no-cache((?:\s+[\w.\-]+)+)",
+                             frontend_upgrade):
+        named.update(match.group(1).split())
+    for package in ("busybox", "busybox-binsh", "ssl_client"):
+        check(f"the frontend apk upgrade names {package}", package in named,
+              f"the trio must move together, {frontend_upgrade}")
+    check("the frontend production stage keeps the blanket upgrade of #1958",
+          re.search(r"\bapk\s+upgrade\s+--no-cache\b(?! [\w.\-])",
+                    frontend_upgrade) is not None,
+          frontend_upgrade)
+    check("the frontend busybox patch carries its retirement marker",
+          "vuln-expires" in read(NGINX_DOCKERFILE),
+          "the named request must be dropped once the base ships the fixed set")
 
     # Inspect the actual inputs of each release build-push step.
     for job in ("build-backend", "build-frontend"):

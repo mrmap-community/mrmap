@@ -72,6 +72,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    code-quality
    release-sbom
    security-scanner-benchmark
+   untrusted-script-assets
    keyword-triggers
    systemtest-bdd-architecture
    definition_of_done

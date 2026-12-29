@@ -14,6 +14,13 @@
 // something the app renders and the harness therefore *observes* — the steps of
 // `ui.ts` read it from the browser, so nothing can drift here.
 
+import {
+  CSW_PK,
+  DATASET_ABSENT_GEOMETRY_PK,
+  DATASET_EMPTY_GEOMETRY_PK,
+  DATASET_VALID_GEOMETRY_PK,
+} from "../helpers/fixtures";
+
 export const SCREENS = {
   portal: "/",
   search: "/search",
@@ -184,4 +191,37 @@ export const writableScreen = (
 /** The API collection a resource's records live in, for the assertions and the
  * cleanup which verify a browser action outside the browser (#1692). */
 export const collectionOf = (name: string): string => writableScreen(name).operations.collection;
+
+/**
+ * The routes the harness hard-navigates to, as the names a feature file may
+ * use (#941, #947, #1035 — migrated to the Gherkin layer in #1695). The routes
+ * — including the seeded PKs some of them address — live here and in
+ * helpers/fixtures.ts alone, so the Gherkin layer stays free of URLs and uuids
+ * alike. `/service-explorer` and `/viewer` are the map surfaces of #947: the
+ * gate boots them by URL, and no menu names them.
+ */
+export const DEEP_LINKS = {
+  "dataset record": `/DatasetMetadataRecord/${DATASET_VALID_GEOMETRY_PK}`,
+  "dataset show": `/DatasetMetadataRecord/${DATASET_VALID_GEOMETRY_PK}/show`,
+  "dataset show empty": `/DatasetMetadataRecord/${DATASET_EMPTY_GEOMETRY_PK}/show`,
+  "dataset show absent": `/DatasetMetadataRecord/${DATASET_ABSENT_GEOMETRY_PK}/show`,
+  "dataset create": "/DatasetMetadataRecord/create",
+  "wms create": "/WebMapService/create",
+  "csw harvesting job": `/CatalogueService/${CSW_PK}/show/HarvestingJob`,
+  "background process": "/BackgroundProcess/1/show",
+  "failed background processes": "/BackgroundProcess?filter=%7B%22status%22%3A%22failed%22%7D",
+  "csw client": "/csw-client",
+  "service explorer": "/service-explorer",
+  viewer: "/viewer",
+} as const;
+
+export type DeepLink = keyof typeof DEEP_LINKS;
+
+/** The route of a deep link a feature file may name; an unknown link is a bug. */
+export const deepLinkPath = (name: string): string => {
+  const link = DEEP_LINKS[name.toLowerCase() as DeepLink];
+  if (!link)
+    throw new Error(`unknown deep link "${name}" — known: ${Object.keys(DEEP_LINKS).join(", ")}`);
+  return link;
+};
 

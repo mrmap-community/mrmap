@@ -118,10 +118,13 @@ npm run type-check         # the package's own tsc gate, no application imports
 npm run bdd:gen            # compile only — fails on an undefined step
 npm run bdd:smoke          # the @smoke tier, i.e. everything but the canary
 npm run bdd:test           # every scenario including the canary
+npm run bdd:worker         # only the @worker tier — needs the stack's celery-worker (#1693)
 npm run bdd:demonstrate    # the canary and the negative probes: must exit nonzero (#1689/#1690 AC)
 npm run contract           # the selector contract of #1690, the step contract of #1691 and the record steps of #1692 — no stack, no login
 npm run bdd:steps          # the step grammar as documentation
 npm run bdd:discovery      # the vocabulary check of #1691 — no browsers, no stack
+npm run docs:screenshots   # the documentation camera of #1602 — stack required, never a CI tier
+npm run docs:check         # the published pictures against the capture plan — no stack
 ```
 
 `npm test` generates before it runs — `bddgen && playwright test …` — because a
@@ -130,7 +133,15 @@ Gherkin layer at all: Playwright finds no `bdd` project and reports success. It
 also excludes `@intentional-failure`: those scenarios assert something the
 application never renders or never omits, which is the proof that a red scenario
 fails the run loudly and leaves a trace. They are opt-in by name, never part of a
-green tier.
+green tier. The `@worker` tier is excluded from the default runs the same way:
+those scenarios wait for a real Celery worker to run a job, and the default
+stack runs no worker — see the worker tier below (#1693). For the same reason
+the documentation camera of #1602 carries `@docs`:
+`specs/docs-screenshots.spec.ts` navigates the screens the tutorials describe
+and publishes PNGs plus a provenance manifest under
+`docs/source/images/tutorials/`, so it runs by hand before a docs release, with
+the stack up — `npm run docs:check` verifies the published pictures against the
+capture plan offline, without one.
 
 Every run also writes the Cucumber-compatible reports of the Gherkin layer into
 `cucumber-report/` (gitignored): `cucumber.json` for machine consumers and
@@ -206,6 +217,77 @@ Reuse is demonstrated in a scenario, not in a table: the flow
 `dataset` (the metadata explorer) through identical step texts. What differs is
 one entry per resource in `support/paths.ts`, which is the whole cost of a new
 family.
+
+### Waiting for background work (issue #1693)
+
+Async server-side work — the update jobs of `notify.BackgroundProcess` — is
+observed, never slept on. A scenario queues a job with
+`When I queue the {word} job for the record named {string}` (the When resolves
+the record by its seeded title, takes back any unfinished job of that record
+through the API, and posts the trigger, asserting the `201` itself), and waits
+with `Then the {word} background process reaches {state}`. Both delegate to the
+single bounded waiter in `support/waiters.ts`, which is two chained
+`expect.poll` phases against the JSON:API — resolve the job's process row by
+`filter[processType]` + `filter[relatedId.in]` excluding the rows that already
+existed when the job was queued (missing vs. pending, with its own deadline),
+then poll that row by id on `attributes.state`. The state is read, never
+re-derived: the derivation belongs to `OperationStateEnum.derive` on the server,
+so the harness needs no mirror of it.
+
+What the waiter guarantees, and `specs/worker-waiter-contract.spec.ts` pins
+without a stack or a browser:
+
+* **fail fast** — a terminal state other than the expected one throws inside the
+  poll callback, which stops `expect.poll` immediately; a failed job is reported
+  as failed, with its `errorSummary` and the last observed state, without
+  burning the remaining deadline;
+* **bounded** — every wait has a deadline; the never-settling case reports the
+  last observation plus the correlation (`processType`, `relatedId`, process
+  ids), the missing case says the job never produced a process at all;
+* **no sleeps, no framework** — native retrying assertions only; there is no
+  polling loop, custom DSL or scheduler to maintain, and no step takes a
+  timeout parameter;
+* **honest waits only** — `WAITABLE_STATES` restricts the wait to `queued` and
+  the terminal states. A poll answers one state; observing `running` can never
+  prove the process was ever in `retrying`, so a scenario asking for a
+  transient state is refused by the waiter rather than satisfied by a state
+  which says nothing about the one asked;
+* **nothing retried away is invisible** — a read the API refused is recorded on
+  the world (`recordPollRejection`) even though the poll simply retries it, so
+  the Then "every API call of the scenario is answered below 400" sees the 500
+  the retry hid; only the tolerated absence of a row (a plain JSON:API 404 on
+  a collection or the detail row) stays unrecorded, because that is what the
+  resolution phase exists to wait out. A deadline which ran out while every
+  read of the final poll window was refused reports those wire answers itself
+  instead of a bare "Timed out".
+
+`queued` is monotonic — any later state of the vocabulary means the process was
+queued and has moved on, so waiting for it cannot race a fast worker — while a
+terminal expectation is matched exactly, which is what keeps a failed job from
+ever satisfying `completed`. On `completed` the Then additionally reads back the
+job record itself (a different row, via `filter[service]`) for its completion
+stamp: the business outcome is verified independently of the process state.
+The collection route both polls share is the one constant
+`BACKGROUND_PROCESSES` of `support/waiters.ts`, mirrored from `notify/urls.py`
+and pinned by value in the contract spec — a drift is red there, not a 404 on a
+healthy stack.
+
+The deterministic stack (`postgis redis mapserver backend frontend`) starts no
+Celery worker, so it can only ever answer the states the API itself derives —
+scenarios on it wait for `queued` and the HTTP answers, never for completion.
+Scenarios that need a job actually executed carry `@worker`, are excluded from
+every default tier, and run only via `npm run bdd:worker` against a stack that
+includes `celery-worker` (`docker-compose.prebuilt.yml` pins it). A `@worker`
+scenario silently passing on a workerless stack is impossible: the waiter
+reports the job as missing at its deadline.
+
+The bounded patience is configurable for slow runners: `E2E_WAIT_TIMEOUT`
+(default 180 s per settle), `E2E_WAIT_INTERVAL` (1 s) and
+`E2E_WAIT_RESOLUTION_TIMEOUT` (30 s for the answers the server itself makes —
+the row appearing, the completion stamp landing). The wait step reserves the
+matching harness deadline through `reserveWaitTimeout($testInfo)` for *every*
+named state — additive, and the budget belongs to `support/waiters.ts` — so a
+slow worker produces the waiter's diagnosis, never a bare harness timeout.
 
 ## 5. The generic screen layer (issue #1690)
 
@@ -484,3 +566,40 @@ workflow analyses the repository only where `vars.SONAR_ORGANIZATION`,
 without them skip it), and no accessibility-specific rules are visible from
 this repository — the machine accessibility gate of the frontend is therefore
 this axe audit, not the Sonar profile.
+
+## 7. The migration of the plain specs (issue #1695)
+
+Behaviour-oriented specs live as Gherkin scenarios; specs whose subject is the
+network, the artifact or the harness itself stay plain Playwright. The
+inventory of the migration, per source spec:
+
+| Plain spec | Where its behaviour lives now | What stays in the spec, and why |
+| --- | --- | --- |
+| `deep-links.spec.ts` | `features/deep-links.feature` — the anonymous hard navigations, answered 200 at the edge up to the login form | the per-asset `content-type` assertions and the missing-bundle 404s of #942: transfer facts of the edge, not states a business reader observes; the `text/html` check of #1036 beside the boot of the same route |
+| `map-geometry.spec.ts` | `features/map-geometry.feature` — the three show pages, the honest list, the MAP toggle with its zooms and legend, the service explorer over SEARCH THIS AREA, the viewer | nothing: the whole gate is behavioural; the GeoJSON watch moved into the world (`support/fixtures.ts` attaches it per scenario), the fixed 4 s wait of the area query became the state-based waiter on the logged `bbox_lat_lon__intersects` request |
+| `lists-and-contracts.spec.ts` | `features/record-lists.feature` — sorted Language/Keyword/background-process queries, the title sort flip with its ordering, the EXPORT download, the human filter labels of #945 | the `/api/schema` audit that every paginated endpoint documents `sort` (#944): a schema fact read without a browser |
+| `portal-search.spec.ts` | `features/portal-search.feature` — the result groups side by side, the term that filters and the cleared term that returns | the `/api/schema` check that `list_DatasetMetadataRecord` exists and `list_DatasetMetadata` does not (#1034), and the request-pattern polls the plain specs already assert |
+| `boot-metrics.spec.ts` | not migrated — reporting and comparability of the #946 numbers are the point of the file | everything |
+| `selector-contract.spec.ts`, `step-contract.spec.ts` | not migrated — they are the harness's own meta-gates of #1690/#1691 | everything |
+| `accessibility-gate.spec.ts`, `accessibility-pilots.spec.ts` | not migrated — the axe audit and its baselines of #1875 | everything |
+| `hostname-agnostic-boot.spec.ts`, `write-path-csrf.spec.ts` | not migrated — content-type/CSP/hostname and CSRF facts of #1873/#1910 are request/response assertions | everything |
+| `auth.setup.ts` | not migrated — it produces the storage state both layers share | everything |
+
+Two policies the table rests on:
+
+- **Parity before removal.** The migrated specs stay until a green CI run of
+  the generated scenarios proves the parity of each outcome (AC 4 of #1695).
+  Only then is a source spec deleted, in its own commit; until that run the
+  gate is intentionally redundant, never weaker.
+- **Selection tiers.** The scenarios added by the migration carry `@smoke`,
+  the tier `npm run bdd:smoke` selects and `npm test` runs — the regression
+  tier is the whole `bdd` project (`npm run bdd:test`), whose only exclusions
+  are the opt-in `@intentional-failure` canary and the `@pilot` baselines.
+  No new tag was invented: a scenario either belongs to the gate or it is one
+  of the two existing opt-in tiers.
+
+The map scenarios are the harness's one documented selector exception: Leaflet
+renders no roles and no accessible names, so `.leaflet-container` and the zoom
+controls are observed through the named methods of the UI adapter
+(`seesMap`, `zoomMap`, `seesCoverageLegend`) — inside `support/adapters/ui.ts`,
+never in a step or a feature file.

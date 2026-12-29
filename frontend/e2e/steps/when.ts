@@ -5,8 +5,9 @@ import { test } from "../support/fixtures";
 import { fieldTableRows } from "../support/dataTable";
 import { resolveFormValue } from "../support/formValues";
 import { resolveNamedValue } from "../support/namedValues";
-import { SCREENS, SCREEN_NAMES, collectionOf, resourceScreen, screenPath, writableScreen } from "../support/paths";
+import { SCREENS, SCREEN_NAMES, collectionOf, deepLinkPath, resourceScreen, screenPath, writableScreen } from "../support/paths";
 import type { E2EWorld } from "../support/world";
+import { PROCESS_TYPES, queueJob, isProcessType } from "../support/waiters";
 
 // The When category of the step grammar (#1688). Exactly one action per step,
 // because an action with a different expected outcome belongs in a different
@@ -46,6 +47,12 @@ When("I open the path {string}", async ({ world }, path) => {
 
 When("I search for {string}", async ({ world }, value) => {
   await world.ui.field("Search").fill(resolveFormValue(resolveNamedValue(value)));
+});
+
+When("I clear the search field", async ({ world }) => {
+  // The refresh of the search page (#1034): the empty term returns the
+  // records the filter had hidden.
+  await world.ui.field("Search").fill("");
 });
 
 When("I expand the results of {word}", async ({ world }, group) => {
@@ -131,6 +138,17 @@ When("I call the endpoint {string} with {word}", async ({ world }, path, method)
   world.resetResponses();
   const response = await world.request.fetch(path, { method: method.toUpperCase(), headers: { Accept: "application/vnd.api+json" } });
   expect(response.status(), `${method.toUpperCase()} ${path}`).toBeLessThan(400);
+});
+
+When("I queue the {word} job for the record named {string}", async ({ world }, processType, name) => {
+  // The one mutation which starts background work (#1693): the step queues the
+  // job over the API — the queueing itself is not what a UI test observes — and
+  // records the correlation the matching Then waits on. The record is addressed
+  // by its name through the API, never by a fixture constant in the step.
+  if (!isProcessType(processType))
+    throw new Error(`unknown process type "${processType}" — known: ${PROCESS_TYPES.join(", ")}`);
+  const queued = await queueJob(world, processType, resolveNamedValue(name));
+  world.rememberQueuedJob(processType, queued.relatedId, queued.knownJobIds);
 });
 
 When("I log out", async ({ world }) => {
@@ -248,4 +266,46 @@ When("I submit the create form of {word}", async ({ world }, resource) => {
   const screen = writableScreen(resource, "create");
   world.resetResponses();
   await world.ui.dialogButton("create", SCREENS[screen.screen].slice(1), "save").click();
+});
+
+// The navigations and map surfaces migrated from the plain spec suite (#1695).
+// The route of a deep link is the table's fact (`support/paths.ts`) and the
+// Leaflet interaction is the adapter's — the feature file names neither a URL,
+// a uuid nor a class.
+
+When("I open the deep link {string}", async ({ world }, name) => {
+  world.resetResponses();
+  const response = await world.page.goto(deepLinkPath(name));
+  world.lastNavigationStatus = response?.status();
+});
+
+When("I open the filter options", async ({ world }) => {
+  await world.ui.clickButton("ADD FILTER");
+});
+
+When("I toggle the map view of the list", async ({ world }) => {
+  await world.ui.toggleMapView();
+});
+
+When("I zoom the map {word} {int} time(s)", async ({ world }, direction, times) => {
+  if (direction !== "in" && direction !== "out")
+    throw new Error(`unknown zoom direction "${direction}" — the map control zooms in and out`);
+  await world.ui.zoomMap(direction, times);
+});
+
+When("I search this area", async ({ world }) => {
+  await world.ui.searchThisArea();
+  // The state-based replacement of the spec's fixed 4 s wait (#1695): the
+  // click has had its effect when the response log carries the area query —
+  // `ServiceExplorer.tsx` turns the button into a `bbox_lat_lon__intersects`
+  // filter of the dataset list, and the log of the world is the authority on
+  // which requests the page really made. The poll is Playwright's native one:
+  // the merged waiters module (#1693) no longer exports the generic pollUntil.
+  await expect
+    .poll(() => world.lastResponsesFor(/bbox_lat_lon__intersects/).length, {
+      timeout: 20_000,
+      intervals: [500],
+      message: "the area query did not reach the dataset list",
+    })
+    .toBeGreaterThan(0);
 });

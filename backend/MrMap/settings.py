@@ -1716,6 +1716,24 @@ MONITORING_PROBE_RESPONSE_MAX_SIZE = int(
 MONITORING_PROBE_RESPONSE_RETENTION_DAYS = int(
     os.getenv("MRMAP_MONITORING_PROBE_RESPONSE_RETENTION_DAYS", "30"))
 
+# how many days a logged raw request body or response content of the security
+# proxy may stand before the body purge of registry/models/security.py takes
+# the file back while the log row stays with its expired stamp (#1506). The
+# raw payload TTL is the shorter of the two promises of the issue: the age at
+# which the retention policies may take the rows outlives it, and the guards
+# of the selections keep that ordering true whatever an operator sets here
+SECURITY_PROXY_WMS_BODY_RETENTION_DAYS = int(
+    os.getenv("MRMAP_SECURITY_PROXY_WMS_BODY_RETENTION_DAYS", "7"))
+SECURITY_PROXY_WFS_BODY_RETENTION_DAYS = int(
+    os.getenv("MRMAP_SECURITY_PROXY_WFS_BODY_RETENTION_DAYS", "7"))
+# the window in which a logged response may still be waited an analysis for:
+# async_analyze_log of registry/tasks/security.py is one plain message per
+# response with no attempt ledger of its own, so "the analysis still runs" is
+# answered as "young enough to still run" and a response past this window is
+# judged by what its analysis left (#1506)
+SECURITY_PROXY_ANALYSIS_HOLD_SECONDS = int(
+    os.getenv("MRMAP_SECURITY_PROXY_ANALYSIS_HOLD_SECONDS", "3600"))
+
 # how many days a decided background process stays part of the job history;
 # the sweep which notify/tasks.py names deletes the processes which ended
 # before this many days, together with their log entries, so the history of
@@ -1752,6 +1770,54 @@ RETENTION_CLEANUP_ENABLED = os.environ.get(
 # never opted in pays no fire for it.
 RETENTION_CLEANUP_INTERVAL_MINUTES = int(
     os.getenv("MRMAP_RETENTION_CLEANUP_INTERVAL_MINUTES", "60"))
+
+# The opt-in switch of the media lifecycle of #1501 (epic #1497). OFF by
+# default and staying off on upgrade, for the same reason the switch above is:
+# removing a file from the media storage is the one thing in this area which
+# no query can undo. ``manage.py reconcile_media_lifecycle`` runs its preview
+# without it — a dry run names files and writes nothing — and the two paths
+# which remove a file (``--discover`` registering inferred orphans, ``--flush``
+# executing the ledger) require it together with ``--execute``.
+MEDIA_LIFECYCLE_ENABLED = os.environ.get(
+    "MRMAP_MEDIA_LIFECYCLE_ENABLED", "").strip().lower() in ("on", "1", "true")
+# How long a file discovery merely *inferred* to be an orphan — no row names
+# it, but no row deletion was observed either — must stand in the ledger before
+# the flush may take it. The window a save between the discovery's listing and
+# its commit needs: a writer which was mid-flight when the tree was walked is
+# not an orphan, it is a writer.
+MEDIA_ORPHAN_GRACE_SECONDS = int(
+    os.getenv("MRMAP_MEDIA_ORPHAN_GRACE_SECONDS", str(7 * 24 * 3600)))
+# How old the storage's own modification time of a file must be before a tree
+# walk may call it an orphan candidate at all. This is a *hold*, never a
+# verdict: an old file is still only a candidate whose references were checked,
+# and a file the storage will not time is held rather than taken.
+MEDIA_ORPHAN_MIN_AGE_SECONDS = int(
+    os.getenv("MRMAP_MEDIA_ORPHAN_MIN_AGE_SECONDS", str(30 * 24 * 3600)))
+# The rows one batch of the flush claims, and the candidates one discovery fire
+# registers at most — the bounds which keep a first run over a years-old media
+# storage to a bounded transaction instead of an unbounded one
+MEDIA_LIFECYCLE_BATCH_SIZE = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_BATCH_SIZE", "200"))
+MEDIA_LIFECYCLE_MAX_CANDIDATES_PER_RUN = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_MAX_CANDIDATES_PER_RUN", "2000"))
+# How deep and how wide one namespace may be walked, and how many referenced
+# names the reference sets may hold. All three are the fail-closed bounds of
+# the reads of #1501: hitting one stops the namespace with a report rather
+# than answering from a truncated set, because "unreferenced" read off a
+# truncated set is how a live file gets deleted.
+MEDIA_LIFECYCLE_MAX_LIST_ENTRIES = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_MAX_LIST_ENTRIES", "5000"))
+MEDIA_LIFECYCLE_MAX_REFERENCE_NAMES = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_MAX_REFERENCE_NAMES", "50000"))
+# How long a claimed intent may stay claimed before a later fire treats the
+# claim as left behind by a dead process and re-queues it — the crash window
+# between the commit of the claim and the delete (#1501)
+MEDIA_LIFECYCLE_CLAIM_LEASE_SECONDS = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_CLAIM_LEASE_SECONDS", "600"))
+# The base of the spaced retry against a storage which refuses; the ledger
+# doubles it per attempt up to its own ceiling
+MEDIA_LIFECYCLE_RETRY_BACKOFF_SECONDS = int(
+    os.getenv("MRMAP_MEDIA_LIFECYCLE_RETRY_BACKOFF_SECONDS", "300"))
 
 # how many stored metadata files a single import task takes. The fan-out which
 # writes harvested records to the database is one task per chunk instead of one per

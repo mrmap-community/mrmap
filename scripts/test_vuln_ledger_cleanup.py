@@ -15,6 +15,7 @@ Exit 0 when every check passed, 1 otherwise.
 import importlib.util
 import json
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -94,6 +95,18 @@ check("the summary key is neither category nor target",
 check("rules are pulled out of an issue body",
       clean.rules_in("x CVE-2026-0001 y GHSA-abcd-efgh-ijkl z") ==
       {"CVE-2026-0001", "GHSA-abcd-efgh-ijkl"})
+check("a key with its own category trusts exactly that category",
+      clean.trusted_categories("D:stable-backend", []) == ["stable-backend"])
+check("a C key derives its category from the alerts still open on its image",
+      clean.trusted_categories("C:img:2:busybox",
+                               [triage.parse_alert(alert(9, rule="CVE-2026-0042",
+                                                         category="other", target="img:2"))])
+      == ["other"])
+check("a C key whose image reports nothing trusts no category",
+      clean.trusted_categories("C:img:9:busybox",
+                               [triage.parse_alert(alert(9, rule="CVE-2026-0042",
+                                                         category="other", target="img:2"))])
+      == [])
 
 # ------------------------------------------------------------ classify_stale
 
@@ -151,16 +164,49 @@ actions = clean.classify_stale([owned(56, "D:CVE-2026-0004:pkg:stable-backend", 
 check("a finding that is open elsewhere without a tracking issue is blocked",
       find(actions, 56)["action"] == "blocked" and "no ledger issue tracks it" in find(actions, 56)["reason"])
 
-# C keys have no category, so they must be absent from every run entirely.
+# Moved but ambiguous: two open issues could be the tracker; a human decides.
+live_x = live + [alert(6, rule="CVE-2026-0020", category="develop-compose-postgis"),
+                 alert(7, rule="CVE-2026-0020", category="develop-compose-grafana")]
+planned_x = plan_of(*live_x)
+numbers_x, next_number = {}, 91
+for item in planned_x:
+    if "CVE-2026-0020" in item["key"] and item["key"] not in numbers_x:
+        numbers_x[item["key"]] = next_number
+        next_number += 1
+actions = clean.classify_stale(
+    [owned(65, "D:CVE-2026-0020:pkg:stable-backend", ["CVE-2026-0020"])]
+    + [owned(n, key, ["CVE-2026-0020"]) for key, n in numbers_x.items()],
+    planned_x, parsed(live_x), [{}, {}], numbers_x)
+check("a moved finding with several candidate trackers defers as ambiguous",
+      find(actions, 65)["action"] == "defer"
+      and "ambiguous" in find(actions, 65)["reason"], str(find(actions, 65)))
+
+# C keys name no category: it must be derived from what the open alerts still
+# report on the image, and that lane's artifact must prove the rule gone.
+live_c = live + [alert(5, rule="CVE-2026-0042", rule_name="OsPackageVulnerability",
+                       severity="medium", package="ssl1.1",
+                       category="other", target="img:2")]
 actions = clean.classify_stale([owned(57, "C:img:2:busybox", ["CVE-2026-0005"])],
-                               plan_of(*live), parsed(live),
+                               plan_of(*live_c), parsed(live_c),
                                [{"other": {"CVE-2026-0005"}}, {}], {})
 check("a C key whose rule any run still reports anywhere is deferred",
       find(actions, 57)["action"] == "defer")
 actions = clean.classify_stale([owned(58, "C:img:2:busybox", ["CVE-2026-0005"])],
-                               plan_of(*live), parsed(live),
+                               plan_of(*live_c), parsed(live_c),
                                [{"other": set()}, {"other": set()}], {})
-check("a C key absent from every run closes as fixed", find(actions, 58)["action"] == "close")
+check("a C key whose derived category ran clean in both runs closes as fixed",
+      find(actions, 58)["action"] == "close", str(find(actions, 58)))
+actions = clean.classify_stale([owned(63, "C:img:2:busybox", ["CVE-2026-0005"])],
+                               plan_of(*live_c), parsed(live_c),
+                               [{"other": set()}, {}], {})
+check("a C key without the category artifact in every run defers",
+      find(actions, 63)["action"] == "defer")
+actions = clean.classify_stale([owned(64, "C:img:9:busybox", ["CVE-2026-0005"])],
+                               plan_of(*live_c), parsed(live_c),
+                               [{"other": set()}, {"other": set()}], {})
+check("a C key with no trusted category defers even when every artifact is clean",
+      find(actions, 64)["action"] == "defer"
+      and "ambiguous" in find(actions, 64)["reason"], str(find(actions, 64)))
 
 # Bundles never move and are never cleaned on partial evidence.
 live_b = live + [alert(4, rule="CVE-2026-0006", category="develop-compose-grafana")]
@@ -234,37 +280,39 @@ class Fake(clean.Cleaner):
 gone_alerts = [alert(1, rule="CVE-2026-0001", category="stable-backend")]
 gone_owned = [owned(70, "D:CVE-2026-0002:pkg:stable-backend", ["CVE-2026-0002"])]
 gone_reports = {1: {"stable-backend": set()}, 2: {"stable-backend": set()}}
-client = Fake(gone_alerts, gone_owned, [1, 2], gone_reports)
+RUNS = [{"id": 1, "createdAt": "2026-12-25T00:00:00Z"},
+        {"id": 2, "createdAt": "2026-12-24T00:00:00Z"}]
+client = Fake(gone_alerts, gone_owned, RUNS, gone_reports)
 actions, closed = clean.run(client)
 check("a dry run closes nothing but plans the close",
       closed == 0 and find(actions, 70)["action"] == "close" and client.closes == [])
 
-client = Fake(gone_alerts, gone_owned, [1, 2], gone_reports, dry_run=False)
+client = Fake(gone_alerts, gone_owned, RUNS, gone_reports, dry_run=False)
 actions, closed = clean.run(client)
 check("an apply closes with the run ids in the comment",
       closed == 1 and "run 1 and run 2" in client.closes[0][1], str(client.closes))
 
 client = Fake(lambda reads: gone_alerts if reads == 1 else gone_alerts + [alert(9, rule="CVE-2026-0999")],
-              gone_owned, [1, 2], gone_reports)
+              gone_owned, RUNS, gone_reports)
 try:
     clean.run(client)
     check("two alert reads that disagree abort the run", False)
 except clean.GuardError:
     check("two alert reads that disagree abort the run", True)
 
-client = Fake(gone_alerts, gone_owned, [1], gone_reports)
+client = Fake(gone_alerts, gone_owned, RUNS[:1], gone_reports)
 try:
     clean.run(client)
     check("fewer successful runs than required abort the run", False)
 except clean.GuardError:
     check("fewer successful runs than required abort the run", True)
 
-client = Fake(gone_alerts, gone_owned, [1, 2], {1: {}, 2: {}})
+client = Fake(gone_alerts, gone_owned, RUNS, {1: {}, 2: {}})
 actions, closed = clean.run(client)
 check("a run without the category artifact proceeds but defers its keys",
       closed == 0 and find(actions, 70)["action"] == "defer")
 
-client = Fake(gone_alerts, gone_owned, [1, 2],
+client = Fake(gone_alerts, gone_owned, RUNS,
               {1: {"stable-backend": {"CVE-2026-9999"}}, 2: {"stable-backend": set()}})
 try:
     clean.run(client)
@@ -274,11 +322,108 @@ except clean.GuardError:
 
 # The budget: closes past the cap defer to the next run instead of racing.
 two_gone = gone_owned + [owned(71, "D:CVE-2026-0003:pkg:stable-backend", ["CVE-2026-0003"])]
-client = Fake(gone_alerts, two_gone, [1, 2], gone_reports, dry_run=False)
+client = Fake(gone_alerts, two_gone, RUNS, gone_reports, dry_run=False)
 actions, closed = clean.run(client, max_mutations=1)
 check("the mutation budget defers the excess instead of hammering the API",
       closed == 1 and find(actions, 71)["action"] == "defer"
       and "budget" in find(actions, 71)["reason"], str(actions))
+
+# ---------------------------------------------------------------- umbrella mode
+
+MERGED_AT = "2026-12-23T00:00:00Z"
+MERGED = {"2345": {"pr": 2366, "merged_at": MERGED_AT,
+                   "children": [{"number": 70, "rules": ["CVE-2026-0002"]}]}}
+
+client = Fake(gone_alerts, gone_owned, RUNS, gone_reports, dry_run=False)
+actions, closed = clean.run(client, umbrella=MERGED)
+check("a proven fixed umbrella child closes with merge and scan evidence",
+      closed == 1 and "pull/2366" in client.closes[0][1]
+      and "umbrella issue #2345" in client.closes[0][1]
+      and "run 1 and run 2" in client.closes[0][1], str(client.closes))
+
+client = Fake(gone_alerts, gone_owned, RUNS, gone_reports)
+actions, closed = clean.run(client, umbrella=MERGED)
+check("the umbrella dry run mutates nothing but plans the verified close",
+      closed == 0 and client.closes == [] and find(actions, 70)["action"] == "close")
+
+stale_runs = [{"id": r, "createdAt": "2026-12-21T00:00:00Z"} for r in (1, 2)]
+client = Fake(gone_alerts, gone_owned, stale_runs, gone_reports, dry_run=False)
+try:
+    clean.run(client, umbrella=MERGED)
+    check("scans from before the merge abort instead of closing", False)
+except clean.GuardError:
+    check("scans from before the merge abort instead of closing", True)
+
+mixed_runs = [RUNS[0], {"id": 2, "createdAt": "2026-12-22T00:00:00Z"}]
+client = Fake(gone_alerts, gone_owned, mixed_runs, gone_reports, dry_run=False)
+try:
+    clean.run(client, umbrella=MERGED)
+    check("one post-merge scan is not two consecutive observations", False)
+except clean.GuardError:
+    check("one post-merge scan is not two consecutive observations", True)
+
+stray = gone_owned + [owned(72, "D:CVE-2026-0030:pkg:stable-backend", ["CVE-2026-0030"])]
+client = Fake(gone_alerts, stray, RUNS, gone_reports, dry_run=False)
+actions, closed = clean.run(client, umbrella=MERGED)
+check("a ledger issue outside the umbrella scope is kept, never closed",
+      closed == 1 and [n for n, _ in client.closes] == [70]
+      and find(actions, 72)["action"] == "keep"
+      and "umbrella scope" in find(actions, 72)["reason"], str(actions))
+
+conflict = {"2345": {"pr": 2366, "merged_at": MERGED_AT,
+                     "children": [{"number": 70,
+                                   "rules": ["CVE-2026-0002", "CVE-2026-9999"]}]}}
+client = Fake(gone_alerts, gone_owned, RUNS, gone_reports, dry_run=False)
+actions, closed = clean.run(client, umbrella=conflict)
+check("a child whose body rules conflict with the evidence defers",
+      closed == 0 and find(actions, 70)["action"] == "defer"
+      and "conflict" in find(actions, 70)["reason"], str(actions))
+
+client = Fake(gone_alerts, gone_owned, RUNS, gone_reports, dry_run=False)
+_, closed_first = clean.run(client, umbrella=MERGED)
+remaining = [item for item in gone_owned if item[0] not in {n for n, _ in client.closes}]
+repeat = Fake(gone_alerts, remaining, RUNS, gone_reports, dry_run=False)
+actions, closed_again = clean.run(repeat, umbrella=MERGED)
+check("a repeat run closes nothing and reports the closed child as kept",
+      closed_first == 1 and closed_again == 0
+      and find(actions, 70)["action"] == "keep"
+      and "not open" in find(actions, 70)["reason"], str(actions))
+
+UMBRELLA_DIR = Path(tempfile.mkdtemp())
+
+
+def umbrella_file(payload):
+    path = UMBRELLA_DIR / f"umbrella-{abs(hash(json.dumps(payload, sort_keys=True)))}.json"
+    path.write_text(json.dumps(payload))
+    return path
+
+
+try:
+    clean.load_umbrella(umbrella_file({
+        "2345": {"pr": 2366, "merged_at": MERGED_AT, "children": [70]},
+        "2347": {"pr": 2368, "merged_at": MERGED_AT, "children": [{"number": 70}]}}))
+    check("a child claimed by two umbrellas is rejected", False)
+except ValueError:
+    check("a child claimed by two umbrellas is rejected", True)
+try:
+    clean.load_umbrella(umbrella_file(
+        {"2345": {"pr": 2366, "merged_at": "yesterday", "children": [70]}}))
+    check("an unparseable merged_at is rejected", False)
+except ValueError:
+    check("an unparseable merged_at is rejected", True)
+try:
+    clean.load_umbrella(umbrella_file(
+        {"2345": {"pr": 2366, "merged_at": MERGED_AT, "children": []}}))
+    check("an umbrella without children is rejected", False)
+except ValueError:
+    check("an umbrella without children is rejected", True)
+loaded = clean.load_umbrella(umbrella_file({
+    "2345": {"pr": 2366, "merged_at": MERGED_AT,
+             "children": [70, {"number": 71, "rules": ["CVE-2026-0003"]}]}}))
+check("bare child numbers and rules maps both load",
+      loaded == {2345: {"pr": 2366, "merged_at": MERGED_AT,
+                        "children": [{"number": 70, "rules": []},
+                                     {"number": 71, "rules": ["CVE-2026-0003"]}]}})
 
 # ------------------------------------------------------------ adapter plumbing
 
@@ -331,8 +476,9 @@ class RunLister(Recorder):
 
 
 lister = RunLister()
-check("the successful run ids are read for the monitoring workflow",
-      lister.successful_runs(3) == [7, 8]
+check("the successful runs with their timestamps are read for the monitoring workflow",
+      lister.successful_runs(3) == [{"id": 7, "createdAt": "x"},
+                                    {"id": 8, "createdAt": "y"}]
       and "--workflow" in lister.commands[0]
       and "vulnerability-monitoring.yml" in lister.commands[0])
 
@@ -360,6 +506,15 @@ downloader = Downloader(payload, missing={("9", "trivy-stable-frontend")})
 reports = downloader.category_reports("9", ["stable-backend", "stable-frontend"])
 check("artifact reports are read as category to rule sets",
       reports == {"stable-backend": {"CVE-2026-0001"}}, str(reports))
+check("an unparseable report is no artifact evidence",
+      Downloader("{not json", missing=set()).category_reports("9", ["stable-backend"]) == {})
+check("a report without an analyzed-target inventory is no artifact evidence",
+      Downloader(json.dumps({"Results": []}), missing=set())
+      .category_reports("9", ["stable-backend"]) == {})
+check("a scanned target with zero findings is present clean evidence",
+      Downloader(json.dumps({"Results": [{"Target": "alpine", "Vulnerabilities": []}]}),
+                 missing=set()).category_reports("9", ["stable-backend"])
+      == {"stable-backend": set()})
 
 # --------------------------------------------------------------------- summary
 

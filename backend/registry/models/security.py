@@ -698,6 +698,9 @@ class HttpRequestLog(models.Model):
                 ("request under an audit hold",
                  Q(retention_hold=True)),
             ),
+            # the fire is for the whole table: no newest row is spared,
+            # an aged-out proxy log may be emptied entirely (#1506)
+            keep_newest=0,
             cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
             limit=limit, pks=pks, scope_offset=scope_offset)
 
@@ -862,6 +865,9 @@ class HttpResponseLog(models.Model):
                  "response belongs to the held exchange",
                  Q(request__retention_hold=True)),
             ),
+            # the fire is for the whole table: no newest row is spared,
+            # an aged-out proxy log may be emptied entirely (#1506)
+            keep_newest=0,
             cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
             limit=limit, pks=pks, scope_offset=scope_offset)
 
@@ -955,6 +961,9 @@ class AnalyzedResponseLog(models.Model):
                  "belong to the held exchange",
                  Q(response__request__retention_hold=True)),
             ),
+            # the fire is for the whole table: no newest row is spared,
+            # an aged-out proxy log may be emptied entirely (#1506)
+            keep_newest=0,
             cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
             limit=limit, pks=pks, scope_offset=scope_offset)
 

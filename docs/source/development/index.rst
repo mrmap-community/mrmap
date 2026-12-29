@@ -71,6 +71,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    schedule-optimization-v3
    code-quality
    security-scanner-benchmark
+   untrusted-script-assets
    keyword-triggers
    systemtest-bdd-architecture
    definition_of_done

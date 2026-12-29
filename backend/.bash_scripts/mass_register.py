@@ -1,12 +1,11 @@
 # usage: python mass_register.py services.txt
+# TLS certificate validation is always on. For a server with a private CA,
+# point the requests-standard REQUESTS_CA_BUNDLE environment variable at the
+# CA bundle file before running this script.
 import json
 import sys
 
 import requests
-import urllib3
-
-urllib3.disable_warnings()
-
 
 host = "https://localhost/"
 endpoint = "api/v1/registry/ogcservices/"
@@ -48,8 +47,7 @@ for url in lines:
     r = requests.post(
         url=host + endpoint,
         data=json.dumps(request_body),
-        headers=headers,
-        verify=False)
+        headers=headers)
     print(r.status_code)
     if r.status_code != 202:
         print(r.content)

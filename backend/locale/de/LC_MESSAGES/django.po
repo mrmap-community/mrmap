@@ -2974,6 +2974,18 @@ msgstr ""
 "Attribute dieses Eintrags, die ein Importeur nicht erkannt hat, "
 "unverändert gespeichert, damit sie beim Export zurückgegeben werden."
 
+#: registry/models/mapcontext.py:876
+msgid "links payload"
+msgstr "Links-Nutzdaten"
+
+#: registry/models/mapcontext.py:877
+msgid ""
+"the links of this entry as imported, stored verbatim, including the via "
+"reference of a by reference content."
+msgstr ""
+"die Links dieses Eintrags wie importiert, unverändert gespeichert, "
+"einschließlich der via-Referenz eines Inhalts als Referenz."
+
 #: registry/models/mapcontext.py:619
 msgid "offering type"
 msgstr "Angebotstyp"

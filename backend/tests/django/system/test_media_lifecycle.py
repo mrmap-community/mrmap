@@ -1223,6 +1223,36 @@ class CommandTests(StorageTestCase):
         CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
         PendingMediaDeletion.objects.all().delete()
 
+    @classmethod
+    def _drop_committed_orphan_candidates(cls):
+        """Take the rows an earlier test committed and the flush missed.
+
+        Discovery registers one ledger row per name whose only holder is a
+        history row whose owner no longer stands, and the tallies of the
+        discover tests hold only while the shared tables start empty. The
+        transactional classes of this shard's parallel database commit
+        their rows and clean their tables only when the *next* test sets
+        up, so a dead owner's history row or a stray ledger row can still
+        be on the table when this class runs, depending on the order the
+        shard runs the classes in — the leak #1215 documents in
+        tests_keyword_migrations. The history rows are deleted exactly as
+        ``history_orphan_names`` finds them; the owner rows are left
+        alone, since deleting those would make this class's own fixture
+        history an orphan candidate.
+        """
+        PendingMediaDeletion.objects.all().delete()
+        for namespace in inventory.deletable_namespaces():
+            for model in inventory.storage_models(namespace):
+                historical = inventory._history_model_of(model)
+                if historical is None:
+                    continue
+                pk_attr = model._meta.pk.attname
+                historical.objects.exclude(
+                    **{namespace.field_name: ""}).exclude(
+                    **{namespace.field_name: None}).exclude(**{
+                        f"{pk_attr}__in": model._default_manager.values_list(
+                            pk_attr, flat=True)}).delete()
+
     def test_default_preview_is_read_only(self):
         # no patched bounds here: the preview must be safe on the reviewed
         # defaults of a deployment which never opted in.
@@ -1275,6 +1305,7 @@ class CommandTests(StorageTestCase):
         # the file was written this second: only the minimum age is relaxed,
         # the same bound the library's own discovery tests relax.
         self._patched_config(min_age=timedelta(0))
+        self._drop_committed_orphan_candidates()
         save("xml_documents/9/loose.xml")
         payload = self._json("discover", "--execute")
         self.assertEqual(payload["subcommand"], "discover")

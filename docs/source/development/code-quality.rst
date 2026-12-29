@@ -344,37 +344,68 @@ between the Compose service and these patches offline.
 ``docker/pgadmin/Dockerfile`` is the second derivative: it rebuilds the
 ``krb5-libs`` apk package of ``dpage/pgadmin4:9.20``, whose 1.22.2-r1 carries
 the open HIGH CVE class (#2225, CVE-2026-40355 and 16 more) that the
-monitoring reported against ``develop-compose-pgadmin``. Alpine already ships
-the fix at 1.22.3-r0 / 1.22.4-r0, but no pgAdmin release has rebuilt its
-image against the fixed package, so no upstream bump clears the class and
-Renovate cannot close it by moving the pin. ``apk upgrade --no-cache
-krb5-libs`` takes that one package from open to gone at the root without
-forking pgAdmin (and the Dockerfile re-drops to the base's uid 5050 after the
-root patch); building the derivative moves the service out of the retired
+monitoring reported against ``develop-compose-pgadmin``, together with the
+Alpine userland the same lane reports against that base - ``shadow``,
+``busybox``, ``busybox-binsh``, ``sqlite-libs`` and ``ssl_client`` (#2112,
+#2230, #2231, #2232, #2233, consolidated in #2352). Alpine already ships the
+fixes, but no pgAdmin release has rebuilt its image against the fixed packages,
+so no upstream bump clears the classes and Renovate cannot close them by moving
+the pin. One ``apk upgrade --no-cache`` of exactly those packages takes them
+from open to gone at the root without forking pgAdmin (and the Dockerfile
+re-drops to the base's uid 5050 after the root patch); ``busybox-binsh`` and
+``ssl_client`` are named with ``busybox`` because they depend on it at its exact
+version. Building the derivative moves the service out of the retired
 ``develop-compose-pgadmin`` pull lane into the new ``develop-wrapper-pgadmin``
 build lane, and the ``vuln-expires`` marker in the Dockerfile retires the
 wrapper - back to a plain upstream ``image:`` - once upstream ships a build
-carrying the fixed package.
+carrying every patched package fixed.
 
 ``docker/flower/Dockerfile`` is the third derivative: it upgrades the Alpine
 package set ``mher/flower:2.2`` was built with. That tag's busybox is
 1.38.0-r9, which carries CVE-2026-124747 (fixed upstream in 1.38.0-r12), and
 Flower publishes no patched release to move to - 2.2 is its newest tag, built
 automatically from the upstream branch - so waiting on the vendor means
-waiting on an idle release cycle. ``apk upgrade`` refreshes the whole
-installed set rather than busybox alone, because ``busybox-binsh`` and
-``ssl_client`` depend on busybox at its exact version; the ``vuln-expires``
+waiting on an idle release cycle. The blanket ``apk upgrade`` refreshes the
+whole installed set, but the scan of that first (w1) build still reported
+``busybox-binsh`` (#2252), ``sqlite-libs`` (#2253) and ``ssl_client`` (#2254):
+those two busybox children pin busybox at its exact version, so a blanket pass
+that resolves the family inconsistently leaves them at the pinned revision,
+and ``sqlite-libs`` needed its own forced bump. The patch therefore names the
+family and ``sqlite-libs`` explicitly - one ``apk upgrade`` of the whole
+group, so apk resolves their exact-version dependencies together - and keeps
+the blanket upgrade behind it for the rest of the set; the ``vuln-expires``
 marker in the Dockerfile retires the derivative once an upstream auto-build
-carries a fixed busybox.
+carries all of the fixed packages.
 
-``docker/grafana/Dockerfile`` is the fourth derivative: it upgrades busybox
-of ``grafana/grafana:13.4.0-slim``, whose 1.37.0-r31 carries three high
-findings (CVE-2026-12447, CVE-2026-29310, CVE-2026-33412) that Alpine fixes
-in r35 while Grafana republishes a release tag only with a base move of its
-own. An ``apk upgrade --no-cache`` of the pinned base is the smallest fix,
-the same OS-package rule #1958 pinned for the first-party images; the
+``docker/grafana/Dockerfile`` is the fourth derivative: it apk-upgrades the
+busybox family and the OpenSSL libraries of ``grafana/grafana:13.4.0-slim``,
+whose busybox 1.37.0-r31 carries three high findings (CVE-2026-12447,
+CVE-2026-29310, CVE-2026-33412) that Alpine fixes in r35 while Grafana
+republishes a release tag only with a base move of its own. The monitor later
+reported the same class for busybox-binsh, ssl_client - which pin busybox at
+its exact version, so they must move with it - and for libcrypto3 and
+libssl3; #2347 consolidated those five packages (#2116, #2117, #2237, #2238,
+#2239) into the one ``apk upgrade`` line. That single
+``apk upgrade --no-cache`` of the pinned base is the smallest fix, the same
+OS-package rule #1958 pinned for the first-party images; the
 ``vuln-expires`` marker retires the wrapper once upstream ships the fixed
-image.
+image, and each widened patch set bumps the Compose ``-w<N>`` suffix so a
+deployment can tell the wrapper builds apart.
+
+``docker/redis/Dockerfile`` is the fifth derivative, and the one where the
+patch is a package *set*: the broker image ``library/redis:8.12.2-alpine``
+carries nine findings across ``busybox`` (#2248), ``busybox-binsh`` (#2249)
+and ``ssl_client`` (#2250). The two latter packages are built from the busybox
+source and depend on busybox at its exact version, so the three are upgraded
+in one ``apk upgrade --no-cache`` transaction - patching busybox alone would
+leave a version-pinned tree behind, the same reason the flower derivative
+names the set. Redis republishes a release tag only with a base move of its
+own, so no pin bump reaches the fixed builds and the ``vuln-expires`` marker
+retires the wrapper. It also shows when a derivative needs no ``USER`` pair:
+the official Redis image declares no user at all and steps down with gosu in
+its entrypoint, so the patch already builds as root and declaring a ``USER``
+would freeze a runtime identity upstream does not ship (the entrypoint's
+step-down requires starting as uid 0).
 
 ``docker/docker-api/Dockerfile`` is the fifth derivative: it upgrades the
 busybox package set of ``haproxy:3.5-alpine``. The monitoring reported one

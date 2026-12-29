@@ -880,6 +880,29 @@ def alpine_package_checks() -> None:
                       "apk add", bool(events) and events[0][2] == "upgrade",
                       f"{[(kind, lineno) for lineno, _, kind in events]}")
 
+    # A bare `apk upgrade` makes current versions a property of the build day.
+    # Where Alpine names a fixed version for a reported CVE, the backend
+    # Dockerfile pins it as an apk add floor - the way 'brotli-libs>=1.2.1'
+    # pins #1971's fix - so no build date can ship the vulnerable package
+    # again. #2349: busybox 1.37.0-r31 carried CVE-2026-124747 and
+    # CVE-2026-38755 (fixed in 1.37.0-r35), whose split packages
+    # busybox-binsh and ssl_client pin busybox at its exact version, and
+    # sqlite-libs below 3.54.1-r0 carried CVE-2026-119374.
+    floors = {
+        "busybox": "1.37.0-r35",
+        "busybox-binsh": "1.37.0-r35",
+        "ssl_client": "1.37.0-r35",
+        "sqlite-libs": "3.54.1-r0",
+    }
+    runtime_adds = " ".join(
+        text for stage, head, text, _ in dockerfile_instructions(BACKEND_DOCKERFILE)
+        if stage == "runtime-image" and head == "RUN" and APK_ADD.search(text))
+    for package, fixed in floors.items():
+        check(f"the backend runtime stage floors {package} at Alpine's fixed version",
+              f"'{package}>={fixed}'" in runtime_adds,
+              f"expected '{package}>={fixed}' in the runtime apk add, which is how "
+              "the fixed version survives a build against an older repository index")
+
     # #2350: the `stable-frontend` lane of the monitoring kept finding the
     # busybox set of the nginx base vulnerable while the Alpine repositories
     # carried the fixes. The blanket upgrade is the general rule of #1958; the

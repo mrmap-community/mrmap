@@ -1,10 +1,11 @@
 # Opt-in backup add-on for the Mr.Map stack (issue #1747, epic #1745).
 #
-# One `backup` service on the pinned resticprofile image, built on the
-# validated PoC of #1746 (docs/source/development/system-recovery-poc.rst):
-# the engine pair is restic 0.19.0 on resticprofile 0.34.0 as shipped by
-# resticprofile/resticprofile, and the include set is the `decision: include`
-# rows of scripts/system_recovery.json.  Nothing in this file runs during a
+# One `backup` service on the digest-pinned official resticprofile image
+# (creativeprojects/resticprofile), built on the validated PoC of #1746
+# (docs/source/development/system-recovery-poc.rst): the engine pair is
+# restic 0.19.0 on resticprofile 0.34.0 as the #1746 matrix validated it, and
+# the include set is the `decision: include` rows of
+# scripts/system_recovery.json.  Nothing in this file runs during a
 # normal deployment: the service lives in the Compose profile `backup`, so
 # `docker compose up -d` of the base stack does not know it exists.  The
 # profile gate is the same opt-in pattern #1614 established with
@@ -43,10 +44,14 @@
 
 services:
   backup:
-    # pinned as one pair with restic 0.19.0 by scripts/system_recovery.json
-    # (the #1746 validation matrix); backup_service_smoke.py fails if the tag
-    # and the inventory drift apart
-    image: resticprofile/resticprofile:0.34.0
+    # the official image, digest-pinned through tools.resticprofile.pinned_image
+    # of scripts/system_recovery.json: release tags are rebuilt when the
+    # bundled restic moves, so only the content digest is a stable handle
+    # (evidence backup-addon-resticprofile-1747.json records the digests and
+    # the live probes that read the bundled restic version); the #1746 matrix
+    # validated the pair restic 0.19.0 on resticprofile 0.34.0.
+    # backup_service_smoke.py fails if this line and the inventory drift apart
+    image: creativeprojects/resticprofile:0.34.0@sha256:f5495831c9ebed368c4241a58752475a90cbbabd1db6c81931933881e6d231d6
     profiles: ["backup"]
     # inspection is the default: `up` of the profile must never take a backup
     # on its own, and #1748's unverified lifecycle hooks must not be reachable
@@ -56,9 +61,11 @@ services:
     # Redis up (issue #1747: inspect, check and list without them), and never
     # a restart loop against a repository that is not initialized yet
     restart: "no"
-    # resticprofile evaluates cron-style schedules in local time; the operator
-    # runbook sets the instance's timezone deliberately (issue #1619 established
-    # the same rule for the schedulers)
+    # resticprofile evaluates cron-style schedules in the container's local
+    # time; the image is Alpine with tzdata and a UTC default (the Dockerfile
+    # citation of evidence backup-addon-resticprofile-1747.json), so the
+    # operator sets the instance's timezone deliberately instead of trusting a
+    # default (issue #1619 established the same rule for the schedulers)
     environment:
       TZ: ${MRMAP_BACKUP_TZ:-UTC}
     # resticprofile schedules, retention, check, logging and failure hooks all

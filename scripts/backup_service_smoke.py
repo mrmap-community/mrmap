@@ -4,7 +4,7 @@
 Run from the repository root:  python3 scripts/backup_service_smoke.py
 Exit 0 when the add-on is as designed, 1 when one of its promises is broken, 2
 when the harness itself could not answer (a file of the trio is missing, the
-YAML does not parse, PyYAML is not installed). The two checks which need the
+YAML does not parse, PyYAML is not installed). The three checks which need the
 `docker` CLI report themselves as skipped on a host without it, so the printed
 count is the honest smaller one rather than a green nobody measured.
 
@@ -28,8 +28,10 @@ What is checked follows from that record and the issue's acceptance criteria:
 
   * the service is the only one the overlay adds, and the Compose profile gate
     is what makes it opt-in - the base file must not know it;
-  * the image is the pinned resticprofile, the pair the #1746 matrix validated,
-    read from scripts/system_recovery.json rather than repeated here;
+  * the image is the digest-pinned official resticprofile image, read from
+    scripts/system_recovery.json and cross-checked against the evidence file,
+    never repeated here - release tags are rebuilt when the bundled restic
+    moves, so only the content digest is a stable handle;
   * the runner inspects without the application: no `depends_on`, no Docker
     socket, no application network, a command which is an inspection and never
     a backup or an `init`;
@@ -41,9 +43,22 @@ What is checked follows from that record and the issue's acceptance criteria:
   * no secret value is tracked anywhere: no credential-shaped option, no
     credential-shaped environment variable, no credential-looking file beside
     the profile;
-  * retention cannot delete the only known recoverable copy (resticprofile's
-    `keep-policy`), and a failed run stays distinguishable (status file plus a
-    failure hook), which is what the runbook's freshness alert reads;
+  * every profile key is one the pinned engines really parse: the verified
+    sets of
+    docs/source/development/evidence/backup-addon-resticprofile-1747.json.
+    resticprofile swallows unknown keys (mapstructure keeps the remainder)
+    and strips unknown restic flags silently, so a fabricated safeguard -
+    historically a `keep-policy` and a global `umask` - reads as configured
+    here and is a no-op at runtime; the evidence-backed key check is the only
+    gate;
+  * retention cannot delete the only known recoverable copy: it carries a
+    non-empty keep-* set, which is restic's own guard (forget refuses an
+    empty policy and keeps the oldest snapshot of a group), and a failed run
+    stays distinguishable (status file plus a failure hook), which is what
+    the runbook's freshness alert reads;
+  * the runbook's quiesce recipe stops every writer service the inventory
+    names, postgis last - the recipe is the operator's only guide and a hot
+    copy of PGDATA was measured restoring corrupted;
   * no schedule is configured anywhere until #1748 says otherwise.
 
 The rules are functions over parsed documents, so
@@ -56,7 +71,7 @@ import json
 import os
 import re
 import shutil
-import subprocess  # nosec B404 - asking docker a question is the point of two checks
+import subprocess  # nosec B404 - asking docker a question is the point of three checks
 import sys
 import tempfile
 from pathlib import Path
@@ -73,11 +88,12 @@ BASE = "docker-compose.yml"
 OVERLAY = "docker-compose.backup.yml"
 PROFILE = "docker/backup/resticprofile.yaml"
 INVENTORY = "scripts/system_recovery.json"
+EVIDENCE = "docs/source/development/evidence/backup-addon-resticprofile-1747.json"
+RUNBOOK = "docs/source/administration/backup-operator-runbook.rst"
 
 SERVICE = "backup"
 GATE = "backup"
 PROFILE_NAME = "mrmap"
-IMAGE_REPOSITORY = "resticprofile/resticprofile"
 
 # The four locations the operator owns. `:?` makes each of them required, which
 # is what turns a missing credential into a refused run; the mode is part of the
@@ -110,6 +126,11 @@ DOCUMENT_SUFFIXES = (".yaml", ".yml", ".md", ".rst", ".example", ".txt")
 # verbs which change the repository: an operator decision made with `run`,
 # never something activating a profile does
 MUTATING_COMMAND = ("backup", "init", "forget", "prune", "restore")
+# a quiesce recipe line: `$ docker compose ... stop svc svc ...`
+STOP_LINE = re.compile(r"docker compose\b.*\bstop\s+([a-z][a-z0-9 -]*)")
+# the fabricated safeguard in its configured form; prose which names the key
+# only to deny it (``keep-policy`` does not exist) stays readable
+KEEP_POLICY_CLAIM = re.compile(r"keep-policy\s*:")
 
 
 def shown(path):
@@ -144,15 +165,36 @@ def load_yaml(path):
 
 
 def load_inventory(path=ROOT / INVENTORY):
-    """The one authority for the pin and the include set (#1746), so the
-    overlay never carries a second copy of either."""
+    """The one authority for the pin, the include set and the writer services
+    (#1746), so the overlay never carries a second copy of any of them."""
     if not path.is_file():
         raise HarnessError(f"{shown(path)} is missing")
     inventory = json.loads(path.read_text())
     included = {row["id"] for row in inventory["inventory"]
                 if row.get("decision") == "include"
                 and row.get("kind") == "named-volume"}
-    return inventory["tools"]["resticprofile"]["pinned_version"], included
+    resticprofile = inventory["tools"]["resticprofile"]
+    return (resticprofile["pinned_version"], resticprofile["pinned_image"],
+            included, list(inventory["policy"]["writer_services"]))
+
+
+def load_evidence(path=ROOT / EVIDENCE):
+    """The externally verified key sets and digests of the engines - the
+    authority the offline rules answer against, so a claim about resticprofile
+    is never answered by the profile itself."""
+    if not path.is_file():
+        raise HarnessError(f"{shown(path)} is missing")
+    try:
+        evidence = json.loads(path.read_text())
+    except json.JSONDecodeError as error:
+        raise HarnessError(f"{shown(path)} is not readable JSON: {error}")
+    for key in ("verified_global_keys", "verified_profile_keys",
+                "verified_retention_keys"):
+        if not isinstance(evidence.get(key), list) or not evidence[key]:
+            raise HarnessError(f"{shown(path)} carries no {key}")
+    if not (evidence.get("image") or {}).get("pinned_image"):
+        raise HarnessError(f"{shown(path)} names no pinned image")
+    return evidence
 
 
 def split_mount(mount):
@@ -222,7 +264,7 @@ def overlay_problems(overlay, base):
     return problems
 
 
-def service_problems(service, pinned_version):
+def service_problems(service, pinned_image):
     """The runner's own contract: pinned, gated, idle, isolated, bounded."""
     problems = []
     if GATE not in (service.get("profiles") or []):
@@ -230,11 +272,15 @@ def service_problems(service, pinned_version):
             f"the {SERVICE} service carries no `{GATE}` profile; a plain "
             f"`up` of the stack would start the backup runner")
     image = str(service.get("image") or "")
-    expected = f"{IMAGE_REPOSITORY}:{pinned_version}"
-    if image != expected:
+    if image != pinned_image:
         problems.append(
-            f"image is {image!r}, not the pinned pair of {INVENTORY} "
-            f"({expected!r}): engine and wrapper are validated as one pair")
+            f"image is {image!r}, not the pinned image of {INVENTORY} "
+            f"({pinned_image!r}): engine and wrapper are validated as one pair")
+    elif "@sha256:" not in pinned_image:
+        problems.append(
+            f"the pinned image {pinned_image!r} of {INVENTORY} is not "
+            f"digest-pinned: resticprofile rebuilds its release tags when the "
+            f"bundled restic moves, so only the content digest is stable")
     if "depends_on" in service:
         problems.append(
             f"the {SERVICE} service declares depends_on: inspecting, checking "
@@ -352,9 +398,10 @@ def mount_problems(mounts, included):
     return problems
 
 
-def profile_problems(profile, pinned_version, mount_targets):
-    """The resticprofile side: no schedule, no secret, a retention policy which
-    cannot strand the deployment, and a status record to alert on."""
+def profile_problems(profile, pinned_version, mount_targets, evidence):
+    """The resticprofile side: no schedule, no secret, only keys the pinned
+    engines parse, a retention policy which cannot strand the deployment, and
+    a status record to alert on."""
     problems = []
     scheduled = sorted({key for key, _ in walk_keys(profile) if SCHEDULE_KEY.search(key)})
     if scheduled:
@@ -375,6 +422,30 @@ def profile_problems(profile, pinned_version, mount_targets):
             f"names {PROFILE_NAME}")
         return problems
     body = documents[PROFILE_NAME]
+
+    # resticprofile parses unknown keys into nothing (OtherSections keeps the
+    # remainder, OtherFlags squash swallows the rest) and strips unknown restic
+    # flags silently, so a fabricated safeguard is invisible at runtime; the
+    # evidence file's verified sets are the only thing that catches it.
+    unknown = sorted(key for key in (profile.get("global") or {})
+                     if key not in set(evidence["verified_global_keys"])
+                     | {"version"})
+    if unknown:
+        problems.append(
+            f"global carries {', '.join(unknown)}: resticprofile 0.34.0 has "
+            f"no such key ({EVIDENCE}); it would parse into nothing and its "
+            f"safeguard never apply")
+    allowed = set(evidence["verified_profile_keys"]) | {"global"}
+    for section, keys in ((PROFILE_NAME, body),
+                          ("backup", body.get("backup") or {})):
+        if not isinstance(keys, dict):
+            continue
+        unknown = sorted(key for key in keys if key not in allowed)
+        if unknown:
+            problems.append(
+                f"{section} carries {', '.join(unknown)}: outside the keys "
+                f"resticprofile 0.34.0 parses ({EVIDENCE}); a renamed hook "
+                f"or rule never runs, it only reads as configured")
 
     declared = (profile.get("global") or {}).get("version")
     if str(declared) != pinned_version:
@@ -413,20 +484,38 @@ def profile_problems(profile, pinned_version, mount_targets):
             "the profile configures no retention: a repository nobody prunes "
             "is a repository which fills its storage")
     else:
-        if str(retention.get("keep-policy") or "") not in ("last", "last-full"):
+        keep_flags = [key for key in evidence["verified_retention_keys"]
+                      if key.startswith("keep-")]
+        banned = [key for key in ("force", "unsafe-allow-remove-all",
+                                  "keep-policy") if key in retention]
+        for key in banned:
+            if key == "force":
+                problems.append(
+                    "retention.force is set: it overrides the safeguards of "
+                    "restic forget, the opposite of this add-on's rule")
+            elif key == "unsafe-allow-remove-all":
+                problems.append(
+                    "retention.unsafe-allow-remove-all is set: it is the one "
+                    "spelling under which restic forgets snapshots with an "
+                    "empty policy - retention never destroys")
+            else:
+                problems.append(
+                    f"retention.{key} is not a rule of restic v0.19.0 "
+                    f"({EVIDENCE}): retention is restic's own per-group "
+                    f"keep-* policy, and a key it does not have guards nothing")
+        unknown = sorted(key for key in retention
+                         if key not in set(evidence["verified_retention_keys"])
+                         and key not in banned)
+        if unknown:
             problems.append(
-                f"retention.keep-policy is {retention.get('keep-policy')!r}: "
-                f"without it a policy matching nothing can forget the last "
-                f"known recoverable snapshot")
-        if retention.get("force"):
+                f"retention carries {', '.join(unknown)}: outside the rules "
+                f"restic v0.19.0 knows ({EVIDENCE}); a renamed keep-* rule "
+                f"is silently not a rule at all")
+        if not any(key in keep_flags for key in retention):
             problems.append(
-                "retention.force is set: it overrides the safeguards of restic "
-                "forget, the opposite of this add-on's rule")
-        if not any(key.startswith("keep-") and key != "keep-policy"
-                   for key in retention):
-            problems.append(
-                "retention names no keep-* selector: restic refuses an empty "
-                "policy, so this is a run which fails after every backup")
+                "retention names no keep-* selector: restic forget refuses "
+                "an empty policy ('no policy was specified'), so this is a "
+                "run which fails after every backup")
 
     paths = [str(path) for path in (body.get("paths") or [])]
     if not paths:
@@ -448,6 +537,85 @@ def profile_problems(profile, pinned_version, mount_targets):
         problems.append(
             f"the overlay mounts {', '.join(unbacked)} read-only and the "
             f"profile never backs them up: the include set is one list")
+    return problems
+
+
+def pin_problems(pinned_image, evidence):
+    """Compose, inventory and evidence must name one and the same image: the
+    overlay never repeats the pin, the inventory owns it, and the evidence
+    file is what says the inventory's string really is the published digest."""
+    recorded = (evidence.get("image") or {}).get("pinned_image")
+    if pinned_image != recorded:
+        return [f"the pinned image is {pinned_image!r}, the evidence records "
+                f"{recorded!r}: the image, its version and its digest are one "
+                f"decision recorded once ({EVIDENCE})"]
+    return []
+
+
+def runbook_problems(text, writer_services):
+    """The quiesce recipe is the operator's only guide to a safe snapshot, so
+    it has to cover every writer the inventory names - a runbook that drifted
+    from the inventory quietly teaches a hot copy of a cold-list-missed volume,
+    which is exactly what #1746 measured restoring corrupted."""
+    problems = []
+    stopped = []
+    for line in text.splitlines():
+        match = STOP_LINE.search(line)
+        if match:
+            stopped += [name for name in match.group(1).split()
+                        if name and name != SERVICE]
+    missing = sorted(set(writer_services) - set(stopped))
+    if missing:
+        problems.append(
+            f"the runbook's quiesce recipe never stops {', '.join(missing)}: "
+            f"every writer service of {INVENTORY} writes into an included "
+            f"volume and must be stopped before restic reads it")
+    if stopped and stopped[-1] != "postgis":
+        problems.append(
+            f"the runbook's quiesce recipe stops {stopped[-1]!r} last, not "
+            f"postgis: the database is the volume whose hot copy was measured "
+            f"restoring corrupted, so it is quiesced last and checked first")
+    if KEEP_POLICY_CLAIM.search(text):
+        problems.append(
+            "the runbook cites keep-policy, a key resticprofile does not "
+            "have: retention is restic's own per-group keep-* policy "
+            f"({EVIDENCE})")
+    return problems
+
+
+def container_problems(pinned_image):
+    """Ask the pinned image itself the questions only it can answer - gated
+    on docker. Nothing here is read as passed on a host without a daemon; the
+    evidence file keeps these as pending_live_run until a run says otherwise."""
+    if not docker_available():
+        return None
+    problems = []
+    probes = (
+        (["docker", "run", "--rm", "--entrypoint", "restic", pinned_image,
+          "version"],
+         "the bundled restic of the pinned image (its version against the "
+         "0.19.0 pairing of the #1746 matrix - the Dockerfile only COPYs a "
+         "prebuilt binary, so only a run records what it is)"),
+        (["docker", "run", "--rm", "--entrypoint", "ls", pinned_image,
+          "/usr/share/zoneinfo/UTC"],
+         "the timezone database of the pinned image (the TZ claim of the "
+         "overlay)"),
+        (["docker", "run", "--rm", "-v",
+          f"{ROOT / 'docker/backup'}:/etc/resticprofile:ro", pinned_image,
+          "--config", "/etc/resticprofile/resticprofile.yaml", "profiles"],
+         "the upstream parse of the shipped profile (resticprofile itself "
+         "accepting what the offline key check verified)"),
+    )
+    for argv, what in probes:
+        try:
+            run = subprocess.run(argv, capture_output=True, text=True)  # nosec B603
+        except OSError as error:  # pragma: no cover - daemon vanished mid-run
+            problems.append(f"{what}: docker could not be asked: {error}")
+            continue
+        if run.returncode != 0:
+            problems.append(
+                f"{what} failed (exit {run.returncode}): "
+                f"{(run.stderr or run.stdout).strip()[:200]}")
     return problems
 
 
@@ -566,29 +734,34 @@ def stack_check():
 
 def main():
     try:
-        pinned, included = load_inventory()
+        pinned, pinned_image, included, writer_services = load_inventory()
+        evidence = load_evidence()
         base = load_yaml(ROOT / BASE)
         overlay = load_yaml(ROOT / OVERLAY)
         profile = load_yaml(ROOT / PROFILE)
-    except HarnessError as error:
+        runbook = (ROOT / RUNBOOK).read_text(encoding="utf-8")
+    except (HarnessError, OSError) as error:
         print(f"harness: {error}", file=sys.stderr)
         return 2
 
     problems = overlay_problems(overlay, base)
+    problems += pin_problems(pinned_image, evidence)
+    problems += runbook_problems(runbook, writer_services)
     mounts = []
     service = (overlay.get("services") or {}).get(SERVICE)
     if service:
-        problems += service_problems(service, pinned)
+        problems += service_problems(service, pinned_image)
         mounts = mount_list(service)
         problems += mount_problems(mounts, included)
         targets = {mount["target"] for mount in mounts
                    if mount["target"].startswith(SOURCE_MOUNT_PREFIX)}
-        problems += profile_problems(profile, pinned, targets)
+        problems += profile_problems(profile, pinned, targets, evidence)
     problems += tracked_secret_problems()
 
     checks = (("credential bindings",
                credential_checks(overlay, included) if service else None),
-              ("stack resolution", stack_check()))
+              ("stack resolution", stack_check()),
+              ("container probes", container_problems(pinned_image)))
     skipped = [label for label, result in checks if result is None]
     for _, result in checks:
         problems += result or []

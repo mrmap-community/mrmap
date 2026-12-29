@@ -42,6 +42,7 @@
       "role": "wrapper: profiles, scheduling, hooks, lock handling, retention",
       "upstream": "https://github.com/creativeprojects/resticprofile",
       "pinned_version": "0.34.0",
+      "pinned_image": "creativeprojects/resticprofile:0.34.0@sha256:f5495831c9ebed368c4241a58752475a90cbbabd1db6c81931933881e6d231d6",
       "packaging": "pinned release binary (minimal packaging; verification of its SHA256 against the upstream checksums file is host preparation of the backup actor, the runner records the version it actually ran)",
       "schedule_support": "schedule section per profile (time, permission); the PoC runs on demand with `resticprofile run mrmap-cold` and validates the schedule shape with `resticprofile check <profile>`",
       "lock_semantics": "restic itself refuses to run against a locked repository; the PoC never auto-unlocks: a locked repository makes the run red and the operator resolves it through the documented `restic unlock` path (a stale lock surviving a cold run is an operational signal, not something the harness hides)",

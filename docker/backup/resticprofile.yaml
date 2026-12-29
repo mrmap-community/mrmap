@@ -1,10 +1,17 @@
 # resticprofile profile for the Mr.Map backup add-on (issue #1747, epic #1745).
 # Consumed by the `backup` service of docker-compose.backup.yml, i.e. by
-# resticprofile 0.34.0 driving restic 0.19.0 - the pairing the #1746 PoC
-# validated (docs/source/development/system-recovery-poc.rst). Same shape as
-# the PoC profile (scripts/system_recovery/resticprofile.profile.yaml): the
-# schedule, locks, retention, status and hooks are resticprofile's own; this
-# file configures them and nothing else. No secret value is ever written here.
+# resticprofile 0.34.0, paired with restic 0.19.0 as the #1746 matrix
+# validated (docs/source/development/system-recovery-poc.rst); which restic
+# the digest-pinned image bundles is recorded by a live run, never assumed.
+# Every key below is one resticprofile 0.34.0 really parses, against the
+# verified key sets of
+# docs/source/development/evidence/backup-addon-resticprofile-1747.json:
+# resticprofile ignores unknown keys silently, so a misspelled safeguard
+# would read as configured here and never be applied - backup_service_smoke.py
+# is what keeps that invisible hole closed. Same shape as the PoC profile
+# (scripts/system_recovery/resticprofile.profile.yaml): the schedule, locks,
+# retention, status and hooks are resticprofile's own; this file configures
+# them and nothing else. No secret value is ever written here.
 #
 # Deliberately NOT configured here, and why:
 #   * `schedule` is absent on purpose. The scheduled real run waits for the
@@ -22,8 +29,10 @@
 
 global:
   version: "0.34.0"          # config-format pin: refuses an older reader, not a scheduler
-  umask: "0077"              # repository files and cache never group/world-readable
   priority: background       # never outrank the serving stack's own processes
+  # no `umask` here because resticprofile 0.34.0 has no such global key
+  # (evidence backup-addon-resticprofile-1747.json): file modes come from the
+  # operator's binds, and the checker fails any key outside the verified set
 
 profiles:
   mrmap:
@@ -33,17 +42,20 @@ profiles:
     # the restic cache is separate from configuration and from the repository
     # (#1746 decision 2); disposable, its loss costs a re-scan, never state
     cache-dir: "/var/cache/resticprofile/mrmap"
-    # restic refuses an empty policy and never forgets the newest snapshot, and
-    # keep-policy: last is resticprofile's explicit guard that retention cannot
-    # delete the only known recoverable copy; `prune` reclaims only data no
-    # remaining snapshot references. Preview before trusting any change:
+    # retention is restic's own per-group --keep-* policy: forget refuses an
+    # empty policy ("no policy was specified") and keeps the oldest snapshot
+    # of a group while a keep count has slots left - so the non-empty keep-*
+    # set below is the guard that retention cannot forget the last recoverable
+    # copy, and backup_service_smoke.py fails if it goes empty or gains a key
+    # restic v0.19.0 does not have (there is no keep-policy flag). `prune`
+    # reclaims only data no remaining snapshot references. Preview before
+    # trusting any change:
     #   docker compose ... run --rm backup --name mrmap forget --dry-run
     retention:
       keep-daily: 14
       keep-weekly: 8
       keep-monthly: 6
       keep-within: "30d"
-      keep-policy: last
       after-backup: true     # apply retention right after each successful backup
       prune: true            # reclaim unreferenced packs in the same pass
     tag:

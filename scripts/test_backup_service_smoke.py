@@ -5,7 +5,7 @@ Run from the repository root:  python3 scripts/test_backup_service_smoke.py
 No docker and no network: every rule is answered against a synthetic
 configuration, so each failure the check exists to catch is reproduced here
 rather than on somebody's stack. The real files of this checkout are then run
-through the same rules, and the two checks which need the `docker` CLI are
+through the same rules, and the three checks which need the `docker` CLI are
 reported as the skip they are - a smaller count read honestly beats a green
 nobody measured.
 
@@ -15,7 +15,12 @@ deployment which did must not be able to lose its data through the runner.
 Both directions fail silently at runtime - a lost `profiles:` key costs every
 deployment a container reading its volumes, a writable source mount costs a
 restore its consistency, a schedule configured before #1748 costs a database
-its restorable PGDATA. The #1746 record names all three.
+its restorable PGDATA. The #1746 record names all three. Silently too, a key
+the pinned resticprofile does not have (`keep-policy`, `umask`, a renamed
+failure hook) reads as a safeguard and applies nothing, and a quiesce recipe
+that lost a writer service teaches the operator a hot copy - which is why the
+suite drives the verified-key rules of the evidence file and the runbook rule
+with the same mutation cases.
 
 Exit code 0 = all ran checks passed.
 """
@@ -38,6 +43,13 @@ _spec.loader.exec_module(smoke)
 RESULTS = []
 
 PIN = "0.34.0"
+# the digest of the published 0.34.0 manifest list, as the inventory pins it
+# and the evidence file records it (scripts/system_recovery.json,
+# docs/source/development/evidence/backup-addon-resticprofile-1747.json)
+IMAGE = ("creativeprojects/resticprofile:0.34.0@sha256:"
+         "f5495831c9ebed368c4241a58752475a90cbbabd1db6c81931933881e6d231d6")
+WRITERS = ["backend", "celery-beat", "celery-worker", "postgis", "redis"]
+EVIDENCE = smoke.load_evidence()
 INCLUDES = {"backend-media", "backend-import", "celery-state", "db-data-19",
             "mem-db-data", "grafana-data"}
 MOUNT_PREFIX = smoke.SOURCE_MOUNT_PREFIX
@@ -66,7 +78,7 @@ def designed_service(**overrides):
     """The runner as #1747 specifies it: gated, pinned, idle, isolated,
     bounded, reading only what the inventory includes."""
     service = {
-        "image": f"resticprofile/resticprofile:{PIN}",
+        "image": IMAGE,
         "profiles": ["backup"],
         "command": ["--config", "/etc/resticprofile/resticprofile.yaml",
                     "--name", "mrmap", "check"],
@@ -97,12 +109,12 @@ def designed_profile(**profile_overrides):
         "status-file": "/var/cache/resticprofile/status-mrmap.json",
         "tag": ["mrmap"],
         "run-after-fail": ["echo failed"],
-        "retention": {"keep-daily": 14, "keep-weekly": 8, "keep-policy": "last",
+        "retention": {"keep-daily": 14, "keep-weekly": 8, "keep-within": "30d",
                       "after-backup": True, "prune": True},
         "paths": [f"{MOUNT_PREFIX}{volume}" for volume in sorted(INCLUDES)],
     }
     body.update(profile_overrides)
-    return {"global": {"version": PIN, "umask": "0077"},
+    return {"global": {"version": PIN, "priority": "background"},
             "profiles": {"mrmap": body}}
 
 
@@ -124,11 +136,11 @@ def mount_case(**mutate):
 
 def profile_case(**overrides):
     return smoke.profile_problems(designed_profile(**overrides), PIN,
-                                  targets_of(designed_service()))
+                                  targets_of(designed_service()), EVIDENCE)
 
 
 def service_case(**overrides):
-    return smoke.service_problems(designed_service(**overrides), PIN)
+    return smoke.service_problems(designed_service(**overrides), IMAGE)
 
 
 def mount_parsing_checks():
@@ -179,20 +191,53 @@ def gate_checks():
 
 
 def pin_checks():
-    """Engine and wrapper are validated as one pair, so the tag is an
-    inventory figure and not a preference."""
+    """Engine and wrapper are validated as one pair, and a release tag is not
+    a stable handle: the digest of the published manifest is the pin."""
     check("the pinned image of the inventory passes", service_case() == [],
           service_case())
-    for image in (f"resticprofile/resticprofile:{PIN}.1",
-                  "resticprofile/resticprofile:latest",
-                  f"restic/restic:{PIN}", "resticprofile/resticprofile"):
-        check(f"image {image!r} is not the pinned pair",
+    for image in (IMAGE.replace("f5495831", "00000000"),
+                  IMAGE.split("@")[0],
+                  f"resticprofile/resticprofile:{PIN}",
+                  "creativeprojects/resticprofile:latest",
+                  f"restic/restic:{PIN}", "creativeprojects/resticprofile"):
+        check(f"image {image!r} is not the pinned image",
               any("image" in problem for problem in service_case(image=image)),
               service_case(image=image))
     check("the config-format pin of the profile is the same figure",
           any("global.version" in problem for problem in
               smoke.profile_problems(designed_profile(), "0.33.0",
-                                     targets_of(designed_service()))))
+                                     targets_of(designed_service()), EVIDENCE)))
+
+
+def pin_consistency_checks():
+    """The inventory owns the image and the evidence file vouches for it; the
+    two must never drift apart, and the overlay repeats neither."""
+    check("the inventory image the evidence records passes",
+          smoke.pin_problems(IMAGE, EVIDENCE) == [],
+          smoke.pin_problems(IMAGE, EVIDENCE))
+    check("an image the evidence does not record is reported",
+          bool(smoke.pin_problems("creativeprojects/resticprofile:0.33.0",
+                                  EVIDENCE)))
+    check("a drifted digest is reported",
+          bool(smoke.pin_problems(IMAGE.replace("f5495831", "11111111"),
+                                  EVIDENCE)))
+    check("a pin without a digest is reported by the service rule too",
+          any("digest" in problem for problem in
+              smoke.service_problems(designed_service(image=IMAGE.split("@")[0]),
+                                     IMAGE.split("@")[0])))
+
+
+def evidence_checks():
+    """The evidence file is the checker's only authority outside the files it
+    checks: a missing or empty one is a harness failure, not a green run."""
+    try:
+        smoke.load_evidence(ROOT / "scripts" / "system_recovery.json")
+    except smoke.HarnessError as error:
+        check("evidence which is not the evidence file is refused",
+              "carries no" in str(error) or "names no" in str(error), str(error))
+    else:
+        check("a file which is not the evidence file is refused", False,
+              "load_evidence accepted scripts/system_recovery.json")
 
 
 def runner_isolation_checks():
@@ -351,7 +396,7 @@ def schedule_checks():
     for override in (
             {"schedule": {"cron": "0 3 * * *"}},
             {"schedules": [{"cron": "0 3 * * *", "permission": "always"}]},
-            {"retention": {"keep-daily": 14, "keep-policy": "last",
+            {"retention": {"keep-daily": 14,
                            "schedule": {"cron": "daily"}}},
     ):
         problems = profile_case(**override)
@@ -360,7 +405,8 @@ def schedule_checks():
     problems = profile_case()
     group = designed_profile()
     group["profiles"]["mrmap"]["schedules"] = [{"cron": "0 3 * * *"}]
-    problems = smoke.profile_problems(group, PIN, targets_of(designed_service()))
+    problems = smoke.profile_problems(group, PIN, targets_of(designed_service()),
+                                      EVIDENCE)
     check("a schedule at the group level is reported as well",
           any("schedul" in problem for problem in problems), problems)
     check("a retention section which merely mentions a policy is no schedule",
@@ -368,33 +414,34 @@ def schedule_checks():
 
 
 def retention_checks():
-    """Retention must not be able to delete the only known recoverable copy."""
+    """Retention must not be able to delete the only known recoverable copy,
+    and every rule it carries must be one restic v0.19.0 really has."""
     check("the retention policy as designed passes", profile_case() == [])
-    check("a missing keep-policy is reported",
-          any("keep-policy" in problem for problem in
-              profile_case(retention={"keep-daily": 14})),
-          profile_case(retention={"keep-daily": 14}))
     check("an empty retention section is reported",
           any("retention" in problem for problem in profile_case(retention={})),
           profile_case(retention={}))
     check("a policy with no keep-* selector is reported",
           any("keep-" in problem for problem in
-              profile_case(retention={"keep-policy": "last", "prune": True})),
-          profile_case(retention={"keep-policy": "last", "prune": True}))
-    check("keep-policy: last-full is accepted",
-          not any("keep-policy" in problem for problem in
-                  profile_case(retention={"keep-daily": 14,
-                                          "keep-policy": "last-full"})))
-    check("a keep-policy which is not the last-known-good guard is reported",
+              profile_case(retention={"after-backup": True, "prune": True})),
+          profile_case(retention={"after-backup": True, "prune": True}))
+    check("the fabricated keep-policy is reported, not accepted as a guard",
           any("keep-policy" in problem for problem in
-              profile_case(retention={"keep-daily": 14, "keep-policy": "all"})),
-          profile_case(retention={"keep-daily": 14, "keep-policy": "all"}))
+              profile_case(retention={"keep-daily": 14, "keep-policy": "last"})),
+          profile_case(retention={"keep-daily": 14, "keep-policy": "last"}))
+    check("a renamed keep-* rule is reported: it is no rule at all",
+          any("keep-dayly" in problem for problem in
+              profile_case(retention={"keep-dayly": 14})),
+          profile_case(retention={"keep-dayly": 14}))
     check("forcing forget past its safeguards is reported",
           any("force" in problem for problem in
-              profile_case(retention={"keep-daily": 14, "keep-policy": "last",
-                                      "force": True})),
-          profile_case(retention={"keep-daily": 14, "keep-policy": "last",
-                                  "force": True}))
+              profile_case(retention={"keep-daily": 14, "force": True})),
+          profile_case(retention={"keep-daily": 14, "force": True}))
+    check("the one flag which forgets everything on an empty policy is reported",
+          any("unsafe-allow-remove-all" in problem for problem in
+              profile_case(retention={"keep-daily": 14,
+                                      "unsafe-allow-remove-all": True})),
+          profile_case(retention={"keep-daily": 14,
+                                  "unsafe-allow-remove-all": True}))
 
 
 def distinguishability_checks():
@@ -411,6 +458,102 @@ def distinguishability_checks():
     check("untagged snapshots are reported",
           any("tag" in problem for problem in profile_case(tag=[])),
           profile_case(tag=[]))
+
+
+def verified_keys_checks():
+    """The rule the review of #1747 earned: resticprofile parses an unknown key
+    into nothing, so a safeguard which the pinned engine does not have reads as
+    configured and never applies. The verified sets of the evidence file are
+    the only thing standing between a fabricated key and a green check."""
+    check("the keys of the designed profile are all verified keys",
+          profile_case() == [], profile_case())
+    document = designed_profile()
+    document["global"]["umask"] = "0077"
+    problems = smoke.profile_problems(document, PIN,
+                                      targets_of(designed_service()), EVIDENCE)
+    check("the fabricated global umask is reported, not trusted as a guard",
+          any("umask" in problem for problem in problems), problems)
+    check("a re-added keep-policy is reported wherever it appears",
+          any("keep-policy" in problem for problem in
+              profile_case(retention={"keep-daily": 14, "keep-policy": "last"})),
+          profile_case(retention={"keep-daily": 14, "keep-policy": "last"}))
+    check("a renamed failure hook is reported: its trace is never written",
+          any("run-after-failed" in problem for problem in profile_case(
+              **{"run-after-failed": ["echo failed"]})),
+          profile_case(**{"run-after-failed": ["echo failed"]}))
+    check("a PoC-style hooks list is reported",
+          any("hooks" in problem for problem in profile_case(hooks=[])),
+          profile_case(hooks=[]))
+    check("an invented backup flag is reported, not squashed away",
+          any("exclude-nonexistant" in problem for problem in profile_case(
+              **{"backup": {"exclude-if-present": ".backupignore",
+                            "exclude-nonexistant": True}})),
+          profile_case(**{"backup": {"exclude-if-present": ".backupignore",
+                                     "exclude-nonexistant": True}}))
+    check("a verified backup flag passes unreported",
+          not any("exclude-caches" in problem for problem in profile_case(
+              **{"backup": {"exclude-if-present": ".backupignore",
+                            "exclude-caches": True,
+                            "tag": ["mrmap"]}})),
+          profile_case(**{"backup": {"exclude-if-present": ".backupignore",
+                                     "exclude-caches": True,
+                                     "tag": ["mrmap"]}}))
+
+
+QUIESCE_TEXT = """
+Taking a backup is a quiesce decision
+=====================================
+
+.. code-block:: console
+
+    $ docker compose stop backend celery-worker celery-beat redis flower pgadmin
+    # the database last
+    $ docker compose stop postgis
+"""
+
+
+def runbook_checks():
+    """The quiesce recipe is the operator's only guide, so it is checked
+    against the inventory rather than against somebody's memory of it."""
+    check("the recipe as written passes",
+          smoke.runbook_problems(QUIESCE_TEXT, WRITERS) == [],
+          smoke.runbook_problems(QUIESCE_TEXT, WRITERS))
+    text = QUIESCE_TEXT.replace(" celery-beat redis flower", " celery-beat flower")
+    check("a writer the recipe never stops is reported",
+          any("redis" in problem for problem in
+              smoke.runbook_problems(text, WRITERS)),
+          smoke.runbook_problems(text, WRITERS))
+    text = QUIESCE_TEXT.replace(
+        "    $ docker compose stop backend celery-worker celery-beat redis flower pgadmin\n"
+        "    # the database last\n"
+        "    $ docker compose stop postgis\n",
+        "    $ docker compose stop postgis backend celery-worker celery-beat redis\n")
+    check("a recipe which does not quiesce the database last is reported",
+          any("postgis" in problem for problem in
+              smoke.runbook_problems(text, WRITERS)),
+          smoke.runbook_problems(text, WRITERS))
+    text = QUIESCE_TEXT + "\n    keep-policy: last\n"
+    check("the fabricated keep-policy is not allowed back in as prose",
+          any("keep-policy" in problem for problem in
+              smoke.runbook_problems(text, WRITERS)),
+          smoke.runbook_problems(text, WRITERS))
+    check("a page with no quiesce recipe at all is reported",
+          bool(smoke.runbook_problems("no recipe here\n", WRITERS)))
+    try:
+        writers = smoke.load_inventory()[3]
+    except smoke.HarnessError as error:
+        check("the inventory names its writer services", False, str(error))
+    else:
+        check("the writer services this suite answers against are the "
+              "inventory's", sorted(writers) == sorted(WRITERS), writers)
+    try:
+        text = (smoke.ROOT / smoke.RUNBOOK).read_text(encoding="utf-8")
+    except OSError as error:
+        check("the committed runbook is readable", False, str(error))
+    else:
+        problems = smoke.runbook_problems(text, WRITERS)
+        check("the committed runbook covers every writer service, postgis last",
+              not problems, "; ".join(problems))
 
 
 def secret_checks():
@@ -460,7 +603,7 @@ def path_consistency_checks():
           any("/etc/passwd" in problem for problem in problems), problems)
     problems = smoke.profile_problems(
         {"profiles": {"other": {"paths": [f"{MOUNT_PREFIX}backend-media"]}}},
-        PIN, {f"{MOUNT_PREFIX}backend-media"})
+        PIN, {f"{MOUNT_PREFIX}backend-media"}, EVIDENCE)
     check("a profile the overlay's command does not name is reported",
           any("mrmap" in problem for problem in problems), problems)
 
@@ -515,21 +658,25 @@ def real_files_checks():
               code == 2 and "PyYAML" in printed.getvalue(), printed.getvalue())
         return
     try:
-        pinned, included = smoke.load_inventory()
+        pinned, pinned_image, included, writers = smoke.load_inventory()
+        evidence = smoke.load_evidence()
         base = smoke.load_yaml(smoke.ROOT / smoke.BASE)
         overlay = smoke.load_yaml(smoke.ROOT / smoke.OVERLAY)
         profile = smoke.load_yaml(smoke.ROOT / smoke.PROFILE)
-    except smoke.HarnessError as error:
-        check("the three documents of the add-on are readable", False, str(error))
+        runbook = (smoke.ROOT / smoke.RUNBOOK).read_text(encoding="utf-8")
+    except (smoke.HarnessError, OSError) as error:
+        check("the documents of the add-on are readable", False, str(error))
         return
     service = (overlay.get("services") or {}).get("backup")
     problems = smoke.overlay_problems(overlay, base)
+    problems += smoke.pin_problems(pinned_image, evidence)
+    problems += smoke.runbook_problems(runbook, writers)
     mounts = smoke.mount_list(service) if service else []
     if service:
-        problems += smoke.service_problems(service, pinned)
+        problems += smoke.service_problems(service, pinned_image)
         problems += smoke.mount_problems(mounts, included)
         problems += smoke.profile_problems(
-            profile, pinned, targets_of(service))
+            profile, pinned, targets_of(service), evidence)
     problems += smoke.tracked_secret_problems()
     check("the committed add-on violates none of the rules", not problems,
           "; ".join(problems))
@@ -550,16 +697,22 @@ def real_files_checks():
     printed = output.getvalue()
     check("running the check over this checkout answers 0", code == 0, printed)
     if smoke.docker_available():
-        check("a docker host is asked the credential and resolution questions",
+        check("a docker host is asked every question including the probes",
               "SKIPPED" not in printed, printed)
     else:
-        check("without docker the two CLI checks are skipped out loud",
-              "SKIPPED" in printed and "docker" in printed, printed)
+        check("without docker the three CLI checks are skipped out loud",
+              "SKIPPED" in printed and "docker" in printed
+              and all(label in printed for label in
+                      ("credential bindings", "stack resolution",
+                       "container probes")),
+              printed)
 
 
 mount_parsing_checks()
 gate_checks()
 pin_checks()
+pin_consistency_checks()
+evidence_checks()
 runner_isolation_checks()
 command_checks()
 credential_checks()
@@ -567,7 +720,9 @@ mount_direction_checks()
 include_set_checks()
 schedule_checks()
 retention_checks()
+verified_keys_checks()
 distinguishability_checks()
+runbook_checks()
 secret_checks()
 path_consistency_checks()
 tracked_file_checks()

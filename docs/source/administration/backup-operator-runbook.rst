@@ -12,8 +12,10 @@ Backup operator runbook
     are resticprofile's, the snapshot engine is restic's, and the pairing
     (restic 0.19.0 on resticprofile 0.34.0) is the one the proof of concept of
     `#1746 <https://github.com/mrmap-community/mrmap/issues/1746>`_ validated
-    in :ref:`system-recovery-poc`. Nothing on this page takes a scheduled
-    backup: that run waits for the lifecycle hooks of issue #1748.
+    in :ref:`system-recovery-poc`; which restic the digest-pinned image of
+    this add-on bundles is recorded by a live run, never assumed. Nothing on
+    this page takes a scheduled backup: that run waits for the lifecycle
+    hooks of issue #1748.
 
 A runbook for the human who runs MrMap and is answerable for the restore. It
 is written as commands, not as a tool: everything below is ``docker compose``
@@ -50,10 +52,13 @@ Sources
 What the add-on is, and what it is not
 ======================================
 
-It is one container on the pinned ``resticprofile/resticprofile`` image which
-reads the stack's durable volumes **read-only** and writes snapshots to an
-encrypted repository on storage the operator owns. It runs only when you ask
-it to, and what it does when it runs is an inspection, not a backup.
+It is one container on the digest-pinned official ``creativeprojects/resticprofile``
+image — the identity of runner, version and digest is one decision, recorded
+in ``scripts/system_recovery.json`` and cited in
+``docs/source/development/evidence/backup-addon-resticprofile-1747.json`` —
+which reads the stack's durable volumes **read-only** and writes snapshots to
+an encrypted repository on storage the operator owns. It runs only when you
+ask it to, and what it does when it runs is an inspection, not a backup.
 
 Deliberately absent, each for a stated reason:
 
@@ -111,9 +116,11 @@ is the only one of the three that is disposable.
        checkout, outside any volume the stack writes to.
    * - ``MRMAP_BACKUP_TZ``
      - environment only
-     - the timezone resticprofile would evaluate schedules in; defaults to
-       ``UTC``. Irrelevant while no schedule exists, worth setting before
-       #1748.
+     - the timezone the runner's own clock reads, and the one resticprofile
+       would evaluate schedules in; the overlay defaults it to ``UTC`` on an
+       Alpine image carrying a timezone database (the Dockerfile citation and
+       the live probe of evidence ``backup-addon-resticprofile-1747.json``).
+       Irrelevant while no schedule exists, worth setting before #1748.
 
 Each of the first four is required with ``${VAR:?…}``, so a missing one
 refuses the run and names the variable instead of quietly defaulting into the
@@ -216,8 +223,11 @@ with the writers stopped, which is a short, planned, observable window:
 
 .. code-block:: console
 
-    # announce it, then stop the processes that write to the included volumes
-    $ docker compose stop backend celery-worker celery-beat flower pgadmin
+    # announce it, then stop every writer of the included volumes: all of
+    # policy.writer_services from scripts/system_recovery.json (the checker
+    # fails if one is missing here) plus the UI services that hold their
+    # state - flower and pgadmin keep connections against the stopping stack
+    $ docker compose stop backend celery-worker celery-beat redis flower pgadmin
     # the database must be the last thing still holding the volume open
     $ docker compose stop postgis
 
@@ -257,17 +267,29 @@ committed policy keeps 14 dailies, 8 weeklies, 6 monthlies and everything from
 the last 30 days, tagged ``mrmap`` so provenance is readable from the snapshot
 itself.
 
-Two safeguards are the reason this policy can be trusted with a lone
-repository, and ``backup_service_smoke.py`` refuses a profile without them:
+Two verified facts about restic's ``forget`` are the reason this policy can be
+trusted with a lone repository, and ``backup_service_smoke.py`` refuses a
+profile without them — both are cited line by line in
+``docs/source/development/evidence/backup-addon-resticprofile-1747.json``:
 
-- restic's ``forget`` refuses an empty policy and never removes the newest
-  snapshot;
-- ``keep-policy: last`` is resticprofile's explicit promise that a run of
-  ``forget`` cannot forget the last known recoverable snapshot.
+- ``forget`` refuses an empty policy: with no ``--keep-*`` rule at all it
+  aborts with "no policy was specified, no snapshots will be removed", so the
+  non-empty ``keep-*`` set is the guard that retention cannot silently forget
+  everything — and the checker fails any retention rule outside the flags
+  restic v0.19.0 actually has;
+- within a group, restic keeps the *oldest* snapshot additionally whenever a
+  keep count leaves slots unassigned, so a group cannot be thinned to nothing
+  while its keep rule still applies.
 
-``retention.force`` is the switch that overrides those safeguards, and it is
-the one thing here that can strand a deployment, so the check reports it as a
-violation. Never set it to make a red run go green.
+There is deliberately no ``keep-policy`` cited here: resticprofile 0.34.0 has
+no such key, retention is restic's own per-group ``--keep-*`` policy, and a
+key the engine does not have guards nothing.
+
+``retention.force`` — and restic's ``unsafe-allow-remove-all``, the one
+spelling under which even an empty policy removes snapshots — override those
+safeguards, so the check reports either as a violation. These are the only
+things here that can strand a deployment. Never set either to make a red run
+go green.
 
 Preview before you trust any change to the policy — this is the command that
 answers "what *would* disappear" without touching anything:
@@ -349,18 +371,26 @@ Offline, on any checkout, with no docker and no network:
     $ bash scripts/check_repo_tooling.sh
 
 The first answers whether the committed add-on still keeps each promise — its
-profile gate, the pinned image, the read-only include set against the
-inventory, the three separate operator locations, the required credential
-bindings, the absence of any schedule, the retention guards. The second
-reproduces every one of those failures against a synthetic configuration, so
-the rule is tested rather than stated. Both print the docker-dependent checks
-as skipped on a host without docker, which is the honest smaller count rather
-than a green nobody measured. On a docker host the same checks additionally
-ask Compose two questions in a throw-away project: unset operator variables
-must make ``docker compose config`` refuse the run and name the variable, and
-set variables must let it resolve.
+profile gate, the digest-pinned image agreeing with the inventory and the
+evidence file, every profile key inside the verified sets of
+``docs/source/development/evidence/backup-addon-resticprofile-1747.json``
+(resticprofile swallows unknown keys silently, so this is the only gate), the
+read-only include set against the inventory, the three separate operator
+locations, the required credential bindings, the absence of any schedule, the
+retention guards, and the runbook's quiesce recipe stopping every writer
+service the inventory names with postgis last. The second reproduces every
+one of those failures against a synthetic configuration, so the rule is tested
+rather than stated. Both print the docker-dependent checks as skipped on a
+host without docker, which is the honest smaller count rather than a green
+nobody measured. On a docker host the same checks additionally ask Compose
+two questions in a throw-away project — unset operator variables must make
+``docker compose config`` refuse the run and name the variable, set variables
+must let it resolve — and ask the pinned image three more: which restic it
+bundles (against the 0.19.0 pairing of the #1746 matrix), whether its
+timezone database is really present, and whether resticprofile itself parses
+the shipped profile.
 
-A change to the include set or to a pinned version goes through
+A change to the include set or to a pinned version or image goes through
 ``scripts/system_recovery.json``, never through the overlay or this page.
 
 Related

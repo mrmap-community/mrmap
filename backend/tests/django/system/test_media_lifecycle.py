@@ -1229,6 +1229,11 @@ class CommandTests(StorageTestCase):
         if historical is not None:
             historical.objects.filter(
                 **{CatalogueService._meta.pk.attname: MRMAP_CSW_PK}).delete()
+        # the re-run seed is not the CSW alone: any historical row whose owner
+        # the shard's migration sweeps committed elsewhere names a file the
+        # discovery history source counts as a candidate, so take the whole
+        # namespace residue the way DiscoveryTests already does for its counts
+        _drop_seeded_orphan_residue()
         PendingMediaDeletion.objects.all().delete()
 
     def test_default_preview_is_read_only(self):

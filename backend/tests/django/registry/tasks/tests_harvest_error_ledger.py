@@ -16,10 +16,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from django.contrib import admin
 from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 
-from registry.admin.harvest import WRONG_DATESTAMP_FORMAT
+from registry.admin.harvest import (WRONG_DATESTAMP_FORMAT,
+                                    TemporaryMdMetadataFileAdmin)
 from registry.enums.harvesting import HarvestingPhaseEnum as Phase
 from registry.enums.harvesting import LogLevelEnum
 from registry.mappers.factory import MDMetadataXmlMapper
@@ -131,3 +133,32 @@ class FetchTotalRecordsLedgerTest(ErrorLedgerHarness, TestCase):
         self.assertEqual(logged, 'ValueError: no count from the catalogue')
         self.assertNotIn('Traceback', logged)
         self.assertNotIn('File "', logged)
+
+
+class AdminErrorColumnTest(ErrorLedgerHarness, TestCase):
+    """The error column of the admin classifies the ledger by the message of
+    the exception - the text the fix keeps while it drops the traceback."""
+
+    def column(self):
+        return TemporaryMdMetadataFileAdmin(TemporaryMdMetadataFile, admin.site)
+
+    def test_error_column_reads_wrong_datestamp_from_the_ledger(self):
+        run = self.new_run()
+        file = self.stored_file(run)
+        file.import_error = (
+            "ValueError: time data 'not-a-date' does not match format "
+            "'%Y-%m-%dT%H:%M:%SZ'")
+
+        self.assertEqual(
+            self.column().error(file), 'wrong datestamp format',
+            'the column still names the classification the traceback text '
+            'used to carry for this error')
+
+    def test_error_column_leaves_an_unknown_answer_unclassified(self):
+        """the branch which passes an error the three known messages do not
+        name - nothing classifies it, as before the ledger rewrite"""
+        run = self.new_run()
+        file = self.stored_file(run)
+        file.import_error = "ValueError: unparsable document"
+
+        self.assertIsNone(self.column().error(file))

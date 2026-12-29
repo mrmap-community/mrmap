@@ -1145,6 +1145,12 @@ class CommandTests(StorageTestCase):
     and the library's refusal arrives as a ``CommandError``.
     """
 
+    def setUp(self):
+        super().setUp()
+        # every tally this class reads is a full-table tally, so the strangers
+        # a re-run data migration leaves on the shard go before the test
+        self._drop_rows_seeded_elsewhere()
+
     def _patched_config(self, **overrides):
         """Let the command build its bounds from the test's config."""
         patcher = mock.patch(
@@ -1173,11 +1179,35 @@ class CommandTests(StorageTestCase):
         drive ``migrate`` backwards and forwards, which re-runs ``0002_data``
         and commits a fresh Mr. Map CSW whose backup file was named against
         the persistent media root (see the note in
-        tests_keyword_migrations about the seeded catalogue). The scan of the
-        missing report reads every row of the table, so its tally is this
-        test's rows only once the stranger is gone.
+        tests_keyword_migrations about the seeded catalogue). Those committed
+        rows are the only ones this class can see — its own rows never
+        outlive the test — while every tally the command reports reads the
+        whole table. A reversal after the re-run drops the base row and keeps
+        the historical one, and a historical row without its owner is exactly
+        what discovery reports as a history orphan, so both go here; the
+        history goes last, as deleting a base row appends one final historical
+        row for it. The test's own rollback gives the rows back afterwards.
         """
         CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
+        historical = inventory._history_model_of(CatalogueService)
+        # 0002_data names the backup after the row itself; no document this
+        # suite creates is named that way, so such a name is always a stranger
+        replayed = set()
+        # the owner's own id column, which on the history model sits beside
+        # its separate history_id primary key — as the inventory reads it
+        pk_attr = CatalogueService._meta.pk.attname
+        for rows in (CatalogueService.objects.all(),
+                     historical.objects.exclude(xml_backup_file="")):
+            for pk, name in rows.values_list(pk_attr, "xml_backup_file"):
+                if name == f"xml_documents/{pk}/{pk}_capabilities.xml":
+                    replayed.add(name)
+        if replayed:
+            # the history goes last: deleting a base row appends one final
+            # historical row for it, which the same names catch
+            CatalogueService.objects.filter(
+                xml_backup_file__in=replayed).delete()
+            historical.objects.filter(
+                xml_backup_file__in=replayed).delete()
         PendingMediaDeletion.objects.all().delete()
 
     def test_default_preview_is_read_only(self):
@@ -1205,7 +1235,6 @@ class CommandTests(StorageTestCase):
         # findings are rows, so the text has to name the file the storage
         # lacks — a counter alone would hide which document is broken
         self._patched_config()
-        self._drop_rows_seeded_elsewhere()
         contact = MetadataContact.objects.create(name="command text")
         gone = "xml_documents/1/never-stored.xml"
         create_record(contact, "gone", gone)
@@ -1232,10 +1261,6 @@ class CommandTests(StorageTestCase):
         # the file was written this second: only the minimum age is relaxed,
         # the same bound the library's own discovery tests relax.
         self._patched_config(min_age=timedelta(0))
-        # discover() tallies the newly registered intents, so the committed
-        # stranger of the shard's migration classes would register as a second
-        # orphan through its history-seeded backup file — see the helper
-        self._drop_rows_seeded_elsewhere()
         save("xml_documents/9/loose.xml")
         payload = self._json("discover", "--execute")
         self.assertEqual(payload["subcommand"], "discover")

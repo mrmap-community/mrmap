@@ -34,7 +34,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from system.models import CeleryTaskAttempt, PendingMediaDeletion
-from system.retention_policies import get_policy
+from system.retention_policies import get_policy, policy_ids
 from system.retention_selection import RetentionSelectionError
 from system.tasks import run_retention_policies
 from tests.django.system.test_retention_cleanup import (OLD, raising_selector,
@@ -72,7 +72,8 @@ class PoliciesListingTests(TestCase):
         self.assertIsNone(document["bytes"])
         self.assertTrue(document["bytes_reason"])
         by_id = {entry["id"]: entry for entry in document["policies"]}
-        self.assertEqual(set(by_id), {ATTEMPTS, LOGS})
+        # the expected set is the registry's own, never a list restated here
+        self.assertEqual(set(by_id), set(policy_ids()))
         entry = by_id[ATTEMPTS]
         self.assertFalse(entry["enabled"])
         self.assertFalse(entry["effective"])
@@ -158,8 +159,9 @@ class CleanupPreviewTests(TestCase):
         document = json.loads(out)
         self.assertEqual(status, 0)
         self.assertEqual(document["mode"], "preview")
+        # --all means exactly what the registry declares, nothing restated here
         self.assertEqual({entry["policy"] for entry in document["policies"]},
-                         {ATTEMPTS, LOGS})
+                         set(policy_ids()))
         self.assertEqual(document["rows_deleted"], 0)
 
     def test_a_preview_of_a_disabled_policy_answers_with_the_registrys_reason(self):

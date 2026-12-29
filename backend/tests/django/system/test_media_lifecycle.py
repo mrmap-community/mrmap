@@ -671,6 +671,9 @@ class DiscoveryTests(StorageTestCase):
     A real MEDIA_ROOT nevertheless: the history-residue fixture writes its
     rows through ``DatasetMetadataRecord``, whose document field touches the
     storage on create.
+
+    The exact counts below hold against the shard's shared database, which
+    the migrations fill with seeded data the same way.
     """
 
     def setUp(self):

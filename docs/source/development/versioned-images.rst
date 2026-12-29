@@ -311,6 +311,14 @@ packages installed by their Dockerfiles. Both Dockerfiles run
 so vendor fixes can reach the deployed images. ``apk update`` alone only
 refreshes the package index; it does not upgrade installed packages.
 
+The frontend production stage names its busybox set in its own upgrade
+request before the blanket one: ``busybox-binsh`` and ``ssl_client`` depend
+on busybox at its exact revision, so the three packages only resolve when
+they are upgraded together (#2350, the same rule
+``docker/flower/Dockerfile`` records for its patch). The ``vuln-expires``
+marker above the request retires it once the pinned nginx base ships the
+fixed set.
+
 The two candidate builds in ``release-images.yml`` use the native
 ``pull: true`` and ``no-cache: true`` inputs of Docker Build-Push-Action.
 The former refreshes the base images, the latter ensures the OS upgrade
@@ -370,8 +378,10 @@ that makes a digest a release rather than a venv.
 The Alpine package regression checks require ``apk upgrade --no-cache``
 before the first ``apk add`` in the relevant stages and in both final stages.
 They also require ``pull: true`` and ``no-cache: true`` in the actual inputs
-of both release build steps. Removing any of these requirements fails the
-suite; actual package versions still require a fresh build and scan.
+of both release build steps, and that the frontend production stage names the
+busybox trio in its upgrade request under a ``vuln-expires`` marker (#2350).
+Removing any of these requirements fails the suite; actual package versions
+still require a fresh build and scan.
 
 The registry-facing rules need no registry: the fake answers ``imagetools inspect``
 and ``create`` from a state file, so re-publishing identical content reports the

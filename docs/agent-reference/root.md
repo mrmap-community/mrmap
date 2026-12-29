@@ -689,7 +689,28 @@ documents:
 - Scope backend lint runs to the files you touched (`../.venv/bin/flake8 <paths>` from
   `backend/`) during development. CI also checks migrations and translations; see
   `backend/AGENTS.md`.
-- Squashing the migration history to initial migrations was evaluated and rejected: the 35
-  migration files are light and a cold targeted test run costs 18-20 s, with or without `--keepdb`.
-  Raise the squash again when a cold targeted run exceeds ~60 s or the migration file count passes
-  ~100.
+- Squashing the migration history to initial migrations was evaluated and rejected at 35 migration
+  files, when a cold targeted test run cost 18-20 s with or without `--keepdb`. The triggers were
+  written to be decided by measurement, so they were measured: #1849 measures a cold targeted run
+  at 2 m 11.9 s of which 1 m 15 s is Django walking the chain, and the chain of the checked-out
+  `develop` holds 104 numbered files on 2026-12-29 (`accounts` 15, `notify` 10, `registry` 72,
+  `system` 7) where #1849 itself states 98. Read the two separately: the timing trigger is passed
+  by #1849's measurement, the ~100-file trigger only by the 104 of the tree and not by the 98 of
+  the issue.
+- Meeting the trigger authorises the question, not the change. Section 5 of
+  `docs/architecture/decisions/ADR-0002-semantic-versioning-and-release-baseline-policy.md`
+  (Accepted) states that the migration history is never squashed, and a rebuilt chain deletes the
+  protected #1180 nodes `notify/0002` .. `notify/0006` - among them the marker
+  `notify/0006_remove_backgroundprocess_threads` - so `scripts/release_gates.py upgrade` fails on
+  those deletions. Before any chain is rebuilt, a maintainer supersedes that rule and an operator
+  re-records `oldest_supported_baseline`, `marker_migration` and `protected_nodes` of
+  `scripts/release_upgrade_baseline.json`; #1800 owns the verification of the oldest supported
+  baseline. While the file is re-recorded it is read from the graph, not from #1180 alone: the
+  `dependencies` of `registry` parent on `notify/0005`, `notify/0009` **and** `notify/0010`, and
+  only the first is listed today.
+- The evidence that a rebuild lost nothing is not available on a plain host:
+  `makemigrations --check --dry-run` does not start without GDAL/GEOS (`backend/MrMap/settings.py`
+  resolves the libraries from `/usr/lib`), and the object inventory and the row-by-row comparison
+  of the old and the rebuilt schema need PostgreSQL. Both run in the Docker stack of "Common
+  commands"; `python3 scripts/migration_graph_smoke.py` still answers one leaf per app and is the
+  host-side half of the check.

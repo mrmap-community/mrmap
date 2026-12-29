@@ -877,6 +877,32 @@ def alpine_package_checks() -> None:
                       "apk add", bool(events) and events[0][2] == "upgrade",
                       f"{[(kind, lineno) for lineno, _, kind in events]}")
 
+    # #2350: the `stable-frontend` lane of the monitoring kept finding the
+    # busybox set of the nginx base vulnerable while the Alpine repositories
+    # carried the fixes. The blanket upgrade is the general rule of #1958; the
+    # named request is what makes this patch a testable contract:
+    # busybox-binsh and ssl_client depend on busybox at its exact revision, so
+    # only a request naming the trio together resolves (the rule
+    # docker/flower/Dockerfile states for its own patch).
+    frontend_upgrade = next(
+        (text for stage, head, text, _ in dockerfile_instructions(NGINX_DOCKERFILE)
+         if stage == "production-image" and head == "RUN" and APK_UPGRADE.search(text)),
+        "")
+    named = set()
+    for match in re.finditer(r"\bapk\s+upgrade\s+--no-cache((?:\s+[\w.\-]+)+)",
+                             frontend_upgrade):
+        named.update(match.group(1).split())
+    for package in ("busybox", "busybox-binsh", "ssl_client"):
+        check(f"the frontend apk upgrade names {package}", package in named,
+              f"the trio must move together, {frontend_upgrade}")
+    check("the frontend production stage keeps the blanket upgrade of #1958",
+          re.search(r"\bapk\s+upgrade\s+--no-cache\b(?! [\w.\-])",
+                    frontend_upgrade) is not None,
+          frontend_upgrade)
+    check("the frontend busybox patch carries its retirement marker",
+          "vuln-expires" in read(NGINX_DOCKERFILE),
+          "the named request must be dropped once the base ships the fixed set")
+
     # Inspect the actual inputs of each release build-push step.
     for job in ("build-backend", "build-frontend"):
         block = workflow_steps.job_block(read(WORKFLOW), job)

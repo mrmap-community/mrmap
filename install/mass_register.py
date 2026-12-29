@@ -1,10 +1,10 @@
 # usage: python mass_register.py MyWmsList.txt
+# TLS certificate validation is always on. For an https deployment with a
+# private CA, point the requests-standard REQUESTS_CA_BUNDLE environment
+# variable at the CA bundle file before running this script.
 import sys
 
 import requests
-from requests.packages.urllib3.exceptions import InsecureRequestWarning
-
-requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
 
 host = "http://127.0.0.1:8000"
 # generate a token on the web interface and insert it here
@@ -39,10 +39,10 @@ data = {
 for url in lines:
     data['uri'] = url
     r = requests.post(host+'/api/service/', data=data,
-                      headers={'Authorization': 'Token '+token}, verify=False)
+                      headers={'Authorization': 'Token '+token})
     print(r.status_code)
     if r.status_code >= 400:
         pass
         # print(r.text)
-    #req = session.post(host+"/service/add", data={'REQUEST': 'GetCapabilities' ,'SERVICE': 'WMS','page': 2, 'is_form_update': False, 'ogc_request': 'GetCapabilities', 'ogc_service': 'wms','ogc_version': '1.1.1','registering_with_group': 1,'registering_for_other_organization': '','uri': url}, verify=False)
+    #req = session.post(host+"/service/add", data={'REQUEST': 'GetCapabilities' ,'SERVICE': 'WMS','page': 2, 'is_form_update': False, 'ogc_request': 'GetCapabilities', 'ogc_service': 'wms','ogc_version': '1.1.1','registering_with_group': 1,'registering_for_other_organization': '','uri': url})
     print("registering: " + url)

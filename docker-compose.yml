@@ -141,7 +141,18 @@ services:
   # Done
 
   redis:
-    image: library/redis:8.12.2-alpine
+    # Derivative of library/redis:8.12.2-alpine: docker/redis/Dockerfile
+    # upgrades the busybox set of the pinned base - busybox, busybox-binsh and
+    # ssl_client, three open findings each (#2248, #2249, #2250), which move
+    # only together because the latter two are pinned to busybox's exact
+    # version - while upstream republishes the release tag only with a base
+    # move of its own. Like grafana this is "build from a checkout"; the
+    # deployment builds it, and the daily monitoring scans the same build as
+    # its develop-wrapper-redis target. The image tag below carries the same
+    # version as the Dockerfile's FROM.
+    build:
+      context: ./docker/redis
+    image: mrmap-redis:8.12.2-alpine-w1
     restart: unless-stopped
     # #1618: the eviction policy comes from docker/redis/redis.conf (see there
     # for why volatile-lru is the policy which cannot drop broker keys); the
@@ -782,10 +793,11 @@ services:
       - mrmap-internal
 
   pgadmin:
-    # Derivative of dpage/pgadmin4:9.20: docker/pgadmin/Dockerfile rebuilds
-    # the base's krb5-libs apk package, whose 1.22.2-r1 carries the open HIGH
-    # CVE class the daily monitoring reports and which no upstream pgAdmin
-    # release ships fixed yet. Like postgis this is "build from a checkout";
+    # Derivative of dpage/pgadmin4:9.20: docker/pgadmin/Dockerfile rebuilds the
+    # base's vulnerable apk packages - krb5-libs plus the Alpine userland of
+    # busybox, busybox-binsh, shadow, sqlite-libs and ssl_client - which the
+    # daily monitoring reports and which no upstream pgAdmin release ships
+    # fixed yet. Like postgis this is "build from a checkout";
     # the deployment builds it, and the daily monitoring scans the same build
     # as its develop-wrapper-pgadmin target. The image tag below carries the
     # same version as the Dockerfile's FROM.

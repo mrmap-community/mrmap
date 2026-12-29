@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Offline checks for the pgAdmin derivative image (#2225, #2352).
+"""Offline checks for the pgAdmin derivative image (#2225, #2351, #2352).
 
-`docker/pgadmin/Dockerfile` rebuilds the vulnerable apk packages of the base
-image - krb5-libs (#2285) and the Alpine userland of #2112, #2230, #2231,
-#2232 and #2233 - and docker-compose.yml runs it as a wrapper service (both
+`docker/pgadmin/Dockerfile` rebuilds apk packages of the base image - krb5-libs
+(#2225, #2285) and the Alpine userland of busybox, busybox-binsh, libcrypto3,
+libssl3, shadow, sqlite-libs and ssl_client (#2351 consolidating #2223,
+#2224, #2226, #2227, #2228 and #2229, and the earlier #2112, #2230, #2231,
+#2232 and #2233) - and docker-compose.yml runs it as a wrapper service (both
 `build:` and `image:`), which is what moves the service from the daily
 monitoring's pull lane to its `develop-wrapper-pgadmin` build lane. This suite
 pins that contract so a future edit cannot silently drop a patch, desynchronise
@@ -23,11 +25,12 @@ COMPOSE = ROOT / "docker-compose.yml"
 DOCKERFILE = ROOT / "docker" / "pgadmin" / "Dockerfile"
 
 # The apk packages the daily monitoring reports against dpage/pgadmin4:9.20;
-# the derivative must upgrade exactly these and nothing else. busybox-binsh and
-# ssl_client pin busybox at its exact version, so dropping any of the three
-# would leave the other two on the vulnerable build.
-PATCHED_PACKAGES = ("busybox", "busybox-binsh", "krb5-libs", "shadow",
-                    "sqlite-libs", "ssl_client")
+# the derivative must upgrade exactly these and nothing else. Each is
+# installed at a version the Alpine repository has already fixed, and within a
+# group they pin each other at the exact version: busybox-binsh and ssl_client
+# depend on busybox, libssl3 on libcrypto3.
+PATCHED_PACKAGES = ("busybox", "busybox-binsh", "krb5-libs", "libcrypto3",
+                    "libssl3", "shadow", "sqlite-libs", "ssl_client")
 
 RESULTS = []
 

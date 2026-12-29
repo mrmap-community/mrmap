@@ -421,6 +421,20 @@ its entrypoint, so the patch already builds as root and declaring a ``USER``
 would freeze a runtime identity upstream does not ship (the entrypoint's
 step-down requires starting as uid 0).
 
+``docker/docker-api/Dockerfile`` is the fifth derivative: it upgrades the
+busybox package set of ``haproxy:3.5-alpine``. The monitoring reported one
+open CVE for each of ``busybox``, ``busybox-binsh`` and ``ssl_client``
+(#2245, #2246, #2247) - three issues, one wrapper, because the three are one
+source package's installables and the latter two pin ``busybox`` at its exact
+version, so patching them separately cannot work and patching one of them
+alone leaves a version-pinned tree behind (the flower lesson above). Alpine
+ships the fixes in later -r builds of the same 1.38.0 series while HAProxy
+rebuilds its image only for a HAProxy release, so ``apk upgrade --no-cache``
+of the named set is again the smallest fix and the ``vuln-expires`` marker
+retires the wrapper once upstream ships the fixed image.
+``scripts/test_haproxy_wrapper.py`` pins the contract between the Compose
+service and these patches offline.
+
 Renovate maintains only the base side of a derivative: its dockerfile manager
 bumps the Dockerfile ``FROM``, while the Compose ``image:
 mrmap-<service>:<version>-w<N>`` tag names a local build no registry

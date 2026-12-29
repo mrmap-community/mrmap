@@ -379,8 +379,12 @@ class BodyPurgeTests(LoggedExchangeMixin, TestCase):
 
     def test_a_row_whose_body_was_taken_still_deletes_without_the_file(self):
         # the executor of #1499 bulk-deletes rows; the model delete of a row
-        # whose body was purged must not stumble over the absent file
-        request, _response, _analysis = self.logged_exchange(body=b"<x/>")
+        # whose body was purged must not stumble over the absent file. The
+        # response is left out: a request whose response still stands is held
+        # by its PROTECT, so the drained exchange is the only state a request
+        # deletion really meets — the same one the request selection deletes.
+        request, _response, _analysis = self.logged_exchange(
+            body=b"<x/>", response=False)
         WebMapServiceHttpRequestLog.purge_expired_bodies()
 
         request.delete()

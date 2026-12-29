@@ -71,6 +71,30 @@ CIDR ranges which the backend may connect to when it fetches a URL somebody else
 
 CIDR ranges which are refused even though the default or ``MRMAP_FETCH_ALLOW_NETWORKS`` would allow them, separated by ``;`` and/or ``,`` and passed to the same services. A deny entry always wins, which is how a single host inside a granted network stays unreachable -- on a cloud host the link-local instance metadata address ``169.254.169.254/32`` is worth denying this way. See the same document.
 
+DCAT-AP.de publication (#1898)
+------------------------------
+
+The variables below configure the DCAT-AP.de graph the registry publishes over
+the DCAT endpoints (see ``docs/source/development/dcat-ap-de-mapping.rst`` for
+the term mapping they govern). They are read from ``registry/settings.py``.
+
+``MRMAP_DCAT_BASE_URL``
+***********************
+
+The public origin of this deployment which every resource IRI of the DCAT graph -- the catalogue, the datasets, the catalogue records, the licenses and the organization nodes -- derives from. It defaults to ``EXTERNAL_BASE_URL``, which already names the origin the platform is served under; set it when the DCAT identifiers should survive a change of that name. Like ``EXTERNAL_BASE_URL`` it may be given with or without a scheme; without one the deployment's ``EXTERNAL_SCHEME`` completes it. A deployment which sets neither refuses to build the graph with a configuration error: stable semantic identifiers are never invented. Leave it unset only when the deployment publishes no DCAT at all.
+
+``MRMAP_DCAT_CATALOG_IDENTIFIER``
+*********************************
+
+The ``dcterms:identifier`` of the ``dcat:Catalog`` node. Defaults to the host of the base URL, which is the stable name the deployment is served under; set it when the catalogue needs an identifier of its own, for example the one assigned by a harvesting catalogue.
+
+``MRMAP_DCAT_PUBLISHER_ORGANIZATION``
+*************************************
+
+The name of the ``Organization`` which operates the catalogue and answers as ``dcterms:publisher`` of the ``dcat:Catalog``. The registry holds no platform owner of its own, so the deployment names one: without this variable the catalogue is published with a missing-publisher diagnostic instead of a guessed publisher, and a name the registry does not hold stops the build with a configuration error.
+
+The EU Vocabularies authority URIs the language and frequency code lists crosswalk to are constants of ``registry/settings.py`` (``MRMAP_DCAT_LANGUAGE_AUTHORITY``, ``MRMAP_DCAT_FREQUENCY_AUTHORITY``) and deliberately not environment variables: they are fixed by the profile and a deployment which redirected them would leave the profile rather than configure itself.
+
 HTTP hardening of a deployment (#1473)
 --------------------------------------
 

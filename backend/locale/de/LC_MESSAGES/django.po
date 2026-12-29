@@ -6674,3 +6674,190 @@ msgstr ""
 #~ "Kartendienst-Kontexts; sie übersteht Umbenennungen, Neuzuweisungen "
 #~ "und erneute Exporte, wird für erstellte Einträge einmalig "
 #~ "erzeugt und für importierte unverändert beibehalten."
+
+
+#: registry/ows_lib/atom.py:163
+msgid "the feed refused to be fetched at its own address: a redirect is not followed"
+msgstr "der Feed hat den Abruf an seiner eigenen Adresse verweigert: einer Weiterleitung wird nicht gefolgt"
+
+#: registry/ows_lib/atom.py:168
+msgid "the feed denied the request"
+msgstr "der Feed hat die Anfrage abgelehnt"
+
+#: registry/ows_lib/atom.py:172
+#, python-format
+msgid "the feed answered http %(status)s"
+msgstr "der Feed hat HTTP %(status)s geantwortet"
+
+#: registry/ows_lib/atom.py:180
+#, python-format
+msgid "the feed could not be fetched (%(failure)s)"
+msgstr "der Feed konnte nicht geladen werden (%(failure)s)"
+
+#: registry/ows_lib/atom.py:219
+#, python-format
+msgid "the feed exceeds the %(limit)s byte limit of one import"
+msgstr "der Feed überschreitet die Byte-Grenze eines Imports von %(limit)s"
+
+#: registry/ows_lib/atom.py:224
+msgid "the feed exceeded the time limit of one fetch"
+msgstr "der Feed hat das Zeitlimit eines Abrufs überschritten"
+
+#: registry/ows_lib/atom.py:314
+msgid "blank href"
+msgstr "leerer href"
+
+#: registry/ows_lib/atom.py:320
+#, python-format
+msgid "scheme %(scheme)s is not fetched"
+msgstr "das Schema %(scheme)s wird nicht geladen"
+
+#: registry/ows_lib/atom.py:323
+msgid "url without a host"
+msgstr "die URL hat keinen Host"
+
+#: registry/ows_lib/atom.py:325
+msgid "url carries credentials"
+msgstr "die URL trägt Anmeldedaten"
+
+#: registry/ows_lib/atom.py:327
+msgid "malformed url"
+msgstr "fehlerhaft gebildete URL"
+
+#: registry/ows_lib/atom.py:403
+msgid "not a usable lat/lon pair sequence"
+msgstr "keine verwertbare Folge von Paaren aus Breiten- und Längengrad"
+
+#: registry/ows_lib/atom.py:404
+msgid "not a usable lat/lon box"
+msgstr "kein verwertbares Rechteck aus Breiten- und Längengrad"
+
+#: registry/ows_lib/atom.py:406
+msgid "not a usable lat/lon pair"
+msgstr "kein verwertbares Paar aus Breiten- und Längengrad"
+
+#, python-format
+#: registry/ows_lib/atom.py:437
+msgid "%(element)s discarded: %(reason)s"
+msgstr "%(element)s verworfen: %(reason)s"
+
+#: registry/ows_lib/atom.py:439
+msgid "carries no value"
+msgstr "trägt keinen Wert"
+
+#, python-format
+#: registry/ows_lib/atom.py:444
+msgid "%(element)s discarded: georss:%(used)s already answers the geometry of the entry"
+msgstr "%(element)s verworfen: georss:%(used)s beantwortet die Geometrie des Eintrags bereits"
+
+#, python-format
+#: registry/ows_lib/atom.py:462
+msgid "%(element)s is no supported GeoRSS geometry: the feature stays without geometry"
+msgstr "%(element)s ist keine unterstützte GeoRSS-Geometrie: das Feature bleibt ohne Geometrie"
+
+#: registry/ows_lib/atom.py:530
+msgid "bbox is not a usable lat/lon box"
+msgstr "bbox ist kein verwertbares Rechteck aus Breiten- und Längengrad"
+
+#: registry/ows_lib/atom.py:621
+msgid "the feed exceeded the time limit of one parse"
+msgstr "der Feed hat das Zeitlimit eines Parsevorgangs überschritten"
+
+#, python-format
+#: registry/ows_lib/atom.py:627
+msgid "the feed is not a well-formed XML document (%(error)s)"
+msgstr "der Feed ist kein wohlgeformtes XML-Dokument (%(error)s)"
+
+#: registry/ows_lib/atom.py:631
+msgid "the feed holds no root element"
+msgstr "der Feed hält kein Wurzelelement"
+
+#: registry/ows_lib/atom.py:663
+msgid "the document is not an Atom feed"
+msgstr "das Dokument ist kein Atom-Feed"
+
+#, python-format
+#: registry/ows_lib/atom.py:670
+msgid "the feed nests deeper than %(levels)s levels"
+msgstr "der Feed ist tiefer als %(levels)s Ebenen verschachtelt"
+
+#: registry/ows_lib/atom.py:861
+msgid "the entry declares no title"
+msgstr "der Eintrag deklariert keinen Titel"
+
+#: registry/ows_lib/atom.py:874
+msgid "no usable reference"
+msgstr "keine verwertbare Referenz"
+
+#: registry/ows_lib/atom.py:1068
+msgid "the feed url must be an http(s) url with a host and without credentials"
+msgstr "die Feed-URL muss eine http(s)-URL mit Host und ohne Anmeldedaten sein"
+
+#, python-format
+#: registry/ows_lib/atom.py:1092
+msgid "the address answered %(content_type)s, which is not a feed"
+msgstr "die Adresse hat %(content_type)s geantwortet, was kein Feed ist"
+
+#: registry/ows_lib/atom.py:1095
+msgid "no content type"
+msgstr "kein Content-Typ"
+
+#: registry/views/ows_import.py:50
+msgid "The http(s) address of the ATOM feed; no credentials, no redirect targets and no other schemes are fetched."
+msgstr "Die http(s)-Adresse des Atom-Feeds; es werden keine Anmeldedaten, keine Weiterleitungsziele und keine anderen Schemata geladen."
+
+#: registry/views/ows_import.py:59
+msgid "The transient OWS Context document in the export shape of the map context."
+msgstr "Das vorläufige OWS-Context-Dokument in der Exportform des MapContext."
+
+#: registry/views/ows_import.py:63
+msgid "The summary of the feed with its declared references."
+msgstr "Die Übersicht des Feeds mit seinen deklarierten Referenzen."
+
+#: registry/views/ows_import.py:66
+msgid "The bounded summary of the section parts of the feed."
+msgstr "Die begrenzte Übersicht der Abschnittsteile des Feeds."
+
+#: registry/views/ows_import.py:70
+msgid "The entries which could not be referenced honestly, with their reasons."
+msgstr "Die Einträge, die nicht redlich referenziert werden konnten, samt ihren Gründen."
+
+#: registry/views/ows_import.py:75
+msgid "What was refused within an answered entry."
+msgstr "Was innerhalb eines beantworteten Eintrags abgelehnt wurde."
+
+#: registry/views/ows_import.py:78
+msgid "Whether entries were left out by the bound of one import."
+msgstr "Ob Einträge durch die Grenze eines Imports ausgelassen wurden."
+
+#: registry/views/ows_import.py:83
+msgid "The posted url is no fetchable address."
+msgstr "Die gesendete URL ist keine ladbare Adresse."
+
+#: registry/views/ows_import.py:86
+msgid "The feed denied the request."
+msgstr "Der Feed hat die Anfrage abgelehnt."
+
+#: registry/views/ows_import.py:89
+msgid "The feed exceeds the byte limit of one import."
+msgstr "Der Feed überschreitet die Byte-Grenze eines Imports."
+
+#: registry/views/ows_import.py:93
+msgid "The address answered no Atom content type."
+msgstr "Die Adresse hat nicht mit einem Atom-Content-Typ geantwortet."
+
+#: registry/views/ows_import.py:96
+msgid "The response is no well-formed Atom feed."
+msgstr "Die Antwort ist kein wohlgeformter Atom-Feed."
+
+#: registry/views/ows_import.py:99
+msgid "The feed was unreachable, redirected or answered an error."
+msgstr "Der Feed war nicht erreichbar, hat weitergeleitet oder einen Fehler geantwortet."
+
+#: registry/views/ows_import.py:103
+msgid "The feed exceeded the time limit of one import."
+msgstr "Der Feed hat das Zeitlimit eines Imports überschritten."
+
+#: registry/views/ows_import.py:224
+msgid "a non empty string member \"url\" is required"
+msgstr "ein nicht leerer Textwert als Member \"url\" ist erforderlich"

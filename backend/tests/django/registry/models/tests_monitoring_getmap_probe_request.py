@@ -25,6 +25,7 @@ from django.test import SimpleTestCase
 from registry.models.metadata import MimeType, ReferenceSystem
 from registry.models.monitoring import GetMapProbe, _valid_lat_lon_bbox
 from registry.ows_lib.wms.wms import WebMapServiceClient
+from tests.django.model_isolation import register_model, unregister_model
 
 
 class _ScopedLayers:
@@ -77,12 +78,11 @@ class ConfigurableGetMapProbe(GetMapProbe):
         self.layers = _ScopedLayers(*layers)
 
 
-# only the class body is needed here, never a row of a table: keeping the
-# subclass in the registry's app registry would leak its definition as a
-# pending CreateModel into every migration autodetector run, e.g. the drift
-# checks of tests/django/test_migration_detection.py
-del ConfigurableGetMapProbe._meta.apps.all_models["registry"][
-    ConfigurableGetMapProbe._meta.model_name]
+# defining the class already registered it in the global app registry, where a
+# model which is missing from the migration graph haunts the autodetector as a
+# pending CreateModel for the whole test run; the test classes which build
+# probes of it register it again while they run
+unregister_model(ConfigurableGetMapProbe)
 
 
 def _client(version="1.3.0", formats=("image/png", "image/jpeg"),
@@ -145,6 +145,16 @@ class _UnreadableExtent:
 
 class GetMapProbeRequestTest(SimpleTestCase):
     """What the probe actually asks the service for."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        register_model(ConfigurableGetMapProbe)
+
+    @classmethod
+    def tearDownClass(cls):
+        unregister_model(ConfigurableGetMapProbe)
+        super().tearDownClass()
 
     #: the configured extent of the probes under test
     CONFIGURED = _rectangle(4.0, 1.0, 6.0, 3.0)
@@ -414,6 +424,16 @@ class RequestedCrsFallbackTest(SimpleTestCase):
     which advertised more than one system was never exercised by the request
     tests, which all let the client see exactly one at a time.
     """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        register_model(ConfigurableGetMapProbe)
+
+    @classmethod
+    def tearDownClass(cls):
+        unregister_model(ConfigurableGetMapProbe)
+        super().tearDownClass()
 
     def _probe(self, **fields):
         return ConfigurableGetMapProbe(

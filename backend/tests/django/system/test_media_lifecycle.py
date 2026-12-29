@@ -1188,6 +1188,17 @@ class CommandTests(StorageTestCase):
     and the library's refusal arrives as a ``CommandError``.
     """
 
+    def setUp(self):
+        super().setUp()
+        # every tally this class reads is a full-table tally, so the strangers
+        # a re-run data migration leaves on the shard go before the test
+        self._drop_rows_seeded_elsewhere()
+        # the base-row sweeps above cannot see the owner-less history rows
+        # those sweeps leave behind, and discovery counts exactly those as
+        # history-source candidates — the same sweep DiscoveryTests performs
+        # to keep its own exact counts true
+        _drop_seeded_orphan_residue()
+
     def _patched_config(self, **overrides):
         """Let the command build its bounds from the test's config."""
         patcher = mock.patch(
@@ -1216,19 +1227,48 @@ class CommandTests(StorageTestCase):
         drive ``migrate`` backwards and forwards, which re-runs ``0002_data``
         and commits a fresh Mr. Map CSW whose backup file was named against
         the persistent media root (see the note in
-        tests_keyword_migrations about the seeded catalogue). The scan of the
-        missing report reads every row of the table, so its tally is this
-        test's rows only once the stranger is gone.
+        tests_keyword_migrations about the seeded catalogue). Those committed
+        rows are the only ones this class can see — its own rows never
+        outlive the test — while every tally the command reports reads the
+        whole table. A reversal after the re-run drops the base row and keeps
+        the historical one, and a historical row without its owner is exactly
+        what discovery reports as a history orphan, so both go here; the
+        history goes last, as deleting a base row appends one final historical
+        row for it. The test's own rollback gives the rows back afterwards.
         """
         CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
+        historical = inventory._history_model_of(CatalogueService)
+        # 0002_data names the backup after the row itself; no document this
+        # suite creates is named that way, so such a name is always a stranger
+        replayed = set()
+        # the owner's own id column, which on the history model sits beside
+        # its separate history_id primary key — as the inventory reads it
+        pk_attr = CatalogueService._meta.pk.attname
+        strangers = [CatalogueService.objects.all()]
+        if historical is not None:
+            strangers.append(historical.objects.exclude(xml_backup_file=""))
+        for rows in strangers:
+            for pk, name in rows.values_list(pk_attr, "xml_backup_file"):
+                if name == f"xml_documents/{pk}/{pk}_capabilities.xml":
+                    replayed.add(name)
+        if replayed:
+            # the history goes last: deleting a base row appends one final
+            # historical row for it, which the same names catch
+            CatalogueService.objects.filter(
+                xml_backup_file__in=replayed).delete()
         # the deletion leaves the history rows the migration wrote behind,
         # and the discovery rule of history_orphan_names reads exactly those
         # as orphan evidence — without this the seeded backup file would
-        # register as a second candidate alongside this test's orphan
-        historical = inventory._history_model_of(CatalogueService)
+        # register as a second candidate alongside this test's orphan. The
+        # seeded row goes by its pk rather than by its name: a re-run which
+        # found the backup already on the storage was handed a suffixed name
+        # the rule above misses, while the orphan rule still reads the row
         if historical is not None:
+            if replayed:
+                historical.objects.filter(
+                    xml_backup_file__in=replayed).delete()
             historical.objects.filter(
-                **{CatalogueService._meta.pk.attname: MRMAP_CSW_PK}).delete()
+                **{pk_attr: MRMAP_CSW_PK}).delete()
         PendingMediaDeletion.objects.all().delete()
 
     def test_default_preview_is_read_only(self):
@@ -1256,7 +1296,6 @@ class CommandTests(StorageTestCase):
         # findings are rows, so the text has to name the file the storage
         # lacks — a counter alone would hide which document is broken
         self._patched_config()
-        self._drop_rows_seeded_elsewhere()
         contact = MetadataContact.objects.create(name="command text")
         gone = "xml_documents/1/never-stored.xml"
         create_record(contact, "gone", gone)

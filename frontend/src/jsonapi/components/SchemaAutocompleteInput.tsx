@@ -178,7 +178,20 @@ const SchemaAutocompleteInput = ({
   );
 
   const search = useCallback((searchText: string) => {
-    setFilter((prev) => ({ ...prev, search: searchText }));
+    setFilter((prev) => {
+      if (searchText === "") {
+        // an empty search term requests the same choices as the default
+        // filter; dropping the key keeps the query stable so react-admin's
+        // debounced reset after clearing the input does not drop cached
+        // choices and blank the open popup
+        if (prev.search === undefined) {
+          return prev;
+        }
+        const { search: _search, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, search: searchText };
+    });
   }, []);
 
   // FUTURE: check if the resource has create endpoint; if so, we add an create component here

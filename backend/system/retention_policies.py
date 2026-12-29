@@ -465,7 +465,7 @@ def assert_enablable(policy):
 #: which could delete names the selection method of that model — so a policy
 #: without a domain owner for its guards cannot be added.
 #:
-#: Both shipped entries are **preview-only**: #1499 establishes the machinery,
+#: Every shipped entry is **preview-only**: #1499 establishes the machinery,
 #: the domain issues (#1502 – #1506) own the policies of their own datasets, and
 #: #1508 migrates the housekeeping which already exists. What is registered here
 #: is one dataset of this app's own telemetry plus one whose decision #1498
@@ -540,6 +540,237 @@ RETENTION_POLICIES = (
         notes="the age is #1497's provisional 30 d and the cap bounds one "
               "run's log, which a chatty catalogue can make longer than the "
               "retention window is worth",
+    ),
+    # the security proxy log trio of #1506: one policy family per level of
+    # the chain analysis -> response -> request, one concrete model per
+    # service type. The registry order is the deletion order — an analysis
+    # is a leaf, a response holds its analysis and a request holds its
+    # response under PROTECT — and the guards of each family's selection
+    # method hold the child side too, so every one of these is safe while it
+    # is the ONLY one enabled. All six ship disabled behind the audit and
+    # privacy decision of #1506; the raw payload TTL they respect is owned by
+    # the body purge, not by them, and their guards keep that promise true
+    # whatever age an operator narrows one of them to.
+    RetentionPolicy(
+        id="security_proxy_wms_analyzed_responses",
+        dataset_id="security_proxy_wms_analyzed_response",
+        app_label="registry", model_name="WebMapServiceAnalyzedResponseLog",
+        time_field="response__request__timestamp",
+        scope_field=None,
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=90,
+        max_per_scope=None,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.AnalyzedResponseLog:the analyzed row is the leaf of "
+            "the proxy log chain — nothing references it, so this policy "
+            "alone never deletes against a PROTECT and the registry fires "
+            "it first",
+            "registry.HttpResponseLog.retention_hold:the counts belong to "
+            "their response, and an audit hold on that response holds them "
+            "with it",
+            "registry.HttpRequestLog.retention_hold:an audit hold on the "
+            "request holds the whole exchange, counts included",
+        ),
+        ordering_notes="ordered by the timestamp of the request behind the "
+                       "response — the moment the exchange happened, over "
+                       "two joins — and by pk; the analyzed row carries no "
+                       "timestamp of its own",
+        decision_gate="the audit and privacy decision #1506 reserves: how "
+                      "long the traces of a proxied exchange may stand is a "
+                      "compliance question, and the issue ships the trio "
+                      "preview-only until the operator's audit decides it",
+        notes="the age is #1506's provisional 90 d; the raw content under "
+              "such a row went earlier under the body purge, so what ages "
+              "out here is the count of an exchange whose payload was "
+              "already gone",
+    ),
+    RetentionPolicy(
+        id="security_proxy_wfs_analyzed_responses",
+        dataset_id="security_proxy_wfs_analyzed_response",
+        app_label="registry", model_name="WebFeatureServiceAnalyzedResponseLog",
+        time_field="response__request__timestamp",
+        scope_field=None,
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=90,
+        max_per_scope=None,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.AnalyzedResponseLog:the analyzed row is the leaf of "
+            "the proxy log chain, so this policy alone never deletes "
+            "against a PROTECT and the registry fires it first",
+            "registry.HttpResponseLog.retention_hold:the counts belong to "
+            "their response, and an audit hold on that response holds them "
+            "with it",
+            "registry.HttpRequestLog.retention_hold:an audit hold on the "
+            "request holds the whole exchange, counts included",
+        ),
+        ordering_notes="ordered by the timestamp of the request behind the "
+                       "response — the moment the exchange happened, over "
+                       "two joins — and by pk; the analyzed row carries no "
+                       "timestamp of its own",
+        decision_gate="the audit and privacy decision #1506 reserves: how "
+                      "long the traces of a proxied exchange may stand is a "
+                      "compliance question, and the issue ships the trio "
+                      "preview-only until the operator's audit decides it",
+        notes="the age is #1506's provisional 90 d; the WFS analysis counts "
+              "feature types and shares the chain and the holds of its WMS "
+              "sibling",
+    ),
+    RetentionPolicy(
+        id="security_proxy_wms_responses",
+        dataset_id="security_proxy_wms_response",
+        app_label="registry", model_name="WebMapServiceHttpResponseLog",
+        time_field="request__timestamp",
+        scope_field=None,
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=90,
+        max_per_scope=None,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.WebMapServiceAnalyzedResponseLog.response:the "
+            "analyzed row is the PROTECTed child of the response, so the "
+            "selection holds every response whose analysis still stands "
+            "and the child always leaves first",
+            "registry/tasks/security.py:async_analyze_log is one plain "
+            "message per response with no attempt ledger (#1330), so a "
+            "young response still waited an analysis for is live work and "
+            "held; past the window a response is judged by what its "
+            "analysis left",
+            "registry.HttpResponseLog.content:a content still inside its "
+            "own raw TTL keeps its row, because the row policy takes the "
+            "file with the row through the ledger of #1501 and the raw TTL "
+            "is the shorter promise",
+            "registry.HttpResponseLog.retention_hold:an audit hold names "
+            "the response, its request and their bodies",
+        ),
+        ordering_notes="ordered by the timestamp of its request, which is "
+                       "the moment the exchange happened, and by pk; the "
+                       "response row carries no timestamp of its own and "
+                       "the join is one row per row",
+        decision_gate="the audit and privacy decision #1506 reserves: how "
+                      "long the traces of a proxied exchange may stand is a "
+                      "compliance question, and the issue ships the trio "
+                      "preview-only until the operator's audit decides it",
+        notes="the age is #1506's provisional 90 d, always the longer of the "
+              "two promises: the raw content TTL (7 d by default) is kept by "
+              "the body purge and enforced by the guards even when an "
+              "operator narrows this age below it",
+    ),
+    RetentionPolicy(
+        id="security_proxy_wfs_responses",
+        dataset_id="security_proxy_wfs_response",
+        app_label="registry", model_name="WebFeatureServiceHttpResponseLog",
+        time_field="request__timestamp",
+        scope_field=None,
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=90,
+        max_per_scope=None,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.WebFeatureServiceAnalyzedResponseLog.response:the "
+            "analyzed row is the PROTECTed child of the response, so the "
+            "selection holds every response whose analysis still stands "
+            "and the child always leaves first",
+            "registry/tasks/security.py:async_analyze_log is one plain "
+            "message per response with no attempt ledger (#1330), so a "
+            "young response still waited an analysis for is live work and "
+            "held; past the window a response is judged by what its "
+            "analysis left",
+            "registry.HttpResponseLog.content:a content still inside its "
+            "own raw TTL keeps its row, because the row policy takes the "
+            "file with the row through the ledger of #1501 and the raw TTL "
+            "is the shorter promise",
+            "registry.HttpResponseLog.retention_hold:an audit hold names "
+            "the response, its request and their bodies",
+        ),
+        ordering_notes="ordered by the timestamp of its request, which is "
+                       "the moment the exchange happened, and by pk; the "
+                       "response row carries no timestamp of its own and "
+                       "the join is one row per row",
+        decision_gate="the audit and privacy decision #1506 reserves: how "
+                      "long the traces of a proxied exchange may stand is a "
+                      "compliance question, and the issue ships the trio "
+                      "preview-only until the operator's audit decides it",
+        notes="the age is #1506's provisional 90 d, always the longer of the "
+              "two promises: the raw content TTL (7 d by default) is kept by "
+              "the body purge and enforced by the guards even when an "
+              "operator narrows this age below it",
+    ),
+    RetentionPolicy(
+        id="security_proxy_wms_requests",
+        dataset_id="security_proxy_wms_request",
+        app_label="registry", model_name="WebMapServiceHttpRequestLog",
+        time_field="timestamp",
+        scope_field=None,
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=90,
+        max_per_scope=None,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.WebMapServiceHttpResponseLog.request:the response is "
+            "the PROTECTed child of the request, so the selection holds "
+            "every request whose response still stands and the child "
+            "always leaves first — enabling this policy alone simply "
+            "deletes nothing until the response policy has drained above it",
+            "registry.HttpRequestLog.body:a body still inside its own raw "
+            "TTL keeps its row, because the row policy takes the file with "
+            "the row through the ledger of #1501 and the raw TTL is the "
+            "shorter promise",
+            "registry.HttpRequestLog.retention_hold:an audit hold names "
+            "the request, its response and their bodies",
+        ),
+        ordering_notes="ordered by the request's own timestamp, written when "
+                       "the proxy answered, and by pk",
+        decision_gate="the audit and privacy decision #1506 reserves: how "
+                      "long the traces of a proxied exchange may stand is a "
+                      "compliance question, and the issue ships the trio "
+                      "preview-only until the operator's audit decides it",
+        notes="the age is #1506's provisional 90 d, always the longer of the "
+              "two promises: the raw body TTL (7 d by default) is kept by "
+              "the body purge and enforced by the guards even when an "
+              "operator narrows this age below it",
+    ),
+    RetentionPolicy(
+        id="security_proxy_wfs_requests",
+        dataset_id="security_proxy_wfs_request",
+        app_label="registry", model_name="WebFeatureServiceHttpRequestLog",
+        time_field="timestamp",
+        scope_field=None,
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=90,
+        max_per_scope=None,
+        protected_min=10,
+        protected_dependencies=(
+            "registry.WebFeatureServiceHttpResponseLog.request:the "
+            "response is the PROTECTed child of the request, so the "
+            "selection holds every request whose response still stands and "
+            "the child always leaves first — enabling this policy alone "
+            "simply deletes nothing until the response policy has drained "
+            "above it",
+            "registry.HttpRequestLog.body:a body still inside its own raw "
+            "TTL keeps its row, because the row policy takes the file with "
+            "the row through the ledger of #1501 and the raw TTL is the "
+            "shorter promise",
+            "registry.HttpRequestLog.retention_hold:an audit hold names "
+            "the request, its response and their bodies",
+        ),
+        ordering_notes="ordered by the request's own timestamp, written when "
+                       "the proxy answered, and by pk",
+        decision_gate="the audit and privacy decision #1506 reserves: how "
+                      "long the traces of a proxied exchange may stand is a "
+                      "compliance question, and the issue ships the trio "
+                      "preview-only until the operator's audit decides it",
+        notes="the age is #1506's provisional 90 d, always the longer of the "
+              "two promises: the raw body TTL (7 d by default) is kept by "
+              "the body purge and enforced by the guards even when an "
+              "operator narrows this age below it",
     ),
 )
 

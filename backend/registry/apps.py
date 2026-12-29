@@ -42,6 +42,11 @@ HARVEST_TEMP_FILE_CLEANUP_TASK_NAME = (
 STALE_UPDATE_JOB_SWEEP_TASK_NAME = (
     "sweep stale unfinished service-update jobs")
 
+#: the name the sweep of the proxy log bodies whose raw retention has passed
+#: has in the schedule of beat; the tests look the row up by it
+PROXY_LOG_BODY_PURGE_TASK_NAME = (
+    "delete expired security proxy log bodies")
+
 
 def create_choice_model_entries(sender, **kwargs):
     """Automatisch alle ChoiceModel-Subklassen erkennen und nur fehlende CHOICES eintragen."""
@@ -333,6 +338,41 @@ def create_stale_update_job_sweep_task(sender, **kwargs):
     )
 
 
+def create_proxy_log_body_purge_task(sender, **kwargs):
+    """Creates the periodic task which takes the expired proxy log bodies back.
+
+    The security proxy stores the raw request body and, for a service whose
+    setting asks for it, the raw response content of every proxied exchange
+    (#1153). The rows outlive the raw payload TTL of #1506 only because this
+    sweep clears the files under it while the rows stay with their expired
+    stamp — nothing but the sweep does, so without the row the files would
+    stand until a policy took the rows or an operator cleared the storage.
+    Beat reads its schedule out of the database, so the sweep needs a row of
+    ``PeriodicTask`` like the other housekeeping does. Keyed by its name: a
+    deployment which re-scheduled the row over the api keeps what it chose.
+    """
+    from django_celery_beat.models import CrontabSchedule, PeriodicTask
+
+    # at thirty-five past the hour: a housekeeping sweep, out of the way of
+    # the five minute metadata import, the hourly dump sweep at five past,
+    # the hourly probe artifact sweep at twenty past, the hourly harvest
+    # cleanup at twenty to and the hourly update sweep at fifty past. Asked
+    # by its whole shape and not by the minute alone, for the reason #1273
+    # states at the probe artifact sweep
+    schedule, _ = CrontabSchedule.objects.get_or_create(
+        minute="35", hour="*", day_of_week="*",
+        day_of_month="*", month_of_year="*")
+
+    PeriodicTask.objects.get_or_create(
+        name=PROXY_LOG_BODY_PURGE_TASK_NAME,
+        defaults={
+            "crontab": schedule,
+            "task": ("registry.tasks.security."
+                     "delete_expired_proxy_log_bodies"),
+        }
+    )
+
+
 def find_orphan_metadata_objects(sender, **kwargs):
     import logging
     logger = logging.getLogger(__name__)
@@ -384,6 +424,10 @@ class RegistryConfig(AppConfig):
         )
         post_migrate.connect(
             create_stale_update_job_sweep_task,
+            sender=self
+        )
+        post_migrate.connect(
+            create_proxy_log_body_purge_task,
             sender=self
         )
         post_migrate.connect(

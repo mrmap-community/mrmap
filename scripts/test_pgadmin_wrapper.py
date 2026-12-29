@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Offline checks for the pgAdmin derivative image (#2225, #2351).
+"""Offline checks for the pgAdmin derivative image (#2225, #2351, #2352).
 
 `docker/pgadmin/Dockerfile` rebuilds apk packages of the base image - krb5-libs
-(#2225) and the six Alpine userland packages of #2351 - and docker-compose.yml
-runs it as a wrapper service (both `build:` and `image:`), which is what moves
-the service from the daily monitoring's pull lane to its
-`develop-wrapper-pgadmin` build lane. This suite pins that contract so a
-future edit cannot silently drop a patch, desynchronise the two pins, ship a
-root-default image, or declare a wrapper whose Dockerfile does not exist.
+(#2225, #2285) and the Alpine userland of busybox, busybox-binsh, libcrypto3,
+libssl3, shadow, sqlite-libs and ssl_client (#2351 consolidating #2223,
+#2224, #2226, #2227, #2228 and #2229, and the earlier #2112, #2230, #2231,
+#2232 and #2233) - and docker-compose.yml runs it as a wrapper service (both
+`build:` and `image:`), which is what moves the service from the daily
+monitoring's pull lane to its `develop-wrapper-pgadmin` build lane. This suite
+pins that contract so a future edit cannot silently drop a patch, desynchronise
+the two pins, ship a root-default image, or declare a wrapper whose Dockerfile
+does not exist.
 
 Run from the repository root: `python3 scripts/test_pgadmin_wrapper.py`.
 Needs no network and no docker. Exit 0 when every check passed, 1 otherwise.
@@ -21,12 +24,13 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "docker-compose.yml"
 DOCKERFILE = ROOT / "docker" / "pgadmin" / "Dockerfile"
 
-# The base-image apk packages #2351 consolidates for this image. Each is
+# The apk packages the daily monitoring reports against dpage/pgadmin4:9.20;
+# the derivative must upgrade exactly these and nothing else. Each is
 # installed at a version the Alpine repository has already fixed, and within a
 # group they pin each other at the exact version: busybox-binsh and ssl_client
 # depend on busybox, libssl3 on libcrypto3.
-ALPINE_PATCH_PACKAGES = ("busybox", "busybox-binsh", "libcrypto3",
-                         "libssl3", "sqlite-libs", "ssl_client")
+PATCHED_PACKAGES = ("busybox", "busybox-binsh", "krb5-libs", "libcrypto3",
+                    "libssl3", "shadow", "sqlite-libs", "ssl_client")
 
 RESULTS = []
 
@@ -87,18 +91,7 @@ def test_compose_declares_pgadmin_as_a_wrapper():
           image)
 
 
-def apk_upgrade_runs(dockerfile):
-    """[(offset, [package, ...])] of every apk-upgrade RUN instruction."""
-    runs = []
-    for match in re.finditer(r"^RUN\s+apk\s+upgrade\b[^\n]*$", dockerfile, re.M):
-        tokens = match.group(0).split()
-        packages = [token for token in tokens[tokens.index("upgrade") + 1:]
-                    if not token.startswith("--")]
-        runs.append((match.start(), packages))
-    return runs
-
-
-def test_dockerfile_carries_the_krb5_libs_patch():
+def test_dockerfile_carries_the_apk_patches():
     check("docker/pgadmin/Dockerfile exists", DOCKERFILE.is_file())
     if not DOCKERFILE.is_file():
         return
@@ -107,8 +100,17 @@ def test_dockerfile_carries_the_krb5_libs_patch():
     check("it has exactly one FROM of a pinned dpage/pgadmin4",
           len(froms) == 1 and froms[0].startswith("dpage/pgadmin4:")
           and "latest" not in froms[0], repr(froms))
-    apk = re.search(r"^RUN apk upgrade --no-cache krb5-libs$", dockerfile, re.M)
-    check("it rebuilds exactly the krb5-libs package", apk is not None)
+    # One RUN patches every reported package, so all six classes move together
+    # and no package can be patched in a layer the monitoring does not reach.
+    apks = list(re.finditer(
+        r"^RUN\s+apk\s+upgrade\s+--no-cache\s+(\S[^\n]*)$", dockerfile, re.M))
+    check("it patches the apk packages in exactly one apk upgrade RUN",
+          len(apks) == 1, f"{len(apks)} apk upgrade RUNs")
+    patched = sorted({pkg for m in apks for pkg in m.group(1).split()})
+    apk = apks[0] if len(apks) == 1 else None
+    expected = sorted(PATCHED_PACKAGES)
+    check(f"it rebuilds exactly the reported packages {expected}",
+          patched == expected, f"patched {patched}")
     if apk:
         check("the apk upgrade runs as root (the base defaults to USER 5050)",
               "USER root" in dockerfile[:apk.start()])
@@ -122,55 +124,29 @@ def test_dockerfile_carries_the_krb5_libs_patch():
           bool(users) and users[-1][1] not in ("root", "0"),
           repr([user for _, user in users]))
     if apk and users:
-        check("privileges are dropped again after the root krb5-libs patch "
+        check("privileges are dropped again after the root apk patch "
               "(the final USER is non-root and follows the apk RUN)",
               users[-1][0] > apk.start()
               and users[-1][1] not in ("root", "0"),
               f"last USER {users[-1][1]!r} at {users[-1][0]} vs apk RUN at "
               f"{apk.start()}")
     check("a vuln-expires marker promises retirement once upstream ships "
-          "the fixed package", "vuln-expires:" in dockerfile)
-
-
-def test_dockerfile_patches_the_base_alpine_userland():
-    """#2351: the six Alpine packages of the base are patched in this image.
-
-    One apk transaction for all of them is part of the contract, not a style
-    choice: the packages pin each other at the exact version, so a per-package
-    upgrade leaves the old version of a pair installed next to the new one.
-    """
-    if not DOCKERFILE.is_file():
-        check("docker/pgadmin/Dockerfile exists", False)
-        return
-    dockerfile = DOCKERFILE.read_text()
-    runs = apk_upgrade_runs(dockerfile)
-    patched = [packages for _, packages in runs]
-    for package in ALPINE_PATCH_PACKAGES:
-        check(f"{package} of the base image is apk-upgraded (#2351)",
-              any(package in packages for packages in patched), repr(patched))
-    check("all six move in ONE apk transaction, so no package holds the old "
-          "version of its exact-version pair back",
-          any(sorted(packages) == sorted(ALPINE_PATCH_PACKAGES)
-              for packages in patched), repr(patched))
-
-    # Every patch retires on its own: without a vuln-expires marker a patched
-    # package is a permanent fork of the base with no way back, and every one
-    # of them needs root while the committed image config must not.
-    users = [(m.start(), m.group(1))
-             for m in re.finditer(r"^USER (\S+)$", dockerfile, re.M)]
-    for offset, packages in runs:
-        label = " ".join(packages)
-        window = "\n".join(dockerfile[:offset].splitlines()[-12:])
-        check(f"the apk upgrade of {label} carries a vuln-expires marker",
-              "vuln-expires:" in window, f"RUN apk upgrade {label}")
-        check(f"the apk upgrade of {label} runs as root and before the final "
-              "privilege drop",
-              bool(users)
-              and any(user == "root" for position, user in users
-                      if position < offset)
-              and users[-1][0] > offset
-              and users[-1][1] not in ("root", "0"),
-              repr([user for _, user in users]))
+          "the fixed packages", "vuln-expires:" in dockerfile)
+    if apk:
+        # The retire-every-patch rule: without a marker right above the RUN the
+        # patch would be a permanent fork of the base with no way back.
+        lines = dockerfile.splitlines()
+        run_line = dockerfile[:apk.start()].count("\n")
+        window = "\n".join(lines[max(0, run_line - 12):run_line + 1])
+        check("the apk upgrade carries a vuln-expires marker above it",
+              "vuln-expires" in window, apk.group(0))
+    # Every patched package must state why it is patched, so a later reader -
+    # and the ledger issue that closes on this build - can trace it.
+    comments = "\n".join(line for line in dockerfile.splitlines()
+                         if line.lstrip().startswith("#"))
+    for package in PATCHED_PACKAGES:
+        check(f"the {package} patch is documented in the comments",
+              package in comments)
 
 
 def test_base_pin_and_wrapper_tag_stay_in_lockstep():
@@ -219,8 +195,7 @@ def test_every_wrapper_builds_from_an_existing_dockerfile():
 
 def main():
     test_compose_declares_pgadmin_as_a_wrapper()
-    test_dockerfile_carries_the_krb5_libs_patch()
-    test_dockerfile_patches_the_base_alpine_userland()
+    test_dockerfile_carries_the_apk_patches()
     test_base_pin_and_wrapper_tag_stay_in_lockstep()
     test_every_wrapper_builds_from_an_existing_dockerfile()
 

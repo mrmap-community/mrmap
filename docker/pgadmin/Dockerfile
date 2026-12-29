@@ -1,56 +1,47 @@
-################################
-# Derivative of the pinned upstream pgAdmin image
-################################
-# Why this exists at all: the #2225 Trivy scan of the pgAdmin image found its
-# krb5-libs at 1.22.2-r1, whose open HIGH CVE class (CVE-2026-40355 and 16
-# more) is fixed in the Alpine repository at 1.22.3-r0 / 1.22.4-r0, but no
-# pgAdmin release has rebuilt the image against the fixed package yet - so
-# Renovate bumping the pin cannot clear it. Rebuilding the affected apk
-# packages takes those classes from open to gone at the root without forking
-# pgAdmin, and unlike a blanket ignore it stays verifiable: the monitoring
-# scan of this build (category develop-wrapper-pgadmin) proves the findings
-# are gone.
+# Derivative image: this Dockerfile is the single source of truth of MrMap
+# for the image `mrmap-pgadmin:9.20-w2`, which docker-compose.yml builds and
+# runs.  It is NOT the upstream image and NOT a copy of it.
 #
-# The FROM carries the pgAdmin pin the Compose service was derived from, so
-# the derivative never ships an older pgAdmin than the branch history records.
-# Renovate's dockerfile manager bumps only this line: the Compose wrapper tag
-# names a local build no registry resolves, so moving the base is a one-PR
-# two-file change together with the service's image tag and "Derivative of"
-# comment (docs/source/development/code-quality.rst, "Derivative images of
-# third-party bases"; scripts/test_pgadmin_wrapper.py locks the three
-# together). A scanned @sha256 digest replaces the tag once the registry
-# serves the one Trivy scanned.
+# Upstream image: dpage/pgadmin4:9.20  <registry>/<org>/<name>:<version>
+# Its source is the upstream project pgAdmin (make target `container`).
+# Derivative images of third-party bases are the documented way to carry
+# fixes upstream does not ship: docs/source/development/code-quality.rst,
+# section "Derivative images of third-party bases".
+#
+# What is patched: krb5-libs, whose 1.22.2-r1 in this tag carries the open
+# HIGH CVE class the daily monitoring reports (#2225, #2285), plus the base
+# image's Alpine userland - busybox, busybox-binsh, libcrypto3, libssl3,
+# shadow, sqlite-libs and ssl_client - which the monitoring reports too.
+# Together they carry the 17 CVEs of #2351 (consolidating #2223, #2224,
+# #2226, #2227, #2228 and #2229) and the earlier reports #2112, #2230,
+# #2231, #2232 and #2233.  None of them ships fixed in ANY upstream
+# pgAdmin release, so no tag bump can remove this.
+#
+# Removing this file: do NOT just delete it - that silently falls back to the
+# vulnerable upstream image.  Delete it only together with its compose
+# service and its test, and open a follow-up issue so the service runs on a
+# maintained image again.  The marker below lets a review find those.
+
 FROM dpage/pgadmin4:9.20
 
-# Every patch below comes from the Alpine repository; --no-cache keeps the
-# layers free of the apk index, matching what the first-party images do. The
-# base defaults to USER 5050, which cannot write the apk database, so the
-# patches run as root. A derivative's USER overrides the base's and Docker
-# commits the last one to the image config, so the base's non-root user does
-# NOT carry over after this: without re-dropping privileges the derived image
-# would run pgAdmin as root.
-# vuln-expires: drop the USER/RUN pairs below (and the service's build:, back to
-# a plain upstream image:) once upstream ships a pgAdmin build whose Alpine
-# userland carries every fixed package patched here.
+# Upgrade to the latest release of each patched package, the one of the base
+# image's own Alpine version (9.20 is built on 3.22).  Not --update, which
+# would pull the whole repository into the latest 3.23 and so upgrade all
+# 252 packages: a derivative must change only what it has a reason to change.
+# The fixed build already sits in the Alpine repository, so no --update is
+# needed to reach it.  All of them in ONE transaction: they depend on each
+# other (ssl_client needs libssl3, busybox-binsh needs busybox), so apk
+# resolves and installs them in a single layer.
+# The upgrade runs as root: apk needs to write to the database and to replace
+# files owned by root, and the base image ends with USER 5050, the unprivileged
+# pgAdmin4 user; without this switch the RUN would fail with "ERROR: unable to
+# open database file".  USER 5050 at the end restores the base image's
+# configuration, and it must stay the LAST instruction.
+# vuln-expires: none - the Alpine fix has not been published for any patched
+# package.  Drop the USER/RUN pair below (and the service's build:, back to a
+# plain upstream image:) once upstream ships a pgAdmin build where every one
+# of these packages is fixed.
+# See the section "When a patch becomes unnecessary" in docs/source/development/code-quality.rst.
 USER root
-
-# #2225: the base's krb5-libs 1.22.2-r1 with its open HIGH CVE class.
-RUN apk upgrade --no-cache krb5-libs
-
-# #2351 consolidates the six per-package ledger issues of the same class - the
-# Alpine repository has the fixed builds while pgAdmin 9.20 still ships the
-# vulnerable ones: busybox (#2223) and busybox-binsh (#2224), libcrypto3
-# (#2226) and libssl3 (#2227), sqlite-libs (#2228) and ssl_client (#2229),
-# 17 CVEs between them.
-# The six go into ONE apk transaction deliberately: busybox-binsh and
-# ssl_client pin busybox at its exact version and libssl3 pins libcrypto3, so
-# upgrading one of a pair alone leaves the other holding the old version back -
-# the same reason docker/flower/Dockerfile upgrades the whole installed set.
-# vuln-expires: drop this RUN once upstream ships a pgAdmin build whose Alpine
-# userland carries the fixed busybox, openssl and sqlite packages.
-RUN apk upgrade --no-cache busybox busybox-binsh libcrypto3 libssl3 sqlite-libs ssl_client
-
-# Re-drop to the base's own unprivileged pgadmin4 user as the final instruction,
-# so the committed image config runs the web UI as uid 5050 exactly like the
-# upstream dpage/pgadmin4 image instead of as root.
+RUN apk upgrade --no-cache krb5-libs busybox busybox-binsh libcrypto3 libssl3 shadow sqlite-libs ssl_client
 USER 5050

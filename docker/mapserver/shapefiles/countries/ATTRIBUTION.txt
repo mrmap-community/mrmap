@@ -1,0 +1,29 @@
+Provenance and license of the shapefiles in this directory
+===========================================================
+
+Dataset
+    Natural Earth - Admin 0 - Countries, 110m scale
+Source
+    https://www.naturalearthdata.com/downloads/110m-cultural-vectors/110m-admin-0-countries/
+Version
+    5.1.1 - the same answer as ne_110m_admin_0_countries.VERSION.txt
+License
+    Public Domain. Natural Earth data is released to the public domain, so the
+    files may be redistributed and used without restriction; crediting
+    "Made with Natural Earth" (naturalearthdata.com) is welcome and is done
+    here instead of by a redistributed vendor document.
+Files
+    ne_110m_admin_0_countries.shp / .shx / .dbf / .prj / .cpg - the ESRI
+    shapefile set read by docker/mapserver/mapfiles/wfs_test_data.map through
+    SHAPEPATH "/etc/mapserver/shapefiles/countries".
+    ne_110m_admin_0_countries.VERSION.txt - the vendor's version marker.
+
+Note on the removed vendor document
+-----------------------------------
+
+This directory used to ship ``ne_110m_admin_0_countries.README.html``, the
+download page of naturalearthdata.com as delivered inside the vendor's zip
+archive. It was never read by MapServer, referenced by a map file or served by
+any deployment, and it executed the vendor website: it loaded JavaScript from
+third-party hosts over plain HTTP. It was removed for #2027; this plain-text
+note keeps the provenance and licensing answer the archive brought with it.

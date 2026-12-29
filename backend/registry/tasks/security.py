@@ -1,4 +1,11 @@
 from celery import shared_task
+from django.conf import settings
+from logging import Logger
+from MrMap import celery_queues
+
+from extras.tasks import SingletonTask
+
+logger: Logger = settings.ROOT_LOGGER
 
 
 @shared_task(name="async_analyze_log")
@@ -50,3 +57,33 @@ def async_analyze_log(http_response_log_id, response_log_model, **kwargs):
 
     analyzed_response_log.save()
     return True
+
+
+@shared_task(queue=celery_queues.DB_ROUTINES, bind=True, base=SingletonTask)
+def delete_expired_proxy_log_bodies(self, *args, **kwargs):
+    """Takes the logged proxy bodies whose raw retention has passed back.
+
+    Runs as a singleton on the ``db-routines`` queue like the other
+    housekeeping: two sweeps over the same files have nothing to add to each
+    other. Only the raw payloads leave — the request and response rows stay
+    with their expired stamp, so the proxy log keeps answering what was
+    proxied by whom and when while the body is answered as gone from its
+    retention moment on (#1506). The deletion goes through the ledger of
+    #1501, which is what keeps a name another row still names from being
+    taken; a sweep interrupted mid-page is simply found again by the next
+    fire.
+    """
+    from registry.models.security import (
+        WebFeatureServiceHttpRequestLog, WebFeatureServiceHttpResponseLog,
+        WebMapServiceHttpRequestLog, WebMapServiceHttpResponseLog)
+
+    purged = {}
+    for model in (WebMapServiceHttpRequestLog, WebMapServiceHttpResponseLog,
+                  WebFeatureServiceHttpRequestLog,
+                  WebFeatureServiceHttpResponseLog):
+        purged[model.__name__] = model.purge_expired_bodies()
+    total = sum(purged.values())
+    logger.info(
+        "Security proxy log bodies: %s bodies purged (%s).",
+        total, ", ".join(f"{name} {count}" for name, count in purged.items()))
+    return {"purged": purged, "total": total}

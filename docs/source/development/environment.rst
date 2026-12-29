@@ -511,6 +511,17 @@ The ceilings of one look (defaults 5 000 and 50 000): entries per namespace stor
 The timing of the ledger (defaults 600 and 300 seconds). A ``processing`` claim older than the lease belongs to a fire which died, and is re-queued; a refused delete is retried no sooner than the backoff after its last attempt, so a broken storage is not hammered. See :ref:`media-lifecycle`.
 
 
+``MRMAP_SECURITY_PROXY_WMS_BODY_RETENTION_DAYS`` and ``MRMAP_SECURITY_PROXY_WFS_BODY_RETENTION_DAYS``
+*****************************************************************************************************
+
+How many days the logged raw request body or response content of the security proxy may stand before the hourly purge ``registry.tasks.security.delete_expired_proxy_log_bodies`` takes the file back while the log row stays with its expired stamp (#1506). The two service types are configured apart because a WFS response is XML of a GetFeature and a WMS response is the image an analysis counts, so the two piles grow on different scales. The raw payload TTL is the *shorter* of the two promises of the issue: the age at which the retention policies may take the rows out lives on past it, and the guards of those selections keep that ordering true whatever is set here, so a row whose file is still inside this window is never taken by a row policy. A row which an operator put under ``retention_hold`` keeps its file for as long as the hold stands.
+
+``MRMAP_SECURITY_PROXY_ANALYSIS_HOLD_SECONDS``
+**********************************************
+
+The window in which a logged proxy response may still be waited an analysis for (default 3600). ``async_analyze_log`` is one plain message per response with no attempt ledger of its own, so "the analysis still runs" can only be answered as "young enough to still run": a response which has no analysis row yet and whose request is younger than this is held back by the response selection, and a response past the window is judged by what its analysis left rather than waited on for another day.
+
+
 ``MRMAP_HARVEST_IMPORT_BATCH_SIZE``
 ***********************************
 

@@ -55,6 +55,15 @@ NULLABLE_BOUNDS = ("max_age_days", "max_per_scope")
 REQUIRED_POSITIVE = ("batch_size", "max_rows_per_run", "max_seconds_per_run",
                      "max_batches_per_run")
 
+#: the one decision gate of the #1506 security proxy trio: the same compliance
+#: question word-for-word for all six policies of the family, so no single
+#: policy can drift away from the audit hold the others carry
+SECURITY_PROXY_DECISION_GATE = (
+    "the audit and privacy decision #1506 reserves: how long the traces of a "
+    "proxied exchange may stand is a compliance question, and the issue ships "
+    "the trio preview-only until the operator's audit decides it"
+)
+
 
 class RetentionPolicyError(Exception):
     """A policy which cannot be answered with, as an error to report."""
@@ -577,10 +586,7 @@ RETENTION_POLICIES = (
                        "response — the moment the exchange happened, over "
                        "two joins — and by pk; the analyzed row carries no "
                        "timestamp of its own",
-        decision_gate="the audit and privacy decision #1506 reserves: how "
-                      "long the traces of a proxied exchange may stand is a "
-                      "compliance question, and the issue ships the trio "
-                      "preview-only until the operator's audit decides it",
+        decision_gate=SECURITY_PROXY_DECISION_GATE,
         notes="the age is #1506's provisional 90 d; the raw content under "
               "such a row went earlier under the body purge, so what ages "
               "out here is the count of an exchange whose payload was "
@@ -611,10 +617,7 @@ RETENTION_POLICIES = (
                        "response — the moment the exchange happened, over "
                        "two joins — and by pk; the analyzed row carries no "
                        "timestamp of its own",
-        decision_gate="the audit and privacy decision #1506 reserves: how "
-                      "long the traces of a proxied exchange may stand is a "
-                      "compliance question, and the issue ships the trio "
-                      "preview-only until the operator's audit decides it",
+        decision_gate=SECURITY_PROXY_DECISION_GATE,
         notes="the age is #1506's provisional 90 d; the WFS analysis counts "
               "feature types and shares the chain and the holds of its WMS "
               "sibling",
@@ -651,10 +654,7 @@ RETENTION_POLICIES = (
                        "the moment the exchange happened, and by pk; the "
                        "response row carries no timestamp of its own and "
                        "the join is one row per row",
-        decision_gate="the audit and privacy decision #1506 reserves: how "
-                      "long the traces of a proxied exchange may stand is a "
-                      "compliance question, and the issue ships the trio "
-                      "preview-only until the operator's audit decides it",
+        decision_gate=SECURITY_PROXY_DECISION_GATE,
         notes="the age is #1506's provisional 90 d, always the longer of the "
               "two promises: the raw content TTL (7 d by default) is kept by "
               "the body purge and enforced by the guards even when an "
@@ -692,10 +692,7 @@ RETENTION_POLICIES = (
                        "the moment the exchange happened, and by pk; the "
                        "response row carries no timestamp of its own and "
                        "the join is one row per row",
-        decision_gate="the audit and privacy decision #1506 reserves: how "
-                      "long the traces of a proxied exchange may stand is a "
-                      "compliance question, and the issue ships the trio "
-                      "preview-only until the operator's audit decides it",
+        decision_gate=SECURITY_PROXY_DECISION_GATE,
         notes="the age is #1506's provisional 90 d, always the longer of the "
               "two promises: the raw content TTL (7 d by default) is kept by "
               "the body purge and enforced by the guards even when an "
@@ -727,10 +724,7 @@ RETENTION_POLICIES = (
         ),
         ordering_notes="ordered by the request's own timestamp, written when "
                        "the proxy answered, and by pk",
-        decision_gate="the audit and privacy decision #1506 reserves: how "
-                      "long the traces of a proxied exchange may stand is a "
-                      "compliance question, and the issue ships the trio "
-                      "preview-only until the operator's audit decides it",
+        decision_gate=SECURITY_PROXY_DECISION_GATE,
         notes="the age is #1506's provisional 90 d, always the longer of the "
               "two promises: the raw body TTL (7 d by default) is kept by "
               "the body purge and enforced by the guards even when an "
@@ -763,10 +757,7 @@ RETENTION_POLICIES = (
         ),
         ordering_notes="ordered by the request's own timestamp, written when "
                        "the proxy answered, and by pk",
-        decision_gate="the audit and privacy decision #1506 reserves: how "
-                      "long the traces of a proxied exchange may stand is a "
-                      "compliance question, and the issue ships the trio "
-                      "preview-only until the operator's audit decides it",
+        decision_gate=SECURITY_PROXY_DECISION_GATE,
         notes="the age is #1506's provisional 90 d, always the longer of the "
               "two promises: the raw body TTL (7 d by default) is kept by "
               "the body purge and enforced by the guards even when an "

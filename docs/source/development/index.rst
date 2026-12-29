@@ -70,6 +70,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    release-lifecycle-dry-run
    schedule-optimization-v3
    code-quality
+   release-sbom
    security-scanner-benchmark
    untrusted-script-assets
    keyword-triggers

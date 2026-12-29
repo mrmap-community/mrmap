@@ -246,6 +246,52 @@ const validateRaw = (
   return errors;
 };
 
+/** the request the workspace would send: the generated document in form
+ *  mode, the handily edited text once it was touched and validates, and
+ *  nothing while either answers no request */
+const resolveRequest = (
+  generated: CswBuildResult<string>,
+  rawMode: boolean,
+  rawDirty: boolean,
+  rawText: string,
+  rawErrors: readonly CswBuildError[],
+  query: CswQuery,
+  serviceUrl: string,
+): BuilderRequest | null => {
+  if (rawMode && rawDirty) {
+    if (rawErrors.length > 0) {
+      return null;
+    }
+    return query.method === "GET"
+      ? { query, method: "GET", url: rawText, body: null }
+      : { query, method: "POST", url: serviceUrl, body: rawText };
+  }
+  if (!generated.ok) {
+    return null;
+  }
+  return query.method === "GET"
+    ? { query, method: "GET", url: generated.value, body: null }
+    : { query, method: "POST", url: serviceUrl, body: generated.value };
+};
+
+/** a comparison filter, or nothing for a structure the form does not edit */
+const asComparison = (filter: CswFilter): CswPropertyComparison | undefined =>
+  filter.op === "And" ||
+  filter.op === "Or" ||
+  filter.op === "Not" ||
+  filter.op === "BBOX"
+    ? undefined
+    : filter;
+
+/** FILTER is what every CSW 2.0.2 GetRecords with a Constraint must answer;
+ *  CQL_TEXT is never assumed and enters the picker only where advertised */
+const allowedConstraintLanguages = (
+  advertised: ReadonlySet<string> | undefined,
+): string[] =>
+  (CONSTRAINT_LANGUAGES as readonly string[]).filter(
+    (language) => language === "FILTER" || advertised?.has("CQL_TEXT") === true,
+  );
+
 const CswRequestBuilder = ({
   serviceUrl,
   capabilitiesXml,
@@ -316,21 +362,15 @@ const CswRequestBuilder = ({
   const outOfSync =
     rawMode && rawDirty && generated.ok && rawText !== generatedText;
 
-  // the request the workspace would send: the generated document in form
-  // mode, the handily edited text once it was touched and validates, and
-  // nothing while either answers no request
-  const request: BuilderRequest | null =
-    rawMode && rawDirty
-      ? rawErrors.length > 0
-        ? null
-        : query.method === "GET"
-          ? { query, method: "GET", url: rawText, body: null }
-          : { query, method: "POST", url: serviceUrl, body: rawText }
-      : generated.ok
-        ? query.method === "GET"
-          ? { query, method: "GET", url: generatedText, body: null }
-          : { query, method: "POST", url: serviceUrl, body: generatedText }
-        : null;
+  const request: BuilderRequest | null = resolveRequest(
+    generated,
+    rawMode,
+    rawDirty,
+    rawText,
+    rawErrors,
+    query,
+    serviceUrl,
+  );
 
   // the content of the request decides when the workspace is told about it,
   // so a parent which hands in a fresh callback per render answers no loop
@@ -358,29 +398,12 @@ const CswRequestBuilder = ({
   }, [seed]);
 
   const queryables = advertisedQueryables(capabilities);
-  // CQL_TEXT is never assumed: it enters the picker only where the
-  // catalogue advertises it; FILTER is the language every CSW 2.0.2
-  // GetRecords with a Constraint must answer
   const advertisedConstraint = advertisedValues(
     capabilities,
     "GetRecords",
     "CONSTRAINTLANGUAGE",
   );
-  const constraintLanguages = (CONSTRAINT_LANGUAGES as readonly string[]).filter(
-    (language) =>
-      language === "FILTER" ||
-      advertisedConstraint?.has("CQL_TEXT") === true,
-  );
-
-  const asComparison = (
-    filter: CswFilter,
-  ): CswPropertyComparison | undefined =>
-    filter.op === "And" ||
-    filter.op === "Or" ||
-    filter.op === "Not" ||
-    filter.op === "BBOX"
-      ? undefined
-      : filter;
+  const constraintLanguages = allowedConstraintLanguages(advertisedConstraint);
 
   const comparison =
     query.constraint?.language === "FILTER"

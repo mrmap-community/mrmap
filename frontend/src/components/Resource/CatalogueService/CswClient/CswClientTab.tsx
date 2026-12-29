@@ -50,6 +50,20 @@ interface SentPair {
 
 const REQUEST_TIMEOUT_MS = 30000;
 
+/** what to say about the last request when it has no response to show */
+const sentErrorLabel = (
+  sent: SentPair | null,
+  t: (key: string) => string,
+): string => {
+  if (sent?.error === "timeout") {
+    return t("timeout");
+  }
+  if (sent?.error === "network") {
+    return t("networkError");
+  }
+  return t("noResponse");
+};
+
 /** the stored numbers of OGCOperationEnum and HttpMethodEnum behind the
  * JSON:API representation, which may also answer the labels themselves */
 const OPERATION_VALUES: Record<CswQuery["operation"], number> = {
@@ -95,10 +109,13 @@ const pageRequest = (request: BuilderRequest, start: number): BuilderRequest => 
   return { ...request, body: new XMLSerializer().serializeToString(document) };
 };
 
+/** closes the quoting, inserts one literal quote, reopens the quoting */
+const SHELL_LITERAL_QUOTE = `'"'"'`;
+
 /** a shell quoting which hands the URL or document to curl unaltered and
  * names no credentials, so the copied command is safe to paste */
 const quoteForShell = (value: string): string =>
-  `'${value.replaceAll("'", `'"'"'`)}'`;
+  `'${value.replaceAll("'", SHELL_LITERAL_QUOTE)}'`;
 
 const curlOf = (request: BuilderRequest): string =>
   request.method === "GET"
@@ -378,11 +395,7 @@ const CswClientTab = () => {
               </>
             ) : (
               <Typography variant="body2" color="text.secondary">
-                {sent?.error === "timeout"
-                  ? t("timeout")
-                  : sent?.error === "network"
-                    ? t("networkError")
-                    : t("noResponse")}
+                {sentErrorLabel(sent, t)}
               </Typography>
             )}
           </Stack>

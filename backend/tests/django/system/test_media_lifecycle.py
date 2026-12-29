@@ -1193,6 +1193,11 @@ class CommandTests(StorageTestCase):
         # every tally this class reads is a full-table tally, so the strangers
         # a re-run data migration leaves on the shard go before the test
         self._drop_rows_seeded_elsewhere()
+        # the base-row sweeps above cannot see the owner-less history rows
+        # those sweeps leave behind, and discovery counts exactly those as
+        # history-source candidates — the same sweep DiscoveryTests performs
+        # to keep its own exact counts true
+        _drop_seeded_orphan_residue()
 
     def _patched_config(self, **overrides):
         """Let the command build its bounds from the test's config."""

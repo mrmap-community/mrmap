@@ -27,6 +27,7 @@ from unittest.mock import patch
 
 from django.test import TestCase
 from rdflib import URIRef
+from rdflib.compare import is_isomorphic
 from rdflib.namespace import DCAT, DCTERMS, RDF
 from registry.dcat import (DcatDistributionError, DcatTermDiagnostic,
                            build_catalog_graph, build_record_graph)
@@ -225,7 +226,7 @@ class MultipleDistributionTests(DistributionFixtures, TestCase):
 
         graph_one, _ = build_catalog_graph([first, second], base_url=BASE)
         graph_two, _ = build_catalog_graph([second, first], base_url=BASE)
-        self.assertTrue(graph_one.is_isomorphic(graph_two))
+        self.assertTrue(is_isomorphic(graph_one, graph_two))
 
     def test_prefetched_distributions_answer_the_same_graph(self):
         """The bulk prefetch of the selection answers what the policy answers."""
@@ -237,7 +238,7 @@ class MultipleDistributionTests(DistributionFixtures, TestCase):
         prefetched = DatasetMetadataRecord.dcat_records.filter(
             pk=record.pk).with_dcat_distributions()
         covered, _ = build_catalog_graph(prefetched, base_url=BASE)
-        self.assertTrue(plain.is_isomorphic(covered))
+        self.assertTrue(is_isomorphic(plain, covered))
 
 
 class DistributionRightsTests(DistributionFixtures, TestCase):

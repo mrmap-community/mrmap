@@ -218,7 +218,8 @@ class DcatDistributionBuilder:
             layer = relation.layer
             if layer is not None:
                 service = self._service(services, layer.service,
-                                        WMS_PROTOCOL, WMS_SERVICE_ROUTE)
+                                        "wms", WMS_PROTOCOL,
+                                        WMS_SERVICE_ROUTE)
                 _put(distributions, DcatDistribution(
                     identifier=f"wms-layer/{layer.pk}",
                     title=(_text(getattr(layer, "title", None))
@@ -237,7 +238,8 @@ class DcatDistributionBuilder:
             feature_type = relation.feature_type
             if feature_type is not None:
                 service = self._service(services, feature_type.service,
-                                        WFS_PROTOCOL, WFS_SERVICE_ROUTE)
+                                        "wfs", WFS_PROTOCOL,
+                                        WFS_SERVICE_ROUTE)
                 _put(distributions, DcatDistribution(
                     identifier=f"wfs-featuretype/{feature_type.pk}",
                     title=(_text(getattr(feature_type, "title", None))
@@ -263,10 +265,9 @@ class DcatDistributionBuilder:
                 if service_object is None:
                     continue
                 service = self._service(services, service_object,
-                                        protocol, route)
+                                        attribute, protocol, route)
                 _put(distributions, DcatDistribution(
-                    identifier=f"{protocol.lower()}-service/"
-                               f"{service_object.pk}",
+                    identifier=f"{attribute}-service/{service_object.pk}",
                     title=service.title,
                     access_url=service.endpoint_url,
                     protocol=protocol,
@@ -290,9 +291,14 @@ class DcatDistributionBuilder:
             return [rows[pk] for pk in sorted(rows)]
         return delivering_relations(record)
 
-    def _service(self, services, service, protocol, route):
-        """The data service node of one delivering service, minted once."""
-        identifier = f"{protocol.lower()}/{service.pk}"
+    def _service(self, services, service, kind, protocol, route):
+        """The data service node of one delivering service, minted once.
+
+        The identity is the service kind and its primary key -- ``wms/<id>``
+        or ``wfs/<id>`` -- the stable text the graph mints the node's IRI
+        from; the protocol is a term of the node, never part of its name.
+        """
+        identifier = f"{kind}/{service.pk}"
         service_node = services.get(identifier)
         if service_node is None:
             service_node = DcatDataService(

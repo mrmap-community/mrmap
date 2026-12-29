@@ -77,7 +77,18 @@ RUN /usr/local/bin/python -m pip install --upgrade pip && \
 ##############################################################  
 FROM nginx:1.31.11-alpine-slim AS production-image
 
-RUN apk upgrade --no-cache
+# The blanket upgrade is the OS-package rule #1958 pinned for the published
+# images. The named request before it is #2350: the monitoring's
+# `stable-frontend` lane kept reporting the busybox set of the base image as
+# vulnerable while the Alpine repositories carried the fixes. busybox,
+# busybox-binsh and ssl_client are named together because the latter two
+# depend on busybox at its exact revision - only a request that moves the
+# trio in one go resolves, the same rule that decides the patch set of
+# docker/flower/Dockerfile.
+# vuln-expires: drop the named request once the pinned nginx base ships a
+# busybox set carrying the fixes, then let Renovate bump the base.
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client && \
+  apk upgrade --no-cache
 
 COPY --from=frontend-compile-image /app/dist /var/www/mrmap/frontend/
 COPY --from=backend-compile-image ./static /var/www/mrmap/backend/

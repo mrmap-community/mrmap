@@ -14,7 +14,7 @@ the database, so the probe, its layers and the few referenced rows are unsaved
 instances, while the service is a real ``WebMapServiceClient`` over a capabili-
 ties document.
 """
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 from unittest.mock import Mock
@@ -25,6 +25,7 @@ from django.test import SimpleTestCase
 from registry.models.metadata import MimeType, ReferenceSystem
 from registry.models.monitoring import GetMapProbe, _valid_lat_lon_bbox
 from registry.ows_lib.wms.wms import WebMapServiceClient
+from tests.django.model_isolation import register_model, unregister_model
 
 
 class _ScopedLayers:
@@ -57,27 +58,39 @@ def _mime_type(mime_type):
     return MimeType(mime_type=mime_type)
 
 
-class ConfigurableGetMapProbe(GetMapProbe):
-    """A GetMap probe whose scoped layers are given instead of queried."""
+class ConfigurableGetMapProbe:
+    """A GetMap probe whose scoped layers are given instead of queried.
 
-    class Meta:
-        # a model outside any installed app must say who owns it, or
-        # importing this module raises and the whole module is skipped by
-        # test discovery. the owner is deliberately not an installed app:
-        # the probe only exists as an in-memory instance, and a real app
-        # label would register it app-wide, making the autodetector see a
-        # model that no migration ever creates
-        app_label = "probe_request_tests"
+    Deliberately no model subclass: ``GetMapProbe`` is a concrete model, so a
+    subclass of it registers an own database table in the app registry. That
+    makes the model state of a test run differ from the migrated state and lets
+    the autodetector plan ``CreateModel`` operations for the test doubles in
+    unrelated migration tests. A probe instance built from the same field
+    values provides the real fields with their real defaults; only the scoped
+    relation is answered from memory.
+    """
 
-    # a plain attribute instead of a property: a property would clash with the
-    # accessor of the inherited m2m field (fields.E025), while this shadows the
-    # m2m descriptor in the subclass and lets the instance value below answer
-    # ``probe.layers`` without a database
-    layers = None
-
-    def __init__(self, layers=(), **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, layers=(), **fields):
+        self.probe = GetMapProbe(**fields)
         self.layers = _ScopedLayers(*layers)
+
+    def __getattr__(self, name):
+        value = getattr(self.probe, name)
+        if isinstance(value, MethodType):
+            # bind methods of the production model to this double: they must
+            # read the scoped relation of this instance, not the inner probe
+            return MethodType(value.__func__, self)
+        return value
+
+    def build_request(self, service):
+        return GetMapProbe.build_request(self, service)
+
+
+# defining the class already registered it in the global app registry, where a
+# model which is missing from the migration graph haunts the autodetector as a
+# pending CreateModel for the whole test run; the test classes which build
+# probes of it register it again while they run
+unregister_model(ConfigurableGetMapProbe)
 
 
 def _client(version="1.3.0", formats=("image/png", "image/jpeg"),
@@ -140,6 +153,16 @@ class _UnreadableExtent:
 
 class GetMapProbeRequestTest(SimpleTestCase):
     """What the probe actually asks the service for."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        register_model(ConfigurableGetMapProbe)
+
+    @classmethod
+    def tearDownClass(cls):
+        unregister_model(ConfigurableGetMapProbe)
+        super().tearDownClass()
 
     #: the configured extent of the probes under test
     CONFIGURED = _rectangle(4.0, 1.0, 6.0, 3.0)
@@ -409,6 +432,16 @@ class RequestedCrsFallbackTest(SimpleTestCase):
     which advertised more than one system was never exercised by the request
     tests, which all let the client see exactly one at a time.
     """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        register_model(ConfigurableGetMapProbe)
+
+    @classmethod
+    def tearDownClass(cls):
+        unregister_model(ConfigurableGetMapProbe)
+        super().tearDownClass()
 
     def _probe(self, **fields):
         return ConfigurableGetMapProbe(

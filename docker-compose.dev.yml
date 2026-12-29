@@ -301,6 +301,18 @@ services:
         source: ./VERSION
         target: /opt/mrmap/VERSION
         read_only: true
+      # The CSW contract fixtures (#1538): the request builder specs import the
+      # backend's own fixture documents with `?raw`, because those files are the
+      # single authoritative spelling of the request the builder must emit (see
+      # the fixture map in docs/csw-client.md) and are read by the backend
+      # contract tests too. They are mounted read-only instead of copied into
+      # the frontend, so the two suites cannot drift apart. The relative import
+      # paths resolve against /opt/mrmap/frontend, hence the /opt/mrmap/backend
+      # target.
+      - type: bind
+        source: ./backend/tests/django/test_data
+        target: /opt/mrmap/backend/tests/django/test_data
+        read_only: true
       # Keeps npm dependencies out of the host checkout and warm between runs.
       - type: volume
         source: frontend-node-modules

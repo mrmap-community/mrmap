@@ -29,6 +29,7 @@ from registry.models.monitoring import (
 from registry.ows_lib.csw.csw import CatalogueServiceClient
 from registry.ows_lib.wfs.wfs import WebFeatureServiceClient
 from requests import Session
+from tests.django.model_isolation import register_model, unregister_model
 
 CAPABILITIES = Path("tests/django/test_data/capabilities")
 
@@ -66,34 +67,51 @@ class _ScopedFeatureTypes:
         return list(self._feature_types)
 
 
-class ConfigurableGetFeatureProbe(WebFeatureServiceGetFeatureProbe):
+class ConfigurableGetFeatureProbe:
     """A get feature probe whose scoped feature types are given instead of
-    queried, like the scoped layers of a get map probe."""
+    queried, like the scoped layers of a get map probe.
 
-    class Meta:
-        # a model outside any installed app must say who owns it, or
-        # importing this module raises and the whole module is skipped by
-        # test discovery. the owner is deliberately not an installed app:
-        # the probe only exists as an in-memory instance, and a real app
-        # label would register it app-wide, making the autodetector see a
-        # model that no migration ever creates
-        app_label = "probe_request_tests"
+    Deliberately no model subclass: ``WebFeatureServiceGetFeatureProbe`` is a
+    concrete model, so a subclass of it registers an own database table in the
+    app registry. That makes the model state of a test run differ from the
+    migrated state and lets the autodetector plan ``CreateModel`` operations
+    for the test doubles in unrelated migration tests. A probe instance built
+    from the same field values provides the real fields with their real
+    defaults; only the scoped relation is answered from memory.
+    """
 
-    # a plain attribute instead of a property: a property would clash with the
-    # accessor of the inherited m2m field (fields.E025), while this shadows the
-    # m2m descriptor in the subclass and lets the instance value below answer
-    # ``probe.feature_types`` without a database
-    feature_types = None
-
-    def __init__(self, feature_types=(), **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, feature_types=(), **fields):
+        self.probe = WebFeatureServiceGetFeatureProbe(**fields)
         self.feature_types = _ScopedFeatureTypes(*(
             SimpleNamespace(identifier=identifier)
             for identifier in feature_types))
 
+    def __getattr__(self, name):
+        return getattr(self.probe, name)
+
+    def build_request(self, service):
+        return WebFeatureServiceGetFeatureProbe.build_request(self, service)
+
+
+# defining the class already registered it in the global app registry, where a
+# model which is missing from the migration graph haunts the autodetector as a
+# pending CreateModel for the whole test run; the test class which builds
+# probes of it registers it again while it runs
+unregister_model(ConfigurableGetFeatureProbe)
+
 
 class GetFeatureProbeRequestTest(SimpleTestCase):
     """What the get feature probe actually asks the service for."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        register_model(ConfigurableGetFeatureProbe)
+
+    @classmethod
+    def tearDownClass(cls):
+        unregister_model(ConfigurableGetFeatureProbe)
+        super().tearDownClass()
 
     def _probe(self, feature_types=("example:roads",), **fields):
         return ConfigurableGetFeatureProbe(feature_types=feature_types, **fields)

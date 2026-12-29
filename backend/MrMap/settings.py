@@ -1716,6 +1716,24 @@ MONITORING_PROBE_RESPONSE_MAX_SIZE = int(
 MONITORING_PROBE_RESPONSE_RETENTION_DAYS = int(
     os.getenv("MRMAP_MONITORING_PROBE_RESPONSE_RETENTION_DAYS", "30"))
 
+# how many days a logged raw request body or response content of the security
+# proxy may stand before the body purge of registry/models/security.py takes
+# the file back while the log row stays with its expired stamp (#1506). The
+# raw payload TTL is the shorter of the two promises of the issue: the age at
+# which the retention policies may take the rows outlives it, and the guards
+# of the selections keep that ordering true whatever an operator sets here
+SECURITY_PROXY_WMS_BODY_RETENTION_DAYS = int(
+    os.getenv("MRMAP_SECURITY_PROXY_WMS_BODY_RETENTION_DAYS", "7"))
+SECURITY_PROXY_WFS_BODY_RETENTION_DAYS = int(
+    os.getenv("MRMAP_SECURITY_PROXY_WFS_BODY_RETENTION_DAYS", "7"))
+# the window in which a logged response may still be waited an analysis for:
+# async_analyze_log of registry/tasks/security.py is one plain message per
+# response with no attempt ledger of its own, so "the analysis still runs" is
+# answered as "young enough to still run" and a response past this window is
+# judged by what its analysis left (#1506)
+SECURITY_PROXY_ANALYSIS_HOLD_SECONDS = int(
+    os.getenv("MRMAP_SECURITY_PROXY_ANALYSIS_HOLD_SECONDS", "3600"))
+
 # how many days a decided background process stays part of the job history;
 # the sweep which notify/tasks.py names deletes the processes which ended
 # before this many days, together with their log entries, so the history of

@@ -1232,6 +1232,10 @@ class CommandTests(StorageTestCase):
         # the file was written this second: only the minimum age is relaxed,
         # the same bound the library's own discovery tests relax.
         self._patched_config(min_age=timedelta(0))
+        # discover() tallies the newly registered intents, so the committed
+        # stranger of the shard's migration classes would register as a second
+        # orphan through its history-seeded backup file — see the helper
+        self._drop_rows_seeded_elsewhere()
         save("xml_documents/9/loose.xml")
         payload = self._json("discover", "--execute")
         self.assertEqual(payload["subcommand"], "discover")

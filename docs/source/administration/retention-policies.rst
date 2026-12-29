@@ -233,9 +233,10 @@ datasets of the epic are the domain issues' own to declare.
    ``INFO`` lines of a closed run age out would rest on — and that reading is
    #1503's to make.
 
-``security_proxy_wms_analyzed_responses``, ``security_proxy_wfs_analyzed_responses``,
-``security_proxy_wms_responses``, ``security_proxy_wfs_responses``,
-``security_proxy_wms_requests``, ``security_proxy_wfs_requests``
+``security_proxy_*`` — the six proxy tables of #1506
+   ``security_proxy_wms_analyzed_responses``, ``security_proxy_wfs_analyzed_responses``,
+   ``security_proxy_wms_responses``, ``security_proxy_wfs_responses``,
+   ``security_proxy_wms_requests`` and ``security_proxy_wfs_requests`` are
    the three levels of one logged proxy exchange of #1506 — the analysis of the
    image, the response it counted, the request it answered — one policy per
    level and service type, all table-wide in scope and aged at the provisional

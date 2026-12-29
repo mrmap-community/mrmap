@@ -4,7 +4,7 @@ from django.db.models import Value as V
 from django.db.models.functions import Coalesce
 from drf_spectacular.utils import (OpenApiParameter, OpenApiTypes, extend_schema,
                                    extend_schema_view, inline_serializer)
-from django.http import HttpResponse, JsonResponse
+from django.http import JsonResponse
 from guardian.core import ObjectPermissionChecker
 from rest_framework import serializers
 from rest_framework.decorators import action
@@ -61,7 +61,7 @@ from registry.serializers.service import (
 from registry.views.shares import ServiceShareViewSetMixin
 from registry.views.visibility import VisibilityWritePermissions
 from registry.tasks.service import build_ogc_service
-from registry.helper.preview import PreviewError, catalogue_preview, feature_preview_image
+from registry.helper.preview import PreviewError, catalogue_preview
 from rest_framework_json_api.views import ModelViewSet
 
 
@@ -201,34 +201,11 @@ class ServiceAlertAnnotationMixin:
         return context
 
 
-class ServicePreviewMixin:
-    @classmethod
-    def get_extra_actions(cls):
-        actions = super().get_extra_actions()
-        # Nested relationship viewsets inherit the service UI customizations,
-        # but preview_image addresses only the canonical registered-service endpoint.
-        if issubclass(cls, NestedModelViewSet):
-            return [item for item in actions if item.__name__ != "preview_image"]
-        return actions
-
-
-class PreviewImageRenderer(JSONRenderer):
-    """Accept PNG requests while keeping DRF permission errors in JSON."""
-    media_type = "image/png"
-    format = "png"
-
-    def render(self, data, accepted_media_type=None, renderer_context=None):
-        if renderer_context:
-            renderer_context["response"]["Content-Type"] = "application/json"
-        return super().render(data, accepted_media_type, renderer_context)
-
-
 @extend_schema_view(
     share=extend_schema(operation_id="share_WebMapService"),
     revoke_share=extend_schema(operation_id="revoke_share_WebMapService"))
 class WebMapServiceViewSet(
     PermissionVisibilityMixin,
-    ServicePreviewMixin,
     ServiceAlertAnnotationMixin,
     ServiceExplorerMixin,
     SerializerClassesMixin,
@@ -682,7 +659,6 @@ class NestedWebMapServiceOperationUrlViewSet(
     revoke_share=extend_schema(operation_id="revoke_share_WebFeatureService"))
 class WebFeatureServiceViewSet(
     PermissionVisibilityMixin,
-    ServicePreviewMixin,
     ServiceAlertAnnotationMixin,
     ServiceExplorerMixin,
     SerializerClassesMixin,
@@ -711,36 +687,6 @@ class WebFeatureServiceViewSet(
         "default": WebFeatureServiceSerializer,
         "create": WebFeatureServiceCreateSerializer,
     }
-
-    @extend_schema(
-        operation_id="preview_image_WebFeatureService",
-        parameters=[
-            OpenApiParameter(name, OpenApiTypes.INT,
-                             description="Thumbnail dimension in pixels, from 1 to 2048.")
-            for name in ("width", "height")
-        ],
-        responses={(200, "image/png"): OpenApiTypes.BINARY,
-                   (400, "application/json"): OpenApiTypes.OBJECT,
-                   (403, "application/json"): OpenApiTypes.OBJECT,
-                   (422, "application/json"): OpenApiTypes.OBJECT,
-                   (423, "application/json"): OpenApiTypes.OBJECT,
-                   (502, "application/json"): OpenApiTypes.OBJECT},
-        description="Read-only PNG thumbnail of an automatically selected, bounded WFS feature sample.",
-    )
-    @action(detail=True, methods=["get"], url_path="preview-image",
-            renderer_classes=[PreviewImageRenderer, JSONRenderer], filter_backends=[])
-    def preview_image(self, request, *args, **kwargs):
-        service = self.get_object()
-        if not allowed(request.user, "registry.view_webfeatureservice",
-                       service,
-                       checker=ObjectPermissionChecker(request.user)):
-            raise PermissionDenied
-        try:
-            content = feature_preview_image(service, request, request.query_params)
-            return HttpResponse(content, content_type="image/png", headers={"Cache-Control": "no-store"})
-        except PreviewError as error:
-            return JsonResponse({"error": error.code}, status=error.status,
-                                headers={"Cache-Control": "no-store"})
 
     select_for_includes = {
         "proxy_setting": ["proxy_setting"],
@@ -1183,7 +1129,6 @@ class CatalogueServiceViewSetMixin(
 
 
 class CatalogueServiceViewSet(
-    ServicePreviewMixin,
     CatalogueServiceViewSetMixin,
     ModelViewSet
 ):

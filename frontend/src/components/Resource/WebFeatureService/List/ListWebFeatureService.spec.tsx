@@ -54,11 +54,13 @@ describe("ListWebFeatureService", () => {
         "element_count",
       ]),
     );
-    // the feature types and the authenticated preview are answered by a web
-    // feature service itself
+    // the feature types are answered by a web feature service itself; its
+    // thumbnail is drawn by the browser from the capabilities document, so the
+    // api answers no preview image any more (#2311)
     expect(WEB_FEATURE_SERVICE_LIST_FIELDS).toEqual(
-      expect.arrayContaining(["featuretypes", "preview_url"]),
+      expect.arrayContaining(["featuretypes"]),
     );
+    expect(WEB_FEATURE_SERVICE_LIST_FIELDS).not.toContain("preview_url");
     // no attribute of a web map service or of a catalogue is copied into the
     // request of a web feature service
     expect(WEB_FEATURE_SERVICE_LIST_FIELDS).not.toContain("layers");

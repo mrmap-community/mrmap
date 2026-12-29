@@ -1,13 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRecordContext, useTranslate } from "react-admin";
 
 import { Box, Skeleton, Typography, type SxProps, type Theme } from "@mui/material";
-import { useQuery } from "@tanstack/react-query";
 
-import {
-  API_BASE_URL,
-  useHttpClientContext,
-} from "../../../../context/HttpClientContext";
+import { OwsContextBase } from "../../../../react-ows-lib/ContextProvider/OwsContextBase";
+import ServiceThumbnail from "./ServiceThumbnail";
 
 export const PreviewImage = ({
   src,
@@ -91,82 +88,24 @@ export const PreviewImage = ({
   );
 };
 
-const AuthenticatedPreviewImage = ({
-  src,
-  alt,
-}: {
-  src?: string;
-  alt: string;
-}) => {
-  const { api } = useHttpClientContext();
-  const [imageUrl, setImageUrl] = useState<string>();
-  const { data, error } = useQuery({
-    queryKey: ["servicePreviewImage", src],
-    enabled: Boolean(api && src),
-    retry: false,
-    gcTime: 0,
-    staleTime: Infinity,
-    queryFn: async ({ signal }) => {
-      if (!api || !src) throw new Error("Preview unavailable");
-      const endpoint = new URL(src, API_BASE_URL);
-      if (endpoint.origin !== new URL(API_BASE_URL).origin)
-        throw new Error("Preview must use the MrMap API");
-      const response = await api.client.request<Blob>({
-        url: endpoint.href,
-        responseType: "blob",
-        signal,
-        // same-origin of the guard above, so the browser session's cookie is
-        // on the request already (#835)
-        headers: {
-          Accept: "image/png",
-        },
-      });
-      if (!response.data.type.startsWith("image/"))
-        throw new Error("Preview unavailable");
-      return response.data;
-    },
-  });
-
-  useEffect(() => {
-    if (!data) return;
-    const nextImageUrl = URL.createObjectURL(data);
-    setImageUrl(nextImageUrl);
-    return () => URL.revokeObjectURL(nextImageUrl);
-  }, [data]);
-
-  return (
-    <PreviewImage
-      key={imageUrl}
-      src={error ? undefined : imageUrl}
-      alt={alt}
-      pending={Boolean(src) && !imageUrl && !error}
-    />
-  );
-};
-
+/**
+ * The thumbnail of a web map or web feature service: the browser draws it from the capabilities
+ * document the api generates for the service, the way the map viewer itself renders it (#2311).
+ * The api answers no image for a service any more; what the viewer cannot draw — a service whose
+ * document is not reachable, or which advertises no renderable operation — the placeholder says.
+ */
 const ServicePreviewImage = ({
-  authenticated = false,
+  protocol,
 }: {
-  authenticated?: boolean;
+  protocol?: "WMS" | "WFS";
 }) => {
   const record = useRecordContext();
-  const translate = useTranslate();
-  if (!record) return null;
-  const src =
-    typeof record.previewUrl === "string" && record.previewUrl.trim()
-      ? record.previewUrl
-      : undefined;
-
-  const Component = authenticated ? AuthenticatedPreviewImage : PreviewImage;
+  if (!record || (protocol !== "WMS" && protocol !== "WFS")) return null;
 
   return (
-    <Component
-      key={`${record.id}:${src ?? ""}`}
-      src={src}
-      alt={translate("serviceShow.preview", {
-        title: record.title ?? record.id,
-      })}
-    />
+    <OwsContextBase key={`${protocol}:${String(record.id)}`}>
+      <ServiceThumbnail service={record} protocol={protocol} />
+    </OwsContextBase>
   );
 };
 

@@ -1,235 +1,328 @@
 import type { PropsWithChildren } from "react";
-import { useRecordContext } from "react-admin";
+import {
+  AdminContext,
+  RecordContextProvider,
+  testDataProvider,
+} from "react-admin";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import ServicePreviewImage from "./ServicePreviewImage";
+import ServicePreviewImage, { PreviewImage } from "./ServicePreviewImage";
 
-const state = vi.hoisted(() => ({ request: vi.fn() }));
+const WMS_CODE = "http://www.opengis.net/spec/owc-geojson/1.0/req/wms";
+const WFS_CODE = "http://www.opengis.net/spec/owc-geojson/1.0/req/wfs";
+
+/** A layer of an appended document which the viewer can draw with its GetMap. */
+const renderableLayer = {
+  properties: {
+    name: "roads",
+    folder: "/1",
+    active: true,
+    offerings: [
+      {
+        code: WMS_CODE,
+        operations: [
+          {
+            code: "GetMap",
+            method: "GET",
+            href: "https://upstream.test/wms?REQUEST=GetMap&LAYERS=roads",
+            active: true,
+          },
+        ],
+      },
+    ],
+  },
+};
+
+/** A feature type answered as GeoJSON in WGS 84: drawable in the browser. */
+const renderableFeatureType = {
+  properties: {
+    name: "buildings",
+    folder: "/1",
+    active: true,
+    offerings: [
+      {
+        code: WFS_CODE,
+        defaultCrs: "EPSG:4326",
+        outputFormats: ["application/json", "gml3.2"],
+        operations: [
+          {
+            code: "GetFeature",
+            method: "GET",
+            href: "https://upstream.test/wfs?REQUEST=GetFeature",
+            active: true,
+          },
+        ],
+      },
+    ],
+  },
+};
+
+/** A feature type the api answers only as GML: the browser cannot draw it. */
+const gmlOnlyFeatureType = {
+  properties: {
+    name: "buildings",
+    folder: "/1",
+    active: true,
+    offerings: [
+      {
+        code: WFS_CODE,
+        defaultCrs: "EPSG:4326",
+        outputFormats: ["gml3.2"],
+        operations: [
+          {
+            code: "GetFeature",
+            method: "GET",
+            href: "https://upstream.test/wfs?REQUEST=GetFeature",
+            active: true,
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const state = vi.hoisted(() => ({
+  addServiceByUrl: vi.fn(),
+  active: [] as unknown[],
+  loading: false,
+  errorMessage: undefined as string | undefined,
+  previewExtent: undefined as number[] | null | undefined,
+}));
+
 vi.mock("../../../../context/HttpClientContext", () => ({
   API_BASE_URL: "https://mrmap.test",
-  useHttpClientContext: () => ({ api: { client: { request: state.request } } }),
 }));
-vi.mock("react-admin", () => ({
-  useRecordContext: vi.fn(),
-  useTranslate: () => (key: string, options?: { title?: string }) =>
-    key === "serviceShow.preview" ? `Preview of ${options?.title}` : key,
+vi.mock("../../../../react-ows-lib/ContextProvider/OwsContextBase", () => ({
+  OwsContextBase: ({ children }: PropsWithChildren) => (
+    <div data-testid="isolated-context">{children}</div>
+  ),
+  useOwsContextBase: () => ({
+    addServiceByUrl: state.addServiceByUrl,
+    isLoading: state.loading,
+    errorMessage: state.errorMessage,
+    owsContext: { getActiveFeatures: () => state.active },
+  }),
+}));
+vi.mock("../../../MapViewer/MapPreview", () => ({
+  default: () => <div data-testid="map-preview" />,
+}));
+vi.mock("../../../MapViewer/MapViewerBase", () => ({
+  MapViewerBase: ({
+    children,
+    previewExtent,
+  }: PropsWithChildren<{ previewExtent?: number[] | null }>) => {
+    state.previewExtent = previewExtent;
+    return <div data-testid="viewer-base">{children}</div>;
+  },
 }));
 
-const record = {
-  id: "wms-1",
-  title: "Service",
-  previewUrl: "https://example.com/wms?REQUEST=GetMap&LAYERS=roads,buildings",
+const i18nProvider = {
+  translate: (key: string) => key,
+  changeLocale: async () => {},
+  getLocale: () => "en",
 };
+
+const wmsRecord = {
+  id: "wms-1",
+  title: "Topographic maps",
+  xmlBackupFileSecured: "https://mrmap.test/mrmap-proxy/wms/1",
+};
+const wfsRecord = { id: "wfs-1", title: "Buildings" };
+
+const prepare = (record: Parameters<typeof RecordContextProvider>[0]["value"], protocol?: "WMS" | "WFS") =>
+  render(
+    <AdminContext dataProvider={testDataProvider()} i18nProvider={i18nProvider}>
+      <RecordContextProvider value={record}>
+        <ServicePreviewImage protocol={protocol} />
+      </RecordContextProvider>
+    </AdminContext>,
+  );
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(useRecordContext).mockReturnValue(record);
+  state.active = [];
+  state.loading = false;
+  state.errorMessage = undefined;
+  state.previewExtent = undefined;
 });
-afterEach(() => vi.unstubAllGlobals());
 
-describe("service preview image", () => {
-  it("loads the backend URL immediately and replaces the loading placeholder on success", () => {
-    render(<ServicePreviewImage />);
-    const image = screen.getByAltText("Preview of Service");
-    expect(image).toHaveAttribute("src", record.previewUrl);
-    expect(
-      screen.getByRole("status", { name: "serviceShow.previewLoading" }),
-    ).toBeInTheDocument();
-
-    fireEvent.load(image);
-
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(image).toBeVisible();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-  });
-
-  it.each([undefined, null, "", "   "])(
-    "shows an unavailable placeholder for a missing URL (%s)",
-    (previewUrl) => {
-      vi.mocked(useRecordContext).mockReturnValue({ ...record, previewUrl });
-      render(<ServicePreviewImage />);
-
-      expect(screen.queryByRole("img")).not.toBeInTheDocument();
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "serviceShow.previewUnavailable",
-      );
-    },
-  );
-
-  it("replaces a failed image with the unavailable placeholder", () => {
-    render(<ServicePreviewImage />);
-    fireEvent.error(screen.getByAltText("Preview of Service"));
-
-    expect(screen.queryByRole("img")).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "serviceShow.previewUnavailable",
-    );
-  });
-
-  it.each([
-    { ...record, id: "wms-2" },
-    { ...record, previewUrl: "https://example.com/updated-preview.png" },
-  ])("loads again after the service or URL changes", (nextRecord) => {
-    const view = render(<ServicePreviewImage />);
-    fireEvent.error(screen.getByAltText("Preview of Service"));
-
-    vi.mocked(useRecordContext).mockReturnValue(nextRecord);
-    view.rerender(<ServicePreviewImage />);
-
-    expect(screen.getByAltText("Preview of Service")).toHaveAttribute(
-      "src",
-      nextRecord.previewUrl,
-    );
-    expect(
-      screen.getByRole("status", { name: "serviceShow.previewLoading" }),
-    ).toBeInTheDocument();
-    fireEvent.load(screen.getByAltText("Preview of Service"));
-    expect(screen.getByRole("img")).toBeVisible();
-  });
-
-  it("waits for a service record", () => {
-    vi.mocked(useRecordContext).mockReturnValue(undefined);
-    const { container } = render(<ServicePreviewImage />);
-
+describe("the thumbnail of a service", () => {
+  it("renders nothing without a record", () => {
+    const { container } = prepare(undefined, "WMS");
     expect(container).toBeEmptyDOMElement();
+    expect(state.addServiceByUrl).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing for a protocol the browser does not draw", () => {
+    const { container } = prepare(wmsRecord, undefined);
+    expect(container).toBeEmptyDOMElement();
+    expect(state.addServiceByUrl).not.toHaveBeenCalled();
+  });
+
+  it("asks the api for the secured capabilities document of a web map service", () => {
+    prepare(wmsRecord, "WMS");
+    expect(screen.getByTestId("isolated-context")).toBeInTheDocument();
+    expect(state.addServiceByUrl).toHaveBeenCalledTimes(1);
+    const [href, headers, beforeSetHook] = state.addServiceByUrl.mock.calls[0];
+    expect(href).toContain("mrmap-proxy/wms/1");
+    expect(href).toContain("SERVICE=WMS");
+    expect(href).toContain("REQUEST=GetCapabilities");
+    // no headers: the session cookie of the browser travels with the request on its own
+    expect(headers).toBeUndefined();
+    // the activation of the whole service, not of a hand-built single request
+    expect(beforeSetHook).toBeTypeOf("function");
+  });
+
+  it("asks the wfs proxy of the api for the document of a web feature service", () => {
+    prepare(wfsRecord, "WFS");
+    expect(state.addServiceByUrl).toHaveBeenCalledTimes(1);
+    const [href] = state.addServiceByUrl.mock.calls[0];
+    expect(href).toContain("/mrmap-proxy/wfs/wfs-1");
+    expect(href).toContain("SERVICE=WFS");
+    expect(href).toContain("REQUEST=GetCapabilities");
+  });
+
+  it("falls back to the stored GetCapabilities operation url", () => {
+    prepare(
+      {
+        id: "wms-2",
+        title: "Without a secured document",
+        operationUrls: [
+          { method: 1, operation: 1, url: "https://upstream.test/wms?service=WMS" },
+        ],
+      },
+      "WMS",
+    );
+    expect(state.addServiceByUrl).toHaveBeenCalledTimes(1);
+    const [href] = state.addServiceByUrl.mock.calls[0];
+    expect(href).toContain("upstream.test/wms");
+    expect(href).toContain("REQUEST=GetCapabilities");
+  });
+
+  it("shows the placeholder when the stored document url cannot be read", () => {
+    prepare(
+      {
+        id: "wms-4",
+        title: "Unparseable",
+        operationUrls: [{ method: 1, operation: 1, url: "http://[" }],
+      },
+      "WMS",
+    );
+    expect(state.addServiceByUrl).not.toHaveBeenCalled();
+    expect(screen.getByText("serviceShow.previewNotAdvertised")).toBeInTheDocument();
+  });
+
+  it("names the service in the placeholder when it stores no document at all", () => {
+    prepare({ id: "wms-3", title: "Broken" }, "WMS");
+    expect(state.addServiceByUrl).not.toHaveBeenCalled();
+    expect(screen.getByText("serviceShow.previewNotAdvertised")).toBeInTheDocument();
+  });
+
+  it("announces loading while the document arrives", () => {
+    state.loading = true;
+    prepare(wmsRecord, "WMS");
+    expect(screen.getByRole("status", { name: "serviceShow.previewLoading" })).toBeInTheDocument();
+  });
+
+  it("offers a retry when the document could not be read", () => {
+    state.errorMessage = "The upstream service did not answer.";
+    prepare(wmsRecord, "WMS");
+    expect(screen.getByText("serviceShow.previewUnavailable")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("ra.action.retry"));
+    expect(state.addServiceByUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not ask again when the record is refetched with the same document", () => {
+    const first = prepare(wmsRecord, "WMS");
+    expect(state.addServiceByUrl).toHaveBeenCalledTimes(1);
+    // a refetch of the list hands over a new object for the same service
+    first.rerender(
+      <AdminContext dataProvider={testDataProvider()} i18nProvider={i18nProvider}>
+        <RecordContextProvider value={{ ...wmsRecord, title: "Renamed" }}>
+          <ServicePreviewImage protocol="WMS" />
+        </RecordContextProvider>
+      </AdminContext>,
+    );
+    expect(state.addServiceByUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws the viewer when the document advertises a renderable layer", () => {
+    state.active = [renderableLayer];
+    prepare(
+      { ...wmsRecord, bboxLatLon: { type: "Polygon", coordinates: [[[-10, -20], [30, -20], [30, 40], [-10, 40], [-10, -20]]] } },
+      "WMS",
+    );
+    expect(screen.getByTestId("viewer-base")).toBeInTheDocument();
+    expect(screen.getByTestId("map-preview")).toBeInTheDocument();
+    // the map is navigated to the coverage stored for the service
+    expect(state.previewExtent).toEqual([-10, -20, 30, 40]);
+  });
+
+  it("draws the viewer for a feature type advertised as GeoJSON", () => {
+    state.active = [renderableFeatureType];
+    prepare(wfsRecord, "WFS");
+    expect(screen.getByTestId("map-preview")).toBeInTheDocument();
+  });
+
+  it("shows the placeholder instead of a map for a GML only feature type", () => {
+    state.active = [gmlOnlyFeatureType];
+    prepare(wfsRecord, "WFS");
+    expect(screen.queryByTestId("map-preview")).toBeNull();
+    expect(screen.getByText("serviceShow.previewNotAdvertised")).toBeInTheDocument();
+  });
+
+  it("shows the placeholder when the document arrived without any activated resource", () => {
+    state.active = [];
+    prepare(wmsRecord, "WMS");
+    expect(screen.queryByTestId("map-preview")).toBeNull();
+    expect(screen.getByText("serviceShow.previewNotAdvertised")).toBeInTheDocument();
   });
 });
 
-const wfsRecord = {
-  ...record,
-  id: "wfs-1",
-  previewUrl: "/api/registry/wfs/wfs-1/preview-image/",
-};
-const renderAuthenticated = () => {
-  const client = new QueryClient();
-  const wrapper = ({ children }: PropsWithChildren) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-  return render(<ServicePreviewImage authenticated />, { wrapper });
-};
-
-describe("authenticated service preview image", () => {
-  beforeEach(() => {
-    vi.mocked(useRecordContext).mockReturnValue(wfsRecord);
-    const BrowserURL = URL;
-    vi.stubGlobal(
-      "URL",
-      class extends BrowserURL {
-        static createObjectURL = vi.fn(() => "blob:wfs-preview");
-        static revokeObjectURL = vi.fn();
-      },
+describe("the placeholder image itself", () => {
+  const placeholder = (props: Parameters<typeof PreviewImage>[0]) =>
+    render(
+      <AdminContext dataProvider={testDataProvider()} i18nProvider={i18nProvider}>
+        <PreviewImage {...props} />
+      </AdminContext>,
     );
-  });
 
-  it("fetches the API image with authentication and shows the blob thumbnail", async () => {
-    const imageBlob = new Blob(["png"], { type: "image/png" });
-    state.request.mockResolvedValue({ data: imageBlob });
-    renderAuthenticated();
-
-    expect(
-      screen.getByRole("status", { name: "serviceShow.previewLoading" }),
-    ).toBeInTheDocument();
-    const image = await screen.findByAltText("Preview of Service");
-    expect(image).toHaveAttribute("src", "blob:wfs-preview");
-    expect(URL.createObjectURL).toHaveBeenCalledWith(imageBlob);
-    expect(state.request).toHaveBeenCalledWith({
-      url: `https://mrmap.test${wfsRecord.previewUrl}`,
-      responseType: "blob",
-      signal: expect.any(AbortSignal),
-      headers: { Accept: "image/png" },
-    });
+  it("shows an image which loaded", () => {
+    placeholder({ src: "https://example.com/map.png", alt: "a map" });
+    const image = screen.getByAltText("a map");
+    expect(image).toHaveAttribute("src", "https://example.com/map.png");
+    // the skeleton announces loading until the image reports itself loaded
+    expect(screen.getByRole("status", { name: "serviceShow.previewLoading" })).toBeInTheDocument();
     fireEvent.load(image);
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(image).toBeVisible();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it.each(["network", "non-image"])(
-    "shows an unavailable placeholder for a %s response",
-    async (failure) => {
-      if (failure === "network")
-        state.request.mockRejectedValue(new Error("HTTP 403"));
-      else
-        state.request.mockResolvedValue({
-          data: new Blob(["{}"], { type: "application/json" }),
-        });
-      renderAuthenticated();
-
-      expect(
-        await screen.findByText("serviceShow.previewUnavailable"),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("img")).not.toBeInTheDocument();
-      expect(URL.createObjectURL).not.toHaveBeenCalled();
-    },
-  );
-
-  it("rejects an upstream URL before attaching MrMap authentication", async () => {
-    vi.mocked(useRecordContext).mockReturnValue({
-      ...wfsRecord,
-      previewUrl: "https://upstream.test/wfs",
+  it("announces loading until the image loaded", () => {
+    placeholder({
+      src: "https://example.com/map.png",
+      alt: "a map",
+      loadingLabel: "loading it",
     });
-    renderAuthenticated();
-
-    expect(
-      await screen.findByText("serviceShow.previewUnavailable"),
-    ).toBeInTheDocument();
-    expect(state.request).not.toHaveBeenCalled();
+    expect(screen.getByRole("status", { name: "loading it" })).toBeInTheDocument();
+    fireEvent.load(screen.getByAltText("a map"));
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("does not request an image when the preview URL is missing", () => {
-    vi.mocked(useRecordContext).mockReturnValue({
-      ...wfsRecord,
-      previewUrl: "",
+  it("says the label of unavailability when the image failed", () => {
+    placeholder({
+      src: "https://example.com/map.png",
+      alt: "a map",
+      unavailableLabel: "no image",
     });
-    renderAuthenticated();
-
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "serviceShow.previewUnavailable",
-    );
-    expect(state.request).not.toHaveBeenCalled();
+    fireEvent.error(screen.getByAltText("a map"));
+    expect(screen.getByText("no image")).toBeInTheDocument();
+    expect(screen.queryByAltText("a map")).toBeNull();
   });
 
-  it("revokes blob URLs when the service changes and on unmount", async () => {
-    state.request.mockResolvedValue({
-      data: new Blob(["png"], { type: "image/png" }),
-    });
-    vi.mocked(URL.createObjectURL)
-      .mockReturnValueOnce("blob:first-preview")
-      .mockReturnValueOnce("blob:second-preview");
-    const view = renderAuthenticated();
-    expect(await screen.findByAltText("Preview of Service")).toHaveAttribute(
-      "src",
-      "blob:first-preview",
-    );
-    vi.mocked(useRecordContext).mockReturnValue({
-      ...wfsRecord,
-      id: "wfs-2",
-      previewUrl: "/api/registry/wfs/wfs-2/preview-image/",
-    });
-    view.rerender(<ServicePreviewImage authenticated />);
-
-    await waitFor(() =>
-      expect(screen.getByAltText("Preview of Service")).toHaveAttribute(
-        "src",
-        "blob:second-preview",
-      ),
-    );
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:first-preview");
-    view.unmount();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:second-preview");
-  });
-
-  it("cancels an unfinished request on unmount", async () => {
-    state.request.mockReturnValue(new Promise(() => {}));
-    const view = renderAuthenticated();
-    await waitFor(() => expect(state.request).toHaveBeenCalledOnce());
-    const signal = state.request.mock.calls[0][0].signal as AbortSignal;
-    view.unmount();
-
-    expect(signal.aborted).toBe(true);
-    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  it("says the label of unavailability when it has no source at all", () => {
+    placeholder({ alt: "a map", unavailableLabel: "never advertised" });
+    expect(screen.getByText("never advertised")).toBeInTheDocument();
   });
 });

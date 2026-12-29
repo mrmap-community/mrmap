@@ -1,6 +1,6 @@
 import type { ServiceProtocol } from "./ServiceDetailsCard";
 
-import type { ComponentProps } from "react";
+import type { ComponentProps, PropsWithChildren } from "react";
 import {
   AdminContext,
   RecordContextProvider,
@@ -10,7 +10,7 @@ import {
 } from "react-admin";
 
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import ServiceOverview from "./ServiceOverview";
 
@@ -64,12 +64,40 @@ vi.mock("../../WebFeatureService/Button/MapViewerButton", () => ({
   ),
 }));
 
+// the thumbnail of the card is drawn by the browser out of the capabilities
+// document (#2311); its document round trip and leaflet map are answered here
+const thumbnail = vi.hoisted(() => ({
+  addServiceByUrl: vi.fn(),
+  active: [] as unknown[],
+  loading: false,
+  errorMessage: undefined as string | undefined,
+}));
+vi.mock("../../../../react-ows-lib/ContextProvider/OwsContextBase", () => ({
+  OwsContextBase: ({ children }: PropsWithChildren) => (
+    <div data-testid="isolated-context">{children}</div>
+  ),
+  useOwsContextBase: () => ({
+    addServiceByUrl: thumbnail.addServiceByUrl,
+    isLoading: thumbnail.loading,
+    errorMessage: thumbnail.errorMessage,
+    owsContext: { getActiveFeatures: () => thumbnail.active },
+  }),
+}));
+vi.mock("../../../MapViewer/MapPreview", () => ({
+  default: () => <div data-testid="map-preview" />,
+}));
+vi.mock("../../../MapViewer/MapViewerBase", () => ({
+  MapViewerBase: ({ children }: PropsWithChildren) => (
+    <div data-testid="viewer-base">{children}</div>
+  ),
+}));
+
 const service = {
   id: "service-1",
   title: "Example service",
   abstract: "Service description",
   isActive: false,
-  previewUrl: "https://example.com/preview.png",
+  xmlBackupFileSecured: "https://mrmap.test/mrmap-proxy/wms/service-1",
   operationUrls: [
     { id: "url-1", operation: 1, method: 1, url: "https://example.com/wms" },
   ],
@@ -110,13 +138,23 @@ const setup = (
     </AdminContext>,
   );
 
+beforeEach(() => {
+  thumbnail.addServiceByUrl.mockClear();
+  thumbnail.active = [];
+  thumbnail.loading = false;
+  thumbnail.errorMessage = undefined;
+});
+
 describe("service overview previews", () => {
   it("shows the WMS thumbnail and viewer action inside service details without a live preview", () => {
     setup("WMS");
 
-    expect(screen.getByAltText("serviceShow.preview")).toHaveAttribute(
-      "src",
-      service.previewUrl,
+    // the browser draws the thumbnail from the service's own capabilities document
+    expect(screen.getByTestId("isolated-context")).toBeInTheDocument();
+    expect(thumbnail.addServiceByUrl).toHaveBeenCalledWith(
+      expect.stringContaining("mrmap-proxy/wms/service-1"),
+      undefined,
+      expect.any(Function),
     );
     expect(screen.getByText(service.title)).toBeInTheDocument();
     expect(screen.getByText(service.abstract)).toBeInTheDocument();
@@ -136,7 +174,8 @@ describe("service overview previews", () => {
   });
 
   it("keeps the service information and viewer action available when the preview is missing", () => {
-    setup("WMS", { ...service, previewUrl: "" });
+    thumbnail.errorMessage = "The upstream service did not answer.";
+    setup("WMS");
 
     expect(
       screen.getByText("serviceShow.previewUnavailable"),
@@ -148,10 +187,8 @@ describe("service overview previews", () => {
   });
 
   it("loads the WFS thumbnail and offers the WFS viewer action without a live preview", () => {
-    setup("WFS", {
-      ...service,
-      previewUrl: "/api/registry/wfs/service-1/preview-image/",
-    });
+    thumbnail.loading = true;
+    setup("WFS");
 
     expect(
       screen.getByRole("status", { name: "serviceShow.previewLoading" }),
@@ -174,7 +211,7 @@ describe("service overview previews", () => {
       screen.getByRole("button", { name: "serviceShow.activate" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByAltText("serviceShow.preview"),
+      screen.queryByTestId("isolated-context"),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "serviceShow.openMapViewer" }),

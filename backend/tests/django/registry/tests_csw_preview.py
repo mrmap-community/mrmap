@@ -172,8 +172,9 @@ class CswPreviewTests(TestCase):
         names = {action.__name__ for action in CatalogueServiceViewSet.get_extra_actions()}
         self.assertIn("preview", names)
         self.assertNotIn("preview_image", names)
-        # the filter of ServicePreviewMixin keeps previews off nested routes
+        # the live preview belongs to the canonical catalogue endpoint only
         nested = {action.__name__ for action in NestedWebMapServiceViewSet.get_extra_actions()}
+        self.assertNotIn("preview", nested)
         self.assertNotIn("preview_image", nested)
 
     # -- the answer shape

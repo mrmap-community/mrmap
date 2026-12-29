@@ -102,8 +102,9 @@ Move a component into `Generic/` when a second user appears, not before.
 
 ### Reuse costs data
 
-Reusing a card also buys its data requirements. `ServiceDetailsCard` renders `preview_url`, so the
-service list had to answer it: the field lives on `WebMapServiceListSerializer` in
+Reusing a card also buys its data requirements. `ServiceDetailsCard` renders the thumbnail from
+`xml_backup_file_secured`, the proxied capabilities document the browser draws it from, so the
+service list has to answer it: the field lives on `WebMapServiceListSerializer` in
 `backend/registry/serializers/service.py` and the list field set names it. Asking the backend for the
 field — and letting JSON:API sparse fieldsets keep it off the screens that do not ask for it — is the
 cheap and correct option; shrinking or copying the card to avoid the field is the duplicate.

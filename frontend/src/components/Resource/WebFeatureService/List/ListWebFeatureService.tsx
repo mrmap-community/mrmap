@@ -13,9 +13,9 @@ import ServiceList from "../../Generic/ServiceList/ServiceList";
  * see the list of registered web map services for why the states of attention
  * and the count of the feature types are named apart from the columns a service
  * is stored with (registry/querys/alerts.py and registry/querys/explorer.py).
- * The preview image of a web feature service is rendered by the api and asked
- * authenticated; the security attributes of a web map service are not answered
- * for a web feature service.
+ * The security attributes of a web map service are not answered for a web
+ * feature service, and its thumbnail is drawn by the browser from the
+ * capabilities document of the service itself (#2311).
  */
 export const WEB_FEATURE_SERVICE_LIST_FIELDS = [
   "id",
@@ -35,7 +35,6 @@ export const WEB_FEATURE_SERVICE_LIST_FIELDS = [
   "update_failed_at",
   "element_count",
   "featuretypes",
-  "preview_url",
 ];
 
 /** what the list of registered web feature services asks apart from the other kinds */

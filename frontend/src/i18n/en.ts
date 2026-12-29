@@ -1562,6 +1562,7 @@ const en = lodashMerge(
       preview: "Preview of %{title}",
       previewLoading: "Loading service preview",
       previewUnavailable: "Preview unavailable",
+      previewNotAdvertised: "This service does not advertise an operation the browser can draw.",
       openMapViewer: "Open map viewer",
       openSecuredMapViewer: "Open secured map viewer",
       mapViewerOfElement: "Opens the map viewer of the service which owns this element, with this element activated on the map.",

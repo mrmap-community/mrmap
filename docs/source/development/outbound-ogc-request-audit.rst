@@ -159,8 +159,9 @@ to build it, #1044):
      - WMS ``GetMap`` / WFS ``GetFeature`` of the preview, through the same
        proxy decision the browser would take
      - the **caller's** permission decision, service credentials upstream
-     - ``GET .../preview`` and ``.../preview-image``
-       (``views/service.py:205``, ``:617``)
+     - ``GET .../preview``; the WFS ``.../preview-image`` was retired with
+       #2311: the browser draws that thumbnail from the capabilities document
+       itself (``views/service.py:205``)
    * - ``registry/helper/preview.py:562``
      - CSW ``GetRecords`` ``resultType=results`` of one preview page, URL
        rewritten to the registry's own operation URL (``:565-567``)
@@ -310,19 +311,20 @@ already holds or already parsed. The counts are per unit named in the row.
    * - ``registry/serializers/service.py:600-606``
      - per serialized WMS row asking ``preview_url``
      - 1
-     - ``instance.xml_backup`` is read and a whole
-       ``WebMapServiceClient`` is built to name one GetMap URL. The WMS and WFS
-       **list** screens put ``preview_url`` in their fieldset
-       (``frontend/src/components/Resource/WebMapService/List/ListWebMapService.tsx:42``,
-       ``WebFeatureService/List/ListWebFeatureService.tsx:38``)
+     - **retired (#2311).** The serializer answers no ``preview_url``
+       anymore and the WMS and WFS **list** screens dropped the field from
+       their fieldset: ``get_preview_url``, ``build_preview_url`` and the
+       per-process URL cache left with it. The browser derives the thumbnail
+       from the capabilities document it reads anyway
    * - ``registry/helper/preview.py:102-107``
      - per preview request
      - 2 (+1 serialization)
      - ``stored_client`` reads the stored document, parses it to check for an
        exception report, serializes it and hands the bytes to ``OgcClient``,
-       which parses it a second time. The WFS ``preview-image`` and the CSW
-       preview each build a **second** client from the same bytes
-       (``:452``, ``:555``) → 3 parses
+       which parses it a second time. The CSW preview builds a **second**
+       client from the same bytes (``:555``) → 3 parses; the WFS
+       ``preview-image`` which built another one (``:452``) was retired with
+       #2311
    * - ``mapbender_compatibility/views.py:113`` and ``:120``
      - per legacy search
      - 2 (+ node detaches)
@@ -555,10 +557,14 @@ counts requests or parser invocations, not broker messages or rows.
      - 1 / 2 / 10 rows asking the field: 1 / 2 / 10 reads + 1 / 2 / 10 parses. Mr.
        Map sends **0** upstream requests; the browser fetches the named URL
        itself
-     - confirmed → #1415 (transform), with a
-       security question for the owner of the proxy: the URL names the
+     - **closed with #2311:** the field is gone rather than
+       transformed — the serializer answers no ``preview_url``, both list
+       fieldsets dropped it and the browser draws the thumbnail from the
+       document behind the proxy, so no upstream URL for a thumbnail leaves
+       the api anymore. Earlier disposition: confirmed → #1415 (transform),
+       with a security question for the owner of the proxy: the URL named the
        **upstream** operation endpoint, so a caller who may view a secured
-       service gets a direct upstream ``GetMap`` which never passes the proxy
+       service got a direct upstream ``GetMap`` which never passed the proxy
      - ``n-1`` of ``n`` parses if the URL were answered from a cheaper
        projection. Risk: any answer must keep #1044 (no network on a stored
        read) and must not leak an upstream URL where the deployment expects
@@ -567,10 +573,12 @@ counts requests or parser invocations, not broker messages or rows.
    * - **R13**
      - A preview parses its stored document two or three times:
        ``stored_client`` parse → serialize → client parse (``preview.py:102-107``);
-       ``feature_preview_image`` (``:452``) and ``catalogue_preview`` (``:555``)
-       build a second client from the same bytes
-     - per preview request: 2 parses (WMS/WFS data preview) or 3 (WFS preview
-       image, CSW preview). 1 / 2 / 10 preview clicks: 2 / 4 / 6 parses
+       ``catalogue_preview`` (``:555``) builds a second client from the same
+       bytes — the sibling ``feature_preview_image`` (``:452``) was retired
+       with #2311
+     - per preview request: 2 parses (WMS/WFS data preview) or 3 (CSW
+       preview); the WFS preview image which added the third case retired
+       with #2311. 1 / 2 / 10 preview clicks: 2 / 4 / 6 parses
      - confirmed → #1415
      - 1-2 parses per preview request; upstream requests stay 1. Risk: the first
        parse exists to refuse an exception report — the check has to move onto
@@ -778,7 +786,7 @@ Two seams are enough for every row:
   the identity of what was asked, not just how often.
 - **parses**: patch ``lxml.etree.fromstring`` **inside the module under test**
   (``registry.models.harvest``, ``registry.mappers.factory``,
-  ``registry.helper.preview``, ``csw.views``, ``registry.serializers.service``)
+  ``registry.helper.preview``, ``csw.views``)
   with a counter wrapper that returns the real result, and assert the count per
   unit. A wrapper keeps the assertion about *this* flow rather than about every
   parse in the process.
@@ -814,6 +822,7 @@ after it:
      - 4 parses + 2 serializations
    * - R12
      - a list of 1 / 2 / 10 WMS rows with ``preview_url`` in the sparse fieldset
+       (retired with #2311: the api answers no ``preview_url`` anymore)
      - per list response
      - ``n`` storage reads + ``n`` parses
    * - R13

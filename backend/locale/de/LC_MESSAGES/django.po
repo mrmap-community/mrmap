@@ -5870,16 +5870,6 @@ msgid "This are the configured update settings."
 msgstr "Dies sind die konfigurierten Aktualisierungseinstellungen."
 
 
-#: registry/serializers/service.py:700
-msgid "preview url"
-msgstr "Vorschau-URL"
-
-
-#: registry/serializers/service.py:701
-msgid "the url to the preview image of the service."
-msgstr "die URL zum Vorschaubild des Dienstes."
-
-
 #: registry/serializers/service.py:816
 msgid ""
 "The creating user is not a member of the selected organization. A resource "
@@ -6540,6 +6530,9 @@ msgstr ""
 #~ msgid "the type of the content stored in extent field."
 #~ msgstr "Die Art des Inhalts"
 
+#~ msgid "the url to the preview image of the service."
+#~ msgstr "die URL zum Vorschaubild des Dienstes."
+
 #~ msgid "units"
 #~ msgstr "Einheiten"
 
@@ -6645,6 +6638,9 @@ msgstr ""
 
 #~ msgid "occurred at"
 #~ msgstr "aufgetreten am"
+
+#~ msgid "preview url"
+#~ msgstr "Vorschau-URL"
 
 #~ msgid "when the reported state appeared"
 #~ msgstr "wann der gemeldete Zustand aufgetreten ist"

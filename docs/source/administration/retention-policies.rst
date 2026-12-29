@@ -160,7 +160,7 @@ that is the budget of the policy itself.
 Indexing and lock ordering
 --------------------------
 
-Both shipped selections read a windowed, ordered range, and the indexes behind
+Every shipped selection reads a windowed, ordered range, and the indexes behind
 them are committed migrations:
 
 * ``system.CeleryTaskAttempt`` — ``attempt_recorded_idx`` on ``recorded_at``,
@@ -168,6 +168,11 @@ them are committed migrations:
   without it both seq-scan the capped table (#1394).
 * ``registry.HarvestingLog`` — the existing index on ``harvesting_job``, since
   the scope of the cap and the floor is one run.
+* the proxy log trio of #1506 — ``db_index`` on the ``timestamp`` of the two
+  concrete request tables, which is the one column all three levels read: the
+  request selection reads it directly, the response and the analysis reach it
+  over their ``request`` joins, since neither row carries a date of its own.
+  The three bases are abstract, so the index is migrated per concrete table.
 
 Every batch locks its candidate ids in primary-key order. One global order for
 every policy and every worker is what keeps two fires from each holding rows the
@@ -210,9 +215,9 @@ validate.
 What is registered today
 ------------------------
 
-Both entries ship ``enabled=False``, and both are here to prove the contract
-works on a table with no foreign keys and on one with them — the datasets of the
-epic are the domain issues' own to declare.
+Every entry ships ``enabled=False``, and every one of them is here to prove the
+contract works on a table with no foreign keys and on one with them — the
+datasets of the epic are the domain issues' own to declare.
 
 ``celery_task_attempts``
    the attempt samples of #1330, scoped by ``queue``. Preview-only also because
@@ -227,6 +232,37 @@ epic are the domain issues' own to declare.
    exclude every line which names a problem, which is what letting the routine
    ``INFO`` lines of a closed run age out would rest on — and that reading is
    #1503's to make.
+
+``security_proxy_*`` — the six proxy tables of #1506
+   ``security_proxy_wms_analyzed_responses``, ``security_proxy_wfs_analyzed_responses``,
+   ``security_proxy_wms_responses``, ``security_proxy_wfs_responses``,
+   ``security_proxy_wms_requests`` and ``security_proxy_wfs_requests`` are
+   the three levels of one logged proxy exchange of #1506 — the analysis of the
+   image, the response it counted, the request it answered — one policy per
+   level and service type, all table-wide in scope and aged at the provisional
+   90 days of the issue. Three things make these six readable before any of
+   them is enabled:
+
+   *   **the registry order is the deletion order**: analyses, then responses,
+       then requests, so the ``PROTECT`` edges of the chain are walked from the
+       leaf. And each level holds its own children back in its guards, so
+       enabling *one* of the six never deletes against a standing child.
+   *   **the raw payload is not their business**: the body under a request or a
+       response went earlier, under the raw TTL of the hourly purge
+       ``registry.tasks.security.delete_expired_proxy_log_bodies`` (the two
+       ``MRMAP_SECURITY_PROXY_*_BODY_RETENTION_DAYS`` knobs of
+       ``docs/source/development/environment.rst``). A row whose file is still
+       inside that shorter promise is refused by its own guard — even with
+       ``max_age_days`` set below the TTL.
+   *   **live work and audit holds stay back**: a response which may still be
+       waited an analysis for, and any row of an exchange whose
+       ``retention_hold`` an operator set, are named by no selection. The
+       preview counts every one of those holds apart, so the report says why a
+       row stayed and not only how many went.
+
+   All six are gated on the audit and privacy question #1506 reserves: how long
+   the traces of a proxied exchange may stand is a compliance decision, and no
+   flag opens it. Read the preview of one level over a quiet database first.
 
 See also
 --------

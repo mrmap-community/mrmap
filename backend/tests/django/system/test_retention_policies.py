@@ -31,6 +31,7 @@ from django.utils import timezone
 from system.retention_policies import (ABSOLUTE_MIN_PER_SCOPE,
                                        RetentionPolicyError,
                                        RETENTION_POLICIES,
+                                       SECURITY_PROXY_DECISION_GATE,
                                        _unique_by_id, assert_enablable,
                                        enabled_policies, get_policy, policies,
                                        policy_ids, resolve_cutoff,
@@ -138,6 +139,18 @@ class GatingTests(SimpleTestCase):
         for entry in gated:
             self.assertFalse(entry.is_enabled)
             self.assertNotIn(entry.id, [p.id for p in enabled_policies()])
+
+    def test_security_proxy_trio_shares_one_decision_gate(self):
+        # the six policies of #1506 are ONE audit decision: analysis,
+        # response and request stand or fall together before the operator's
+        # audit, so they carry the gate as one shared constant rather than
+        # six copies which could drift apart into a half-deleted chain
+        trio = [entry for entry in policies()
+                if entry.id.startswith("security_proxy_")]
+        self.assertEqual(len(trio), 6)
+        for entry in trio:
+            self.assertFalse(entry.is_enabled)
+            self.assertEqual(entry.decision_gate, SECURITY_PROXY_DECISION_GATE)
 
 
 class NumberValidationTests(SimpleTestCase):

@@ -9,6 +9,12 @@ selection which records enter the graph is the policy of
 of DCAT-AP.de 3.0 on DCAT-AP 3.0.1 / DCAT 3 and GeoDCAT-AP 3.1.0 and is
 documented term by term in docs/source/development/dcat-ap-de-mapping.rst.
 """
+from registry.dcat.distribution import (  # noqa: F401
+    DcatDataService,
+    DcatDistribution,
+    DcatDistributionBuilder,
+    DcatDistributionError,
+)
 from registry.dcat.graph import (  # noqa: F401
     DcatGraphBuilder,
     DcatMappingError,

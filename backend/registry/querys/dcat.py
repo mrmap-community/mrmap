@@ -56,7 +56,8 @@ rows before the deduplication and none filters in python.
 """
 
 from django.db.models import (BooleanField, Case, Count, Exists, F,
-                              IntegerField, OuterRef, Q, Value, When, Window)
+                              IntegerField, OuterRef, Prefetch, Q, Value,
+                              When, Window)
 from django.db.models.functions import RowNumber
 from django.db.models.query import QuerySet
 
@@ -128,6 +129,25 @@ def _delivered_relations(record_ref=OuterRef("pk"), organization=None):
         _ALL_NAMED_SERVICES_LIVE, _DELIVERING_ELEMENT,
         dataset_metadata=record_ref)
     return _of_organization(rows, organization)
+
+
+def delivering_relations(record):
+    """The coupling rows which deliver ``record`` to the public right now.
+
+    The row set the DCAT distribution derivation (#1900) builds the access
+    points of a dataset from: exactly the rows of the coupling policy which
+    evidence the record's publication -- the curator's publishable rows and
+    the imported rows delivering through a live element. Ordered by primary
+    key for a deterministic answer; services and elements are joined so the
+    derivation reads persisted columns only and never asks upstream.
+    """
+    rows = {}
+    for queryset in (_curated_relations(record),
+                     _delivered_relations(record)):
+        for row in queryset.select_related(
+                "layer__service", "feature_type__service", "wms", "wfs"):
+            rows[row.pk] = row
+    return [rows[pk] for pk in sorted(rows)]
 
 
 def _of_organization(rows, organization):
@@ -294,6 +314,33 @@ class DcatRecordQuerySet(QuerySet):
         ``dcat_no_publication_evidence`` and ``dcat_no_organization``.
         """
         return self._with_diagnostics()
+
+    def with_dcat_distributions(self):
+        """Prefetch the rows the DCAT distributions are derived from.
+
+        The same rows :func:`delivering_relations` answers per record,
+        fetched in two queries for the whole catalogue instead of two per
+        record: the evidence filters of the coupling policy are the ones
+        the policy itself owns, applied as prefetch querysets onto the
+        record's ``resource_relations``. The derivation of
+        :mod:`registry.dcat.distribution` reads the answer when prefetched
+        and asks the policy otherwise.
+        """
+        from registry.models.metadata import MetadataRelation
+
+        joined = ("layer__service", "feature_type__service", "wms", "wfs")
+        return self.prefetch_related(
+            Prefetch(
+                "resource_relations",
+                queryset=MetadataRelation.objects.publishable().filter(
+                    _ALL_NAMED_SERVICES_LIVE).select_related(*joined),
+                to_attr="dcat_curated_relations"),
+            Prefetch(
+                "resource_relations",
+                queryset=MetadataRelation.objects.imported_evidence().filter(
+                    _ALL_NAMED_SERVICES_LIVE,
+                    _DELIVERING_ELEMENT).select_related(*joined),
+                to_attr="dcat_delivered_relations"))
 
     def publication_evidenced(self):
         """Only records which the registry publishes as datasets."""

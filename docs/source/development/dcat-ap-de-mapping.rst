@@ -208,6 +208,62 @@ untransformable geometry **omits the term** and reports ``unknown_extent``
 bbox. The ``dcat:bbox`` polygon is derived from the transformed geometry's
 extent.
 
+Access points: ``dcat:distribution`` and ``dcat:DataService``
+#############################################################
+
+#1900 closes the gap #1898 left open: an exportable dataset is published
+with the access points the registry actually delivers it through. The
+derivation lives in ``registry/dcat/distribution.py``
+(``DcatDistributionBuilder``); the graph maps its answer and decides
+nothing about services itself.
+
+* **Source -- the coupling policy, again**: the rows the access points
+  derive from are exactly the rows which evidence the record's publication
+  right now -- the curator's ``publishable()`` rows and the imported rows
+  delivering through a live element (:func:`registry.querys.dcat
+  .delivering_relations`, bulk-prefetched by ``with_dcat_distributions()``
+  on the selection queryset). One layer of selection, never two.
+* **MrMap URLs only**: every ``dcat:accessURL`` and ``dcat:endpointURL``
+  is a route of *this* deployment below ``MRMAP_DCAT_BASE_URL`` -- the
+  security proxy routes ``wms-layer-capabilities`` and
+  ``wfs-featuretype-capabilities`` per element, ``wms-operation`` and
+  ``wfs-operation`` as the whole-service access point and the endpoint of
+  the ``dcat:DataService``. An upstream URL is never published: it can
+  carry credentials in its query, name a host the public may not reach, or
+  point at ``localhost`` of the harvesting machine. The proxy authorizes
+  the request when it arrives.
+* **A download is a file**: ``dcat:downloadURL`` appears only for a
+  genuine file the model holds a persisted URL for. A WMS capabilities
+  document, an HTML viewer and an ATOM manifest are access points, never
+  downloads -- and this base holds no file for a dataset record, so none
+  is emitted (see the known gaps).
+* **Format and media type are the model's**: ``dcterms:format`` is the
+  OGC protocol plus the persisted version label of the delivering service
+  (``OGC:WMS 1.3.0``); ``dcat:mediaType`` comes from
+  ``FeatureType.output_formats`` or the mime types of the service's GetMap
+  operation URLs. An unknown format stays unknown -- the term is omitted
+  and reported, never guessed.
+* **Shared service nodes**: ``dcat:accessService`` points at the one
+  ``dcat:DataService`` keyed by the delivering service (``wms/<pk>``,
+  ``wfs/<pk>``); its ``dcat:servesDataset`` is completed after all
+  datasets of the catalogue entered the graph, so a service discovered at
+  one record serves the datasets found at any other.
+* **Rights are the record's**: every distribution carries the dataset's
+  licence node (the same node, not a copy) and its ``access_constraints``
+  as ``dcterms:rights``. A per-distribution licence which the model does
+  not hold is never assumed to differ from it.
+* **Nothing is requested**: deriving access points reads persisted
+  columns only -- no GetMap, no GetFeature, no ATOM tile expansion while
+  a catalogue is serialised.
+* **Gates**: ``MRMAP_DCAT_DISTRIBUTION_PUBLISHED`` (default on) returns
+  the description-only answer of #1898 when off.
+  ``MRMAP_DCAT_ATOM_PUBLISHED`` and
+  ``MRMAP_DCAT_OGC_API_FEATURES_PUBLISHED`` default to off and **raise**
+  when turned on: this base holds neither the published ATOM services of
+  #1889 (resolver #1887, migration #1893) nor an authorized OGC API
+  Features endpoint, and an access point is never emitted for a service
+  the registry does not hold.
+
 Diagnostics
 ###########
 
@@ -231,6 +287,10 @@ missing term:
 * ``missing_license`` -- no licence on the record.
 * ``missing_publisher`` -- the selection evidence names no owner
   organization.
+* ``missing_distribution`` -- an exportable record whose coupling rows
+  name no OGC access point: a description without delivery, said aloud.
+* ``distribution_missing_format`` -- a distribution which can answer
+  neither ``dcterms:format`` nor ``dcat:mediaType``.
 * ``theme_unmapped_category`` -- a persisted category the alignments do
   not cover.
 * ``theme_missing_category`` -- no category yielded any theme.
@@ -240,11 +300,22 @@ missing term:
 Known gaps (deliberate, reported not hidden)
 ############################################
 
-* **``dcat:Distribution``**: the ISO mapper parses online-resource links
-  into parse-time ``_values`` only -- they are never persisted on the
-  dataset record, so no distribution can be built from the authoritative
-  store. Fabricating one from transient parser state would violate the
-  one-authority rule; persisting the links is a separate mapper decision.
+* **``dcat:downloadURL``**: distributions are the OGC access points of
+  the live couplings; the ISO mapper parses online-resource links into
+  parse-time ``_values`` only -- they are never persisted on the dataset
+  record -- and the model holds no other persisted file for a dataset.
+  There is therefore no genuine file to name, and the derivation emits no
+  ``downloadURL`` at all. Fabricating one from transient parser state, or
+  passing off a capabilities document, an HTML viewer or an ATOM manifest
+  as a file, would violate the one-authority rule; persisting real
+  downloads is a separate mapper decision which the derivation will pick
+  up.
+* **ATOM and OGC API Features access points**: the gates
+  ``MRMAP_DCAT_ATOM_PUBLISHED`` and
+  ``MRMAP_DCAT_OGC_API_FEATURES_PUBLISHED`` exist for them and fail fast
+  when opened -- the published ATOM services of #1889 (resolver #1887,
+  migration #1893) and a real authorized OGC API Features endpoint are
+  not on this base.
 * **Language-tagged literals**: the model holds record-level languages
   only, no per-string language; title and abstract stay untagged rather
   than asserting a tag the registry does not hold.
@@ -264,6 +335,17 @@ record iterable (one build, one pass, no repeated parse/query loops), one
 graph feeding all serialisations, semantic equality of the catalogue view
 and the single-record view via **rdflib graph isomorphism**
 (``Graph.isomorphic``, order-independent), the CRS-in-literal geometry, and
-the exact diagnostic sets of deficient records. rdflib is pinned in
+the exact diagnostic sets of deficient records.
+``backend/tests/django/registry/tests_dcat_distributions.py`` specifies
+the access points of #1900 on the same fixtures: proxy-only URLs with an
+upstream-token sweep over every URI of the graph, ``dcat:downloadURL``
+never emitted for a service access point, format and media type from the
+persisted model, the shared ``dcat:DataService`` whose
+``dcat:servesDataset`` covers datasets found at other records whichever
+record discovered the service, licence and rights shared with the
+dataset, the bulk prefetch answering the same graph as the per-record
+policy, the no-upstream-request guard (``requests.Session.request``
+patched to raise) and the gate behaviour -- off returns the answer of
+#1898, ATOM/OGC-API on raises. rdflib is pinned in
 ``backend/.requirements/base.txt``; pySHACL in ``dev.txt`` for the SHACL
 gate of the endpoint issue.

@@ -1,0 +1,323 @@
+"""The real access points of the DCAT graph (#1900).
+
+``registry.dcat.distribution`` derives the ``dcat:Distribution`` and
+``dcat:DataService`` nodes of an exportable dataset record from the live
+couplings of the coupling policy. Derived from the acceptance criteria of
+the issue and the DCAT-AP.de profile, not from the implementation:
+
+* a coupled layer answers a distribution whose ``dcat:accessURL`` is the
+  proxy route of the platform, whose ``dcterms:format`` names the OGC
+  protocol and the persisted service version, and whose
+  ``dcat:accessService`` is a shared ``dcat:DataService`` carrying
+  ``dcat:endpointURL`` and ``dcat:servesDataset``;
+* no URL of an upstream service is ever published -- not its capabilities,
+  not a viewer, not ``localhost`` of the harvesting machine;
+* ``dcat:downloadURL`` appears only for a genuine file -- a WMS or WFS
+  access point is never one;
+* a dataset delivered by several services holds several distributions,
+  a service serving several datasets is one shared node, and the answer
+  is order invariant;
+* media types come from the persisted model only (``output_formats`` of a
+  feature type, GetMap operation URLs of a map service);
+* the licence and the access constraints of the record answer every
+  distribution of the dataset;
+* building requests nothing: no GetMap, no GetFeature, no upstream call.
+"""
+from unittest.mock import patch
+
+from django.test import TestCase
+from rdflib import URIRef
+from rdflib.namespace import DCAT, DCTERMS, RDF
+from registry.dcat import (DcatDistributionError, DcatTermDiagnostic,
+                           build_catalog_graph, build_record_graph)
+from registry.dcat import graph as dcat_graph
+from registry.enums.service import HttpMethodEnum, OGCOperationEnum
+from registry.models.metadata import (DatasetMetadataRecord, MimeType)
+from registry.models.service import WebMapServiceOperationUrl
+from tests.django.registry.tests_dcat_selection import DcatFixtures
+
+BASE = "https://geo.example.de"
+WMS_FORMAT = "OGC:WMS 1.3.0"
+WFS_FORMAT = "OGC:WFS 2.0.0"
+
+
+class DistributionFixtures(DcatFixtures):
+    """The fixture parts access points are derived over, on top of #1897."""
+
+    def mime(self, text):
+        mime_type, _ = MimeType.objects.get_or_create(mime_type=text)
+        return mime_type
+
+    def wfs_delivering(self, record, curated=True, output_formats=()):
+        """Couple a record to a feature type of a live owned WFS."""
+        service = self.wfs(self.organization)
+        feature_type = self.feature_type(service)
+        for text in output_formats:
+            feature_type.output_formats.add(self.mime(text))
+        self.couple(record, feature_type, curated=curated)
+        return service, feature_type
+
+    def getmap_mime(self, service, text):
+        """Persist a GetMap operation URL with one media type."""
+        url = WebMapServiceOperationUrl.objects.create(
+            service=service, operation=OGCOperationEnum.GET_MAP.value,
+            method=HttpMethodEnum.GET.value,
+            url=f"https://example.com/wms/getmap/{service.pk}")
+        url.mime_types.add(self.mime(text))
+        return url
+
+    def builder(self):
+        return dcat_graph.DcatGraphBuilder(base_url=BASE)
+
+    def distributions_of(self, graph, dataset):
+        """The distribution nodes of one dataset."""
+        return set(graph.objects(dataset, DCAT.distribution))
+
+    def service_of(self, graph, distribution):
+        """The data service node behind one distribution."""
+        return next(iter(graph.objects(distribution, DCAT.accessService)))
+
+    def upstream_free(self, graph, *tokens):
+        """No URI of the graph names an upstream service."""
+        for subject, _predicate, obj in graph:
+            if isinstance(obj, URIRef):
+                for token in tokens:
+                    self.assertNotIn(token, str(obj),
+                                     f"upstream URL published at {subject}")
+
+
+class LayerDistributionTests(DistributionFixtures, TestCase):
+    """A live layer answers one genuine OGC access point."""
+
+    def setUp(self):
+        self.record = self.record(code="dop")
+        self.service, self.layer = self.published(self.record)
+        self.graph, self.diagnostics = build_record_graph(
+            self.record, base_url=BASE)
+        self.dataset = self.builder().dataset_uri(self.record)
+        self.nodes = self.distributions_of(self.graph, self.dataset)
+
+    def test_the_layer_answers_one_typed_distribution(self):
+        self.assertEqual(len(self.nodes), 1)
+        node = next(iter(self.nodes))
+        self.assertIn((node, RDF.type, DCAT.Distribution), self.graph)
+
+    def test_the_access_url_is_the_proxy_route_never_the_upstream(self):
+        node = next(iter(self.nodes))
+        self.assertEqual(
+            self.graph.value(node, DCAT.accessURL),
+            URIRef(f"{BASE}/mrmap-proxy/wms/layer/{self.layer.pk}"))
+        # the harvested upstream URL of the service is nowhere in the graph
+        self.upstream_free(self.graph, "example.com")
+
+    def test_format_and_media_type_come_from_the_persisted_model(self):
+        node = next(iter(self.nodes))
+        self.assertEqual(str(self.graph.value(node, DCTERMS.format)),
+                         WMS_FORMAT)
+        self.assertIsNone(self.graph.value(node, DCAT.mediaType))
+        self.getmap_mime(self.service, "image/png")
+        graph, _ = build_record_graph(self.record, base_url=BASE)
+        node = next(iter(self.distributions_of(
+            graph, self.builder().dataset_uri(self.record))))
+        self.assertEqual(str(graph.value(node, DCAT.mediaType)), "image/png")
+
+    def test_the_access_service_is_a_data_service_with_endpoint_and_datasets(self):
+        node = next(iter(self.nodes))
+        service_node = self.service_of(self.graph, node)
+        self.assertIn((service_node, RDF.type, DCAT.DataService), self.graph)
+        self.assertEqual(
+            self.graph.value(service_node, DCAT.endpointURL),
+            URIRef(f"{BASE}/mrmap-proxy/wms/{self.service.pk}"))
+        self.assertIn((service_node, DCAT.servesDataset, self.dataset),
+                      self.graph)
+        self.assertEqual(str(self.graph.value(service_node,
+                                              DCTERMS.identifier)),
+                         f"wms/{self.service.pk}")
+
+    def test_a_service_access_point_is_never_a_download(self):
+        # a WMS capabilities document is an access point, never a file
+        for triple in self.graph.triples((None, DCAT.downloadURL, None)):
+            self.fail(f"downloadURL invented for a service access point: "
+                      f"{triple}")
+
+    def test_the_distribution_carries_the_label_of_the_element(self):
+        node = next(iter(self.nodes))
+        self.assertEqual(str(self.graph.value(node, DCTERMS.title)),
+                         "DCAT layer")
+
+
+class FeatureTypeDistributionTests(DistributionFixtures, TestCase):
+    """A live feature type answers a WFS access point with its formats."""
+
+    def setUp(self):
+        self.record = self.record(code="hauskoordinaten")
+        self.service, self.feature_type = self.wfs_delivering(
+            self.record, output_formats=("application/gml+xml; version=3.2",))
+        self.graph, _ = build_record_graph(self.record, base_url=BASE)
+        self.dataset = self.builder().dataset_uri(self.record)
+        self.node = next(iter(self.distributions_of(self.graph, self.dataset)))
+
+    def test_the_access_url_and_endpoint_are_proxy_routes(self):
+        self.assertEqual(
+            self.graph.value(self.node, DCAT.accessURL),
+            URIRef(f"{BASE}/mrmap-proxy/wfs/featuretype/{self.feature_type.pk}"))
+        service_node = self.service_of(self.graph, self.node)
+        self.assertEqual(
+            self.graph.value(service_node, DCAT.endpointURL),
+            URIRef(f"{BASE}/mrmap-proxy/wfs/{self.service.pk}"))
+        self.upstream_free(self.graph, "example.com")
+
+    def test_the_media_type_is_the_persisted_output_format(self):
+        self.assertEqual(str(self.graph.value(self.node, DCAT.mediaType)),
+                         "application/gml+xml; version=3.2")
+        self.assertEqual(str(self.graph.value(self.node, DCTERMS.format)),
+                         WFS_FORMAT)
+
+
+class MultipleDistributionTests(DistributionFixtures, TestCase):
+    """Several services deliver one dataset; one service serves many."""
+
+    def test_a_dataset_delivered_by_wms_and_wfs_holds_both_distributions(self):
+        record = self.record(code="bauleitplan")
+        _, layer = self.published(record)
+        _, feature_type = self.wfs_delivering(record)
+
+        graph, _ = build_record_graph(record, base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        nodes = self.distributions_of(graph, dataset)
+        self.assertEqual(len(nodes), 2)
+        access_urls = {str(graph.value(node, DCAT.accessURL))
+                       for node in nodes}
+        self.assertEqual(access_urls, {
+            f"{BASE}/mrmap-proxy/wms/layer/{layer.pk}",
+            f"{BASE}/mrmap-proxy/wfs/featuretype/{feature_type.pk}"})
+        # both are served, by two distinct stable data service nodes
+        services = {self.service_of(graph, node) for node in nodes}
+        self.assertEqual(len(services), 2)
+        for service_node in services:
+            self.assertIn((service_node, DCAT.servesDataset, dataset),
+                          graph)
+
+    def test_one_service_serving_two_datasets_shares_one_service_node(self):
+        first = self.record(code="wald-forst")
+        second = self.record(code="wald-jagd")
+        service = self.wms(self.organization)
+        self.couple(first, self.layer(service))
+        self.couple(second, self.layer(service))
+
+        # the record which discovers the service is the FIRST one built:
+        # the second dataset must still land in servesDataset -- it is
+        # only known when the catalogue is complete
+        graph, _ = build_catalog_graph([first, second], base_url=BASE)
+        service_uri = URIRef(
+            self.builder().data_service_uri(f"wms/{service.pk}"))
+        served = set(graph.objects(service_uri, DCAT.servesDataset))
+        self.assertEqual(served, {self.builder().dataset_uri(first),
+                                  self.builder().dataset_uri(second)})
+
+    def test_the_answer_is_invariant_under_record_order(self):
+        first = self.record(code="alpha-plan")
+        second = self.record(code="beta-plan")
+        shared = self.wms(self.organization)
+        self.couple(first, self.layer(shared))
+        self.published(second)
+        self.wfs_delivering(second)
+
+        graph_one, _ = build_catalog_graph([first, second], base_url=BASE)
+        graph_two, _ = build_catalog_graph([second, first], base_url=BASE)
+        self.assertTrue(graph_one.is_isomorphic(graph_two))
+
+    def test_prefetched_distributions_answer_the_same_graph(self):
+        """The bulk prefetch of the selection answers what the policy answers."""
+        record = self.record(code="gedeckelt")
+        self.published(record)
+        self.wfs_delivering(record)
+
+        plain, _ = build_catalog_graph([record], base_url=BASE)
+        prefetched = DatasetMetadataRecord.dcat_records.filter(
+            pk=record.pk).with_dcat_distributions()
+        covered, _ = build_catalog_graph(prefetched, base_url=BASE)
+        self.assertTrue(plain.is_isomorphic(covered))
+
+
+class DistributionRightsTests(DistributionFixtures, TestCase):
+    """Rights of a distribution are the rights of its dataset record."""
+
+    def setUp(self):
+        self.record = self.record(
+            code="lizenziert", access_constraints="Zugang eingeschränkt")
+        self.record.licence = self.open_licence
+        self.record.save(mark_customized=False)
+        self.published(self.record)
+        self.graph, _ = build_record_graph(self.record, base_url=BASE)
+        self.dataset = self.builder().dataset_uri(self.record)
+        self.node = next(iter(self.distributions_of(self.graph, self.dataset)))
+
+    def test_the_distribution_shares_the_licence_node_of_the_dataset(self):
+        self.assertEqual(self.graph.value(self.node, DCTERMS.license),
+                         self.graph.value(self.dataset, DCTERMS.license))
+        self.assertIsNotNone(self.graph.value(self.node, DCTERMS.license))
+
+    def test_the_access_constraints_answer_dcterms_rights(self):
+        self.assertEqual(str(self.graph.value(self.node, DCTERMS.rights)),
+                         "Zugang eingeschränkt")
+
+
+class MissingDistributionTests(DistributionFixtures, TestCase):
+    """What the registry does not deliver it does not promise."""
+
+    def test_a_record_without_any_delivery_reports_the_missing_access(self):
+        """The metadata-only forest: description, no invented access."""
+        forest = self.record(code="wald-nur-metadaten")
+
+        graph, diagnostics = build_record_graph(forest, base_url=BASE)
+
+        dataset = self.builder().dataset_uri(forest)
+        self.assertEqual(self.distributions_of(graph, dataset), set())
+        self.assertIn(
+            (str(forest.pk), str(dataset), "dcat:distribution",
+             DcatTermDiagnostic.MISSING_DISTRIBUTION),
+            {d.key() for d in diagnostics})
+
+    def test_no_upstream_request_happens_while_building(self):
+        """Deriving access points reads persisted columns only."""
+        record = self.record(code="ohne-netz")
+        self.published(record)
+        self.wfs_delivering(record)
+
+        with patch("requests.Session.request",
+                   side_effect=AssertionError("upstream request")):
+            graph, _ = build_catalog_graph([record], base_url=BASE)
+        self.assertTrue(self.distributions_of(
+            graph, self.builder().dataset_uri(record)))
+
+
+class DistributionGateTests(DistributionFixtures, TestCase):
+    """The publication gates of #1900, #1889 and #1887 hold the promise."""
+
+    def setUp(self):
+        self.record = self.record(code="gegated")
+        self.published(self.record)
+
+    def test_the_distribution_gate_off_returns_the_answer_of_1898(self):
+        with patch.object(dcat_graph, "MRMAP_DCAT_DISTRIBUTION_PUBLISHED",
+                          False):
+            graph, diagnostics = build_record_graph(
+                self.record, base_url=BASE)
+        dataset = self.builder().dataset_uri(self.record)
+        self.assertEqual(self.distributions_of(graph, dataset), set())
+        self.assertEqual(
+            {d.key() for d in diagnostics
+             if d.term == "dcat:distribution"}, set())
+
+    def test_the_atom_gate_on_without_atom_services_raises(self):
+        """#1889 has not landed: the gate cannot silently promise feeds."""
+        with patch.object(dcat_graph, "MRMAP_DCAT_ATOM_PUBLISHED", True):
+            with self.assertRaises(DcatDistributionError):
+                build_record_graph(self.record, base_url=BASE)
+
+    def test_the_ogc_api_gate_on_without_an_endpoint_raises(self):
+        with patch.object(dcat_graph, "MRMAP_DCAT_OGC_API_FEATURES_PUBLISHED",
+                          True):
+            with self.assertRaises(DcatDistributionError):
+                build_record_graph(self.record, base_url=BASE)

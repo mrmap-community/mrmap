@@ -147,13 +147,15 @@ check("an unpinned C key whose image still reports the rule is blocked",
       find(actions, 54)["action"] == "blocked", str(find(actions, 54)))
 
 # Moved: the rule is open on another target and a ledger issue tracks it there.
+# The issue's own lane must prove absence in both window runs as well.
 live_m = live + [alert(3, rule="CVE-2026-0004", category="develop-compose-postgis")]
 planned_m = plan_of(*live_m)
 numbers = {item["key"]: 90 for item in planned_m if item["key"].startswith("D:CVE-2026-0004")}
 actions = clean.classify_stale(
     [owned(55, "D:CVE-2026-0004:pkg:stable-backend", ["CVE-2026-0004"])]
     + [owned(90, next(iter(numbers)), ["CVE-2026-0004"])],
-    planned_m, parsed(live_m), [{}, {}], numbers)
+    planned_m, parsed(live_m),
+    [{"stable-backend": set()}, {"stable-backend": set()}], numbers)
 check("a moved finding closes with a reference to the tracking issue",
       find(actions, 55)["action"] == "close" and find(actions, 55)["refs"] == {"CVE-2026-0004": 90},
       str(find(actions, 55)))
@@ -163,6 +165,20 @@ actions = clean.classify_stale([owned(56, "D:CVE-2026-0004:pkg:stable-backend", 
                                planned_m, parsed(live_m), [{}, {}], {})
 check("a finding that is open elsewhere without a tracking issue is blocked",
       find(actions, 56)["action"] == "blocked" and "no ledger issue tracks it" in find(actions, 56)["reason"])
+
+# Moved is not an artifact-free escape hatch: with a single tracker on another
+# lane, the issue's own lane must still prove absence in both window runs. If
+# its artifact reports the rule, the close comment's evidence statement would
+# be false and the finding is not proven fixed on this target - defer.
+stale_own_lane = [{"stable-backend": {"CVE-2026-0004"},
+                   "develop-compose-postgis": {"CVE-2026-0004"}}] * 2
+actions = clean.classify_stale(
+    [owned(75, "D:CVE-2026-0004:pkg:stable-backend", ["CVE-2026-0004"])]
+    + [owned(90, next(iter(numbers)), ["CVE-2026-0004"])],
+    planned_m, parsed(live_m), stale_own_lane, numbers)
+check("a moved finding whose own lane still reports it defers instead of closing",
+      find(actions, 75)["action"] == "defer"
+      and "artifact evidence" in find(actions, 75)["reason"], str(find(actions, 75)))
 
 # Moved but ambiguous: two open issues could be the tracker; a human decides.
 live_x = live + [alert(6, rule="CVE-2026-0020", category="develop-compose-postgis"),
@@ -241,6 +257,13 @@ flipped = clean.snapshot_drift(
     [triage.parse_alert(alert(1, rule="CVE-2026-0001", category="stable-backend"))],
     {"develop-compose-pgadmin": {"CVE-2026-0001"}})
 check("a shared rule open under another lane is not drift", flipped == [], str(flipped))
+cross_lane = clean.snapshot_drift(
+    [triage.parse_alert(alert(1, rule="CVE-2026-0001", category="stable-backend")),
+     triage.parse_alert(alert(3, rule="CVE-2026-0004", category="develop-compose-postgis"))],
+    {"stable-backend": {"CVE-2026-0004"}, "develop-compose-postgis": {"CVE-2026-0004"}})
+check("a rule the newest run reports on a known lane without an alert there is drift",
+      len(cross_lane) == 1 and "CVE-2026-0004" in cross_lane[0]
+      and "stable-backend" in cross_lane[0], str(cross_lane))
 
 # ----------------------------------------------------------------- run guards
 
@@ -389,6 +412,32 @@ check("a repeat run closes nothing and reports the closed child as kept",
       and find(actions, 70)["action"] == "keep"
       and "not open" in find(actions, 70)["reason"], str(actions))
 
+# The moved path is artifact-gated end to end: an umbrella child whose rule is
+# open only on another lane, with a single tracker, must not close while both
+# evidence runs still report the finding on the child's own lane.
+moved_key = "D:CVE-2026-0004:pkg:stable-backend"
+tracker_key = next(iter(numbers))
+moved_owned = [owned(75, moved_key, ["CVE-2026-0004"]),
+               owned(90, tracker_key, ["CVE-2026-0004"])]
+moved_umbrella = {"2345": {"pr": 2366, "merged_at": MERGED_AT,
+                           "children": [{"number": 75, "rules": ["CVE-2026-0004"]}]}}
+contradictory = {r: {"stable-backend": {"CVE-2026-0004"},
+                     "develop-compose-postgis": {"CVE-2026-0004"}} for r in (1, 2)}
+client = Fake(live_m, moved_owned, RUNS, contradictory, dry_run=False)
+try:
+    clean.run(client, umbrella=moved_umbrella, alerts=list(live_m))
+    check("an umbrella child whose own lane still reports the moved finding never closes", False)
+except clean.GuardError:
+    check("an umbrella child whose own lane still reports the moved finding never closes",
+          client.closes == [])
+clean_lane = {r: {"stable-backend": set(),
+                  "develop-compose-postgis": {"CVE-2026-0004"}} for r in (1, 2)}
+client = Fake(live_m, moved_owned, RUNS, clean_lane, dry_run=False)
+actions, closed = clean.run(client, umbrella=moved_umbrella, alerts=list(live_m))
+check("a moved umbrella child closes only with a clean own lane in both runs",
+      closed == 1 and [n for n, _ in client.closes] == [75]
+      and "tracked there: CVE-2026-0004 in #90" in client.closes[0][1], str(client.closes))
+
 UMBRELLA_DIR = Path(tempfile.mkdtemp())
 
 
@@ -471,16 +520,20 @@ class RunLister(Recorder):
     def _execute(self, command):
         self.commands.append(list(command))
         return SimpleNamespace(returncode=0, stderr="",
-                               stdout=json.dumps([{"databaseId": 7, "createdAt": "x"},
-                                                  {"databaseId": 8, "createdAt": "y"}]))
+                               stdout=json.dumps([{"databaseId": 7, "createdAt": "x",
+                                                    "headBranch": "develop"},
+                                                   {"databaseId": 8, "createdAt": "y",
+                                                    "headBranch": "feature/old-lockfile"},
+                                                   {"databaseId": 9, "createdAt": "z"}]))
 
 
 lister = RunLister()
-check("the successful runs with their timestamps are read for the monitoring workflow",
-      lister.successful_runs(3) == [{"id": 7, "createdAt": "x"},
-                                    {"id": 8, "createdAt": "y"}]
+check("the successful develop runs with their timestamps are read for the monitoring workflow",
+      lister.successful_runs(3) == [{"id": 7, "createdAt": "x"}]
       and "--workflow" in lister.commands[0]
-      and "vulnerability-monitoring.yml" in lister.commands[0])
+      and "vulnerability-monitoring.yml" in lister.commands[0]
+      and "--branch" in lister.commands[0]
+      and "develop" in lister.commands[0], str(lister.commands))
 
 # --------------------------------------------------------------- report reading
 

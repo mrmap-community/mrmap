@@ -11,14 +11,18 @@ triage run then legitimately recreated them. Hence the guards:
   * the open-alert list is read twice and the two reads must agree, otherwise
     nothing is trusted and nothing is closed;
   * the findings of the newest successful monitoring run (from its uploaded
-    trivy-<category> artifacts, not from memory) must all have an open alert;
-    a finding without one means the snapshot is stale - abort;
-  * an issue may close as `fixed` only when none of its rules appears in the
-    artifacts of the two most recent successful runs AND the scan category of
-    the issue produced an artifact in both runs (the job really ran and really
-    uploaded), and as `moved` only when every still-open rule is demonstrably
-    tracked by exactly one other ledger issue, which is then referenced in the
-    comment; several candidate trackers is ambiguity, and ambiguity defers;
+    trivy-<category> artifacts, not from memory) must all have an open alert
+    carrying the same rule on the same category whenever the snapshot knows
+    that category; a finding without one means the snapshot is stale - abort;
+  * every closure is proven by the issue's own scan category: that category
+    must have produced an artifact in both most recent successful develop runs
+    (the job really ran and really uploaded) and the artifact must report none
+    of the issue's rules. This gates `fixed` (no rule of the issue is still an
+    open alert) and `moved` (every still-open rule is demonstrably tracked by
+    exactly one other ledger issue, which is then referenced in the comment)
+    alike: a rule open on another lane does not excuse the issue's own lane
+    from proving absence. Several candidate trackers is ambiguity, and
+    ambiguity defers;
   * a C key names no scan category, so the category that must prove the
     finding gone is derived from what the open alerts still report for the
     C image; unknown or several candidate categories defer - missing evidence
@@ -117,14 +121,26 @@ def snapshot_drift(live, reports_newest):
     GitHub closes an alert the moment a run's SARIF omits it, so between runs
     the two views must agree. Anything missing here means the alert snapshot
     predates the run or lost data on the way in - the exact failure that made
-    the December 2026 manual cleanup close 33 issues in error. The comparison
-    is by rule id across all lanes: GitHub identifies an alert by tool, rule
-    and location rather than by category, so a shared rule's lane attribution
-    is not dependable evidence - its existence is."""
+    the December 2026 manual cleanup close 33 issues in error. Where the
+    snapshot carries alerts of a category, the comparison is by (rule,
+    category): a rule the run reports on a lane with no alert on that lane is
+    drift, even if the same rule is open on another lane - GitHub identifies
+    an alert by tool, rule and location, and a shared rule's presence on a
+    foreign lane must not make a missing own-lane alert invisible. For a
+    category the snapshot cannot attribute (no alert of it at all), only the
+    rule's existence is dependable, so the fallback there stays rule-id-only."""
     live_rules = {f.rule for f in live}
-    return [f'{rule} reported by the newest run for {category} has no open alert'
-            for category, rules in sorted(reports_newest.items())
-            for rule in sorted(rules) if rule not in live_rules]
+    live_pairs = {(f.rule, f.category) for f in live if f.category}
+    known_categories = {f.category for f in live if f.category}
+    drift = []
+    for category, rules in sorted(reports_newest.items()):
+        for rule in sorted(rules):
+            missing = ((rule, category) not in live_pairs if category in known_categories
+                       else rule not in live_rules)
+            if missing:
+                drift.append(f'{rule} reported by the newest run for {category} '
+                             f'has no open alert')
+    return drift
 
 
 def _find_refs(rule, planned, open_numbers, category):
@@ -196,29 +212,6 @@ def classify_stale(owned, planned, live, reports, open_numbers):
                 actions.append({'number': number, 'key': key, 'action': 'blocked',
                                 'reason': 'a bundle finding is open elsewhere; let triage re-report it'})
                 continue
-        # Rules that vanished from every open alert must be absent from the
-        # artifacts of every run in the evidence window, and the issue's own
-        # scan category must have produced an artifact in all of them (a
-        # missing artifact is absence of evidence, not evidence of absence).
-        if gone:
-            categories = trusted_categories(key, live)
-            if len(categories) != 1:
-                actions.append({'number': number, 'key': key, 'action': 'defer',
-                                'reason': 'the scan category that must prove the '
-                                          'finding gone is unknown or ambiguous'})
-                continue
-            own = categories[0]
-            gone_ok = all(own in report and not rules & report[own]
-                          for report in reports)
-            if not category:
-                # A C key groups by image, and the same image can be scanned
-                # under several categories: the rule must be absent from every
-                # downloaded artifact, not just from the derived lane.
-                gone_ok = gone_ok and not rules & seen_in_runs
-            if not gone_ok:
-                actions.append({'number': number, 'key': key, 'action': 'defer',
-                                'reason': 'no artifact evidence from two consecutive runs'})
-                continue
         refs = {}
         blocked = ambiguous = None
         for rule in still_elsewhere:
@@ -239,6 +232,30 @@ def classify_stale(owned, planned, live, reports, open_numbers):
         if ambiguous:
             actions.append({'number': number, 'key': key, 'action': 'defer',
                             'reason': ambiguous})
+            continue
+        # Every closure - fixed and moved alike - is proven on the issue's own
+        # scan lane: the category must have produced an artifact in every run
+        # of the window and must report none of the issue's rules. A rule that
+        # is still open on another lane does not excuse the own lane from
+        # proving absence; otherwise a stale or lost own-lane snapshot closes
+        # the issue while its own scans still report the finding.
+        categories = trusted_categories(key, live)
+        if len(categories) != 1:
+            actions.append({'number': number, 'key': key, 'action': 'defer',
+                            'reason': 'the scan category that must prove the '
+                                      'finding gone is unknown or ambiguous'})
+            continue
+        own = categories[0]
+        gone_ok = all(own in report and not rules & report[own]
+                      for report in reports)
+        if gone and not category:
+            # A C key groups by image, and the same image can be scanned
+            # under several categories: the gone rule must be absent from every
+            # downloaded artifact, not just from the derived lane.
+            gone_ok = gone_ok and not rules & seen_in_runs
+        if not gone_ok:
+            actions.append({'number': number, 'key': key, 'action': 'defer',
+                            'reason': 'no artifact evidence from two consecutive runs'})
             continue
         action = 'close'
         reason = 'moved to another target' if still_elsewhere else 'fixed on this target'
@@ -359,39 +376,45 @@ class Cleaner(vt.GitHub):
     def successful_runs(self, limit):
         output = self._cli(['gh', 'run', 'list', '--repo', self.repo,
                             '--workflow', MONITORING_WORKFLOW, '--status', 'success',
-                            '--limit', str(limit), '--json', 'databaseId,createdAt'])
+                            '--branch', 'develop',
+                            '--limit', str(limit),
+                            '--json', 'databaseId,createdAt,headBranch'])
         # gh lists newest first; the merge gate below depends on that order.
+        # --branch filters server-side; the headBranch re-check keeps a
+        # workflow_dispatch run from another branch out of the evidence window,
+        # and an entry the listing cannot attribute to develop is not evidence.
         return [{'id': run['databaseId'], 'createdAt': run.get('createdAt', '')}
-                for run in json.loads(output)]
+                for run in json.loads(output) if run.get('headBranch') == 'develop']
 
     def category_reports(self, run_id, categories):
         """category -> rule ids for each run whose artifact exists. A category
         without an artifact is simply absent; classify_stale treats that
         absence of evidence per the fail-closed rule."""
-        out = Path(tempfile.mkdtemp(prefix=f'vuln-ledger-{run_id}-'))
         reports = {}
-        for category in sorted(categories):
-            name = ARTIFACT_PREFIX + category
-            try:
-                self._cli(['gh', 'run', 'download', str(run_id), '--repo', self.repo,
-                           '--name', name, '-D', str(out / name)])
-            except RuntimeError:
-                continue
-            report = out / name / 'report.json'
-            if not report.is_file():
-                continue
-            try:
-                data = json.loads(report.read_text())
-            except ValueError:
-                continue
-            if not data.get('Results'):
-                # An empty inventory proves the job uploaded nothing analyzed for
-                # this category: absence of evidence, not a clean scan.
-                continue
-            reports[category] = {v.get('VulnerabilityID')
-                                 for res in data['Results']
-                                 for v in res.get('Vulnerabilities') or []
-                                 if v.get('VulnerabilityID')}
+        with tempfile.TemporaryDirectory(prefix=f'vuln-ledger-{run_id}-') as tmp:
+            out = Path(tmp)
+            for category in sorted(categories):
+                name = ARTIFACT_PREFIX + category
+                try:
+                    self._cli(['gh', 'run', 'download', str(run_id), '--repo', self.repo,
+                               '--name', name, '-D', str(out / name)])
+                except RuntimeError:
+                    continue
+                report = out / name / 'report.json'
+                if not report.is_file():
+                    continue
+                try:
+                    data = json.loads(report.read_text())
+                except ValueError:
+                    continue
+                if not data.get('Results'):
+                    # An empty inventory proves the job uploaded nothing analyzed for
+                    # this category: absence of evidence, not a clean scan.
+                    continue
+                reports[category] = {v.get('VulnerabilityID')
+                                     for res in data['Results']
+                                     for v in res.get('Vulnerabilities') or []
+                                     if v.get('VulnerabilityID')}
         return reports
 
     def owned_issues(self):
@@ -443,7 +466,9 @@ def run(client, runs=2, max_mutations=None, alerts=None, umbrella=None):
                          f'({runs} are required)')
     live = [vt.parse_alert(alert) for alert in alerts]
     categories = {f.category for f in live if f.category}
-    categories |= {key_category(key) for _, key, _ in owned}
+    # key_category is '' for C keys and the summary key: an empty category
+    # would only ever provoke a failing download of the artifact name "trivy-".
+    categories |= {c for _, key, _ in owned if (c := key_category(key))}
     for _, key, _ in owned:
         categories |= set(trusted_categories(key, live))
     reports_cache = {}

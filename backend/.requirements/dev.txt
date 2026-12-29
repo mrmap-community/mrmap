@@ -1,4 +1,4 @@
-coverage==7.18.0
+coverage==7.18.1
 behave-django==2.0.0
 # lets Django's parallel test runner pickle tracebacks back from its workers,
 # without it a worker dies and later classes on its database fail as collateral
@@ -6,7 +6,7 @@ tblib==3.2.2
 flake8==7.5.0
 watchdog[watchmedo]==7.1.1
 debugpy==1.8.23
-autopep8==2.3.2
+autopep8==2.4.0
 django-debug-toolbar==9.0.0
 xmldiff==3.0
 async-timeout==5.0.1

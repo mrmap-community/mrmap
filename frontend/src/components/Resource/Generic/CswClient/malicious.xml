@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
+                        xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <csw:SearchResults numberOfRecordsMatched="1" numberOfRecordsReturned="1"
+                     nextRecord="0">
+    <csw:Record>
+      <dc:identifier>urn:example:core:&lt;img src=x onerror=alert(1)&gt;</dc:identifier>
+      <dc:title>&lt;script&gt;alert("record says hello")&lt;/script&gt;</dc:title>
+      <dc:type>&lt;iframe src="javascript:alert(2)"&gt;</dc:type>
+    </csw:Record>
+  </csw:SearchResults>
+</csw:GetRecordsResponse>

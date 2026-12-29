@@ -142,6 +142,14 @@ class KeywordThroughMigrationStateTest(SimpleTestCase):
     def test_future_link_triggers_use_ordinary_migration_operations(self):
         loader = MigrationLoader(None)
         future = ProjectState.from_apps(apps)
+        # other test modules may register helper models in the registry app;
+        # the autodetector would report them as CreateModel operations which
+        # have nothing to do with the triggers under test
+        for key in [key for key in future.models
+                    if key[0] == 'registry'
+                    and getattr(apps.get_model(*key), '__module__', '')
+                    .startswith('tests.')]:
+            del future.models[key]
         link_names = {
             'datasetmetadatarecordkeywordslink',
             'servicemetadatarecordkeywordslink',

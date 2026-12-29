@@ -1189,6 +1189,16 @@ class CommandTests(StorageTestCase):
     and the library's refusal arrives as a ``CommandError``.
     """
 
+    def setUp(self):
+        super().setUp()
+        # every tally this class reads is a full-table tally, so the strangers
+        # a re-run data migration leaves on the shard go before the test; the
+        # same sweep purges the owner-less audit rows those deletes leave
+        # behind, which discovery counts exactly as history-source candidates
+        # — the one implementation DiscoveryTests performs to keep its own
+        # exact counts true
+        sweep_seeded_stranger_rows()
+
     def _patched_config(self, **overrides):
         """Let the command build its bounds from the test's config."""
         patcher = mock.patch(

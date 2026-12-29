@@ -794,16 +794,19 @@ services:
 
   pgadmin:
     # Derivative of dpage/pgadmin4:9.20: docker/pgadmin/Dockerfile rebuilds the
-    # base's vulnerable apk packages - krb5-libs plus the Alpine userland of
-    # busybox, busybox-binsh, shadow, sqlite-libs and ssl_client - which the
-    # daily monitoring reports and which no upstream pgAdmin release ships
-    # fixed yet. Like postgis this is "build from a checkout";
-    # the deployment builds it, and the daily monitoring scans the same build
-    # as its develop-wrapper-pgadmin target. The image tag below carries the
-    # same version as the Dockerfile's FROM.
+    # base's apk packages whose fixed build already sits in the Alpine
+    # repository while 9.20 still ships the vulnerable one - krb5-libs (#2225,
+    # #2285) and the Alpine userland of busybox, busybox-binsh, libcrypto3,
+    # libssl3, shadow, sqlite-libs and ssl_client (#2351, 17 CVEs, and the
+    # earlier #2112, #2230, #2231, #2232, #2233) - none of which an upstream
+    # pgAdmin release ships fixed yet. Like postgis this is "build from a
+    # checkout"; the deployment builds it, and the daily monitoring scans the
+    # same build as its develop-wrapper-pgadmin target. The image tag below
+    # carries the same version as the Dockerfile's FROM, and its -w2 revision
+    # says this wrapper ships more than the single patch it started with.
     build:
       context: ./docker/pgadmin
-    image: mrmap-pgadmin:9.20-w1
+    image: mrmap-pgadmin:9.20-w2
     restart: unless-stopped
     hostname: "pgadmin"
     environment:

@@ -360,6 +360,20 @@ build lane, and the ``vuln-expires`` marker in the Dockerfile retires the
 wrapper - back to a plain upstream ``image:`` - once upstream ships a build
 carrying every patched package fixed.
 
+That Dockerfile carries the second patch too: issue #2351 consolidates the six
+per-package ledger issues of the same class - ``busybox`` (#2223),
+``busybox-binsh`` (#2224), ``libcrypto3`` (#2226), ``libssl3`` (#2227),
+``sqlite-libs`` (#2228) and ``ssl_client`` (#2229), 17 CVEs between them - in
+one image change rather than six wrappers. The recipe is the same
+``apk upgrade --no-cache``, and all six packages are named in a single
+transaction because ``busybox-binsh`` and ``ssl_client`` pin ``busybox`` at its
+exact version and ``libssl3`` pins ``libcrypto3``: upgrading one of a pair
+alone leaves the old version installed beside the new one, which is why
+``docker/flower/Dockerfile`` upgrades the whole installed set. Every patch
+retires under its own ``vuln-expires`` marker, and
+``scripts/test_pgadmin_wrapper.py`` pins that each apk upgrade in the file
+names its packages, runs as root and precedes the final privilege drop.
+
 ``docker/flower/Dockerfile`` is the third derivative: it upgrades the Alpine
 package set ``mher/flower:2.2`` was built with. That tag's busybox is
 1.38.0-r9, which carries CVE-2026-124747 (fixed upstream in 1.38.0-r12), and

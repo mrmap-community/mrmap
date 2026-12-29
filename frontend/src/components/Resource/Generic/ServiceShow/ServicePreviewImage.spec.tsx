@@ -8,6 +8,7 @@ import {
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import appI18nProvider from "../../../../providers/i18nProvider";
 import ServicePreviewImage, { PreviewImage } from "./ServicePreviewImage";
 
 const WMS_CODE = "http://www.opengis.net/spec/owc-geojson/1.0/req/wms";
@@ -127,13 +128,18 @@ const i18nProvider = {
 const wmsRecord = {
   id: "wms-1",
   title: "Topographic maps",
+  operationUrls: [{ operation: 1, method: 1, url: "https://upstream.test/wms" }],
   xmlBackupFileSecured: "https://mrmap.test/mrmap-proxy/wms/1",
 };
-const wfsRecord = { id: "wfs-1", title: "Buildings" };
+const wfsRecord = { id: "wfs-1", title: "Buildings", operationUrls: [{ operation: 1, method: 1, url: "https://upstream.test/wfs" }] };
 
-const prepare = (record: Parameters<typeof RecordContextProvider>[0]["value"], protocol?: "WMS" | "WFS") =>
+const prepare = (
+  record: Parameters<typeof RecordContextProvider>[0]["value"],
+  protocol?: "WMS" | "WFS",
+  provider: typeof appI18nProvider = i18nProvider,
+) =>
   render(
-    <AdminContext dataProvider={testDataProvider()} i18nProvider={i18nProvider}>
+    <AdminContext dataProvider={testDataProvider()} i18nProvider={provider}>
       <RecordContextProvider value={record}>
         <ServicePreviewImage protocol={protocol} />
       </RecordContextProvider>
@@ -165,7 +171,9 @@ describe("the thumbnail of a service", () => {
     prepare(wmsRecord, "WMS");
     expect(screen.getByTestId("isolated-context")).toBeInTheDocument();
     expect(state.addServiceByUrl).toHaveBeenCalledTimes(1);
-    const [href, headers, beforeSetHook] = state.addServiceByUrl.mock.calls[0];
+    expect(state.addServiceByUrl.mock.calls[0][0]).toContain("upstream.test/wms");
+    fireEvent.click(screen.getByLabelText("serviceShow.useProxy"));
+    const [href, headers, beforeSetHook] = state.addServiceByUrl.mock.calls[1];
     expect(href).toContain("mrmap-proxy/wms/1");
     expect(href).toContain("SERVICE=WMS");
     expect(href).toContain("REQUEST=GetCapabilities");
@@ -178,7 +186,9 @@ describe("the thumbnail of a service", () => {
   it("asks the wfs proxy of the api for the document of a web feature service", () => {
     prepare(wfsRecord, "WFS");
     expect(state.addServiceByUrl).toHaveBeenCalledTimes(1);
-    const [href] = state.addServiceByUrl.mock.calls[0];
+    expect(state.addServiceByUrl.mock.calls[0][0]).toContain("upstream.test/wfs");
+    fireEvent.click(screen.getByLabelText("serviceShow.useProxy"));
+    const [href] = state.addServiceByUrl.mock.calls[1];
     expect(href).toContain("/mrmap-proxy/wfs/wfs-1");
     expect(href).toContain("SERVICE=WFS");
     expect(href).toContain("REQUEST=GetCapabilities");
@@ -215,7 +225,7 @@ describe("the thumbnail of a service", () => {
   });
 
   it("names the service in the placeholder when it stores no document at all", () => {
-    prepare({ id: "wms-3", title: "Broken" }, "WMS");
+    prepare({ id: "wms-3", title: "Broken", operationUrls: [] }, "WMS");
     expect(state.addServiceByUrl).not.toHaveBeenCalled();
     expect(screen.getByText("serviceShow.previewNotAdvertised")).toBeInTheDocument();
   });
@@ -226,11 +236,11 @@ describe("the thumbnail of a service", () => {
     expect(screen.getByRole("status", { name: "serviceShow.previewLoading" })).toBeInTheDocument();
   });
 
-  it("offers a retry when the document could not be read", () => {
+  it.each([["en", "Retry"], ["de", "Erneut versuchen"]])("offers a translated retry in %s", async (locale, label) => {
+    await appI18nProvider.changeLocale(locale);
     state.errorMessage = "The upstream service did not answer.";
-    prepare(wmsRecord, "WMS");
-    expect(screen.getByText("serviceShow.previewUnavailable")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("ra.action.retry"));
+    prepare(wmsRecord, "WMS", appI18nProvider);
+    fireEvent.click(screen.getByRole("button", { name: label }));
     expect(state.addServiceByUrl).toHaveBeenCalledTimes(2);
   });
 

@@ -9,7 +9,7 @@ import {
   TextField,
 } from "react-admin";
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import ServiceOverview from "./ServiceOverview";
@@ -96,7 +96,7 @@ const service = {
   id: "service-1",
   title: "Example service",
   abstract: "Service description",
-  isActive: false,
+  isActive: true,
   xmlBackupFileSecured: "https://mrmap.test/mrmap-proxy/wms/service-1",
   operationUrls: [
     { id: "url-1", operation: 1, method: 1, url: "https://example.com/wms" },
@@ -152,7 +152,7 @@ describe("service overview previews", () => {
     // the browser draws the thumbnail from the service's own capabilities document
     expect(screen.getByTestId("isolated-context")).toBeInTheDocument();
     expect(thumbnail.addServiceByUrl).toHaveBeenCalledWith(
-      expect.stringContaining("mrmap-proxy/wms/service-1"),
+      expect.stringContaining("example.com/wms"),
       undefined,
       expect.any(Function),
     );
@@ -164,13 +164,24 @@ describe("service overview previews", () => {
       screen.getByRole("button", { name: "serviceShow.openMapViewer" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "serviceShow.activate" }),
+      screen.getByRole("button", { name: "serviceShow.deactivate" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Live preview WMS")).not.toBeInTheDocument();
     expect(screen.getByRole("link")).toHaveAttribute(
       "href",
       expect.stringContaining("REQUEST=GetCapabilities"),
     );
+  });
+
+  it("previews the original service even when its proxy is inactive", () => {
+    setup("WMS", { ...service, isActive: false });
+
+    expect(thumbnail.addServiceByUrl.mock.calls[0][0]).toContain("example.com/wms");
+    fireEvent.click(screen.getByLabelText("serviceShow.useProxy"));
+    expect(screen.getByText("serviceShow.deactivated")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "serviceShow.activate" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "ra.action.retry" })).toBeNull();
+    expect(thumbnail.addServiceByUrl).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the service information and viewer action available when the preview is missing", () => {
@@ -196,7 +207,7 @@ describe("service overview previews", () => {
     expect(screen.getByText(service.title)).toBeInTheDocument();
     expect(screen.queryByText("Live preview WFS")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "serviceShow.activate" }),
+      screen.getByRole("button", { name: "serviceShow.deactivate" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "serviceShow.openMapViewer" }),
@@ -208,7 +219,7 @@ describe("service overview previews", () => {
 
     expect(screen.getByText("Live preview CSW")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "serviceShow.activate" }),
+      screen.getByRole("button", { name: "serviceShow.deactivate" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByTestId("isolated-context"),

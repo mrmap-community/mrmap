@@ -25,8 +25,8 @@ import {
   canAccessFromSnapshot,
 } from "../../../../providers/permissions";
 import Records from "../../CatalogueService/Show/Records";
+import { capabilitiesUrl } from "./capabilitiesUrl";
 import { ATTENTION_REFETCH_INTERVAL } from "./ServiceAttentionTab";
-import { capabilitiesUrl } from "./ServiceDetailsCard";
 import ServiceMetadataTab from "./ServiceMetadataTab";
 import ServiceRelatedTab from "./ServiceRelatedTab";
 import ServiceShow, { type ServiceTab } from "./ServiceShow";

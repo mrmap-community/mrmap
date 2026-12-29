@@ -158,7 +158,7 @@ export const activateElement =
  * document advertises for its first resource and finally to the world.
  */
 export const activateService =
-  (capabilitiesHref?: string, service?: RaRecord) =>
+  (capabilitiesHref?: string, service?: RaRecord, proxy = false) =>
   (context: OWSContext, treeId: number): OWSContext => {
     const resources = context.features.filter(
       (feature) => ofTree(feature, treeId) && isResource(feature),
@@ -167,6 +167,12 @@ export const activateService =
       feature.properties.active = true;
       feature.properties.offerings?.forEach((offering) =>
         offering.operations?.forEach((operation) => {
+          // A proxy with camouflage disabled advertises the original operation endpoints.
+          if (proxy && capabilitiesHref && !SERVICE_OPERATIONS.has(operation.code)) {
+            const endpoint = new URL(capabilitiesHref);
+            endpoint.search = new URL(operation.href).search;
+            operation.href = endpoint.href;
+          }
           operation.active = true;
         }),
       );

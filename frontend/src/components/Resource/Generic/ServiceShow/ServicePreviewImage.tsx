@@ -1,9 +1,12 @@
 import { useState } from "react";
-import { useRecordContext, useTranslate } from "react-admin";
+import { useGetOne, useRecordContext, useTranslate } from "react-admin";
 
-import { Box, Skeleton, Typography, type SxProps, type Theme } from "@mui/material";
+import { Box, FormControlLabel, Skeleton, Stack, Switch, Typography, type SxProps, type Theme } from "@mui/material";
 
+import { API_BASE_URL } from "../../../../context/HttpClientContext";
+import { prepareGetCapabilititesUrl } from "../../../../ows-lib/OwsContext/utils";
 import { OwsContextBase } from "../../../../react-ows-lib/ContextProvider/OwsContextBase";
+import { capabilitiesUrl } from "./capabilitiesUrl";
 import ServiceThumbnail from "./ServiceThumbnail";
 
 export const PreviewImage = ({
@@ -88,24 +91,59 @@ export const PreviewImage = ({
   );
 };
 
-/**
- * The thumbnail of a web map or web feature service: the browser draws it from the capabilities
- * document the api generates for the service, the way the map viewer itself renders it (#2311).
- * The api answers no image for a service any more; what the viewer cannot draw — a service whose
- * document is not reachable, or which advertises no renderable operation — the placeholder says.
- */
 const ServicePreviewImage = ({
   protocol,
+  version,
 }: {
   protocol?: "WMS" | "WFS";
+  version?: string;
 }) => {
   const record = useRecordContext();
-  if (!record || (protocol !== "WMS" && protocol !== "WFS")) return null;
+  const translate = useTranslate();
+  const [proxy, setProxy] = useState(false);
+  const resource = protocol === "WFS" ? "WebFeatureService" : "WebMapService";
+  // A selected list row has a sparse fieldset. Load its endpoints only when the preview needs them.
+  const needsEndpoints = Boolean(record && protocol && !proxy && record.operationUrls === undefined);
+  const endpoints = useGetOne(resource, {
+    id: record?.id,
+    meta: { jsonApiParams: {
+      include: "operationUrls",
+      [`fields[${resource}]`]: "operation_urls",
+      [`fields[${resource}OperationUrl]`]: "method,operation,url",
+    } },
+  }, { enabled: needsEndpoints });
+  if (!record || !protocol) return null;
+
+  const alt = translate("serviceShow.preview", { title: record.title ?? String(record.id) });
+  const remoteHref = capabilitiesUrl(needsEndpoints ? endpoints.data : record, protocol, version);
+  const proxyUrl = protocol === "WFS"
+    ? `/mrmap-proxy/wfs/${record.id}?VERSION=2.0.0`
+    : record.xmlBackupFileSecured ?? record.xml_backup_file_secured;
+  let href = remoteHref;
+  if (proxy) {
+    try {
+      href = proxyUrl ? prepareGetCapabilititesUrl(new URL(proxyUrl, API_BASE_URL).href, protocol).href : undefined;
+    } catch {
+      href = undefined;
+    }
+  }
 
   return (
-    <OwsContextBase key={`${protocol}:${String(record.id)}`}>
-      <ServiceThumbnail service={record} protocol={protocol} />
-    </OwsContextBase>
+    <Stack spacing={0.5} sx={{ minWidth: 0 }}>
+      {proxy && record.isActive === false ? (
+        <PreviewImage alt={alt} unavailableLabel={translate("serviceShow.deactivated")} />
+      ) : needsEndpoints && endpoints.isPending ? (
+        <PreviewImage alt={alt} pending />
+      ) : (
+        <OwsContextBase key={`${protocol}:${record.id}:${proxy}:${href}`}>
+          <ServiceThumbnail alt={alt} service={record} href={href} proxy={proxy} protocol={protocol} />
+        </OwsContextBase>
+      )}
+      <FormControlLabel
+        control={<Switch size="small" checked={proxy} onChange={(_, checked) => setProxy(checked)} />}
+        label={translate("serviceShow.useProxy")}
+      />
+    </Stack>
   );
 };
 

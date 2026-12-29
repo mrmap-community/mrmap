@@ -207,6 +207,8 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     content: "Inhalt %{type} kann nicht gerendert werden",
   },
   viewerFeatures: {
+    thumbnailEmpty: "Keine Objekte in diesem Gebiet",
+    thumbnailLimited: "Auswahl · bis zu %{count} je Typ",
     title: "Feature-Attribute",
     close: "Schließen",
     limited: "%{title}: maximal %{count} Features dieser Ansicht dargestellt",
@@ -1712,6 +1714,7 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     details: "Dienstdetails",
     preview: "Vorschau von %{title}",
     previewLoading: "Dienstvorschau wird geladen",
+    useProxy: "MrMap-Proxy verwenden",
     previewUnavailable: "Vorschau nicht verfügbar",
     previewNotAdvertised: "Dieser Dienst bietet keine Operation an, die der Browser darstellen kann.",
     openMapViewer: "Kartenbetrachter öffnen",
@@ -1833,6 +1836,7 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
     },
     action: {
       reset: "Zurücksetzen",
+      retry: "Erneut versuchen",
       search_columns: "Spalten suchen",
       select_all_button: "Alle auswählen",
       update_application: "Anwendung aktualisieren",

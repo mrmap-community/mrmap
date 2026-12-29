@@ -210,6 +210,8 @@ const en = lodashMerge(
       content: "content %{type} cannot be rendered",
     },
     viewerFeatures: {
+      thumbnailEmpty: "No features in this area",
+      thumbnailLimited: "Sample · up to %{count} per type",
       title: "Feature attributes",
       close: "Close",
       limited: "%{title}: showing at most %{count} features of this view",
@@ -1561,6 +1563,7 @@ const en = lodashMerge(
       details: "Service details",
       preview: "Preview of %{title}",
       previewLoading: "Loading service preview",
+      useProxy: "Use MrMap proxy",
       previewUnavailable: "Preview unavailable",
       previewNotAdvertised: "This service does not advertise an operation the browser can draw.",
       openMapViewer: "Open map viewer",
@@ -1678,6 +1681,7 @@ const en = lodashMerge(
     ra: {
       action: {
         active: 'Click to activate %{name}',
+        retry: "Retry",
         deactive: 'Click to deactivate %{name}',
         show_all: 'Show all %{name}',      
         add: 'Add %{name}',

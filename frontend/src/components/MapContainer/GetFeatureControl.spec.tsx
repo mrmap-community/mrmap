@@ -119,12 +119,12 @@ const leaf = (
 const context = (features: OWSResource[]) =>
   new OWSContext("urn:uuid:test", features);
 
-const renderControl = () =>
+const renderControl = (thumbnailCaption?: HTMLElement) =>
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <WebFeatureServiceControl />
+      <WebFeatureServiceControl thumbnailCaption={thumbnailCaption} />
     </QueryClientProvider>,
   );
 
@@ -198,6 +198,24 @@ describe("bounded viewport requests", () => {
       .map(([input]) => new URL(String(input)).searchParams.get("TYPENAME"))
       .sort();
     expect(names).toEqual(["0", "1"]);
+  });
+});
+
+describe("WFS thumbnail", () => {
+  it.each([
+    [0, "viewerFeatures.thumbnailEmpty"],
+    [10, ""],
+    [500, "viewerFeatures.thumbnailLimited"],
+  ] as const)("summarizes %i features alongside an empty type below the map", async (count, label) => {
+    state.context = context([leaf("stations"), leaf("events", {}, {}, "/0/2")]);
+    successful({ stations: collection(count) });
+    const caption = document.createElement("div");
+    renderControl(caption);
+
+    await waitFor(() => expect(screen.getAllByTestId("geojson")).toHaveLength(2));
+    expect(caption.textContent).toBe(label);
+    expect(screen.queryByText("viewerFeatures.empty")).toBeNull();
+    expect(state.geoJson.at(-1)?.onEachFeature).toBeUndefined();
   });
 });
 
@@ -401,7 +419,7 @@ describe("the blending of a vector layer", () => {
     const provider = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const control = () => (
       <QueryClientProvider client={provider}>
-        <WebFeatureServiceControl />
+        <WebFeatureServiceControl thumbnailCaption={thumbnailCaption} />
       </QueryClientProvider>
     );
     const { rerender } = render(control());

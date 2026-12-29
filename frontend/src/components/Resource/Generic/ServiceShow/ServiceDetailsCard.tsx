@@ -12,11 +12,11 @@ import {
 import { Chip, Stack, Typography } from "@mui/material";
 
 import { useFieldsForOperation } from "../../../../jsonapi/hooks/useFieldsForOperation";
-import { prepareGetCapabilititesUrl } from "../../../../ows-lib/OwsContext/utils";
 import SimpleCard from "../../../MUI/SimpleCard";
 import WfsMapViewerButton from "../../WebFeatureService/Button/MapViewerButton";
 import MapViewerButton from "../../WebMapService/Button/MapViewerButton";
 import ActivateServiceButton from "./ActivateServiceButton";
+import { capabilitiesUrl } from "./capabilitiesUrl";
 import ServiceAlertChips from "./ServiceAlertChips";
 import ServiceOutcomes from "./ServiceOutcomes";
 import ServiceOwnerField from "./ServiceOwnerField";
@@ -50,24 +50,6 @@ const visibilityOf = (
     ? (visibility as ServiceVisibility)
     : undefined;
 };
-
-export function capabilitiesUrl(
-  record: Record<string, unknown> | undefined,
-  protocol: ServiceProtocol,
-  version?: string,
-): string | undefined {
-  const urls = record?.operationUrls;
-  if (!Array.isArray(urls)) return undefined;
-  const endpoint = urls.find(
-    (url) => url?.operation === 1 && url?.method === 1,
-  );
-  if (typeof endpoint?.url !== "string") return undefined;
-  try {
-    return prepareGetCapabilititesUrl(endpoint.url, protocol, version).href;
-  } catch {
-    return undefined;
-  }
-}
 
 const ServiceDetailsCard = ({
   protocol,
@@ -156,7 +138,7 @@ const ServiceDetailsCard = ({
     >
       {record ? <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
         {(protocol === "WMS" || protocol === "WFS") && (
-          <ServicePreviewImage protocol={protocol} />
+          <ServicePreviewImage key={`${protocol}:${record.id}`} protocol={protocol} version={version} />
         )}
         <SimpleShowLayout
           sx={{ p: 0, minWidth: 0, flex: 1, overflowWrap: "anywhere" }}

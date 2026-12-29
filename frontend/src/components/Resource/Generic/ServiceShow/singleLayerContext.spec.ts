@@ -399,6 +399,15 @@ describe("activateElement", () => {
 });
 
 describe("activateService", () => {
+  it("uses the selected proxy for GetMap even when it advertises the original endpoint", () => {
+    const context = viewerContext(twoTrees());
+    const operation = context.features[1].properties.offerings![0].operations![0];
+    const query = new URL(operation.href).search;
+    const proxy = "https://mrmap.test/mrmap-proxy/wms/service";
+    activateService(proxy + "?REQUEST=GetCapabilities", undefined, true)(context, 0);
+    expect(operation.href).toBe(proxy + query);
+  });
+
   it("activates every resource of the service and nothing beside them", () => {
     const context = viewerContext(twoTrees());
     const returned = activateService(undefined, undefined)(context, 0);

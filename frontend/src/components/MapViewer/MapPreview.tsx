@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { MapContainer, ScaleControl } from 'react-leaflet'
 
 import { Box } from '@mui/material'
@@ -20,11 +20,12 @@ import { useMapViewerBase } from './MapViewerBase'
  * card, which is what a preview of a single element asks for, so the shell lives here and both the
  * viewer and the previews use the same controls to render.
  */
-const MapPreview = ({ height = 380 }: { height?: number | string }): ReactNode => {
+const MapPreview = ({ height = 380, wfsThumbnail = false }: { height?: number | string; wfsThumbnail?: boolean }): ReactNode => {
+  const [caption, setCaption] = useState<HTMLDivElement | null>(null)
   const { setMap } = useMapViewerBase()
 
   return (
-    <Box sx={{ height, width: '100%', position: 'relative' }}>
+    <Box sx={{ height, width: '100%', position: 'relative', display: 'flex', flexDirection: 'column' }}>
       <MapContainer
         ref={setMap}
         center={[51.505, -0.09]}
@@ -35,16 +36,23 @@ const MapPreview = ({ height = 380 }: { height?: number | string }): ReactNode =
         maxZoom={20}
         minZoom={0}
         maxBoundsViscosity={0.8}
-        scrollWheelZoom={true}
+        zoomControl={!wfsThumbnail}
+        dragging={!wfsThumbnail}
+        scrollWheelZoom={!wfsThumbnail}
+        doubleClickZoom={!wfsThumbnail}
+        touchZoom={!wfsThumbnail}
+        boxZoom={!wfsThumbnail}
+        keyboard={!wfsThumbnail}
         style={{
-          flex: 1, height: '100%', width: '100%', position: 'relative'
+          flex: 1, minHeight: 0, width: '100%', position: 'relative'
         }}
       >
         <AutoResizeMapContainer />
-        <WebMapServiceControl />
-        <WebFeatureServiceControl />
-        <ScaleControl position="topleft" />
+        {!wfsThumbnail && <WebMapServiceControl />}
+        <WebFeatureServiceControl thumbnailCaption={wfsThumbnail ? caption : undefined} />
+        {!wfsThumbnail && <ScaleControl position="topleft" />}
       </MapContainer>
+      {wfsThumbnail && <div ref={setCaption} />}
     </Box>
   )
 }

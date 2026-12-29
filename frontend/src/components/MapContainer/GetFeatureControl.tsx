@@ -20,6 +20,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
+import { circleMarker } from "leaflet";
 
 import { resolveOperationAuthentication } from "../../ows-lib/OwsContext/authentication";
 import { getRenderableGetFeatureOperation } from "../../ows-lib/OwsContext/capabilities";
@@ -122,7 +123,7 @@ const FeatureOverlay = ({
   onStatus,
 }: {
   request: FeatureRequest;
-  onSelect: (selection: Selection | null) => void;
+  onSelect?: (selection: Selection | null) => void;
   onStatus: (id: string, status: FeatureStatus | undefined) => void;
 }) => {
   const translate = useTranslate();
@@ -247,7 +248,11 @@ const FeatureOverlay = ({
       data={query.data}
       pane={FEATURE_PANE}
       style={vectorStyle(opacity)}
-      onEachFeature={(layerFeature: Feature, layer) => {
+      interactive={Boolean(onSelect)}
+      pointToLayer={onSelect ? undefined : (_, latlng) =>
+        circleMarker(latlng, { radius: 2, pane: FEATURE_PANE, interactive: false })
+      }
+      onEachFeature={onSelect && ((layerFeature: Feature, layer) => {
         const select = () => onSelect({ title, properties: layerFeature.properties ?? {} });
         layer.on("click", select);
         // the drawn path is reachable by keyboard, mirroring the live preview's feature display
@@ -264,7 +269,7 @@ const FeatureOverlay = ({
             select();
           }
         });
-      }}
+      })}
     />
   );
 };
@@ -275,7 +280,7 @@ const FeatureOverlay = ({
  * viewport replaces the bounding box and the advertised count parameter bounds the response.
  * A failing type is reported while the working layers keep rendering.
  */
-const WebFeatureServiceControl = () => {
+const WebFeatureServiceControl = ({ thumbnailCaption }: { thumbnailCaption?: HTMLElement | null }) => {
   const map = useMap();
   const translate = useTranslate();
   const { owsContext } = useOwsContextBase();
@@ -378,17 +383,29 @@ const WebFeatureServiceControl = () => {
     (status) => status.limited || status.empty,
   );
 
+  const thumbnailMessage = reportedStatuses.some((status) => status.limited)
+    ? "viewerFeatures.thumbnailLimited"
+    : requests.length > 0 && reportedStatuses.filter((status) => status.empty).length === requests.length
+      ? "viewerFeatures.thumbnailEmpty"
+      : undefined;
+
   return (
     <Fragment>
+      {thumbnailCaption && thumbnailMessage && createPortal(
+        <Typography variant="caption" component="div" role="status" sx={{ px: 0.5 }}>
+          {translate(thumbnailMessage, { count: WFS_VIEWER_FEATURE_LIMIT })}
+        </Typography>,
+        thumbnailCaption,
+      )}
       {requests.map((request) => (
         <FeatureOverlay
           key={request.url.href}
           request={request}
-          onSelect={setSelection}
+          onSelect={thumbnailCaption === undefined ? setSelection : undefined}
           onStatus={onStatus}
         />
       ))}
-      {map &&
+      {thumbnailCaption === undefined && map &&
         createPortal(
           <Box
             sx={{

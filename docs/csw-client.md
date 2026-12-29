@@ -1,9 +1,12 @@
 # CSW client: capabilities, operations and safe transport
 
-**Status:** Proposed contract for issue #1537. It defines what a builder, an
-execution layer and a response viewer are built against; it does not assert that
-any of them is implemented, and it decides no architecture question that a
-maintainer has not answered.
+**Status:** Proposed contract of the CSW client work. The issue numbers quoted
+below (#1537 - #1541) are the tickets as they stood before the epic was split
+into the current issues, so a number may name the original ticket rather than
+the issue which owns its subject today; the text is authoritative. It defines
+what a builder, an execution layer and a response viewer are built against; it
+does not assert that any of them is implemented, and it decides no architecture
+question that a maintainer has not answered.
 
 **Standards:** [OGC 07-006r1 - CSW 2.0.2](https://www.ogc.org/standards/cat)
 (its request parameter tables, its KVP and XML binding clauses, and Annex D for

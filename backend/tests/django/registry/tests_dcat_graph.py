@@ -44,9 +44,11 @@ from registry.dcat import (DcatGraphBuilder, DcatMappingError,
                            DcatTermDiagnostic, build_catalog_graph,
                            build_record_graph)
 from registry.dcat import graph as dcat_graph
-from registry.models.metadata import (IsoCategory, Keyword, Language,
-                                      Licence, TimeExtent)
+from registry.enums.iso import LanguageChoices
+from registry.models.metadata import (DatasetMetadataRecord, IsoCategory,
+                                      Keyword, Language, Licence, TimeExtent)
 from tests.django.registry.tests_dcat_selection import DcatFixtures
+from tests.django.sql_guard import SqlGuardMixin
 
 BASE = "https://geo.example.de"
 STAMP = datetime(2024, 5, 3, 10, 0, tzinfo=timezone.utc)
@@ -293,14 +295,55 @@ class LiteralTermTests(GraphFixtures, TestCase):
         self.assertIn("lvermgeo", str(identifier))
 
     def test_languages_are_the_eu_authority_uris_not_invented_tags(self):
-        # the MDR authority is named by the uppercase ISO 639-2/B code --
-        # never by the numeric primary key of the choice model
+        # the MDR authority is named by the uppercase ISO 639-2 code --
+        # never by the numeric primary key of the choice model. The fixture
+        # row stores the harvested ISO 639-2/T alias "ger"; the authority's
+        # concept is its B code, so the answer is DEU, never GER
         self.assertEqual(self.objects_of(self.graph, self.dataset,
                                          DCTERMS.language),
-                         {URIRef(f"{LANG}GER"), URIRef(f"{LANG}ENG")})
+                         {URIRef(f"{LANG}DEU"), URIRef(f"{LANG}ENG")})
+        # the concept URI is self-describing: the graph states no
+        # rdfs:label of its own on an authority concept
         self.assertEqual(
-            self.objects_of(self.graph, URIRef(f"{LANG}GER"), RDFS.label),
-            {Literal(self.german.get_label())})
+            self.objects_of(self.graph, URIRef(f"{LANG}DEU"), RDFS.label),
+            set())
+
+    def test_the_two_codes_of_one_language_collapse_to_one_concept(self):
+        # the registry can hold both forms of one language -- the T alias
+        # of a harvested document beside the B code of another: the graph
+        # names the authority's one concept, not two
+        record = self.rich_record(code="twofold")
+        record.languages.set([self.german,                       # ger
+                              Language.objects.get(value=109),   # deu
+                              self.english])
+        record.save(mark_customized=False)
+        self.published(record)
+
+        graph, _ = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        self.assertEqual(self.objects_of(graph, dataset, DCTERMS.language),
+                         {URIRef(f"{LANG}DEU"), URIRef(f"{LANG}ENG")})
+
+    #: the ISO 639-2/T codes which are aliases of a B code -- the 20
+    #: entries of the ISO 639-2 change note, held by this test as its own
+    #: reference so it judges the module's table instead of trusting it
+    ISO_639_2_T_ALIASES = {
+        "ALB", "ARM", "BAQ", "BUR", "CHI", "CZE", "DUT", "FRE", "GEO",
+        "GER", "GRE", "ICE", "MAC", "MAO", "MAY", "PER", "RUM", "SLO",
+        "TIB", "WEL"}
+
+    def test_no_iso_639_2_alias_survives_the_normalization(self):
+        # every language the choice enum can hold reaches a B code: no
+        # persisted row, whatever its harvested codeListValue was, can
+        # make the graph name a T alias concept
+        for choice in LanguageChoices:
+            code = str(choice.label).strip().lower()
+            normalized = dcat_graph.ISO_639_2_T_TO_B.get(code, code).upper()
+            self.assertNotIn(
+                normalized, self.ISO_639_2_T_ALIASES,
+                msg=f"the code {code} of the choice enum normalizes to the "
+                    f"T alias {normalized}, which the MDR authority does "
+                    "not name")
 
     def test_dates_are_xsd_datetime_literals_on_dataset_and_record(self):
         issued = self.graph.value(self.dataset, DCTERMS.issued)
@@ -338,10 +381,12 @@ class LiteralTermTests(GraphFixtures, TestCase):
             {URIRef(f"{DATA_THEME}ENVI"), URIRef(f"{INSPIRE}ps"),
              URIRef(f"{DATA_THEME}GOVE"), URIRef(f"{DATA_THEME}SOCI"),
              URIRef(f"{INSPIRE}au"), URIRef(f"{INSPIRE}su")})
+        # as for the languages: the concept URIs are self-describing, the
+        # graph states no skos:prefLabel on an authority concept
         self.assertEqual(
             self.objects_of(self.graph, URIRef(f"{DATA_THEME}ENVI"),
                             SKOS.prefLabel),
-            {Literal("ENVI")})
+            set())
 
     def test_a_category_without_alignment_is_reported_not_invented(self):
         record = self.rich_record(code="unthemed")
@@ -735,6 +780,20 @@ class LicenceVocabularyTests(GraphFixtures, TestCase):
             with self.subTest(predicate=str(predicate)):
                 self.assertEqual(
                     set(graph.objects(node, predicate)), set())
+        # the same holds for every concept the graph borrows from an
+        # external vocabulary -- the language concept of the harvested
+        # "ger" row and the theme concepts of the ISO category row are
+        # self-describing URIs of their authority, no row labels them
+        self.assertEqual(self.objects_of(graph, URIRef(f"{LANG}DEU"),
+                                         RDFS.label), set())
+        for theme in self.objects_of(graph, dataset, DCAT.theme):
+            with self.subTest(theme=str(theme)):
+                self.assertEqual(
+                    set(graph.objects(theme, SKOS.prefLabel)), set())
+        # the rows' own text stays exactly where it belongs: the keyword
+        # answers as a plain literal on the dataset node itself
+        self.assertIn(Literal("Bergbau"),
+                      self.objects_of(graph, dataset, DCAT.keyword))
         # and the same predicates do stand on the local node of an
         # unmapped open row -- the statements moved, they did not vanish
         row = self.licence("siedlungs-entwaesserung",
@@ -970,3 +1029,33 @@ class RepresentativeCasesTests(GraphFixtures, TestCase):
         self.assertEqual(self.objects_of(graph, dataset,
                                          DCTERMS.accrualPeriodicity),
                          {URIRef(f"{FREQ}AS_NEEDED")})
+
+
+class QueryBudgetTests(GraphFixtures, SqlGuardMixin, TestCase):
+    """One catalogue build answers in a constant number of statements.
+
+    The builder reads every M2M of the nodes from the prefetch cache of
+    :meth:`exportable` and resolves the publisher evidence of the whole
+    selection in one batch -- the statement count of a build may not grow
+    with the records it serialises (review of #1899).
+    """
+
+    def seed(self, size):
+        """``size`` exportable records, each with its full node content."""
+        for _ in range(size):
+            # rich_record: language, keyword, category and licence rows --
+            # exactly the M2M reads which must ride the prefetch
+            record = self.rich_record()
+            self.published(record)
+
+    def test_the_catalogue_build_costs_no_statement_per_record(self):
+        measured = self.assertQueryCountIndependent(
+            sizes=(1, 10), seed=self.seed,
+            run=lambda: build_catalog_graph(
+                DatasetMetadataRecord.dcat_records.exportable(),
+                base_url=BASE),
+            per_row=0,
+            label='the catalogue graph build over exportable records')
+        self.assertEqual(
+            measured[1], measured[10],
+            'the build is constant, not linear, in the number of records')

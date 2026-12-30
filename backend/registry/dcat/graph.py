@@ -44,7 +44,6 @@ from urllib.parse import quote as iri_quote
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db.models import F
 from django.urls import reverse
 from django.utils import timezone
 from rdflib import BNode, Graph, Literal, Namespace, URIRef
@@ -198,6 +197,22 @@ FREQUENCY_MDR = {
     "irregular": "IRREG",
     "not planned": "NOT_PLANNED",
     "unknown": "UNKNOWN",
+}
+
+#: The ISO 639-2/T codes which are aliases of an ISO 639-2/B code (the 20
+#: entries of the ISO 639-2 change note: the T codes were added as aliases
+#: and the EU MDR language authority is based on the B code list). A choice
+#: row stores whichever form its harvested ``codelist`` document named --
+#: ``language_to_enum`` persists the codeListValue verbatim -- so a harvested
+#: record can name ``ger`` where the authority's concept is ``DEU``. Both
+#: forms of a pair share the B code as the label-based enum name, so
+#: normalizing to B and uppercasing names exactly one MDR concept per
+#: language; every other code already equals its own concept.
+ISO_639_2_T_TO_B = {
+    "alb": "sqi", "arm": "hye", "baq": "eus", "bur": "mya", "chi": "zho",
+    "cze": "ces", "dut": "nld", "fre": "fra", "geo": "kat", "ger": "deu",
+    "gre": "ell", "ice": "isl", "mac": "mkd", "mao": "mri", "may": "msa",
+    "per": "fas", "rum": "ron", "slo": "slk", "tib": "bod", "wel": "cym",
 }
 
 #: the authority suffixes of the licences which the spelling table below
@@ -488,7 +503,13 @@ class DcatGraphBuilder:
             records (Iterable[DatasetMetadataRecord]): the record set,
                 typically ``DatasetMetadataRecord.objects.dcat_records
                 .exportable(...)`` -- the selection policy decides which
-                records are exportable, this builder does not
+                records are exportable, this builder does not. Pass the
+                prefetching queryset of :meth:`exportable` (or
+                :meth:`canonical`): the node builders read every M2M from
+                its prefetch cache, ordering in python, never with
+                ``order_by()`` or ``values_list()``, which would drop the
+                cache and re-query the M2M table per record. A bare list
+                answers correct triples at linear-in-records query cost
             catalog_label (str, optional): human readable catalogue name;
                 defaults to ``SITE_NAME``, else the host of the base URL
 
@@ -505,6 +526,13 @@ class DcatGraphBuilder:
         catalog = self.catalog_uri()
         self._catalog_node(graph, catalog, catalog_label, diagnostics)
 
+        # the publisher evidence of the whole selection is answered once --
+        # the relations of the policy are queried per batch, not ten times
+        # per record (D2)
+        records = list(records)
+        from registry.querys.dcat import publisher_organizations
+        publishers = publisher_organizations(records)
+
         # one record is mapped exactly once: the selection queryset can
         # deliver the same record through more than one joined service, and
         # a second pass would mint fresh blank nodes for its extent, temporal
@@ -514,7 +542,8 @@ class DcatGraphBuilder:
             if record.pk in mapped:
                 continue
             mapped.add(record.pk)
-            self._record_node(graph, record, catalog, diagnostics)
+            self._record_node(graph, record, catalog, diagnostics,
+                              publishers)
 
         diagnostics.sort(key=lambda diagnostic: diagnostic.key())
         return graph, tuple(diagnostics)
@@ -584,7 +613,8 @@ class DcatGraphBuilder:
                 f"{name!r} which the registry does not hold")
         return self._organization_node(graph, organization)
 
-    def _record_node(self, graph, record, catalog, diagnostics):
+    def _record_node(self, graph, record, catalog, diagnostics,
+                     publishers=None):
         dataset = self.dataset_uri(record)
         catalog_record = self.catalog_record_uri(record)
         stamp = _xsd_datetime(record.date_stamp)
@@ -604,10 +634,10 @@ class DcatGraphBuilder:
                 DcatTermDiagnostic.MISSING_DATE_STAMP))
 
         self._dataset_node(graph, record, dataset, catalog, stamp,
-                           diagnostics)
+                           diagnostics, publishers)
 
     def _dataset_node(self, graph, record, dataset, catalog, stamp,
-                      diagnostics):
+                      diagnostics, publishers=None):
         graph.add((dataset, RDF.type, DCAT.Dataset))
         graph.add((dataset, DCTERMS.isPartOf, catalog))
 
@@ -648,7 +678,10 @@ class DcatGraphBuilder:
                 record.pk, dataset, "dcterms:issued",
                 DcatTermDiagnostic.MISSING_DATE_STAMP))
 
-        keywords = self._keywords(graph, record, dataset)
+        # the persisted keywords are read once; the HVD evidence below is a
+        # judgement over the very same rows, not a second query
+        keyword_rows = list(record.keywords.all())
+        keywords = self._keywords(graph, record, dataset, keyword_rows)
         themes = self._themes(graph, record, dataset, diagnostics)
         if not keywords and not themes:
             diagnostics.append(DcatTermDiagnostic(
@@ -667,40 +700,55 @@ class DcatGraphBuilder:
         self._spatial(graph, record, dataset, diagnostics)
         self._temporal(graph, record, dataset)
         self._contacts(graph, record, dataset, diagnostics)
-        self._publisher(graph, record, dataset, diagnostics)
+        self._publisher(graph, record, dataset, diagnostics, publishers)
         self._license(graph, record, dataset, diagnostics)
-        self._hvd(graph, record, dataset)
+        self._hvd(graph, record, dataset, keyword_rows)
 
     def _languages(self, graph, record, dataset, diagnostics):
         """``dcterms:language`` from the persisted languages of the model.
 
         ``value`` is the numeric primary key of the choice model; the MDR
-        authority is named by the uppercase ISO 639-2/B code, which is the
-        choice label -- never the number.
+        authority is named by the uppercase ISO 639-2 code, which is the
+        choice label -- never the number. A harvested row can carry an
+        ISO 639-2/T alias of its B code (the parser persists the
+        codeListValue verbatim), so the label is normalized through
+        :data:`ISO_639_2_T_TO_B` before uppercasing: the two forms name the
+        one concept the authority holds and collapse into a single term.
+        The concept URI is self-describing, so the graph states no
+        ``rdfs:label`` for it -- row literals belong on the record's own
+        nodes, not on an authority term.
         """
-        languages = list(record.languages.order_by("value"))
+        languages = sorted(record.languages.all(),
+                           key=lambda row: (row.value, row.pk))
+        codes = set()
         for language in languages:
             code = _text(language.get_label())
             if code is None:
                 continue
-            uri = URIRef(f"{MRMAP_DCAT_LANGUAGE_AUTHORITY}{code.upper()}")
-            graph.add((dataset, DCTERMS.language, uri))
-            graph.add((uri, RDFS.label, Literal(code)))
+            codes.add(
+                ISO_639_2_T_TO_B.get(code.lower(), code.lower()).upper())
+        for code in sorted(codes):
+            graph.add((dataset, DCTERMS.language,
+                       URIRef(f"{MRMAP_DCAT_LANGUAGE_AUTHORITY}{code}")))
         if not languages:
             diagnostics.append(DcatTermDiagnostic(
                 record.pk, dataset, "dcterms:language",
                 DcatTermDiagnostic.MISSING_LANGUAGE))
 
-    def _keywords(self, graph, record, dataset):
-        """``dcat:keyword`` from the persisted keywords of the model."""
-        keywords = sorted(
-            (keyword for keyword
-             in record.keywords.values_list("keyword", flat=True)
-             if _text(keyword)),
-            key=lambda keyword: keyword.casefold())
-        for keyword in keywords:
-            graph.add((dataset, DCAT.keyword, Literal(_text(keyword))))
-        return keywords
+    def _keywords(self, graph, record, dataset, keywords):
+        """``dcat:keyword`` from the persisted keywords of the model.
+
+        ``keywords`` are the record's ``Keyword`` rows, materialized once by
+        the caller: :meth:`_hvd` judges the high-value claim on the very
+        same rows.
+        """
+        texts = sorted(
+            (text for text in (_text(keyword.keyword)
+                               for keyword in keywords) if text),
+            key=lambda text: text.casefold())
+        for text in texts:
+            graph.add((dataset, DCAT.keyword, Literal(text)))
+        return texts
 
     def _themes(self, graph, record, dataset, diagnostics):
         """``dcat:theme`` from the persisted ISO topic categories.
@@ -709,10 +757,13 @@ class DcatGraphBuilder:
         the term; the categories of the model are ISO 19115 ones, so the
         concepts come from the pinned SEMIC alignment crosswalk (plus the
         equal-named INSPIRE theme of the same alignment). A category the
-        alignments do not cover is reported, never guessed.
+        alignments do not cover is reported, never guessed. As for the
+        language concepts, the graph states no ``skos:prefLabel`` on the
+        authority URIs: they are self-describing.
         """
         themes = []
-        for category in record.categories.order_by("value"):
+        for category in sorted(record.categories.all(),
+                               key=lambda row: (row.value, row.pk)):
             label = _text(category.get_label())
             concepts = _theme_concepts(label)
             if not concepts:
@@ -720,10 +771,9 @@ class DcatGraphBuilder:
                     record.pk, dataset, "dcat:theme",
                     DcatTermDiagnostic.THEME_UNMAPPED))
                 continue
-            for theme, code in concepts:
+            for theme, _code in concepts:
                 themes.append(theme)
                 graph.add((dataset, DCAT.theme, theme))
-                graph.add((theme, SKOS.prefLabel, Literal(code)))
         if not themes:
             # GeoDCAT-AP demands at least one theme; a record without any
             # usable category cannot answer it and says so
@@ -757,10 +807,15 @@ class DcatGraphBuilder:
                                datatype=GEOSPARQL.wktLiteral)))
 
     def _temporal(self, graph, record, dataset):
-        """dcat:TemporalPolicy from the persisted time extents."""
-        for extent in record.time_extents.order_by(
-                F("begin").asc(nulls_last=True),
-                F("end").asc(nulls_last=True), "pk"):
+        """dcat:TemporalPolicy from the persisted time extents.
+
+        The rows come from the prefetch cache; the persisted order --
+        earliest ``begin``, then ``end``, nulls last, pk as tiebreak -- is
+        reproduced in python rather than with ``order_by()``, which would
+        drop the cache and re-query the M2M table for every record.
+        """
+        for extent in sorted(record.time_extents.all(),
+                             key=_time_extent_order):
             begin = _xsd_date(extent.begin)
             end = _xsd_date(extent.end)
             if begin is None and end is None:
@@ -804,10 +859,12 @@ class DcatGraphBuilder:
             graph.add((node, VCARD.hasTelephone, URIRef(f"tel:{phone}")))
         return node
 
-    def _publisher(self, graph, record, dataset, diagnostics):
+    def _publisher(self, graph, record, dataset, diagnostics,
+                   publishers=None):
         """dcterms:publisher from the evidence of the selection policy."""
         from registry.querys.dcat import publisher_organization
-        organization = publisher_organization(record)
+        organization = (publisher_organization(record) if publishers is None
+                        else publishers.get(record.pk))
         if organization is None:
             diagnostics.append(DcatTermDiagnostic(
                 record.pk, dataset, "dcterms:publisher",
@@ -926,7 +983,7 @@ class DcatGraphBuilder:
         return _LICENSED_URLS.get(
             _url_key(getattr(licence, "description_url", None)))
 
-    def _hvd(self, graph, record, dataset):
+    def _hvd(self, graph, record, dataset, keywords):
         """The High Value Datasets terms of the persisted keywords.
 
         A dataset is high-value only on evidence: a persisted keyword
@@ -936,10 +993,12 @@ class DcatGraphBuilder:
         evidence the dataset stays silent, which is the unknown answer,
         not a denial. Where evidence matched, both mandatory terms of
         the DCAT-AP HVD 3.0.0-hvd shape travel together: the ELI URI of
-        the regulation and the NAL concept of the category.
+        the regulation and the NAL concept of the category. The
+        ``keywords`` rows are the ones the caller materialized for
+        ``dcat:keyword``: one read, judged twice, never a second query.
         """
-        keywords = record.keywords.values_list("keyword", flat=True)
-        for category in _hvd_categories(keywords):
+        for category in _hvd_categories(keyword.keyword
+                                        for keyword in keywords):
             _, english, german = HVD_CONCEPTS[category]
             concept = HVD_CONCEPT_URIS[category]
             graph.add((dataset, R5R.applicableLegislation,
@@ -1063,6 +1122,26 @@ def _xsd_datetime(value):
     return None
 
 
+def _instant_order(value):
+    """Sortable key of a persisted datetime which may be naive; nulls last.
+
+    The python counterpart of the database's nulls-last timestamp order:
+    both forms are compared as their UTC instant, so naive and aware rows
+    of one record order as the database ordered them.
+    """
+    if value is None:
+        return (1, "")
+    aware = (value if timezone.is_aware(value)
+             else timezone.make_aware(value, timezone.get_current_timezone()))
+    return (0, aware.astimezone(timezone.utc).isoformat())
+
+
+def _time_extent_order(extent):
+    """The persisted order of a time extent, judged without a query."""
+    return (_instant_order(extent.begin), _instant_order(extent.end),
+            extent.pk)
+
+
 def _xsd_date(value):
     """An ``xsd:date`` literal from a persisted datetime or date."""
     if isinstance(value, datetime):
@@ -1092,9 +1171,9 @@ def _theme_concepts(label):
     """The theme concepts of one persisted ISO topic category label.
 
     Both crosswalks hold the bare concept codes; a concept is the one
-    authority constant of its vocabulary plus the code, so the pair of
-    URI and code is what the graph adds as ``dcat:theme`` and
-    ``skos:prefLabel`` of it.
+    authority constant of its vocabulary plus the code. The code travels
+    as the crosswalk identity: the graph adds only the URI as
+    ``dcat:theme`` and never a ``skos:prefLabel`` on the authority term.
     """
     mdr = [(URIRef(f"{MDR_DATA_THEME}{code}"), code)
            for code in MDR_THEME_CROSSWALK.get(label, ())]

@@ -132,11 +132,16 @@ the catalogue publisher. Unset -> ``catalog_missing_publisher`` diagnostic
   ``DatasetMetadataRecord.abstract``, same tagging policy as the title.
 * ``dcterms:identifier`` (0..1, plain literal) --
   ``resource_identifier``; fallback ``code_space/code`` or ``code``.
-* ``dcterms:language`` (0..n, URIRef into ``MRMAP_DCAT_LANGUAGE_AUTHORITY``
-  plus one ``rdfs:label`` per concept) -- the ``record.languages`` M2M of
-  ISO 639-2 choice rows. ``value`` is the numeric primary key of the choice
-  model, so the MDR concept is named by the **uppercase label** ("deu" ->
-  ``.../language/DEU``), never by the number.
+* ``dcterms:language`` (0..n, URIRef into ``MRMAP_DCAT_LANGUAGE_AUTHORITY``)
+  -- the ``record.languages`` M2M of ISO 639-2 choice rows, deduplicated.
+  ``value`` is the numeric primary key of the choice model and the label is
+  the ISO 639-2 code as the harvested document held it, which may be the
+  **T alias** of a language ("ger"). The MDR authority names its concepts by
+  the **B code**, so the label is normalised through the pinned
+  ``ISO_639_2_T_TO_B`` table before the uppercase concept is minted ("ger"
+  and "deu" both -> ``.../language/DEU``, one concept), never by the number.
+  The concept URI is self-describing: the graph states no ``rdfs:label`` of
+  its own on it.
 * ``dcterms:issued`` (0..1, ``xsd:dateTime``) and ``dcterms:modified``
   (0..1, ``xsd:dateTime``) -- ``date_stamp``.
 * ``dcat:keyword`` (0..n, plain literals) -- the ``record.keywords`` M2M

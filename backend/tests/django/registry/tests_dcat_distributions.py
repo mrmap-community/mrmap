@@ -28,15 +28,16 @@ from unittest.mock import patch
 from django.test import TestCase
 from rdflib import Graph, URIRef
 from rdflib.compare import is_isomorphic
-from rdflib.namespace import DCAT, DCTERMS, RDF
+from rdflib.namespace import DCAT, DCTERMS, FOAF, RDFS, RDF
 from registry.dcat import (DcatDistribution, DcatDistributionBuilder,
                            DcatDistributionError, DcatTermDiagnostic,
                            build_catalog_graph, build_record_graph)
 from registry.dcat import graph as dcat_graph
 from registry.enums.metadata import MetadataOriginEnum
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
-from registry.models.metadata import (DatasetMetadataRecord, MimeType)
+from registry.models.metadata import (DatasetMetadataRecord, Licence, MimeType)
 from registry.models.service import WebMapServiceOperationUrl
+from registry.querys.dcat import delivering_relations
 from tests.django.registry.tests_dcat_selection import DcatFixtures
 
 BASE = "https://geo.example.de"
@@ -533,3 +534,116 @@ class NoFormatDiagnosticTests(DcatFixtures, TestCase):
         self.assertEqual(str(graph.value(node, DCTERMS.format)),
                          "OGC:WMS 1.3.0")
         self.assertListEqual(diagnostics, [])
+
+
+class SameServiceSharingTests(DistributionFixtures, TestCase):
+    """Several elements of one service answer one shared service node."""
+
+    def setUp(self):
+        self.record = self.record(code="zwei-ebenen")
+        self.service = self.wms(self.organization)
+        self.layer_one = self.layer(self.service)
+        self.layer_two = self.layer(self.service)
+        self.couple(self.record, self.layer_one)
+        self.couple(self.record, self.layer_two)
+
+    def test_two_layers_of_one_service_share_one_distribution_service(self):
+        # both relations resolve the same service through the per-record
+        # cache: one DcatDataService object, one DataService node
+        distributions, services = DcatDistributionBuilder(BASE).for_record(
+            self.record)
+        self.assertEqual(len(distributions), 2)
+        self.assertEqual(len(services), 1)
+        self.assertIs(distributions[0].data_service,
+                      distributions[1].data_service)
+        graph, _ = build_record_graph(self.record, base_url=BASE)
+        nodes = self.distributions_of(
+            graph, self.builder().dataset_uri(self.record))
+        self.assertEqual(len(nodes), 2)
+        service_nodes = {self.service_of(graph, node) for node in nodes}
+        self.assertEqual(len(service_nodes), 1)
+
+    def test_the_layer_abstract_answers_the_distribution_description(self):
+        self.layer_one.abstract = "Kurzbeschreibung der Ebene"
+        self.layer_one.save()
+        graph, _ = build_record_graph(self.record, base_url=BASE)
+        dataset = self.builder().dataset_uri(self.record)
+        descriptions = {str(graph.value(node, DCTERMS.description))
+                        for node in self.distributions_of(graph, dataset)
+                        if graph.value(node, DCTERMS.description)}
+        self.assertEqual(descriptions, {"Kurzbeschreibung der Ebene"})
+
+
+class LayerMediaTypeTests(DistributionFixtures, TestCase):
+    """The media type reads the persisted operation URLs, first hit wins."""
+
+    def test_a_media_type_answers_from_the_first_url_holding_one(self):
+        # the first GetMap URL holds no media type, the second does: the
+        # derivation walks the persisted URLs and answers the first answer
+        record = self.record(code="medientyp")
+        service, _layer = self.published(record)
+        WebMapServiceOperationUrl.objects.create(
+            service=service, operation=OGCOperationEnum.GET_MAP.value,
+            method=HttpMethodEnum.GET.value,
+            url=f"https://example.com/wms/getmap-a/{service.pk}")
+        self.getmap_mime(service, "image/png")
+
+        distributions, _services = DcatDistributionBuilder(
+            BASE).for_record(record)
+        self.assertEqual(len(distributions), 1)
+        self.assertEqual(distributions[0].media_type, "image/png")
+
+
+class LicenceNodeTermsTests(DistributionFixtures, TestCase):
+    """The licence node carries the persisted licence terms and page."""
+
+    def setUp(self):
+        self.licence = Licence.objects.create(
+            name="Datenlizenz Deutschland", identifier="dl-de-by-2-1",
+            description="",
+            description_url="https://example.com/licenses/dl-de-by")
+        self.record = self.record(
+            code="lizenz-knoten", licence=self.licence,
+            access_constraints="CC BY 4.0 N.L.")
+        self.published(self.record)
+        self.graph, _ = build_record_graph(self.record, base_url=BASE)
+        self.dataset = self.builder().dataset_uri(self.record)
+        self.node = next(iter(self.distributions_of(self.graph, self.dataset)))
+        self.licence_node = self.graph.value(self.node, DCTERMS.license)
+
+    def test_the_licence_node_answers_its_terms_and_page(self):
+        self.assertIsNotNone(self.licence_node)
+        self.assertEqual(str(self.graph.value(self.licence_node, RDFS.label)),
+                         "Datenlizenz Deutschland")
+        self.assertEqual(
+            self.graph.value(self.licence_node, FOAF.page),
+            URIRef("https://example.com/licenses/dl-de-by"))
+        self.assertEqual(str(self.graph.value(self.node, DCTERMS.rights)),
+                         "CC BY 4.0 N.L.")
+
+
+class DeliveringRelationsTests(DcatFixtures, TestCase):
+    """The delivering row set merges curated and imported evidence."""
+
+    def test_curated_and_delivered_rows_answer_ordered_and_complete(self):
+        record = self.record(code="ausliefernd")
+        other = self.record(code="andere-karte")
+        service = self.wms(self.organization)
+        curated_layer = self.layer(service)
+        delivered_layer = self.layer(service)
+        inactive_layer = self.layer(service, is_active=False)
+        self.couple(record, curated_layer)
+        self.couple(record, delivered_layer, curated=False)
+        # imported evidence of another record is never an answer here
+        self.couple(other, inactive_layer, curated=False)
+
+        rows = delivering_relations(record)
+        self.assertEqual([row.pk for row in rows],
+                         sorted(row.pk for row in rows))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row.layer_id for row in rows},
+                         {curated_layer.pk, delivered_layer.pk})
+        # the imported row of the inactive element is excluded, its service
+        # would deliver but no live element does
+        self.assertNotIn(inactive_layer.pk,
+                         {row.layer_id for row in rows})

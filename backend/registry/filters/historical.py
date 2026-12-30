@@ -146,6 +146,8 @@ class HistoryFilter(Filter):
     """
 
     def filter_change_type(self, queryset, name, value):
+        # the name is fixed by django-filter's method= contract and unused here
+        del name
         if not value or value == "all":
             return queryset
         if value in ("modified", "unchanged"):

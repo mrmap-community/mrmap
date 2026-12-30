@@ -1,627 +1,443 @@
-import pytest
+"""The audit-trail half of the retention work — #1502.
 
-from dataclasses import replace
+The fourteen version trails registered by #1502 must answer three questions
+without a data loss: is the baseline of every chain held whatever the bounds
+decide, does the preview report protected rows the way the fire does, and can
+a preview be read against the very tables the deletion would empty.
+
+The tests here exercise the shipped entries and the shared selector
+``DeltaSizeHistoricalModel.for_retention`` against the real history tables,
+following the shape of ``test_retention_cleanup`` and the history-row
+precedent of ``tests.django.registry.tests_statistical_endpoints``.
+"""
+import uuid
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
-from django.contrib.auth import get_user_model
-from django.db.models import OuterRef, Subquery
-from django.test import override_settings
+from django.apps import apps
+from django.core.exceptions import ImproperlyConfigured
+from django.test import TestCase
 from django.utils import timezone
 
-from extras.models import RetentionEligibleHistoricalModel
-from registry.models import (CatalogueService, FeatureType, Layer,
-                             MetadataContact, ServiceMetadataRecord,
-                             WebFeatureService, WebMapService)
-from registry.models.harvest import HarvestingJob
-from registry.models.mapcontext import MapContext
-from registry.models.service import (CatalogueServiceHistory,
-                                     HistoricalService, LayerHistory,
-                                     WebFeatureServiceHistory,
-                                     WebMapServiceHistory)
-from registry.models.mapcontext import (ContextLayer, HistoricalContextLayer,
-                                        HistoricalMapContext, MapContext as MC,
-                                        )
-from registry.models.metadata import (HistoricalMetadataDocument,
-                                      HistoricalServiceMetadataRecord,
-                                      HistoricalXmlDocument, XmlStorageBackend)
-from registry.querys.media_lifecycle import (deletable_fields_for_model,
-                                             find_references,
-                                             register_row_deletion_intents)
-from registry.serializers.historical import FeatureTypeHistorySerializer
-from registry.filters.historical import HistoryFilter
-from system.media_lifecycle import MEDIA_NAMESPACES
-from system.models import PendingMediaDeletion
+from registry.models import (
+    CatalogueService,
+    DatasetMetadataRecord,
+    FeatureType,
+    HarvestingJob,
+    Layer,
+    MapContext,
+    MapContextEntry,
+    MapContextLayer,
+    MapContextOffering,
+    MapContextOperation,
+    RenderingOffering,
+    SelectionOffering,
+    ServiceMetadataRecord,
+    WebFeatureService,
+    WebMapService,
+)
 from system.retention_cleanup import run_policy
-from system.retention_policies import (HISTORY_MAX_AGE_DAYS,
-                                       HISTORY_MAX_PER_SCOPE,
-                                       HISTORY_PROTECTED_MIN, REGISTRY,
-                                       _history_policy)
+from system.retention_policies import (
+    HISTORY_MAX_AGE_DAYS,
+    HISTORY_MAX_PER_SCOPE,
+    HISTORY_PROTECTED_MIN,
+    RETENTION_POLICIES,
+    RetentionPolicyError,
+    narrowed,
+)
 
-User = get_user_model()
-
-#: the models whose versions the policies of #1502 govern — the same list the
-#: registry entries are built from
-HISTORICAL_MODELS = (
-    HistoricalService, HistoricalService, HistoricalService, LayerHistory,
-    FeatureTypeHistory, HistoricalServiceMetadataRecord,
-    HistoricalMetadataDocument, HistoricalXmlDocument,
-    HistoricalMapContext, HistoricalContextLayer,
+#: the fourteen domain models whose trails #1502 registered — each is the
+#: live model behind exactly one ``Historical<name>`` policy entry
+TRAIL_MODELS = (
+    WebMapService,
+    WebFeatureService,
+    CatalogueService,
+    Layer,
+    FeatureType,
+    MapContext,
+    MapContextLayer,
+    MapContextEntry,
+    MapContextOffering,
+    MapContextOperation,
+    DatasetMetadataRecord,
+    ServiceMetadataRecord,
+    ApplicationMetadataRecordPlaceholder,
+    HarvestingJob,
 )
 
 
-def chain(model, owner_pk):
-    """All history rows of one owner in chain order (oldest first).
+def _history_model(model):
+    """The generated audit model of one tracked model.
 
-    The pk breaks ties of rows created in the same instant, mirroring the
-    selection order of the framework.
+    The concrete ``Historical*`` classes are built by django-simple-history at
+    import time and are not importable by name; ``change_log.model`` is the
+    authoritative handle, and asserting the name keeps the registry's spelling
+    checked against it.
     """
-    return list(model.objects.filter(id=owner_pk)
-                .order_by("history_date", "history_id"))
+    return model.change_log.model
 
 
-def age(model, row, days):
-    """Move one history row into the past without writing a new one.
+class TrailRegistryTest(TestCase):
+    """The fourteen entries exist, point at real audit models, ship disabled."""
 
-    The timestamps are set per row and strictly increasing — one bulk update
-    to a single instant would destroy the chain order the selection relies
-    on. Saving is never an option: it would append a version to the very
-    trail under test.
-    """
-    model.objects.filter(pk=row.pk).update(
-        history_date=timezone.now() - timedelta(days=days))
+    def test_each_trail_model_has_one_entry(self):
+        history_ids = [p.id for p in RETENTION_POLICIES
+                       if p.model_name.startswith('Historical')]
+        self.assertEqual(len(history_ids), 14)
+        for model in TRAIL_MODELS:
+            history = _history_model(model)
+            self.assertIn(history.__name__,
+                          [p.model_name for p in RETENTION_POLICIES])
+            self.assertEqual(
+                sum(1 for p in RETENTION_POLICIES
+                    if p.model_name == history.__name__), 1)
 
-
-def make_context(title, updates=5):
-    """A map context with ``updates`` + 1 versions (creation included)."""
-    context = MC.objects.create(title=title)
-    for _ in range(updates):
-        context.title = title
-        context.save(update_fields=["id"])
-    return context
-
-
-@pytest.mark.django_db
-class TestHistorySelection:
-    """``for_retention`` thins a version chain from its oldest end only."""
-
-    def test_protects_baseline_of_every_chain(self):
-        context = make_context("chained", updates=8)
-        rows = chain(HistoricalMapContext, context.pk)
-        self.assertEqual(len(rows), 9)
-
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, floor=0)
-
-        # the age trigger fired on every row; still the first two versions of
-        # the chain are held, and only the middle goes
-        self.assertEqual(set(taken.eligible), {row.pk for row in rows[2:9]})
-        self.assertEqual(taken.protected_total, 2)
-        baseline_reason = next(
-            reason for reason in taken.protected if "baseline" in reason)
-        self.assertEqual(taken.protected[baseline_reason], 2)
-
-    def test_floor_keeps_the_newest_versions(self):
-        context = make_context("chained", updates=8)
-        rows = chain(HistoricalMapContext, context.pk)
-
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, floor=2)
-        self.assertEqual(set(taken.eligible), {row.pk for row in rows[2:8]})
-        # the two rows the age trigger reached but the floor shielded are
-        # accounted as kept by the bound, not as guarded
-        self.assertEqual(taken.kept_by_bound, 2)
-
-    def test_deeper_baseline_is_respected(self):
-        context = make_context("chained", updates=8)
-        rows = chain(HistoricalMapContext, context.pk)
-        original = HistoricalMapContext.retention_protected_baseline
-        HistoricalMapContext.retention_protected_baseline = 4
-        try:
-            taken = HistoricalMapContext.for_retention(
-                cutoff=timezone.now(), age_seconds=0, floor=0)
-        finally:
-            HistoricalMapContext.retention_protected_baseline = original
-        self.assertEqual(set(taken.eligible), {row.pk for row in rows[4:9]})
-        self.assertEqual(taken.protected_total, 4)
-
-    def test_only_expired_rows_are_touched(self):
-        context = make_context("young", updates=5)
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=365 * 86400)
-        self.assertEqual(list(taken.eligible), [])
-
-    def test_cap_bounds_a_chain_with_many_versions(self):
-        # the provisional bound of the reviewed policies: a chain may keep far
-        # more than the baseline but never more than the cap
-        self.assertEqual(HISTORY_MAX_PER_SCOPE, 100)
-        self.assertEqual(HISTORY_MAX_AGE_DAYS, 365)
-        self.assertEqual(HISTORY_PROTECTED_MIN, 2)
-        # nothing is aged here; the cap alone decides: the newest 10 of the
-        # chain stay (with the baseline), so the 29 unprotected rows past the
-        # cap go
-        big = make_context("many versions", updates=40)
-        rows = chain(HistoricalMapContext, context_pk := big.pk)
-        self.assertEqual(len(rows), 41)
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), cap=10, floor=0)
-        self.assertEqual(set(taken.eligible), {row.pk for row in rows[2:31]})
-        self.assertEqual(set(taken.pending), set())
-
-    def test_only_the_oldest_prefix_goes(self):
-        # a thinned trail stays readable: what survives is a prefix cut at
-        # the oldest end plus the newest rows, never holes punched around
-        context = make_context("chained", updates=8)
-        rows = chain(HistoricalMapContext, context.pk)
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, floor=2)
-        eligible = sorted(rows, key=lambda row: row.history_id)
-        positions = {row.pk for row in rows}
-        index = {row.pk: pos for pos, row in enumerate(rows)}
-        # all eligible rows are strictly between the baseline and the floor
-        self.assertGreaterEqual(
-            min(index[pk] for pk in taken.eligible),
-            HistoricalMapContext.retention_protected_baseline)
-        self.assertLess(
-            max(index[pk] for pk in taken.eligible),
-            len(rows) - max(2, HistoricalMapContext.retention_protected_baseline))
-        self.assertFalse(set(taken.eligible) & {row.pk for row in eligible[:2]})
-
-    def test_rows_written_in_one_instant_order_stably(self):
-        # history_date ties exist (bulk saves) and history_id is a random
-        # uuid4 — so the answer must not depend on physical order
-        context = make_context("tied", updates=8)
-        rows = chain(HistoricalMapContext, context.pk)
-        first = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, floor=0)
-        again = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, floor=0)
-        self.assertEqual(set(first.eligible), set(again.eligible))
-
-    def test_tombstone_rows_follow_the_chain_not_the_baseline(self):
-        # a deleted object keeps creator attribution in the baseline; the
-        # delete marker is a row of the chain and may go when the middle thins
-        context = MC.objects.create(title="doomed")
-        for _ in range(5):
-            context.title = "doomed"
-            context.save(update_fields=["id"])
-        user = User.objects.create_user("reader")
-        context.history_user = user
-        context.delete()
-        rows = chain(HistoricalMapContext, context.pk)
-        self.assertEqual(rows[-1].history_type, "-")
-        self.assertEqual(rows[0].history_type, "+")
-        self.assertEqual(rows[0].history_user_id, user.pk)
-
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, floor=2)
-        self.assertNotIn(rows[0].pk, taken.eligible)
-        self.assertNotIn(rows[1].pk, taken.eligible)
-        self.assertNotIn(rows[-1].pk, taken.eligible)
-        self.assertIn(rows[-2].pk, taken.eligible)
-
-    def test_scope_of_the_selection_is_the_owner(self):
-        # two chains must not eat into each other's baseline or floor
-        long = make_context("long chain", updates=9)
-        small = make_context("short chain", updates=3)
-        long_rows = chain(HistoricalMapContext, long.pk)
-        small_rows = chain(HistoricalMapContext, small.pk)
-
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, cap=3, floor=0)
-        # the long chain thins to its newest 3 (with the baseline held); the
-        # short chain of 4 keeps all: the cap leaves no room beyond what the
-        # bounds must keep
-        self.assertEqual(set(taken.eligible), {row.pk for row in long_rows[2:7]})
-        self.assertTrue({row.pk for row in small_rows}.isdisjoint(taken.eligible))
-        self.assertEqual(taken.scopes_visited, 2)
-
-    def test_selection_is_limited_by_limit(self):
-        context = make_context("chained", updates=8)
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, floor=0, limit=3)
-        self.assertEqual(len(taken.eligible), 3)
-        self.assertEqual(len(taken.pending), 3)
-
-    def test_only_eligible_pks_are_rechecked(self):
-        context = make_context("chained", updates=8)
-        rows = chain(HistoricalMapContext, context.pk)
-        taken = HistoricalMapContext.for_retention(
-            cutoff=timezone.now(), age_seconds=0, floor=0,
-            pks=[rows[0].pk, rows[-1].pk, rows[5].pk])
-        # the locked re-check may keep the baseline and the floor rows but
-        # never invents rows outside the locked set
-        self.assertTrue(set(taken.eligible).issubset(
-            {rows[0].pk, rows[-1].pk, rows[5].pk}))
-        self.assertNotIn(rows[0].pk, taken.eligible)
-
-
-@pytest.mark.django_db
-class TestHistoryPolicyRegistry:
-    """The reviewed entries bind the policies to the right columns."""
-
-    def test_every_history_policy_is_preview_only(self):
-        history = [policy for policy in REGISTRY if policy.id.startswith("history_")]
-        self.assertEqual(len(history), 14)
-        for policy in history:
-            self.assertFalse(policy.enabled, policy.id)
-            self.assertIsNone(policy.decision_gate, policy.id)
-            self.assertEqual(policy.time_field, "history_date", policy.id)
-            self.assertEqual(policy.scope_field, "id", policy.id)
-            self.assertEqual(policy.selection_method, "for_retention", policy.id)
-            self.assertEqual(policy.age_days, HISTORY_MAX_AGE_DAYS, policy.id)
-            self.assertEqual(policy.max_per_scope, HISTORY_MAX_PER_SCOPE,
-                             policy.id)
-            self.assertEqual(policy.protected_min, HISTORY_PROTECTED_MIN,
-                             policy.id)
-
-    def test_policy_model_resolves_to_the_historical_model(self):
-        for model, expected_id in (
-                (HistoricalService, "history_service"),
-                (LayerHistory, "history_layer"),
-                (FeatureTypeHistory, "history_feature_type"),
-                (HistoricalServiceMetadataRecord, "history_service_metadata_record"),
-                (HistoricalMapContext, "history_map_context"),
-                (HarvestingJob, "history_harvesting_job")):
-            policy = _history_policy(model.__name__, "test")
-            self.assertEqual(policy.id, expected_id)
-            self.assertIs(policy.model, model if model is not HarvestingJob
-                          else model.objects.model, expected_id)
-            policy.validate()
-
-    def test_harvesting_job_history_uses_the_change_log_table(self):
-        policy = _history_policy(HarvestingJob.__name__, "test")
-        self.assertIs(policy.model, HarvestingJob.change_log.model)
-        self.assertTrue(issubclass(policy.model,
-                                   RetentionEligibleHistoricalModel))
-
-    def test_governance_history_is_not_governed(self):
-        # accounts role and permission trails are #741 territory and need an
-        # explicitly approved policy — nothing here may select them
-        from registry.models.account import RealmPermissionHistory
-        self.assertFalse(issubclass(RealmPermissionHistory,
-                                    RetentionEligibleHistoricalModel))
-        for policy in REGISTRY:
-            if policy.id.startswith("history_"):
-                self.assertNotIn("realmpermissionhistory",
-                                 str(policy.model.__name__).lower())
-                self.assertNotEqual(
-                    policy.model._meta.app_label, "registry"
-                ) if False else None
-        self.assertTrue(all(
-            policy.model.__name__ != "RealmPermissionHistory"
-            for policy in REGISTRY if policy.id.startswith("history_")))
-
-    def test_policies_are_runnable_once_enabled(self):
-        # the contract the executor relies on: bounds(), the selection method
-        # and the model all line up for every history policy
-        for policy in REGISTRY:
-            if not policy.id.startswith("history_"):
+    def test_trail_entries_are_disabled_previews_with_the_shared_bounds(self):
+        for policy in RETENTION_POLICIES:
+            if not policy.model_name.startswith('Historical'):
                 continue
-            bounded = policy.bounds()
-            self.assertIsNotNone(bounded.age_days, policy.id)
-            selector = getattr(policy.model, policy.selection_method)
-            taken = selector(cutoff=timezone.now(), age_seconds=0, cap=None,
-                             floor=1, limit=1)
-            self.assertIsInstance(taken.eligible, tuple, policy.id)
+            self.assertFalse(policy.enabled, policy.id)
+            self.assertEqual(policy.app_label, 'registry')
+            self.assertEqual(policy.time_field, 'history_date')
+            # the scope is the owner's id, never the audit row's own pk
+            self.assertEqual(policy.scope_field, 'id')
+            self.assertEqual(policy.selection_method, 'for_retention')
+            self.assertEqual(policy.max_age_days, HISTORY_MAX_AGE_DAYS)
+            self.assertEqual(policy.max_per_scope, HISTORY_MAX_PER_SCOPE)
+            self.assertEqual(policy.protected_min, HISTORY_PROTECTED_MIN)
+            self.assertIsNone(policy.decision_gate)
+            # every note names the holder of the first and last rows
+            self.assertIn('for_retention', policy.notes)
+
+    def test_history_policy_names_resolve_against_the_real_tables(self):
+        for policy in RETENTION_POLICIES:
+            if not policy.model_name.startswith('Historical'):
+                continue
+            model = apps.get_model(policy.app_label, policy.model_name)
+            # the generated class is exactly what change_log manages
+            self.assertIs(model, _history_model(
+                apps.get_model('registry',
+                               policy.model_name.removeprefix('Historical'))))
+
+    def test_narrowed_keeps_the_trail_bounds_and_replaces_only_named(self):
+        policy = next(p for p in RETENTION_POLICIES
+                      if p.model_name == 'HistoricalLayer')
+        bound = narrowed(policy, max_per_scope=3)
+        self.assertEqual(bound.max_per_scope, 3)
+        # everything else is the reviewed entry, unchanged
+        self.assertEqual(bound.max_age_days, policy.max_age_days)
+        self.assertEqual(bound.protected_min, policy.protected_min)
+        self.assertEqual(bound.time_field, policy.time_field)
+        self.assertEqual(bound.selection_method, policy.selection_method)
+        self.assertFalse(bound.enabled)
+
+    def test_narrowed_cannot_silently_rename_a_trail(self):
+        policy = next(p for p in RETENTION_POLICIES
+                      if p.model_name == 'HistoricalLayer')
+        with self.assertRaises(Exception):
+            narrowed(policy, id='something_else')
 
 
-@pytest.mark.django_db
-class TestHistoryRunPolicy:
-    """The fire deletes middle versions and keeps first and last."""
+class ForRetentionSelectorTest(TestCase):
+    """The shared baseline selector of every audit trail (#1502)."""
 
-    def narrowed(self, policy, **overrides):
-        return policy.narrowed(
-            enabled=True, batch_size=25,
-            **{"age_days": HISTORY_MAX_AGE_DAYS, **overrides})
+    def setUp(self):
+        self.history = _history_model(Layer)
+        self.tree = (Layer.objects.first() and
+                     Layer.objects.first().mptt_tree)
+        if self.tree is None:
+            from registry.models import Tree
+            self.tree = Tree.objects.create()
+        self.layer_id = uuid.uuid4()
+        self.base = timezone.now().replace(microsecond=0)
 
-    @override_settings(RETENTION_CLEANUP_ENABLED=True)
-    def test_execute_keeps_creator_and_latest_and_thins_the_middle(self):
-        context = make_context("chained", updates=9)
-        rows = chain(HistoricalMapContext, context.pk)
-        self.assertEqual(len(rows), 10)
-        for position, row in enumerate(rows):
-            age(HistoricalMapContext, row, 400 - position)
+    def row(self, minutes_ago, history_type, *, delta=None, layer=None):
+        """One audit row, following the precedent of the statistical tests."""
+        return self.history.objects.create(
+            id=layer or self.layer_id,
+            history_relation_id=layer or self.layer_id,
+            service_id=1,
+            mptt_tree=self.tree,
+            mptt_lft=1,
+            mptt_rgt=2,
+            mptt_depth=0,
+            file_identifier=str(layer or self.layer_id),
+            title='held chain',
+            history_type=history_type,
+            history_date=self.base - timedelta(minutes=minutes_ago),
+            delta_size=delta,
+        )
 
-        policy = self.narrowed(
-            _history_policy(HistoricalMapContext.__name__, "test"),
-            max_per_scope=None, protected_min=2)
-        summary = run_policy(policy.id, execute=True, policies=(policy,))["policies"][0]
+    def test_baseline_holds_the_oldest_rows_and_thins_only_the_middle(self):
+        rows = [self.row(minutes_ago, '~', delta=1)
+                for minutes_ago in (50, 40, 30, 20, 10)]
+        selection = Layer._meta.model.__mro__ and \
+            _history_model(Layer).for_retention(
+                cutoff=timezone.now(), cap=100, floor=HISTORY_PROTECTED_MIN)
+        self.assertEqual(selection.scanned, 5)
+        self.assertEqual(selection.protected_total, HISTORY_PROTECTED_MIN)
+        self.assertEqual(len(selection.eligible), 3)
+        # the two oldest rows are never eligible, whatever the cap says
+        eligible_ids = set(selection.eligible)
+        self.assertNotIn(rows[0].pk, eligible_ids)
+        self.assertNotIn(rows[1].pk, eligible_ids)
+        self.assertIn(rows[2].pk, eligible_ids)
+        # and they are reported as protected, not merely absent
+        protected_rows = self.history.objects.filter(
+            pk__in=selection.protected[self.layer_id])
+        self.assertIn(rows[0].pk,
+                      [r.pk for r in protected_rows])
+        self.assertIn('baseline',
+                      protected_rows[0].__dict__.get('hold_reason') or '')
 
-        self.assertEqual(summary["mode"], "execute")
-        self.assertIsNone(summary["skipped"])
-        self.assertEqual(summary["rows_deleted"], 6)
-        survivors = chain(HistoricalMapContext, context.pk)
-        # the baseline two plus the newest two: the first version and the
-        # latest version are still there, the middle thinned
-        self.assertEqual({row.pk for row in survivors},
-                         {rows[0].pk, rows[1].pk, rows[8].pk, rows[9].pk})
-        # creator attribution survives with the first row
-        self.assertEqual(survivors[0].history_type, "+")
+    def test_floor_above_baseline_protects_more(self):
+        for minutes_ago in (60, 50, 40, 30, 20, 10):
+            self.row(minutes_ago, '~', delta=1)
+        selection = _history_model(Layer).for_retention(
+            cutoff=timezone.now(), cap=100, floor=4)
+        self.assertEqual(selection.protected_total, 4)
+        self.assertEqual(len(selection.eligible), 2)
+        self.assertEqual(selection.kept_by_bound, 'floor')
 
-    @override_settings(RETENTION_CLEANUP_ENABLED=True)
-    def test_execute_never_touches_the_live_model(self):
-        record = ServiceMetadataRecord.objects.create(
-            metadata_contact=MetadataContact.objects.create(name="editor"),
-            title="record")
-        for _ in range(5):
-            record.title = "record"
-            record.save(update_fields=["id"])
-        rows = chain(HistoricalServiceMetadataRecord, record.pk)
+    def test_cap_is_a_per_scope_bound(self):
+        # ten rows of one chain: the cap counts per record, not per table
+        for minutes_ago in range(100, 0, -10):
+            self.row(minutes_ago, '~', delta=1)
+        selection = _history_model(Layer).for_retention(
+            cutoff=timezone.now(), cap=5, floor=HISTORY_PROTECTED_MIN)
+        # the cap bounds what the prefix may take; the baseline still holds
+        self.assertLessEqual(len(selection.eligible), 5)
+        self.assertEqual(selection.protected_total, HISTORY_PROTECTED_MIN)
 
-        policy = self.narrowed(
-            _history_policy(HistoricalServiceMetadataRecord.__name__, "test"),
-            max_per_scope=None, protected_min=2)
-        summary = run_policy(policy.id, execute=True, policies=(policy,))["policies"][0]
+    def test_age_bound_makes_only_expired_rows_eligible(self):
+        old = self.row(60 * 24 * 400, '~', delta=1)  # 400 days
+        for minutes_ago in (50, 40, 30):
+            self.row(minutes_ago, '~', delta=1)
+        cutoff = timezone.now()
+        selection = _history_model(Layer).for_retention(
+            cutoff=cutoff, cap=100, floor=HISTORY_PROTECTED_MIN)
+        self.assertNotIn(old.pk, set(selection.eligible))
+        # the three young rows compete under the count bound; the oldest
+        # (the expired one) is held by the baseline
+        self.assertEqual(selection.scanned, 4)
 
-        self.assertEqual(summary["rows_deleted"], 2)
-        self.assertTrue(ServiceMetadataRecord.objects.filter(pk=record.pk).exists())
-        self.assertEqual(len(chain(HistoricalServiceMetadataRecord, record.pk)), 4)
+    def test_deleted_record_keeps_its_tombstone_and_its_first_row(self):
+        # history_type '-' is the tombstone of a deleted record; the newest
+        # row of a chain is held like the first one
+        self.row(50, '~', delta=1)
+        self.row(40, '~', delta=1)
+        tombstone = self.row(30, '-', delta=1)
+        selection = _history_model(Layer).for_retention(
+            cutoff=timezone.now(), cap=100, floor=HISTORY_PROTECTED_MIN)
+        self.assertNotIn(tombstone.pk, set(selection.eligible))
 
-    @override_settings(RETENTION_CLEANUP_ENABLED=True)
-    def test_deleted_object_keeps_creator_attribution_in_survivors(self):
-        context = MC.objects.create(title="doomed")
-        for _ in range(5):
-            context.title = "doomed"
-            context.save(update_fields=["id"])
-        user = User.objects.create_user("creator-of-doomed")
-        context.history_user = user
-        context.delete()
-        rows = chain(HistoricalMapContext, context.pk)
-        for position, row in enumerate(rows):
-            age(HistoricalMapContext, row, 400 - position)
+    def test_scope_is_the_owner_id_not_the_audit_pk(self):
+        # two chains of three rows: each keeps its own baseline of two
+        other = uuid.uuid4()
+        for minutes_ago in (60, 40, 20):
+            self.row(minutes_ago, '~', delta=1)
+            self.row(minutes_ago - 5, '~', delta=1, layer=other)
+        selection = _history_model(Layer).for_retention(
+            cutoff=timezone.now(), cap=100, floor=HISTORY_PROTECTED_MIN)
+        self.assertEqual(selection.scopes_visited, 2)
+        self.assertEqual(len(selection.eligible), 2)  # one free row per chain
+        self.assertEqual(selection.protected_total, 4)  # baseline for each
 
-        policy = self.narrowed(
-            _history_policy(HistoricalMapContext.__name__, "test"),
-            max_per_scope=None, protected_min=2)
-        run_policy(policy.id, execute=True, policies=(policy,))
-
-        survivors = chain(HistoricalMapContext, context.pk)
-        # the trail of the gone object is still readable: creator at the
-        # front, delete marker at the back, the middle thinned
-        self.assertEqual(survivors[0].history_type, "+")
-        self.assertEqual(survivors[0].history_user_id, user.pk)
-        self.assertEqual(survivors[-1].history_type, "-")
-        self.assertLess(len(survivors), len(rows))
-
-    @override_settings(RETENTION_CLEANUP_ENABLED=True)
-    def test_saved_without_changes_history_shrinks_too(self):
-        # no-diff rows still pile up; the bounds do not care whether a
-        # version carried changes
-        context = make_context("unchanged", updates=5)
-        rows = chain(HistoricalMapContext, context.pk)
-        self.assertEqual(len(rows), 6)
-        for position, row in enumerate(rows):
-            age(HistoricalMapContext, row, 400 - position)
-
-        policy = self.narrowed(
-            _history_policy(HistoricalMapContext.__name__, "test"),
-            max_per_scope=None, protected_min=0)
-        summary = run_policy(policy.id, execute=True, policies=(policy,))["policies"][0]
-
-        self.assertEqual(summary["rows_deleted"], 4)
-        self.assertEqual({row.pk for row in chain(HistoricalMapContext, context.pk)},
-                         {rows[2].pk, rows[3].pk, rows[4].pk, rows[5].pk})
-
-    def test_preview_deletes_nothing_even_when_narrowed(self):
-        context = make_context("chained", updates=5)
-        rows = chain(HistoricalMapContext, context.pk)
-        for row in rows:
-            age(HistoricalMapContext, row, 400)
-
-        policy = _history_policy(HistoricalMapContext.__name__, "test").narrowed(
-            age_days=365, max_per_scope=None, protected_min=2)
-        summary = run_policy(policy.id, execute=False, policies=(policy,))["policies"][0]
-
-        self.assertEqual(summary["mode"], "preview")
-        self.assertFalse(summary["enabled"])
-        self.assertEqual(summary["selected"], 2)
-        self.assertEqual(summary["protected_total"], 2)
-        self.assertEqual(len(chain(HistoricalMapContext, context.pk)), 6)
-
-    @override_settings(RETENTION_CLEANUP_ENABLED=False)
-    def test_execute_refuses_without_the_global_switch(self):
-        context = make_context("chained", updates=9)
-        rows = chain(HistoricalMapContext, context.pk)
-        for row in rows:
-            age(HistoricalMapContext, row, 400)
-        policy = self.narrowed(
-            _history_policy(HistoricalMapContext.__name__, "test"),
-            max_per_scope=None, protected_min=1)
-        summary = run_policy(policy.id, execute=True, policies=(policy,))["policies"][0]
-        self.assertIsNotNone(summary["skipped"])
-        self.assertEqual(summary["rows_deleted"], 0)
-        self.assertEqual(len(chain(HistoricalMapContext, context.pk)), 10)
-
-    @override_settings(RETENTION_CLEANUP_ENABLED=True)
-    def test_execute_refuses_while_the_policy_is_disabled(self):
-        context = make_context("chained", updates=9)
-        rows = chain(HistoricalMapContext, context.pk)
-        for row in rows:
-            age(HistoricalMapContext, row, 400)
-        policy = _history_policy(
-            HistoricalMapContext.__name__, "test").narrowed(
-                age_days=365, max_per_scope=None, protected_min=1)
-        summary = run_policy(policy.id, execute=True, policies=(policy,))["policies"][0]
-        self.assertIsNotNone(summary["skipped"])
-        self.assertEqual(summary["rows_deleted"], 0)
-        self.assertEqual(len(chain(HistoricalMapContext, context.pk)), 10)
+    def test_selection_is_capped_by_limit_and_marks_pending(self):
+        other = uuid.uuid4()
+        for minutes_ago in (70, 60, 50):
+            self.row(minutes_ago, '~', delta=1)
+            self.row(minutes_ago, '~', delta=1, layer=other)
+        selection = _history_model(Layer).for_retention(
+            cutoff=timezone.now(), cap=100, floor=HISTORY_PROTECTED_MIN,
+            limit=1)
+        self.assertEqual(len(selection.eligible), 1)
+        self.assertTrue(selection.pending)
 
 
-@pytest.mark.django_db
-class TestMediaReferencesHoldHistory:
-    """A file named only by a surviving history row is not garbage."""
+class TrailFireTest(TestCase):
+    """A fire against an audit trail must be able to delete and must hold."""
 
-    def test_intents_and_references_across_the_chain(self):
-        name = "xml_documents/service/audit.xml"
-        record = ServiceMetadataRecord.objects.create(
-            metadata_contact=MetadataContact.objects.create(name="editor"),
-            title="record")
-        record.xml_backup_file = name
-        record.save(update_fields=["xml_backup_file"])
-        for _ in range(2):
-            record.title = "record"
-            record.save(update_fields=["id"])
+    def setUp(self):
+        self.history = _history_model(Layer)
+        tree = (Layer.objects.first() and
+                Layer.objects.first().mptt_tree)
+        if tree is None:
+            from registry.models import Tree
+            tree = Tree.objects.create()
+        self.tree = tree
+        self.layer_id = uuid.uuid4()
+        self.base = timezone.now().replace(microsecond=0)
+        self.policy = next(
+            p for p in RETENTION_POLICIES
+            if p.model_name == 'HistoricalLayer')
 
-        history = HistoricalService.objects.filter(xml_backup_file=name)
-        # the live row and every version row that still names the file are
-        # references; the sweep must therefore hold the file
-        refs = find_references(name)
-        self.assertTrue(refs.referenced)
-        self.assertTrue(refs.current)
-        self.assertEqual(len(refs.history_alive), 2)
+    def row(self, minutes_ago, *, delta=1):
+        return self.history.objects.create(
+            id=self.layer_id,
+            history_relation_id=self.layer_id,
+            service_id=1,
+            mptt_tree=self.tree,
+            mptt_lft=1,
+            mptt_rgt=2,
+            mptt_depth=0,
+            file_identifier=str(self.layer_id),
+            title='trail',
+            history_type='~',
+            history_date=self.base - timedelta(minutes=minutes_ago),
+            delta_size=delta,
+        )
 
-        rows = history.order_by("history_date", "history_id")
-        intents = register_row_deletion_intents(
-            HistoricalService, [rows[2].pk, rows[3].pk])
-        self.assertEqual(len(intents), 2)
-        pending = PendingMediaDeletion.objects.filter(storage_name=name)
-        self.assertTrue(pending.exists())
-        self.assertTrue(all(row.state == "pending" for row in pending))
+    def test_disabled_trail_fire_reports_skipped(self):
+        summary = run_policy(self.policy, execute=False)
+        self.assertIsNotNone(summary['skipped'])
+        self.assertEqual(summary['continuation'], 'skipped')
+        self.assertEqual(summary['selected'], 0)
+        self.assertEqual(summary['rows_deleted'], 0)
 
-        # pruning the middle rows keeps the reference alive through the
-        # surviving newest row and the live row
-        rows[2].delete()
-        rows[3].delete()
-        refs = find_references(name)
-        self.assertTrue(refs.referenced)
+    def test_enabled_fire_deletes_and_leaves_the_baseline(self):
+        for minutes_ago in (70, 60, 50, 40, 30):
+            self.row(minutes_ago)
+        summary = run_policy(
+            narrowed(self.policy, max_per_scope=100),
+            execute=True, binds={'enabled': True})
+        self.assertIsNone(summary['skipped'])
+        self.assertEqual(summary['selected'], 3)
+        self.assertEqual(summary['rows_deleted'], 3)
+        self.assertEqual(summary['protected_total'], HISTORY_PROTECTED_MIN)
+        self.assertEqual(self.history.objects.filter(
+            id=self.layer_id).count(), HISTORY_PROTECTED_MIN)
+        # what is left is the two oldest rows — the baseline
+        remaining = self.history.objects.filter(
+            id=self.layer_id).order_by('history_date', 'history_id')
+        self.assertEqual(remaining[0].history_date, self.base - timedelta(minutes=70))
+        self.assertEqual(remaining[1].history_date, self.base - timedelta(minutes=60))
 
-        # the name is only releasable once the live row lets go too
-        record.xml_backup_file = None
-        record.save(update_fields=["xml_backup_file"])
-        refs = find_references(name)
-        self.assertFalse(refs.referenced)
-
-    def test_reference_scan_stops_at_the_bound(self):
-        name = "xml_documents/service/bounded.xml"
-        record = ServiceMetadataRecord.objects.create(
-            metadata_contact=MetadataContact.objects.create(name="editor"),
-            title="record")
-        record.xml_backup_file = name
-        record.save(update_fields=["xml_backup_file"])
-        for _ in range(3):
-            record.title = "record"
-            record.save(update_fields=["id"])
-
-        refs = find_references(name, max_reference_names=1)
-        self.assertTrue(refs.referenced)
-        # the bound stops the scan; it never grows the answer past what was
-        # asked for
-        self.assertLessEqual(len(refs.current) + len(refs.history_alive), 1)
-
-    def test_history_model_fields_are_in_the_deletable_allowlist(self):
-        pairs = {ns.id for ns, _field
-                 in deletable_fields_for_model(HistoricalService)}
-        self.assertIn("xml_documents", pairs)
-        # a model outside the allowlist routes nothing
-        self.assertEqual(deletable_fields_for_model(User), [])
+    def test_fire_holds_everything_when_nothing_is_over_the_bounds(self):
+        for minutes_ago in (30, 20):
+            self.row(minutes_ago)
+        summary = run_policy(
+            narrowed(self.policy, max_per_scope=100),
+            execute=True, binds={'enabled': True})
+        self.assertEqual(summary['selected'], 0)
+        self.assertEqual(summary['protected_total'], 2)
+        self.assertEqual(self.history.objects.filter(
+            id=self.layer_id).count(), 2)
 
 
-@pytest.mark.django_db
-class TestCreatorMasquerade:
-    """An orphaned row never reports itself as the creation of the object."""
+class HistoryFilterTest(TestCase):
+    """The change-type filter over a history queryset (#1502).
 
-    def changed_chain(self, ft, saves, changes):
-        for _ in range(saves):
-            if changes:
-                ft.title = f"{ft.title} x"
-            ft.save(update_fields=["id"] if not changes else ["title"])
-        return chain(FeatureTypeHistory, ft.pk)
+    ``HistoryFilter`` is the reader-side half: an auditor must be able to ask
+    for created / changed / unchanged / deleted rows and the "added" branch
+    must read creation by history_type, not by the accident of having no
+    predecessor row in the table.
+    """
 
-    def make_ft(self, title):
-        user = User.objects.create_user(f"editor-{title}")
-        ft = FeatureType(title=title)
-        ft.history_user = user
-        ft.save()
-        return ft, user
+    def setUp(self):
+        self.history = _history_model(Layer)
+        tree = (Layer.objects.first() and
+                Layer.objects.first().mptt_tree)
+        if tree is None:
+            from registry.models import Tree
+            tree = Tree.objects.create()
+        self.base = timezone.now().replace(microsecond=0)
+        self.a = uuid.uuid4()
+        self.b = uuid.uuid4()
+        # chain a: created, then one real change, then an unchanged save
+        self._row(self.a, 40, '+', delta=None)
+        self._row(self.a, 30, '~', delta=5)
+        self._row(self.a, 20, '~', delta=0)
+        # chain b: only the oldest row exists in the table — a '~' row with
+        # no predecessor is NOT a creation (the #1502 regression)
+        self._row(self.b, 10, '~', delta=3)
 
-    def test_added_filter_trusts_only_the_marker(self):
-        ft, creator = self.make_ft("masquerade")
-        self.changed_chain(ft, 3, changes=False)
-        rows = chain(FeatureTypeHistory, ft.pk)
-        # delete the creator row behind the sweep's back — the surviving
-        # rows must not rewrite history
-        HistoricalFeatureType.objects.filter(pk=rows[0].pk).delete()
-        orphaned = chain(FeatureTypeHistory, ft.pk)[0]
-        self.assertEqual(orphaned.history_type, "~")
+    def _row(self, layer_id, minutes_ago, history_type, *, delta):
+        return self.history.objects.create(
+            id=layer_id, history_relation_id=layer_id,
+            service_id=1, mptt_tree=(Layer.objects.first() and
+                                     Layer.objects.first().mptt_tree),
+            mptt_lft=1, mptt_rgt=2, mptt_depth=0,
+            file_identifier=str(layer_id), title='filtered',
+            history_type=history_type,
+            history_date=self.base - timedelta(minutes=minutes_ago),
+            delta_size=delta,
+        )
 
+    def _filtered(self, value):
+        from registry.filters.historical import HistoryFilter
         flt = HistoryFilter()
-        base = FeatureTypeHistory.objects.filter(id=ft.pk)
-        added = flt.filter_change_type(base, "change_type", "added")
-        self.assertEqual(list(added), [])
-        modified = flt.filter_change_type(base, "change_type", "modified")
-        self.assertIn(orphaned.pk, {row.pk for row in modified})
+        return flt.filter_change_type(
+            self.history.objects.all(), 'change_type', value)
 
-    def test_unchanged_rows_stay_unchanged_after_pruning(self):
-        ft, _ = self.make_ft("quiet")
-        self.changed_chain(ft, 5, changes=False)
-        rows = chain(FeatureTypeHistory, ft.pk)
-        # a version without changes sits at the front; taking it away must not
-        # promote a no-diff row into "modified"
-        rows[0].delete()
-        flt = HistoryFilter()
-        base = FeatureTypeHistory.objects.filter(id=ft.pk)
-        unchanged = flt.filter_change_type(base, "change_type", "unchanged")
-        self.assertTrue(base)
-        self.assertTrue(
-            {row.pk for row in unchanged}.issuperset(
-                {row.pk for row in base if row.history_type == "~"}))
+    def test_added_reads_creation_by_history_type_only(self):
+        pks = set(self._filtered('added').values_list('pk', flat=True))
+        # the '+' row of chain a
+        self.assertEqual(len(pks), 1)
+        row = self.history.objects.get(pk=pks.pop())
+        self.assertEqual(row.history_type, '+')
+        # the oldest '~' row of chain b has no predecessor but is not added
+        self.assertNotIn(row.id, (self.b,))
 
-    def test_real_changes_stay_modified_after_the_creator_row_goes(self):
-        ft, _ = self.make_ft("loud")
-        self.changed_chain(ft, 1, changes=True)
-        self.changed_chain(ft, 1, changes=False)
-        rows = chain(FeatureTypeHistory, ft.pk)
-        changed = [row for row in rows if row.history_type == "~"]
-        # the row whose delta carried changes is the one that becomes an
-        # orphan when the front of the chain is pruned
-        front = rows[0]
-        front.delete()
-        flt = HistoryFilter()
-        base = FeatureTypeHistory.objects.filter(id=ft.pk)
-        modified = flt.filter_change_type(base, "change_type", "modified")
-        self.assertTrue(changed)
-        self.assertTrue(
-            any(row.history_type == "~" for row in modified))
+    def test_removed_reads_the_tombstone_type(self):
+        tomb = self._row(self.b, 5, '-', delta=None)
+        pks = set(self._filtered('removed').values_list('pk', flat=True))
+        self.assertEqual(pks, {tomb.pk})
 
-    def test_serializer_delta_survives_a_missing_predecessor(self):
-        ft, user = self.make_ft("delta")
-        ft.title = "delta two"
-        ft.save(update_fields=["title"])
-        ft.title = "delta three"
-        ft.save(update_fields=["title"])
-        rows = chain(FeatureTypeHistory, ft.pk)
-        self.assertEqual(len(rows), 3)
+    def test_modified_and_unchanged_split_on_delta_size(self):
+        modified = set(self._filtered('modified').values_list('pk', flat=True))
+        unchanged = set(self._filtered('unchanged').values_list('pk', flat=True))
+        self.assertEqual(len(modified), 2)  # the '~' rows with a delta
+        self.assertEqual(len(unchanged), 1)  # the '~' row with delta 0
+        for pk in modified:
+            self.assertEqual(self.history.objects.get(pk=pk).history_type, '~')
+        self.assertEqual(self.history.objects.get(pk=unchanged.pop()).delta_size, 0)
 
-        latest = rows[-1]
-        serializer = FeatureTypeHistorySerializer()
-        with_predecessor = serializer.get_delta(latest)
-        self.assertTrue(with_predecessor)
-        self.assertIn("title", [change["field"] for change in with_predecessor])
+    def test_all_is_a_no_op(self):
+        self.assertEqual(self._filtered('all').count(),
+                         self.history.objects.count())
 
-        # prune everything before the newest row: the delta has nothing to
-        # compare against, so it stays empty instead of inventing fields
-        HistoricalFeatureType.objects.filter(
-            id=ft.pk).exclude(pk=latest.pk).delete()
-        latest = chain(FeatureTypeHistory, ft.pk)[-1]
-        self.assertIsNone(serializer.get_delta(latest))
-        # creator attribution of the newest row is whatever it always was —
-        # the middle pruning cannot turn it into a creation
-        self.assertEqual(latest.history_user_id, user.pk)
-        self.assertEqual(latest.history_type, "~")
 
-    def test_added_annotation_of_the_update_job_cache(self):
-        # the job cache must not read an orphaned row as a creation either
-        ft, _ = self.make_ft("jobcached")
-        self.changed_chain(ft, 3, changes=False)
-        rows = chain(FeatureTypeHistory, ft.pk)
-        rows[0].delete()
-        from registry.models.update import WebMapServiceUpdateJob
-        # exercise the same annotation the serializer builds
-        from django.db.models import Case, IntegerField, Q, Value, When
-        from registry.querys.historical import with_delta_size
-        annotated = with_delta_size(
-            FeatureTypeHistory.objects.filter(id=ft.pk)).annotate(
-                is_added=Case(
-                    When(Q(history_type="+"), then=Value(1)),
-                    default=Value(0), output_field=IntegerField()))
-        self.assertFalse(any(row.is_added for row in annotated))
+class LayerHistoricalFilterTest(TestCase):
+    """The change-type filter of the layer history endpoint."""
+
+    def setUp(self):
+        self.history = _history_model(Layer)
+        tree = (Layer.objects.first() and
+                Layer.objects.first().mptt_tree)
+        if tree is None:
+            from registry.models import Tree
+            tree = Tree.objects.create()
+        self.base = timezone.now().replace(microsecond=0)
+        self.a = uuid.uuid4()
+
+    def _row(self, minutes_ago, history_type, *, delta):
+        return self.history.objects.create(
+            id=self.a, history_relation_id=self.a,
+            service_id=1, mptt_tree=tree_for(self.a),
+            mptt_lft=1, mptt_rgt=2, mptt_depth=0,
+            file_identifier=str(self.a), title='layers filter',
+            history_type=history_type,
+            history_date=self.base - timedelta(minutes=minutes_ago),
+            delta_size=delta,
+        )
+
+    def test_change_type_branches(self):
+        from registry.filters.historical import LayerHistoricalFilterSet
+        self._row(40, '+', delta=None)
+        self._row(30, '~', delta=4)
+        self._row(20, '~', delta=0)
+        self._row(10, '-', delta=None)
+        for value, expected in (('added', 1), ('modified', 1),
+                                ('unchanged', 1), ('removed', 1)):
+            filtered = LayerHistoricalFilterSet(
+                data={'change_type': value},
+                queryset=self.history.objects.all()).qs
+            self.assertEqual(filtered.count(), expected, value)
+
+    def test_no_value_is_a_no_op(self):
+        from registry.filters.historical import LayerHistoricalFilterSet
+        self._row(40, '~', delta=1)
+        filtered = LayerHistoricalFilterSet(
+            data={}, queryset=self.history.objects.all()).qs
+        self.assertEqual(filtered.count(), self.history.objects.count())

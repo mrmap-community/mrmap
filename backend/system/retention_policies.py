@@ -553,6 +553,30 @@ def _history_notes(extra):
     return f"{_HISTORY_NOTES}; {extra}"
 
 
+#: the note shared by every service trail, whose oldest rows carry the
+#: creator attribution and the first published state
+_SERVICE_FIRST_STATE_NOTE = (
+    "the creator attribution and the first published state of a service "
+    "are read from the oldest rows of its chain, which the baseline hold "
+    "of for_retention keeps whatever the bounds decide"
+)
+
+#: the note shared by every element trail of a map context
+_ELEMENT_CREATION_NOTE = (
+    "the creation row of an element chain is its first state, held by "
+    "the baseline of for_retention"
+)
+
+#: the note shared by every metadata record trail, whose rows reference
+#: the backed-up xml documents of #1501
+_XML_BACKUP_INTENT_NOTE = (
+    "a row which names a stored xml document registers its deletion "
+    "intent with the row in the same transaction (#1501); the rows of a "
+    "record which still stands keep referencing the file there, so the "
+    "bytes only go once no row claims them"
+)
+
+
 #: every retention policy of the deployment, in registry order.
 #:
 #: An entry is reviewed content: the pull request which adds or changes one IS
@@ -644,19 +668,13 @@ RETENTION_POLICIES = (
     # entry each, all sharing the reviewed shape of :func:`_history_policy`
     _history_policy(
         "HistoricalWebMapService",
-        "the creator attribution and the first published state of a service "
-        "are read from the oldest rows of its chain, which the baseline hold "
-        "of for_retention keeps whatever the bounds decide"),
+        _SERVICE_FIRST_STATE_NOTE),
     _history_policy(
         "HistoricalWebFeatureService",
-        "the creator attribution and the first published state of a service "
-        "are read from the oldest rows of its chain, which the baseline hold "
-        "of for_retention keeps whatever the bounds decide"),
+        _SERVICE_FIRST_STATE_NOTE),
     _history_policy(
         "HistoricalCatalogueService",
-        "the creator attribution and the first published state of a service "
-        "are read from the oldest rows of its chain, which the baseline hold "
-        "of for_retention keeps whatever the bounds decide"),
+        _SERVICE_FIRST_STATE_NOTE),
     _history_policy(
         "HistoricalLayer",
         "the changelog of an update job counts the added layers on this "
@@ -673,38 +691,25 @@ RETENTION_POLICIES = (
         "the only record of who published it first, held by the baseline"),
     _history_policy(
         "HistoricalMapContextLayer",
-        "the creation row of an element chain is its first state, held by "
-        "the baseline of for_retention"),
+        _ELEMENT_CREATION_NOTE),
     _history_policy(
         "HistoricalMapContextEntry",
-        "the creation row of an element chain is its first state, held by "
-        "the baseline of for_retention"),
+        _ELEMENT_CREATION_NOTE),
     _history_policy(
         "HistoricalMapContextOffering",
-        "the creation row of an element chain is its first state, held by "
-        "the baseline of for_retention"),
+        _ELEMENT_CREATION_NOTE),
     _history_policy(
         "HistoricalMapContextOperation",
-        "the creation row of an element chain is its first state, held by "
-        "the baseline of for_retention"),
+        _ELEMENT_CREATION_NOTE),
     _history_policy(
         "HistoricalDatasetMetadataRecord",
-        "a row which names a stored xml document registers its deletion "
-        "intent with the row in the same transaction (#1501); the rows of a "
-        "record which still stands keep referencing the file there, so the "
-        "bytes only go once no row claims them"),
+        _XML_BACKUP_INTENT_NOTE),
     _history_policy(
         "HistoricalServiceMetadataRecord",
-        "a row which names a stored xml document registers its deletion "
-        "intent with the row in the same transaction (#1501); the rows of a "
-        "record which still stands keep referencing the file there, so the "
-        "bytes only go once no row claims them"),
+        _XML_BACKUP_INTENT_NOTE),
     _history_policy(
         "HistoricalApplicationMetadataRecord",
-        "a row which names a stored xml document registers its deletion "
-        "intent with the row in the same transaction (#1501); the rows of a "
-        "record which still stands keep referencing the file there, so the "
-        "bytes only go once no row claims them"),
+        _XML_BACKUP_INTENT_NOTE),
     _history_policy(
         "HistoricalHarvestingJob",
         "the job reads its run start from the oldest row of its own trail "

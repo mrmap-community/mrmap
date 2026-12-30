@@ -289,10 +289,18 @@ time, and the next triage run legitimately recreated them. Cleanup therefore run
 ``scripts/vuln_ledger_cleanup.py``, which encodes the evidence rules: the open-alert list is
 read twice and must agree; the newest successful monitoring run is cross-checked against its
 uploaded artifacts and any disagreement aborts the run; an issue may close as fixed only when
-its findings are absent from the artifacts of two consecutive successful runs, or as moved
-only when another ledger issue demonstrably tracks each still-open finding; everything
-undecidable is deferred to a human. The summary issue is never cleaned, and nothing mutates
-without ``--apply``. The monitoring prefixes every scan result's location with its category,
+its findings are absent from the artifacts of two consecutive successful runs, where the
+issue's own scan category must have produced an artifact in both runs (a C key names no
+category, so it is derived from the alerts still open on that image and any ambiguity defers),
+or as moved only when exactly one other ledger issue demonstrably tracks each still-open
+finding; everything undecidable is deferred to a human. The summary issue is never cleaned,
+and nothing mutates without ``--apply``. Consolidated umbrella issues close when their PR
+merges, but GitHub does not read closing keywords across issues, so the residual ledger
+children are reconciled with the ``--umbrella`` evidence file: it names the merged PR, the
+merge time and the verified children, only those children may close, their body rules must
+agree with the file, and both evidence runs must postdate the merge - a scan from before the
+merge cannot show the merge fixed anything. Repeat runs are a no-op because closed children
+are no longer owned. The monitoring prefixes every scan result's location with its category,
 which keeps each Code Scanning alert owned by exactly one scanned target (GitHub identifies
 alerts by tool, rule and location rather than by category, so without the prefix identical
 rules in different images shared one alert whose reported lane flipped with the scan order).

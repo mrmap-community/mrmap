@@ -101,7 +101,8 @@ class RetentionSelection:
         return sum(self.protected.values())
 
 
-def _prefix_length(unprotected, expired, *, cap, floor, bounded_by_age):
+def _prefix_length(unprotected, expired, *, cap, floor, bounded_by_age,
+                   keep_newest=ABSOLUTE_MIN_PER_SCOPE):
     """How many oldest rows of a scope its two triggers reach.
 
     One definition of the issue's "age OR count" rule, used by the choosing pass
@@ -113,6 +114,13 @@ def _prefix_length(unprotected, expired, *, cap, floor, bounded_by_age):
     with one exception the re-check exists to close: the reference frame of the
     *newest* rows moves whenever any row goes away, which is why the executor
     asks this function again under its lock.
+
+    ``keep_newest`` is how many newest rows of the table the clamp always
+    spares. The default keeps the last row of any table with rows standing,
+    which is what the age OR count promise means for a scoped policy. A
+    policy without scopes whose fire may empty the table entirely passes
+    ``0``: there is no newest-per-scope to spare there, only the rows the
+    fire is for.
     """
     # the rows are numbered from the oldest, so the newest ``floor`` of them are
     # the last ``floor`` indices: the age trigger reaches the expired rows which
@@ -124,14 +132,16 @@ def _prefix_length(unprotected, expired, *, cap, floor, bounded_by_age):
     by_age = (0 if not bounded_by_age
               else min(expired, max(0, unprotected - floor)))
     # and a scope is never emptied whatever the two triggers add up to: its
-    # newest row stays even for a cap of 1 and an age of 0
+    # newest rows stay even for a cap of 1 and an age of 0 -- unless the
+    # policy fired for the whole table, which asks for no shielded tail
     return min(max(by_count, by_age),
-               max(0, unprotected - max(floor, ABSOLUTE_MIN_PER_SCOPE)))
+               max(0, unprotected - max(floor, keep_newest)))
 
 
 def select_eligible(queryset, *, scope_field, time_field, protected=(),
                     cutoff, age_seconds=None, cap=None, floor=0, limit=None,
-                    pks=None, scope_offset=0, scopes_per_batch=None):
+                    pks=None, scope_offset=0, scopes_per_batch=None,
+                    keep_newest=ABSOLUTE_MIN_PER_SCOPE):
     """The ids one policy may take, as far as one bounded look can tell.
 
     Number the ``np`` rows of a scope which no guard holds by their index from
@@ -141,7 +151,8 @@ def select_eligible(queryset, *, scope_field, time_field, protected=(),
         by_count = 0              if cap is None else max(0, np - cap)
         by_age   = 0              if age_seconds is None
                                  else min(expired, max(0, np - floor))
-        take     = min(max(by_count, by_age), max(0, np - max(floor, 1)))
+        take     = min(max(by_count, by_age),
+                       max(0, np - max(floor, keep_newest)))
 
     ``by_count`` is the cap: everything past the newest ``cap`` rows goes and
     its age is moot. ``by_age`` is the age: of the rows the floor does
@@ -174,6 +185,10 @@ def select_eligible(queryset, *, scope_field, time_field, protected=(),
         pks (iterable|None): the ids to re-check instead of choosing new ones.
         scope_offset (int): the first scope of the page, in scope order.
         scopes_per_batch (int|None): how many scopes the page covers.
+        keep_newest (int): how many newest rows of the table the clamp always
+            spares, by default :data:`ABSOLUTE_MIN_PER_SCOPE`. A policy without
+            scopes whose fire may empty the table entirely passes ``0``, since
+            there is no per-scope newest row to spare when nothing is scoped.
 
     Returns:
         RetentionSelection: bounded in every dimension.
@@ -208,7 +223,7 @@ def select_eligible(queryset, *, scope_field, time_field, protected=(),
         return _recheck(queryset, scope_field=scope_field,
                         time_field=time_field, guards=guards, held=held,
                         pks=list(pks), cutoff=cutoff, age_seconds=age_seconds,
-                        cap=cap, floor=floor)
+                        cap=cap, floor=floor, keep_newest=keep_newest)
 
     scopes, total_scopes = _scope_page(
         queryset, scope_field=scope_field, offset=scope_offset,
@@ -217,11 +232,12 @@ def select_eligible(queryset, *, scope_field, time_field, protected=(),
                    guards=guards, held=held, age_bound=age_bound,
                    scopes=scopes, scope_offset=scope_offset,
                    total_scopes=total_scopes, cap=cap, floor=floor,
-                   limit=limit)
+                   limit=limit, keep_newest=keep_newest)
 
 
 def _choose(queryset, *, scope_field, time_field, guards, held, age_bound,
-            scopes, scope_offset, total_scopes, cap, floor, limit):
+            scopes, scope_offset, total_scopes, cap, floor, limit,
+            keep_newest=ABSOLUTE_MIN_PER_SCOPE):
     """The choosing pass over one page of scopes: ids, and what held them back.
 
     The body of :func:`select_eligible` once its arguments are settled, kept
@@ -252,7 +268,7 @@ def _choose(queryset, *, scope_field, time_field, guards, held, age_bound,
         unprotected = counts["unprotected"]
         take = _prefix_length(
             unprotected, counts.get("expired", 0), cap=cap, floor=floor,
-            bounded_by_age=age_bound is not None)
+            bounded_by_age=age_bound is not None, keep_newest=keep_newest)
         room = take if limit is None else min(take, limit - len(eligible))
         taken = () if room <= 0 else _oldest(
             queryset, scope_field=scope_field, scope=scope, held=held,
@@ -282,7 +298,8 @@ def _choose(queryset, *, scope_field, time_field, guards, held, age_bound,
 
 
 def _recheck(queryset, *, scope_field, time_field, guards, held, pks,
-             cutoff, age_seconds, cap, floor):
+             cutoff, age_seconds, cap, floor,
+             keep_newest=ABSOLUTE_MIN_PER_SCOPE):
     """Which of the locked ids the bounds and the guards still release.
 
     The second call of a batch, made under the row lock. It re-answers *both*
@@ -346,7 +363,7 @@ def _recheck(queryset, *, scope_field, time_field, guards, held, pks,
                 protected[reason] = protected.get(reason, 0) + counts[reason]
         take = _prefix_length(
             unprotected, counts.get("expired", 0), cap=cap, floor=floor,
-            bounded_by_age=age_bound is not None)
+            bounded_by_age=age_bound is not None, keep_newest=keep_newest)
         # the candidates are the oldest of their scope, so the first ``take`` of
         # them are exactly the ones still inside the prefix
         allowed.update(in_scope[:take])

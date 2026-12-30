@@ -21,6 +21,11 @@ re-implement it, it feeds it the real repository and asserts the decisions:
   * the Dockerfile pins the upstream tag, patches with ``apk upgrade``,
     runs the patch as root while shipping the upstream unprivileged user, and
     carries the ``vuln-expires`` retirement marker;
+  * the patch names the packages the consolidated #2345 findings (#2252
+    busybox-binsh, #2253 sqlite-libs, #2254 ssl_client) report on top of the
+    busybox family, so apk resolves that family together instead of leaving
+    version-pinned children behind, and keeps the blanket upgrade of #2251;
+  * the Compose wrapper tag repeats the FROM's upstream version;
   * no Compose overlay can silently drop the wrapper lane.
 
 Stdlib only, like every other suite under scripts/ (see
@@ -48,6 +53,10 @@ SERVICE = "flower"
 CONTEXT = "./docker/flower"
 EXPECTED_BASE = "mher/flower:2.2"
 WRAPPER_TAG_PREFIX = "mrmap-flower:"
+# The Alpine packages the consolidated #2345 findings name, on top of the
+# busybox family whose exact-version dependencies a blanket upgrade alone
+# leaves behind: #2252 busybox-binsh, #2253 sqlite-libs, #2254 ssl_client.
+PATCHED_PACKAGES = ("busybox", "busybox-binsh", "ssl_client", "sqlite-libs")
 
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -147,6 +156,41 @@ def main() -> int:
         "the patch upgrades the Alpine packages the tag was built with",
         any("--no-cache" in text for text in apk),
         "; ".join(apk),
+    )
+    # The consolidated #2345 findings survived the blanket pass of the w1
+    # build: busybox-binsh and ssl_client pin busybox at its exact version and
+    # sqlite-libs needs its own forced bump, so the patch has to name them.
+    named = [text for text in apk
+             if any(package in text.split() for package in PATCHED_PACKAGES)]
+    passed &= check(
+        "the patch names every package a consolidated finding reports, so apk "
+        "resolves the exact-version busybox family and sqlite-libs together",
+        bool(named)
+        and all(package in named[0].split() for package in PATCHED_PACKAGES)
+        and all("--no-cache" in segment for segment in named[0].split("&&")
+                if "apk upgrade" in segment),
+        "; ".join(apk),
+    )
+    passed &= check(
+        "the named patch keeps the blanket upgrade of #2251, so no other "
+        "package of the tag ships older than an upstream auto-build would",
+        any(all(package not in segment.split() for package in PATCHED_PACKAGES)
+            and "apk upgrade" in segment and "--no-cache" in segment
+            for text in apk for segment in text.split("&&")),
+        "; ".join(apk),
+    )
+
+    image_tag = next((line.split(":", 1)[1].strip() for line in body
+                      if line.startswith("image:")), "")
+    # One pin, three places (Dockerfile FROM, Compose tag, service comment):
+    # Renovate bumps only the FROM, so the tag must repeat its version.
+    base_version = froms[0].split(":", 1)[1].split("@", 1)[0] if froms else ""
+    passed &= check(
+        "the wrapper tag repeats the FROM's upstream version with a -w<N> "
+        "build suffix (one pin, three places, as for pgadmin and postgis)",
+        re.fullmatch(rf"{re.escape(WRAPPER_TAG_PREFIX)}"
+                     rf"{re.escape(base_version)}-w\d+", image_tag) is not None,
+        image_tag,
     )
 
     users = [(index, text.split(maxsplit=1)[1].strip())

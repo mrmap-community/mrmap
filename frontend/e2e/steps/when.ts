@@ -7,7 +7,7 @@ import { resolveFormValue } from "../support/formValues";
 import { resolveNamedValue } from "../support/namedValues";
 import { SCREENS, SCREEN_NAMES, collectionOf, deepLinkPath, resourceScreen, screenPath, writableScreen } from "../support/paths";
 import type { E2EWorld } from "../support/world";
-import { pollUntil } from "../support/waiters";
+import { PROCESS_TYPES, queueJob, isProcessType } from "../support/waiters";
 
 // The When category of the step grammar (#1688). Exactly one action per step,
 // because an action with a different expected outcome belongs in a different
@@ -138,6 +138,17 @@ When("I call the endpoint {string} with {word}", async ({ world }, path, method)
   world.resetResponses();
   const response = await world.request.fetch(path, { method: method.toUpperCase(), headers: { Accept: "application/vnd.api+json" } });
   expect(response.status(), `${method.toUpperCase()} ${path}`).toBeLessThan(400);
+});
+
+When("I queue the {word} job for the record named {string}", async ({ world }, processType, name) => {
+  // The one mutation which starts background work (#1693): the step queues the
+  // job over the API — the queueing itself is not what a UI test observes — and
+  // records the correlation the matching Then waits on. The record is addressed
+  // by its name through the API, never by a fixture constant in the step.
+  if (!isProcessType(processType))
+    throw new Error(`unknown process type "${processType}" — known: ${PROCESS_TYPES.join(", ")}`);
+  const queued = await queueJob(world, processType, resolveNamedValue(name));
+  world.rememberQueuedJob(processType, queued.relatedId, queued.knownJobIds);
 });
 
 When("I log out", async ({ world }) => {
@@ -288,11 +299,13 @@ When("I search this area", async ({ world }) => {
   // click has had its effect when the response log carries the area query —
   // `ServiceExplorer.tsx` turns the button into a `bbox_lat_lon__intersects`
   // filter of the dataset list, and the log of the world is the authority on
-  // which requests the page really made.
-  await pollUntil(
-    world,
-    "the area query reached the dataset list",
-    async () => world.lastResponsesFor(/bbox_lat_lon__intersects/).length > 0,
-    { timeout: 20_000, interval: 500 },
-  );
+  // which requests the page really made. The poll is Playwright's native one:
+  // the merged waiters module (#1693) no longer exports the generic pollUntil.
+  await expect
+    .poll(() => world.lastResponsesFor(/bbox_lat_lon__intersects/).length, {
+      timeout: 20_000,
+      intervals: [500],
+      message: "the area query did not reach the dataset list",
+    })
+    .toBeGreaterThan(0);
 });

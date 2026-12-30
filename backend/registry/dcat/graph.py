@@ -23,14 +23,22 @@ Design rules the builder does not negotiate on:
 * **No invented facts**: no language tag on an untagged literal (the
   model keeps no language for title and abstract), no world bbox for a
   missing extent, no distribution from the parse-only ``online_links``
-  (a ``_values`` spec of the mapper which is never persisted). What a
-  profile mandates and the registry cannot answer is reported as a
-  :class:`DcatTermDiagnostic` -- the mapping-internal counterpart of the
-  defect classes of :mod:`registry.querys.dcat`.
+  (a ``_values`` spec of the mapper which is never persisted), no HVD
+  category without keyword evidence of one of the six Annex I categories
+  of the HVD regulation. What a profile mandates and the registry cannot
+  answer is reported as a :class:`DcatTermDiagnostic` -- the
+  mapping-internal counterpart of the defect classes of
+  :mod:`registry.querys.dcat`.
+* **Pinned vocabularies**: the DCAT-AP.de licence list, the six HVD
+  categories and the theme, frequency and language crosswalks are
+  versioned constants of this module -- :data:`DCAT_VOCABULARIES` names
+  the pinned release of each. A build never asks a vocabulary host for
+  anything; export and CI are offline by design.
 * **Deterministic content**: the same records in any order produce one
   and the same graph (rdflib graph isomorphism, verified in tests);
   duplicated records collapse to the same triples.
 """
+import re
 from datetime import date, datetime
 from urllib.parse import quote as iri_quote
 from urllib.parse import urlsplit
@@ -70,6 +78,52 @@ MDR_DATA_THEME = Namespace(
 #: for the same reason
 INSPIRE_THEME = Namespace(
     "http://inspire.ec.europa.eu/theme/")  # NOSONAR normative INSPIRE Data Specification theme identifier - not a network endpoint
+#: the property vocabulary of the DCAT-AP High Value Datasets profile,
+#: source of ``r5r:applicableLegislation`` and ``r5r:hvdCategory``
+R5R = Namespace("http://data.europa.eu/r5r/")  # NOSONAR normative DCAT-AP HVD RDF vocabulary identifier of the linked data platform - not a network endpoint
+#: the DCAT-AP.de licence authority -- the only scheme a
+#: ``dcterms:license`` node of a mapped licence may use
+DCAT_AP_LICENSES = "http://dcat-ap.de/def/licenses/"  # NOSONAR normative DCAT-AP.de licence vocabulary identifier of the linked data platform - not a network endpoint
+
+#: the pinned release of every vocabulary this module crosswalks; the
+#: version manifest of the one-graph rule -- an export never asks a
+#: vocabulary host, it uses these constants (issue #1899)
+DCAT_VOCABULARIES = {
+    "dcat-ap-de-licenses": "20210721",
+    "hvd-categories": "2.2 (20240612-0)",
+    "dcat-ap-hvd": "3.0.0-hvd",
+}
+#: the ELI URI of Commission Implementing Regulation (EU) 2023/138, the
+#: High Value Datasets regulation whose Annex I defines the categories
+HVD_APPLICABLE_LEGISLATION = URIRef(
+    "http://data.europa.eu/eli/reg_impl/2023/138/oj")  # NOSONAR normative ELI identifier of the linked data platform - not a network endpoint
+#: the versioned scheme URI the DCAT-AP HVD 3.0.0-hvd SHACL shapes demand
+#: for the range of ``r5r:hvdCategory``
+HVD_CATEGORY_SCHEME = URIRef(
+    "http://data.europa.eu/bna/asd487ae75")  # NOSONAR normative EU Vocabularies scheme identifier of the linked data platform - not a network endpoint
+#: the six Annex I categories of Regulation (EU) 2023/138 as concepts of
+#: the EU Vocabularies high-value-dataset-category NAL; the preferred
+#: labels are the English ones of the pinned DCAT-AP HVD release, the
+#: German ones are the Annex I wording of the regulation itself (verified
+#: against EUR-Lex CELEX 32023R0138)
+HVD_CONCEPTS = {
+    "geospatial": ("bna/c_ac64a52d", "Geospatial", "Georaum"),
+    "earth_observation_environment": (
+        "bna/c_dd313021", "Earth observation and environment",
+        "Erdbeobachtung und Umwelt"),
+    "meteorological": ("bna/c_164e0bf5", "Meteorological", "Meteorologie"),
+    "statistics": ("bna/c_e1da4e07", "Statistics", "Statistik"),
+    "companies_company_ownership": (
+        "bna/c_a9135398", "Companies and company ownership",
+        "Unternehmen und Eigentümerschaft von Unternehmen"),
+    "mobility": ("bna/c_b79e35eb", "Mobility", "Mobilität"),
+}
+#: the concept URI of each category: the scheme above plus the NAL code
+HVD_CONCEPT_URIS = {
+    category: URIRef(
+        f"{str(HVD_CATEGORY_SCHEME).rsplit('/', 1)[0]}/{suffix}")
+    for category, (suffix, _, _) in HVD_CONCEPTS.items()
+}
 
 #: the crosswalk of the ISO 19115 topic categories -- kept in the labels
 #: of ``registry.enums.iso.CategoryChoices`` -- onto the EU Vocabularies
@@ -145,6 +199,76 @@ FREQUENCY_MDR = {
     "unknown": "UNKNOWN",
 }
 
+#: the DCAT-AP.de licence list (version 20210721 of the authority) as the
+#: crosswalk of the persisted ``registry.models.Licence`` identity onto
+#: the official URI. An entry maps the authority suffix onto the source
+#: URL of the authority document where one is known -- that URL is one of
+#: the three recognition inputs of a persisted licence. A licence which
+#: none of the recognition inputs answers stays a local node and is
+#: reported (``license_unmapped``), never guessed into an open or closed
+#: bucket by this module: ``Licence.is_open_data`` stays the sole
+#: statement of openness, which this mapping never derives from a URI.
+DCAT_AP_DE_LICENSES = {
+    "dl-by-de/2.0": "https://www.govdata.de/dl-de/by-2-0",
+    "dl-zero-de/2.0": "https://www.govdata.de/dl-de/zero-2-0",
+    "cc-by/4.0": "https://creativecommons.org/licenses/by/4.0/",
+    "cc-by-sa/4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "cc-by-nd/4.0": "https://creativecommons.org/licenses/by-nd/4.0/",
+    "cc-by-nc/4.0": "https://creativecommons.org/licenses/by-nc/4.0/",
+    "cc-by-nc-sa/4.0": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+    "cc-by-nc-nd/4.0": "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+    "cc-zero": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "ccpdm/1.0": "https://creativecommons.org/publicdomain/mark/1.0/",
+    "other-closed": None,
+    "other-open": None,
+    "other-commercial": None,
+    "other-freeware": None,
+    "official": None,
+    "geonutz/20130319": "https://www.gesetze-im-internet.de/geonutzv/__22.html",
+    "gfdl": "https://www.gnu.org/licenses/fdl.html",
+    "gpl/3.0": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "odbl": "https://opendatacommons.org/licenses/odbl/1.0/",
+    "odby": "https://opendatacommons.org/licenses/by/1.0/",
+    "odcpddl": "https://opendatacommons.org/licenses/pddl/1.0/",
+    "apache": "https://www.apache.org/licenses",
+    "bsd": "https://opensource.org/licenses/bsd-license.php",
+    "mozilla": "https://www.mozilla.org/en-US/MPL/",
+}
+#: the canonical spellings of the recognised licences as the authority and
+#: their publishers write them, onto the authority suffix above. The
+#: spelling is not significant: every key and every persisted identity is
+#: judged through :func:`_vocab_key`, so case, punctuation, spacing and the
+#: German umlauts never decide a match. An "unknown"-like statement has no
+#: entry here at all -- it names no licence, so it maps nothing.
+_LICENSE_NAME_SPELLINGS = {
+    "Datenlizenz Deutschland - Namensnennung - Version 2.0": "dl-by-de/2.0",
+    "DL-By-DE": "dl-by-de/2.0",
+    "DL-By-DE Version 2.0": "dl-by-de/2.0",
+    "Datenlizenz Deutschland - Zero - Version 2.0": "dl-zero-de/2.0",
+    "DL-Zero-DE": "dl-zero-de/2.0",
+    "CC-BY 4.0": "cc-by/4.0",
+    "Creative Commons Namensnennung 4.0 International": "cc-by/4.0",
+    "CC-BY-SA 4.0": "cc-by-sa/4.0",
+    "Creative Commons Namensnennung - Weitergabe unter gleichen "
+    "Bedingungen 4.0 International": "cc-by-sa/4.0",
+    "CC-BY-ND 4.0": "cc-by-nd/4.0",
+    "Creative Commons Namensnennung - Keine Bearbeitungen "
+    "4.0 International": "cc-by-nd/4.0",
+    "CC-BY-NC 4.0": "cc-by-nc/4.0",
+    "Creative Commons Namensnennung - Nicht kommerziell "
+    "4.0 International": "cc-by-nc/4.0",
+    "CC-BY-NC-SA 4.0": "cc-by-nc-sa/4.0",
+    "Creative Commons Namensnennung - Nicht kommerziell - Weitergabe unter "
+    "gleichen Bedingungen 4.0 International": "cc-by-nc-sa/4.0",
+    "CC-BY-NC-ND 4.0": "cc-by-nc-nd/4.0",
+    "Creative Commons Namensnennung - Nicht kommerziell - Keine "
+    "Bearbeitungen 4.0 International": "cc-by-nc-nd/4.0",
+    "CC0 1.0 Universell": "cc-zero",
+    "Creative Commons CC0 1.0 Universell": "cc-zero",
+    "Public Domain Mark 1.0": "ccpdm/1.0",
+    "Gesetz ueber die Lizenzierung geographischer Daten": "geonutz/20130319",
+}
+
 #: every persisted attribute the term mapping reads; each must exist as a
 #: field of the dataset model or as a value the ISO dataset mapper writes
 #: (``registry.mappers.configs.dataset``) -- checked by
@@ -191,6 +315,7 @@ class DcatTermDiagnostic:
     THEME_UNMAPPED = "theme_unmapped_category"
     THEME_MISSING = "theme_missing_category"
     CATALOG_MISSING_PUBLISHER = "catalog_missing_publisher"
+    LICENSE_UNMAPPED = "license_unmapped"
 
     def __init__(self, record_id, subject_iri, term, defect):
         self.record_id = str(record_id)
@@ -275,7 +400,21 @@ class DcatGraphBuilder:
                          str(record.pk))
 
     def organization_uri(self, organization):
-        """The stable IRI of an organization node (publisher, operator)."""
+        """The stable IRI of an organization node (publisher, operator).
+
+        The identity policy is the persisted primary key of the
+        organization row -- the same stable route identity the API
+        exposes. A migrated CKAN UUID is deliberately *not* the identity:
+        the model holds no such field, so an external UUID would be an
+        invented fact, and two organizations can never collide on one URI
+        because the primary key is unique. An unsaved organization has no
+        identity to mint an IRI from and raises rather than emitting a
+        URI of ``None``.
+        """
+        if organization.pk is None:
+            raise DcatMappingError(
+                f"the organization {organization!r} is unsaved and has no "
+                f"stable URI to mint")
         return self._uri("backend/api/registry/organization",
                          str(organization.pk))
 
@@ -472,6 +611,7 @@ class DcatGraphBuilder:
         self._contacts(graph, record, dataset, diagnostics)
         self._publisher(graph, record, dataset, diagnostics)
         self._license(graph, record, dataset, diagnostics)
+        self._hvd(graph, record, dataset)
 
     def _languages(self, graph, record, dataset, diagnostics):
         """``dcterms:language`` from the persisted languages of the model.
@@ -625,6 +765,9 @@ class DcatGraphBuilder:
         name = _text(getattr(organization, "name", None))
         if name:
             graph.add((node, FOAF.name, Literal(name)))
+            # the DCAT-AP human readable name of the agent, alongside the
+            # foaf:name of the platform's own vocabulary
+            graph.add((node, RDFS.label, Literal(name)))
         person = _text(getattr(organization, "person_name", None))
         if person:
             graph.add((node, VCARD.fn, Literal(person)))
@@ -640,14 +783,38 @@ class DcatGraphBuilder:
         return node
 
     def _license(self, graph, record, dataset, diagnostics):
-        """dcterms:license from the persisted licence of the record."""
+        """dcterms:license from the persisted licence of the record.
+
+        A licence recognised by any of its three persisted identity
+        inputs -- identifier, name or official description URL -- is the
+        DCAT-AP.de authority URI. An unrecognised one is judged by the
+        model's own openness statement and nothing else: closed answers
+        with the authority's own "closed, other" term, open keeps its
+        local node and is reported -- this module never brands an
+        unknown licence as CC0 or "other-open", and openness stays the
+        statement of ``Licence.is_open_data``, never of a URI.
+        """
         licence = getattr(record, "licence", None)
         if licence is None:
             diagnostics.append(DcatTermDiagnostic(
                 record.pk, dataset, "dcterms:license",
                 DcatTermDiagnostic.MISSING_LICENSE))
             return
-        node = URIRef(self._uri("backend/license", str(licence.pk)))
+        mapped = self._licence_uri(licence)
+        if mapped is not None:
+            node = URIRef(f"{DCAT_AP_LICENSES}{mapped}")
+        elif getattr(licence, "is_open_data", False):
+            # open by the model's statement yet unknown to the authority
+            # list: the local node stands, a curator decides, no URI of
+            # the authority is ever guessed towards openness
+            node = URIRef(self._uri("backend/license", str(licence.pk)))
+            diagnostics.append(DcatTermDiagnostic(
+                record.pk, dataset, "dcterms:license",
+                DcatTermDiagnostic.LICENSE_UNMAPPED))
+        else:
+            # closed and unnamed: "other-closed" is the authority's own
+            # statement of exactly that, not a guess of one licence
+            node = URIRef(f"{DCAT_AP_LICENSES}other-closed")
         graph.add((dataset, DCTERMS.license, node))
         graph.add((node, RDF.type, DCTERMS.LicenseDocument))
         name = _text(licence.name)
@@ -659,6 +826,49 @@ class DcatGraphBuilder:
         url = _text(getattr(licence, "description_url", None))
         if url:
             graph.add((node, FOAF.page, URIRef(url)))
+
+    @staticmethod
+    def _licence_uri(licence):
+        """The DCAT-AP.de suffix of one persisted licence, or ``None``.
+
+        Recognition reads only the persisted identity of the row -- its
+        identifier, its name, the official source URL of the authority --
+        each judged by :func:`_vocab_key` and :func:`_url_key`, so no
+        spelling, case, slash or scheme decides a match. A licence none of
+        them answers is not a licence of the authority; the caller decides
+        what that means and this module never maps a name it does not know.
+        """
+        for value in (getattr(licence, "identifier", None),
+                      getattr(licence, "name", None)):
+            key = _vocab_key(value)
+            if key in _LICENSED_KEYS:
+                return _LICENSED_KEYS[key]
+        return _LICENSED_URLS.get(
+            _url_key(getattr(licence, "description_url", None)))
+
+    def _hvd(self, graph, record, dataset):
+        """The High Value Datasets terms of the persisted keywords.
+
+        A dataset is high-value only on evidence: a persisted keyword
+        which names one of the six Annex I categories of Regulation
+        (EU) 2023/138. The service type, an INSPIRE lineage or any other
+        "geodata" heuristic never sets the flag -- without matched
+        evidence the dataset stays silent, which is the unknown answer,
+        not a denial. Where evidence matched, both mandatory terms of
+        the DCAT-AP HVD 3.0.0-hvd shape travel together: the ELI URI of
+        the regulation and the NAL concept of the category.
+        """
+        keywords = record.keywords.values_list("keyword", flat=True)
+        for category in _hvd_categories(keywords):
+            _, english, german = HVD_CONCEPTS[category]
+            concept = HVD_CONCEPT_URIS[category]
+            graph.add((dataset, R5R.applicableLegislation,
+                       HVD_APPLICABLE_LEGISLATION))
+            graph.add((dataset, R5R.hvdCategory, concept))
+            graph.add((concept, RDF.type, SKOS.Concept))
+            graph.add((concept, SKOS.inScheme, HVD_CATEGORY_SCHEME))
+            graph.add((concept, SKOS.prefLabel, Literal(english, lang="en")))
+            graph.add((concept, SKOS.prefLabel, Literal(german, lang="de")))
 
     # geometry ------------------------------------------------------------
 
@@ -811,6 +1021,70 @@ def _theme_concepts(label):
     inspire = [(URIRef(f"{INSPIRE_THEME}{code}"), code)
                for code in INSPIRE_THEME_CROSSWALK.get(label, ())]
     return mdr + inspire
+
+
+def _vocab_key(text):
+    """The matching key of a vocabulary label: case, whitespace,
+    punctuation and the German umlauts normalised, nothing else."""
+    text = _text(text)
+    if text is None:
+        return ""
+    text = text.casefold()
+    for umlaut, digraph in (("ä", "ae"), ("ö", "oe"), ("ü", "ue")):
+        text = text.replace(umlaut, digraph)
+    return re.sub(r"[\W_]+", "", text, flags=re.UNICODE)
+
+
+def _url_key(url):
+    """The matching key of a source URL: like :func:`_vocab_key`, but the
+    scheme never decides -- the authority hosts answer on http and https
+    alike, and a persisted ``description_url`` is the same statement then."""
+    url = _text(url)
+    if url is None:
+        return ""
+    return _vocab_key(re.sub(r"^https?://", "", url, flags=re.I))
+
+
+#: every identity which names one licence of the authority -- the authority
+#: suffix itself plus each canonical spelling of the table above -- keyed by
+#: the matching key of the identity
+_LICENSED_KEYS = {_vocab_key(suffix): suffix
+                  for suffix in DCAT_AP_DE_LICENSES}
+_LICENSED_KEYS.update({
+    _vocab_key(spelling): suffix
+    for spelling, suffix in _LICENSE_NAME_SPELLINGS.items()
+})
+
+#: the source URLs of the authority, keyed by the matching key of the URL:
+#: the persisted ``description_url`` of a licence is the unambiguous
+#: statement of exactly one licence of the authority
+_LICENSED_URLS = {_url_key(url): suffix
+                  for suffix, url in DCAT_AP_DE_LICENSES.items() if url}
+
+
+#: the six category names keyed by the matching key of every pinned
+#: preferred label (English and German alike)
+_HVD_LABEL_KEYS = {
+    _vocab_key(label): category
+    for category, (_, *labels) in HVD_CONCEPTS.items()
+    for label in labels
+}
+
+
+def _hvd_categories(keywords):
+    """The HVD categories evidenced by a set of persisted keywords.
+
+    Evidence is an exact match -- after :func:`_vocab_key` normalisation
+    -- of a persisted keyword label against one of the twelve pinned
+    preferred labels. A keyword which merely mentions geodata, an
+    INSPIRE theme or a service type is not evidence; nothing is inferred
+    beyond the six categories.
+    """
+    matched = {
+        _HVD_LABEL_KEYS[key] for key in map(_vocab_key, keywords)
+        if key in _HVD_LABEL_KEYS
+    }
+    return tuple(category for category in HVD_CONCEPTS if category in matched)
 
 
 def _bbox_wkt(wkt):

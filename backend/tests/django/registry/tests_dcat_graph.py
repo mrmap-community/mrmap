@@ -18,14 +18,23 @@ GeoDCAT-AP 3.1.0 encodings, the selection policy of #1897):
 * every mandated term the registry cannot answer is reported as a
   diagnostic instead of being invented (publisher, license, contact,
   language, theme, extent);
+* ``dcterms:license`` is a DCAT-AP.de licence URI of the pinned licence
+  vocabulary, the authority's own "other closed" term, or the local node
+  of an open licence the vocabulary does not name -- never an invented
+  CC0 or "other open";
+* the High Value Datasets terms rest on keyword evidence of an Annex I
+  category and on nothing else, and a build never asks a vocabulary host
+  -- every crosswalk is a pinned constant of ``registry.dcat.graph``;
 * all serialisation formats are faithful views of the one graph;
 * the four representative catalogue cases (LVermGeo, Prüm, Mainz,
   Landesforsten) build the graph their persisted metadata dictates.
 """
 from datetime import datetime, timezone
 import re
+import socket
 from unittest.mock import patch
 
+from accounts.models.groups import Organization
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.test import TestCase
 from rdflib import Graph, Literal, URIRef
@@ -35,7 +44,7 @@ from registry.dcat import (DcatGraphBuilder, DcatMappingError,
                            build_record_graph)
 from registry.dcat import graph as dcat_graph
 from registry.models.metadata import (IsoCategory, Keyword, Language,
-                                      TimeExtent)
+                                      Licence, TimeExtent)
 from tests.django.registry.tests_dcat_selection import DcatFixtures
 
 BASE = "https://geo.example.de"
@@ -64,6 +73,20 @@ class GraphFixtures(DcatFixtures):
         cls.english = Language.objects.get(value=127)  # eng
         cls.environment = IsoCategory.objects.get(value=7)  # environment
         cls.boundaries = IsoCategory.objects.get(value=3)  # boundaries
+        # the licence of a record which answers the profile completely: a
+        # name the pinned DCAT-AP.de vocabulary really knows (#1899)
+        cls.authority_licence = cls.licence(
+            "cc-by/4.0",
+            name="Creative Commons Namensnennung 4.0 International",
+            description_url="https://creativecommons.org/licenses/by/4.0/",
+            is_open_data=True)
+
+    @classmethod
+    def licence(cls, identifier, **kwargs):
+        """One persisted licence row, identified by its authority id."""
+        kwargs.setdefault("name", identifier)
+        kwargs.setdefault("description", "")
+        return Licence.objects.create(identifier=identifier, **kwargs)
 
     def dcat_record(self, **kwargs):
         kwargs.setdefault("date_stamp", STAMP)
@@ -83,7 +106,7 @@ class GraphFixtures(DcatFixtures):
         record.languages.add(self.german)
         record.keywords.add(self.keyword("Bergbau"))
         record.categories.add(self.environment)
-        record.licence = self.open_licence
+        record.licence = self.authority_licence
         record.save(mark_customized=False)
         return record
 
@@ -322,15 +345,30 @@ class LiteralTermTests(GraphFixtures, TestCase):
         self.assertEqual(len(unmapped), 1)
         self.assertEqual(unmapped[0].subject_iri, str(dataset))
 
-    def test_the_open_data_licence_is_a_stable_license_document(self):
-        licence_node = self.objects_of(self.graph, self.dataset,
-                                       DCTERMS.license)
+    def test_an_open_licence_the_vocabulary_does_not_name_is_reported(self):
+        """Openness stays the model's statement, never a guessed URI."""
+        record = self.rich_record(code="own-terms")
+        record.licence = self.open_licence  # "dcat-open" / "Open"
+        record.save(mark_customized=False)
+        self.published(record)
+
+        graph, diagnostics = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        licence_node = self.objects_of(graph, dataset, DCTERMS.license)
         self.assertEqual(len(licence_node), 1)
         node = next(iter(licence_node))
+        # the local node of the row stands: no licence URI of the authority
+        # is ever guessed towards openness (no CC0, no "other open")
+        self.assertFalse(str(node).startswith(dcat_graph.DCAT_AP_LICENSES))
         self.assertIn(str(self.open_licence.pk), str(node))
-        self.assertIn((node, RDF.type, DCTERMS.LicenseDocument), self.graph)
-        self.assertEqual(self.objects_of(self.graph, node, RDFS.label),
+        self.assertIn((node, RDF.type, DCTERMS.LicenseDocument), graph)
+        self.assertEqual(self.objects_of(graph, node, RDFS.label),
                          {Literal("Open")})
+        self.assertEqual(
+            [diagnostic.defect for diagnostic in diagnostics
+             if diagnostic.subject_iri == str(dataset)
+             and diagnostic.term == "dcterms:license"],
+            [DcatTermDiagnostic.LICENSE_UNMAPPED])
 
     def test_the_publisher_is_the_evidence_owner_of_the_selection_policy(self):
         publisher = self.objects_of(self.graph, self.dataset,
@@ -345,6 +383,31 @@ class LiteralTermTests(GraphFixtures, TestCase):
         self.assertEqual(self.objects_of(self.graph, self.dataset,
                                          DCTERMS.creator), {node})
 
+    def test_the_organization_uri_is_the_persisted_identity_of_the_row(self):
+        """The primary key is the whole identity policy -- no UUID exists."""
+        publisher = next(iter(self.objects_of(self.graph, self.dataset,
+                                              DCTERMS.publisher)))
+        self.assertEqual(
+            publisher,
+            URIRef(f"{BASE}/backend/api/registry/organization/"
+                   f"{self.organization.pk}"))
+        self.assertEqual(self.objects_of(self.graph, publisher, RDFS.label),
+                         self.objects_of(self.graph, publisher, FOAF.name))
+        # a record of another owner mints another URI, and the same
+        # organization mints the same one in every build
+        other = self.rich_record(code="other-owner")
+        self.published(other, organization=self.other_organization)
+        graph, _ = build_catalog_graph([other], base_url=BASE)
+        self.assertEqual(
+            next(iter(self.objects_of(graph, self.builder().dataset_uri(other),
+                                      DCTERMS.publisher))),
+            URIRef(f"{BASE}/backend/api/registry/organization/"
+                   f"{self.other_organization.pk}"))
+
+    def test_an_unsaved_organization_has_no_identity_to_mint_an_iri_from(self):
+        with self.assertRaises(DcatMappingError):
+            self.builder().organization_uri(Organization(name="Ohne pk"))
+
     def test_contacts_answer_the_persisted_metadata_contacts_once(self):
         contacts = self.objects_of(self.graph, self.dataset,
                                    DCAT.contactPoint)
@@ -352,6 +415,12 @@ class LiteralTermTests(GraphFixtures, TestCase):
         contact = next(iter(contacts))
         self.assertEqual(self.objects_of(self.graph, contact, VCARD_FN),
                          {Literal("DCAT contact")})
+        # the contact point is the vCard of a person, the publisher the
+        # agent of the dataset: two roles, two nodes, two types (#1899)
+        self.assertEqual(self.objects_of(self.graph, contact, RDF.type),
+                         {dcat_graph.VCARD.Kind})
+        self.assertNotIn(contact, self.objects_of(
+            self.graph, self.dataset, DCTERMS.publisher))
 
     def test_a_record_without_any_mandatory_answer_reports_never_invents(self):
         bare = self.record(code="bare", title="   ", abstract="")
@@ -519,6 +588,183 @@ class SingleGraphTests(GraphFixtures, TestCase):
         self.assertGreater(len(graph), 0)
 
 
+class LicenceVocabularyTests(GraphFixtures, TestCase):
+    """``dcterms:license`` answers the pinned DCAT-AP.de licence vocabulary.
+
+    The four answers of #1899: a licence the vocabulary names is its
+    authority URI, an unknown closed licence is the authority's own "other
+    closed" term, an unknown open licence keeps the local node of the row
+    and is reported, an absent licence is the missing-license diagnostic.
+    Openness is ``Licence.is_open_data`` and never a URI, and nothing is
+    ever branded CC0 or "other open" without a statement of it.
+    """
+
+    def build_with(self, licence):
+        """The graph of one record delivered under exactly this licence."""
+        record = self.rich_record()
+        record.licence = licence
+        record.save(mark_customized=False)
+        self.published(record)
+        graph, diagnostics = build_catalog_graph([record], base_url=BASE)
+        return graph, diagnostics, self.builder().dataset_uri(record)
+
+    def licence_defects(self, diagnostics, dataset):
+        return [diagnostic.defect for diagnostic in diagnostics
+                if diagnostic.subject_iri == str(dataset)
+                and diagnostic.term == "dcterms:license"]
+
+    def authority(self, suffix):
+        return URIRef(f"{dcat_graph.DCAT_AP_LICENSES}{suffix}")
+
+    def test_a_licence_of_the_vocabulary_is_its_authority_uri(self):
+        graph, diagnostics, dataset = self.build_with(self.authority_licence)
+
+        self.assertEqual(self.objects_of(graph, dataset, DCTERMS.license),
+                         {self.authority("cc-by/4.0")})
+        self.assertEqual(
+            self.objects_of(graph, self.authority("cc-by/4.0"), RDF.type),
+            {DCTERMS.LicenseDocument})
+        self.assertEqual(self.licence_defects(diagnostics, dataset), [])
+
+    def test_no_spelling_case_or_scheme_of_an_identity_decides_a_match(self):
+        # the three persisted identity inputs of the row, each written the
+        # way its publisher writes it: the suffix, the German long title,
+        # the authority's own URL on the http host
+        variants = [
+            self.licence("DL-By-DE", is_open_data=True),
+            self.licence(
+                "nrw-datenlizenz",
+                name="Datenlizenz Deutschland \u2013 Namensnennung \u2013 "
+                     "Version 2.0",
+                is_open_data=True),
+            self.licence(
+                "govdata-datenlizenz", name="DL DE 2.0",
+                description_url="http://www.govdata.de/dl-de/by-2-0",
+                is_open_data=True),
+        ]
+        for licence in variants:
+            with self.subTest(licence=licence.identifier):
+                graph, diagnostics, dataset = self.build_with(licence)
+                self.assertEqual(self.objects_of(graph, dataset,
+                                                 DCTERMS.license),
+                                 {self.authority("dl-by-de/2.0")})
+                self.assertEqual(self.licence_defects(diagnostics, dataset),
+                                 [])
+
+    def test_an_unknown_closed_licence_is_the_authoritys_other_closed(self):
+        closed = self.licence("haus-und-grund", name="Lizenz unbekannt",
+                              is_open_data=False)
+
+        graph, diagnostics, dataset = self.build_with(closed)
+
+        # "closed and unnamed" is exactly what the authority's own term
+        # states: the vocabulary answers, no curator decision is missing
+        self.assertEqual(self.objects_of(graph, dataset, DCTERMS.license),
+                         {self.authority("other-closed")})
+        self.assertEqual(self.licence_defects(diagnostics, dataset), [])
+
+    def test_the_same_unknown_licence_open_is_reported_not_branded_open(self):
+        """Only ``is_open_data`` decides -- never a URI of the vocabulary."""
+        unknown = self.licence("eigene-satzung", name="Satzung der Kommune",
+                               is_open_data=False)
+        closed_graph, closed_diagnostics, closed_dataset = (
+            self.build_with(unknown))
+        self.assertEqual(
+            self.objects_of(closed_graph, closed_dataset, DCTERMS.license),
+            {self.authority("other-closed")})
+
+        unknown.is_open_data = True
+        unknown.save()
+        open_graph, open_diagnostics, open_dataset = self.build_with(unknown)
+        nodes = self.objects_of(open_graph, open_dataset, DCTERMS.license)
+        self.assertEqual(len(nodes), 1)
+        node = next(iter(nodes))
+        self.assertFalse(str(node).startswith(dcat_graph.DCAT_AP_LICENSES))
+        self.assertIn(str(unknown.pk), str(node))
+        # a curator has to name the licence: neither CC0 nor "other open"
+        # is ever written in its place
+        self.assertEqual(self.licence_defects(open_diagnostics, open_dataset),
+                         [DcatTermDiagnostic.LICENSE_UNMAPPED])
+        self.assertEqual(self.licence_defects(closed_diagnostics,
+                                              closed_dataset), [])
+
+    def test_recognition_never_follows_the_openness_of_the_row(self):
+        # a licence of the vocabulary stays the vocabulary's term even when
+        # the platform's own openness statement says otherwise: the graph
+        # states the licence, the model states the openness
+        restrictive = self.licence("cc-by-sa/4.0",
+                                   name="CC-BY-SA 4.0", is_open_data=False)
+
+        graph, diagnostics, dataset = self.build_with(restrictive)
+
+        self.assertEqual(self.objects_of(graph, dataset, DCTERMS.license),
+                         {self.authority("cc-by-sa/4.0")})
+        self.assertEqual(self.licence_defects(diagnostics, dataset), [])
+
+
+class HighValueDatasetTests(GraphFixtures, TestCase):
+    """The HVD terms rest on keyword evidence and on nothing else."""
+
+    def build_with_keywords(self, *keywords):
+        record = self.rich_record()
+        record.keywords.clear()
+        for keyword in keywords:
+            record.keywords.add(self.keyword(keyword))
+        # the service behind the record is a WMS of geodata: the kind of
+        # lineage which must never answer the high value question itself
+        self.published(record)
+        graph, diagnostics = build_catalog_graph([record], base_url=BASE)
+        return graph, diagnostics, self.builder().dataset_uri(record)
+
+    def assert_no_hvd_terms(self, graph, dataset):
+        self.assertEqual(
+            self.objects_of(graph, dataset,
+                            dcat_graph.R5R.applicableLegislation), set())
+        self.assertEqual(
+            self.objects_of(graph, dataset, dcat_graph.R5R.hvdCategory),
+            set())
+
+    def test_keyword_evidence_answers_both_mandatory_terms_together(self):
+        graph, _, dataset = self.build_with_keywords("Georaum", "Statistik")
+
+        self.assertEqual(
+            self.objects_of(graph, dataset,
+                            dcat_graph.R5R.applicableLegislation),
+            {dcat_graph.HVD_APPLICABLE_LEGISLATION})
+        self.assertEqual(
+            self.objects_of(graph, dataset, dcat_graph.R5R.hvdCategory),
+            {dcat_graph.HVD_CONCEPT_URIS["geospatial"],
+             dcat_graph.HVD_CONCEPT_URIS["statistics"]})
+        self.assertEqual(
+            self.objects_of(graph, dcat_graph.HVD_CONCEPT_URIS["geospatial"],
+                            RDF.type),
+            {SKOS.Concept})
+        self.assertEqual(
+            self.objects_of(graph, dcat_graph.HVD_CONCEPT_URIS["geospatial"],
+                            SKOS.inScheme),
+            {dcat_graph.HVD_CATEGORY_SCHEME})
+        self.assertEqual(
+            self.objects_of(graph, dcat_graph.HVD_CONCEPT_URIS["geospatial"],
+                            SKOS.prefLabel),
+            {Literal("Geospatial", lang="en"), Literal("Georaum", lang="de")})
+
+    def test_a_keyword_which_merely_names_geodata_is_no_evidence(self):
+        graph, _, dataset = self.build_with_keywords(
+            "Geodaten", "Geoinformation", "WMS", "inspire",
+            "geospatial data")
+
+        self.assert_no_hvd_terms(graph, dataset)
+
+    def test_a_record_without_keywords_stays_unknown_not_denied(self):
+        graph, diagnostics, dataset = self.build_with_keywords()
+
+        self.assert_no_hvd_terms(graph, dataset)
+        # silence is the unknown answer: the profile terms are absent and
+        # no diagnostic claims a high value violation either
+        self.assertNotIn("applicableLegislation",
+                         [diagnostic.term for diagnostic in diagnostics])
+
+
 class MappingAuthorityTests(GraphFixtures, TestCase):
     """The mapper inventory is the sole mapping authority."""
 
@@ -531,6 +777,35 @@ class MappingAuthorityTests(GraphFixtures, TestCase):
         with patch.object(dcat_graph, "MAPPED_SOURCE_NAMES", drifted):
             with self.assertRaises(DcatMappingError):
                 build_catalog_graph([], base_url=BASE)
+
+    def test_every_crosswalk_is_a_pinned_versioned_vocabulary(self):
+        """The release of each vocabulary is a named constant of the module."""
+        self.assertEqual(
+            set(dcat_graph.DCAT_VOCABULARIES),
+            {"dcat-ap-de-licenses", "hvd-categories", "dcat-ap-hvd"})
+        for name, release in dcat_graph.DCAT_VOCABULARIES.items():
+            with self.subTest(vocabulary=name):
+                self.assertTrue(release and release.strip())
+        self.assertIn("cc-by/4.0", dcat_graph.DCAT_AP_DE_LICENSES)
+        self.assertIn("other-closed", dcat_graph.DCAT_AP_DE_LICENSES)
+        self.assertEqual(set(dcat_graph.HVD_CONCEPT_URIS),
+                         set(dcat_graph.HVD_CONCEPTS))
+
+    def test_building_a_graph_never_asks_a_vocabulary_host(self):
+        """Export and CI are offline by design: nothing is fetched (#1899)."""
+        record = self.rich_record()
+        record.keywords.add(self.keyword("Georaum"))
+        self.published(record)
+
+        with patch.object(socket, "socket",
+                          side_effect=AssertionError("a build stays offline")):
+            graph, _ = build_catalog_graph([record], base_url=BASE)
+
+        # the concept of the pinned NAL proves where the term came from
+        self.assertEqual(
+            self.objects_of(graph, self.builder().dataset_uri(record),
+                            dcat_graph.R5R.hvdCategory),
+            {dcat_graph.HVD_CONCEPT_URIS["geospatial"]})
 
 
 class RepresentativeCasesTests(GraphFixtures, TestCase):

@@ -24,6 +24,9 @@ term.
 Selection is *not* part of this mapping: the record set comes from the one
 selection policy of :mod:`registry.querys.dcat` (#1897). The builder
 re-decides nothing about publication, visibility or identity deduplication.
+The vocabulary side of the mapping -- publisher and contact agents, the
+licence list, the High Value Datasets categories and the pinned controlled
+vocabularies -- is #1899.
 
 Deployment configuration
 ########################
@@ -60,8 +63,15 @@ IRI is ever invented beyond these rules:
   deliberately *not* the identity.
 * ``dcat:CatalogRecord`` -- ``backend/api/registry/dataset-metadata/{pk}``,
   the platform's own API detail route of the persisted record.
-* ``foaf:Organization`` -- ``backend/api/registry/organization/{pk}``
-* ``dcterms:LicenseDocument`` -- ``backend/license/{pk}``
+* ``foaf:Organization`` -- ``backend/api/registry/organization/{pk}``. The
+  persisted primary key is the whole identity policy (#1899): the model
+  holds no migrated CKAN UUID, so minting one would invent a fact, and the
+  unique key makes collisions impossible. An unsaved organization has no
+  identity and raises ``DcatMappingError`` rather than minting a URI of
+  ``None``.
+* ``dcterms:LicenseDocument`` -- ``backend/license/{pk}``, the node of a
+  licence the pinned licence vocabulary does not name and which the model
+  states as open data (see below).
 
 The catalogue view and the single-dataset view (``build_record_graph``,
 D3) are built by the same code path, so they agree on every shared triple;
@@ -152,7 +162,8 @@ the catalogue publisher. Unset -> ``catalog_missing_publisher`` diagnostic
 * ``dcterms:license`` (0..1, URIRef) -- ``record.licence`` as a
   ``dcterms:LicenseDocument`` node with ``rdfs:label`` (name),
   ``dcterms:identifier`` and ``foaf:page`` (description URL) as plain
-  literals.
+  literals. Which URI that node is follows from the pinned licence
+  vocabulary below, and openness is never read from it.
 
 Organization nodes additionally carry ``foaf:name``, ``vcard:fn`` from
 ``person_name``, ``vcard:hasEmail``, ``vcard:hasTelephone`` and a
@@ -188,6 +199,78 @@ When a maintenance body (or the DCAT-AP.de profile itself) later assigns
 canonical MDR themes for the unmapped categories, only the two constants
 change; the tests pin the composed crosswalk URIs, so such a change is
 visible.
+
+Licence vocabulary (issue #1899)
+################################
+
+``dcterms:license`` is answered by the DCAT-AP.de licence list, pinned as
+``DCAT_AP_DE_LICENSES`` (suffix -> official source URL) in
+``registry/dcat/graph.py``. Every URI of a mapped licence is that authority:
+``http://dcat-ap.de/def/licenses/{suffix}``.
+
+* **Recognition** reads only the three persisted identity inputs of the
+  row -- ``Licence.identifier``, ``Licence.name``, ``Licence.description_url``
+  -- never a guess of intent. Each is judged through the one normalizer
+  ``_vocab_key`` (casefolded, German umlauts as digraphs, every
+  non-alphanumeric removed), URLs additionally through ``_url_key`` (which
+  drops the scheme, because the authority hosts answer on http and https
+  alike). So ``cc-by/4.0``, ``CC-BY 4.0``, "Creative Commons Namensnennung
+  4.0 International", ``DL-By-DE`` and ``http://www.govdata.de/dl-de/by-2-0``
+  all reach their authority term, while an unmatched spelling matches
+  nothing: there is exactly one matching implementation.
+* **The four answers** are exhaustive: a licence of the list is its
+  authority URI; a licence the list does not name and which the model
+  states as *closed* is ``licenses/other-closed`` -- the authority's own
+  statement of "closed and unnamed"; a licence the list does not name and
+  which the model states as *open* keeps its local
+  ``backend/license/{pk}`` node and reports ``license_unmapped`` for a
+  curator to name it; no licence at all reports ``missing_license`` and
+  omits the term.
+* **Never**: no CC0, no ``other-open``, no generic open licence for a name
+  this module does not know. Openness is ``Licence.is_open_data`` alone --
+  the graph never derives openness from a licence URI, and a licence of the
+  list keeps its authority URI whatever the openness statement says.
+  Attribution and per-distribution conditions stay with the licence's own
+  persisted literals (``rdfs:label``, ``dcterms:identifier``,
+  ``foaf:page``); distributions of their own are not built (see Known gaps).
+
+High Value Datasets (issue #1899)
+#################################
+
+A dataset is high-value **on evidence only**: a persisted ``Keyword`` label
+which names one of the six Annex I categories of Commission Implementing
+Regulation (EU) 2023/138. The category names, their concept URIs and both
+preferred labels are the constant ``HVD_CONCEPTS``; the English labels are
+those of the pinned DCAT-AP HVD release, the German ones the Annex I
+wording of the regulation itself (EUR-Lex CELEX ``32023R0138``).
+
+* **Evidence is exact match, never inference.** The service type, an
+  INSPIRE or geodata lineage, a "Geodaten"/"geospatial data" keyword or any
+  other heuristic never sets the flag; only one of the twelve pinned
+  preferred labels does, judged through the same ``_vocab_key`` as the
+  licences.
+* **Matched evidence emits both mandatory terms together** --
+  ``r5r:applicableLegislation`` (the ELI URI
+  ``http://data.europa.eu/eli/reg_impl/2023/138/oj``) and
+  ``r5r:hvdCategory`` (the EU Vocabularies concept of the category in the
+  scheme ``http://data.europa.eu/bna/asd487ae75``), each concept typed
+  ``skos:Concept`` with its ``skos:prefLabel`` in ``en`` and ``de``.
+* **No evidence means silence**, which is the *unknown* answer, not a
+  denial: no HVD term and no HVD diagnostic. The graph is therefore not a
+  compliance statement -- validation against the DCAT-AP HVD shapes belongs
+  to the SHACL gate of the endpoint issue.
+
+Pinned vocabulary releases
+##########################
+
+Every controlled vocabulary the graph crosswalks is a versioned constant of
+``registry/dcat/graph.py``; ``DCAT_VOCABULARIES`` names the pinned release of
+each one (``dcat-ap-de-licenses`` 20210721, ``hvd-categories``
+2.2 (20240612-0), ``dcat-ap-hvd`` 3.0.0-hvd, besides the theme, frequency
+and language authorities above). **A build never asks a vocabulary host for
+anything** -- export and CI are offline by design, which the tests assert by
+building a graph with ``socket.socket`` patched out. Updating a vocabulary
+means changing its constant and its release in the manifest together.
 
 Geometry policy
 ###############
@@ -229,6 +312,8 @@ missing term:
 * ``unknown_extent`` -- no usable ``bounding_geometry``.
 * ``missing_dataset_contact`` -- no ``dataset_contact``.
 * ``missing_license`` -- no licence on the record.
+* ``license_unmapped`` -- an open licence the pinned licence vocabulary does
+  not name: the local node stands until a curator names it.
 * ``missing_publisher`` -- the selection evidence names no owner
   organization.
 * ``theme_unmapped_category`` -- a persisted category the alignments do
@@ -264,6 +349,12 @@ record iterable (one build, one pass, no repeated parse/query loops), one
 graph feeding all serialisations, semantic equality of the catalogue view
 and the single-record view via **rdflib graph isomorphism**
 (``Graph.isomorphic``, order-independent), the CRS-in-literal geometry, and
-the exact diagnostic sets of deficient records. rdflib is pinned in
+the exact diagnostic sets of deficient records. The #1899 side is specified
+by the licence states (mapped, unmapped-open with ``license_unmapped``,
+unmapped-closed as ``other-closed``, absent), recognition across spellings,
+umlauts and URL schemes, the positive, negative and unknown HVD answers with
+their mandatory terms, the primary-key organization URI including the
+unsaved-organization error, and one build with ``socket.socket`` patched out
+to prove no vocabulary host is ever asked. rdflib is pinned in
 ``backend/.requirements/base.txt``; pySHACL in ``dev.txt`` for the SHACL
 gate of the endpoint issue.

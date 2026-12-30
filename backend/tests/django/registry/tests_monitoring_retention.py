@@ -32,6 +32,7 @@ from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
+from django.db.models import Subquery
 from django.urls import reverse
 from django.utils import timezone
 from django_celery_beat.models import IntervalSchedule
@@ -291,10 +292,17 @@ class MonitoringRunRetentionSelectionTest(MonitoringRunRetentionMixin,
                     set(selection.eligible), {row.pk for row in older[:3]})
                 # and the alert itself answers the held row, not a healthy
                 # silence the fire would have manufactured: the held row IS
-                # what registry/querys/alerts.py names as the newest failure
-                self.assertEqual(
-                    newest_run(kind["run_model"], failing=True).first().pk,
-                    failing.pk)
+                # what registry/querys/alerts.py names as the newest failure,
+                # read the way the alerts read it — as the correlated
+                # subquery of the service, never as a standalone queryset
+                alerted_run = kind["service_model"].objects.filter(
+                    pk=kind["service_pk"]).annotate(
+                        alert_newest_failing_run=Subquery(
+                            newest_run(
+                                kind["run_model"],
+                                failing=True).values("pk")[:1])
+                    ).values_list("alert_newest_failing_run", flat=True).get()
+                self.assertEqual(alerted_run, failing.pk)
 
     def test_schedule_warnings_hold_the_newest_closed_run(self):
         """With the newest run still open, the closed newest is a second row."""
@@ -423,7 +431,7 @@ class MonitoringRunRetentionSelectionTest(MonitoringRunRetentionMixin,
                     "pk", flat=True)[:keep])).delete()
             with CaptureQueriesContext(connection) as captured:
                 self.for_retention(kind)
-            return len(captured.queries)
+            return len(captured.captured_queries)
 
         many = selection_statements(60)
         few = selection_statements(12)
@@ -444,7 +452,7 @@ class MonitoringRunRetentionFireTest(MonitoringRunRetentionMixin, TestCase):
             policy = policy.narrowed(enabled=True, **overrides)
         with CaptureQueriesContext(connection) as captured:
             summary = run_policy(policy, execute=execute)
-        summary["_queries"] = len(captured.queries)
+        summary["_queries"] = len(captured.captured_queries)
         return summary
 
     def test_fire_takes_expired_runs_and_keeps_the_readers_rows(self):
@@ -556,7 +564,7 @@ class MonitoringRunRetentionFireTest(MonitoringRunRetentionMixin, TestCase):
         first = json.loads(client.get(url).content)
         second = json.loads(client.get(url).content)
         self.assertEqual(first["data"], second["data"])
-        kept = list(kind["run_model"].objects.order_by(
+        kept = list(kind["run_model"].objects.with_is_successful().order_by(
             "setting", "-date_created").values_list("pk", "success"))
         self.assertEqual([row["id"] for row in first["data"]],
                          [str(pk) for pk, _ in kept])

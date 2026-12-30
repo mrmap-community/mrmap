@@ -51,27 +51,37 @@ profile rather than configure the deployment.
 Stable resource identifiers
 ###########################
 
-Every IRI is ``{base_url}/{route}/{identifier}`` (percent-safe quoted). No
-IRI is ever invented beyond these rules:
+Two kinds of IRIs exist and both are derived, never hand written. Minted
+IRIs of the semantic layer are ``{base_url}/{route}/{identifier}``
+(percent-safe quoted); route IRIs are reverse-derived from the URLconf with
+``django.urls.reverse``, so their path is whatever the API actually answers
+on and can never drift from it. No IRI is invented beyond these rules:
 
-* ``dcat:Catalog`` --
-  ``backend/api/registry/dcat/catalog/{MRMAP_DCAT_CATALOG_IDENTIFIER or host}``
-* ``dcat:Dataset`` --
+* ``dcat:Catalog`` -- **minted**:
+  ``backend/api/registry/dcat/catalog/{MRMAP_DCAT_CATALOG_IDENTIFIER or host}``.
+  The catalogue is the graph's own aggregate, not a persisted row, so it
+  has no API route of its own.
+* ``dcat:Dataset`` -- **minted**:
   ``backend/dataset/{resource_identifier or file_identifier or pk}``. This
   is the identity policy of :mod:`registry.querys.dcat`: several records
   of one dataset share one node; the record's surrogate UUID is
   deliberately *not* the identity.
-* ``dcat:CatalogRecord`` -- ``backend/api/registry/dataset-metadata/{pk}``,
-  the platform's own API detail route of the persisted record.
-* ``foaf:Organization`` -- ``backend/api/registry/organization/{pk}``. The
-  persisted primary key is the whole identity policy (#1899): the model
-  holds no migrated CKAN UUID, so minting one would invent a fact, and the
-  unique key makes collisions impossible. An unsaved organization has no
-  identity and raises ``DcatMappingError`` rather than minting a URI of
-  ``None``.
-* ``dcterms:LicenseDocument`` -- ``backend/license/{pk}``, the node of a
-  licence the pinned licence vocabulary does not name and which the model
-  states as open data (see below).
+* ``dcat:CatalogRecord`` -- **route**: ``reverse`` of
+  ``registry:datasetmetadata-detail``, i.e.
+  ``/api/registry/dataset-metadata/{pk}`` on this deployment -- the
+  platform's own API detail route of the persisted record.
+* ``foaf:Organization`` -- **route**: ``reverse`` of
+  ``accounts:organization-detail``, i.e. ``/api/accounts/organizations/{pk}``
+  on this deployment. The persisted primary key is the whole identity
+  policy (#1899): the model holds no migrated CKAN UUID, so minting one
+  would invent a fact, and the unique key makes collisions impossible. An
+  unsaved organization has no identity and raises ``DcatMappingError``
+  rather than minting a URI of ``None``.
+* ``dcterms:LicenseDocument`` -- **minted**: ``backend/license/{pk}``, the
+  node of a licence the pinned licence vocabulary does not name and which
+  the model states as open data (see below). It is the only node the
+  platform asserts its own literals on; the authority URIs of the licence
+  vocabulary never carry statements of the platform.
 
 The catalogue view and the single-dataset view (``build_record_graph``,
 D3) are built by the same code path, so they agree on every shared triple;
@@ -160,9 +170,11 @@ the catalogue publisher. Unset -> ``catalog_missing_publisher`` diagnostic
   and exportability can never disagree. No evidence, no publisher:
   diagnostic, never a guess.
 * ``dcterms:license`` (0..1, URIRef) -- ``record.licence`` as a
-  ``dcterms:LicenseDocument`` node with ``rdfs:label`` (name),
+  ``dcterms:LicenseDocument`` node; only the local node of an unmapped
+  open licence carries the row's own ``rdfs:label`` (name),
   ``dcterms:identifier`` and ``foaf:page`` (description URL) as plain
-  literals. Which URI that node is follows from the pinned licence
+  literals -- the authority URIs of the vocabulary never carry statements
+  of the platform. Which URI that node is follows from the pinned licence
   vocabulary below, and openness is never read from it.
 
 Organization nodes additionally carry ``foaf:name``, ``vcard:fn`` from
@@ -203,10 +215,20 @@ visible.
 Licence vocabulary (issue #1899)
 ################################
 
-``dcterms:license`` is answered by the DCAT-AP.de licence list, pinned as
-``DCAT_AP_DE_LICENSES`` (suffix -> official source URL) in
-``registry/dcat/graph.py``. Every URI of a mapped licence is that authority:
-``http://dcat-ap.de/def/licenses/{suffix}``.
+``dcterms:license`` is answered by the DCAT-AP.de licence list. The list is
+the constant ``DCAT_AP_DE_LICENSES_MANIFEST`` in ``registry/dcat/graph.py``:
+a transcription of the pinned release ``20210721``, i.e. every
+``skos:Concept`` of ``http://dcat-ap.de/def/licenses/20210721.ttl`` with the
+source URL of its own ``foaf:homepage`` (the five ``other-*`` concepts state
+a category and answer no homepage). ``DCAT_AP_DE_LICENSES`` -- the crosswalk
+of the persisted licence identity onto the official suffix -- is derived
+from that manifest and nothing else: updating the release means
+transcribing the new document whole, no entry is ever added or reworded by
+hand. Every URI of a mapped licence is that authority:
+``http://dcat-ap.de/def/licenses/{suffix}``. A test guards the crosswalk
+against the manifest, so a concept the release does not name (no
+``cc-by-nc-sa/4.0``, no ``cc-by-nc-nd/4.0``, no ``official`` -- the authority
+spells the official-work term ``officialWork``) can never enter the module.
 
 * **Recognition** reads only the three persisted identity inputs of the
   row -- ``Licence.identifier``, ``Licence.name``, ``Licence.description_url``
@@ -221,8 +243,10 @@ Licence vocabulary (issue #1899)
 * **The four answers** are exhaustive: a licence of the list is its
   authority URI; a licence the list does not name and which the model
   states as *closed* is ``licenses/other-closed`` -- the authority's own
-  statement of "closed and unnamed"; a licence the list does not name and
-  which the model states as *open* keeps its local
+  statement of "closed and unnamed" -- reported as
+  ``license_unknown_closed`` so the report still names the row no curator
+  has identified; a licence the list does not name and which the model
+  states as *open* keeps its local
   ``backend/license/{pk}`` node and reports ``license_unmapped`` for a
   curator to name it; no licence at all reports ``missing_license`` and
   omits the term.
@@ -232,7 +256,8 @@ Licence vocabulary (issue #1899)
   list keeps its authority URI whatever the openness statement says.
   Attribution and per-distribution conditions stay with the licence's own
   persisted literals (``rdfs:label``, ``dcterms:identifier``,
-  ``foaf:page``); distributions of their own are not built (see Known gaps).
+  ``foaf:page``) on its local node only -- never asserted onto a URI of
+  the authority; distributions of their own are not built (see Known gaps).
 
 High Value Datasets (issue #1899)
 #################################
@@ -314,6 +339,9 @@ missing term:
 * ``missing_license`` -- no licence on the record.
 * ``license_unmapped`` -- an open licence the pinned licence vocabulary does
   not name: the local node stands until a curator names it.
+* ``license_unknown_closed`` -- a closed licence the pinned licence
+  vocabulary does not name: the graph answers with the authority's own
+  ``other-closed`` term, the report names the row for a curator to identify.
 * ``missing_publisher`` -- the selection evidence names no owner
   organization.
 * ``theme_unmapped_category`` -- a persisted category the alignments do
@@ -351,10 +379,13 @@ and the single-record view via **rdflib graph isomorphism**
 (``Graph.isomorphic``, order-independent), the CRS-in-literal geometry, and
 the exact diagnostic sets of deficient records. The #1899 side is specified
 by the licence states (mapped, unmapped-open with ``license_unmapped``,
-unmapped-closed as ``other-closed``, absent), recognition across spellings,
-umlauts and URL schemes, the positive, negative and unknown HVD answers with
-their mandatory terms, the primary-key organization URI including the
-unsaved-organization error, and one build with ``socket.socket`` patched out
+unmapped-closed as ``other-closed`` with ``license_unknown_closed``,
+absent), recognition across spellings, umlauts and URL schemes, the row's
+literals on its local node and never on an authority URI, the crosswalk
+guard against the pinned release manifest, the positive, negative and
+unknown HVD answers with their mandatory terms, the route-derived IRIs
+asserted against ``django.urls.reverse`` including the unsaved-organization
+error, and one build with ``socket.socket`` patched out
 to prove no vocabulary host is ever asked. rdflib is pinned in
 ``backend/.requirements/base.txt``; pySHACL in ``dev.txt`` for the SHACL
 gate of the endpoint issue.

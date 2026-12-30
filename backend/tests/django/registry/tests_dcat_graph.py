@@ -37,6 +37,7 @@ from unittest.mock import patch
 from accounts.models.groups import Organization
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.test import TestCase
+from django.urls import reverse
 from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import DCAT, DCTERMS, FOAF, RDF, RDFS, SKOS, XSD
 from registry.dcat import (DcatGraphBuilder, DcatMappingError,
@@ -199,6 +200,23 @@ class CatalogueStructureTests(GraphFixtures, TestCase):
         self.assertEqual(
             graph.value(catalog, DCTERMS.identifier),
             Literal("geo.example.de"))
+
+    def test_the_catalogue_record_iri_is_the_urlconf_route_of_the_record(self):
+        """The URLconf is the sole authority of the route-derived IRIs."""
+        builder = self.builder()
+        self.assertEqual(
+            str(builder.catalog_record_uri(self.record_a)),
+            BASE + reverse("registry:datasetmetadata-detail",
+                           args=(str(self.record_a.pk),)))
+        self.assertEqual(
+            str(builder.organization_uri(self.organization)),
+            BASE + reverse("accounts:organization-detail",
+                           args=(str(self.organization.pk),)))
+        # a route-derived IRI is the API URL, never a hand written path
+        self.assertNotIn("/backend/", str(builder.catalog_record_uri(
+            self.record_a)))
+        self.assertNotIn("/backend/", str(builder.organization_uri(
+            self.organization)))
 
     def test_the_single_record_view_is_the_catalogues_view_of_that_record(self):
         catalog_graph, _ = build_catalog_graph([self.record_a], base_url=BASE)
@@ -387,10 +405,12 @@ class LiteralTermTests(GraphFixtures, TestCase):
         """The primary key is the whole identity policy -- no UUID exists."""
         publisher = next(iter(self.objects_of(self.graph, self.dataset,
                                               DCTERMS.publisher)))
+        # the IRI is the API detail route the platform actually answers on,
+        # reverse-derived from the URLconf -- never a hand written path
         self.assertEqual(
             publisher,
-            URIRef(f"{BASE}/backend/api/registry/organization/"
-                   f"{self.organization.pk}"))
+            URIRef(f"{BASE}{reverse('accounts:organization-detail',
+                                    args=(str(self.organization.pk),))}"))
         self.assertEqual(self.objects_of(self.graph, publisher, RDFS.label),
                          self.objects_of(self.graph, publisher, FOAF.name))
         # a record of another owner mints another URI, and the same
@@ -401,8 +421,8 @@ class LiteralTermTests(GraphFixtures, TestCase):
         self.assertEqual(
             next(iter(self.objects_of(graph, self.builder().dataset_uri(other),
                                       DCTERMS.publisher))),
-            URIRef(f"{BASE}/backend/api/registry/organization/"
-                   f"{self.other_organization.pk}"))
+            URIRef(f"{BASE}{reverse('accounts:organization-detail',
+                                    args=(str(self.other_organization.pk),))}"))
 
     def test_an_unsaved_organization_has_no_identity_to_mint_an_iri_from(self):
         with self.assertRaises(DcatMappingError):
@@ -593,10 +613,10 @@ class LicenceVocabularyTests(GraphFixtures, TestCase):
 
     The four answers of #1899: a licence the vocabulary names is its
     authority URI, an unknown closed licence is the authority's own "other
-    closed" term, an unknown open licence keeps the local node of the row
-    and is reported, an absent licence is the missing-license diagnostic.
-    Openness is ``Licence.is_open_data`` and never a URI, and nothing is
-    ever branded CC0 or "other open" without a statement of it.
+    closed" term and reported, an unknown open licence keeps the local node
+    of the row and is reported, an absent licence is the missing-license
+    diagnostic. Openness is ``Licence.is_open_data`` and never a URI, and
+    nothing is ever branded CC0 or "other open" without a statement of it.
     """
 
     def build_with(self, licence):
@@ -658,10 +678,12 @@ class LicenceVocabularyTests(GraphFixtures, TestCase):
         graph, diagnostics, dataset = self.build_with(closed)
 
         # "closed and unnamed" is exactly what the authority's own term
-        # states: the vocabulary answers, no curator decision is missing
+        # states: the vocabulary answers, but the report still names the
+        # row no curator has identified in the pinned licence list
         self.assertEqual(self.objects_of(graph, dataset, DCTERMS.license),
                          {self.authority("other-closed")})
-        self.assertEqual(self.licence_defects(diagnostics, dataset), [])
+        self.assertEqual(self.licence_defects(diagnostics, dataset),
+                         [DcatTermDiagnostic.LICENSE_UNKNOWN_CLOSED])
 
     def test_the_same_unknown_licence_open_is_reported_not_branded_open(self):
         """Only ``is_open_data`` decides -- never a URI of the vocabulary."""
@@ -686,7 +708,8 @@ class LicenceVocabularyTests(GraphFixtures, TestCase):
         self.assertEqual(self.licence_defects(open_diagnostics, open_dataset),
                          [DcatTermDiagnostic.LICENSE_UNMAPPED])
         self.assertEqual(self.licence_defects(closed_diagnostics,
-                                              closed_dataset), [])
+                                              closed_dataset),
+                         [DcatTermDiagnostic.LICENSE_UNKNOWN_CLOSED])
 
     def test_recognition_never_follows_the_openness_of_the_row(self):
         # a licence of the vocabulary stays the vocabulary's term even when
@@ -700,6 +723,34 @@ class LicenceVocabularyTests(GraphFixtures, TestCase):
         self.assertEqual(self.objects_of(graph, dataset, DCTERMS.license),
                          {self.authority("cc-by-sa/4.0")})
         self.assertEqual(self.licence_defects(diagnostics, dataset), [])
+
+    def test_the_row_literals_never_stand_on_an_authority_uri(self):
+        """``rdfs:label`` and friends are statements about the own row."""
+        graph, _, dataset = self.build_with(self.authority_licence)
+
+        node = self.authority("cc-by/4.0")
+        # the URI answers for the vocabulary alone: the graph asserts the
+        # row's attribution onto its local node, never onto the authority
+        for predicate in (RDFS.label, DCTERMS.identifier, FOAF.page):
+            with self.subTest(predicate=str(predicate)):
+                self.assertEqual(
+                    set(graph.objects(node, predicate)), set())
+        # and the same predicates do stand on the local node of an
+        # unmapped open row -- the statements moved, they did not vanish
+        row = self.licence("siedlungs-entwaesserung",
+                           name="Satzung der Stadt",
+                           description_url="https://example.de/satzung",
+                           is_open_data=True)
+        local_graph, _, local_dataset = self.build_with(row)
+        local = next(iter(self.objects_of(local_graph, local_dataset,
+                                          DCTERMS.license)))
+        self.assertEqual(self.objects_of(local_graph, local, RDFS.label),
+                         {Literal("Satzung der Stadt")})
+        self.assertEqual(self.objects_of(local_graph, local,
+                                         DCTERMS.identifier),
+                         {Literal("siedlungs-entwaesserung")})
+        self.assertEqual(self.objects_of(local_graph, local, FOAF.page),
+                         {URIRef("https://example.de/satzung")})
 
 
 class HighValueDatasetTests(GraphFixtures, TestCase):
@@ -790,6 +841,24 @@ class MappingAuthorityTests(GraphFixtures, TestCase):
         self.assertIn("other-closed", dcat_graph.DCAT_AP_DE_LICENSES)
         self.assertEqual(set(dcat_graph.HVD_CONCEPT_URIS),
                          set(dcat_graph.HVD_CONCEPTS))
+
+    def test_the_licence_crosswalk_is_the_pinned_release_and_nothing_else(self):
+        """Every concept of the table is a concept of the pinned document."""
+        # the crosswalk is derived from the manifest and never carries an
+        # entry of its own
+        self.assertEqual(
+            dcat_graph.DCAT_AP_DE_LICENSES,
+            dict(dcat_graph.DCAT_AP_DE_LICENSES_MANIFEST))
+        codes = {code for code, _ in dcat_graph.DCAT_AP_DE_LICENSES_MANIFEST}
+        # concepts this module once invented: the release names neither of
+        # them -- the authority spells the official-work term "officialWork"
+        self.assertNotIn("cc-by-nc-sa/4.0", codes)
+        self.assertNotIn("cc-by-nc-nd/4.0", codes)
+        self.assertNotIn("official", codes)
+        self.assertIn("officialWork", codes)
+        # a canonical spelling can only ever name a concept of the release
+        self.assertLessEqual(
+            set(dcat_graph._LICENSE_NAME_SPELLINGS.values()), codes)
 
     def test_building_a_graph_never_asks_a_vocabulary_host(self):
         """Export and CI are offline by design: nothing is fetched (#1899)."""

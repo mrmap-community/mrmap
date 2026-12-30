@@ -45,6 +45,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db.models import F
+from django.urls import reverse
 from django.utils import timezone
 from rdflib import BNode, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import DCAT, DCTERMS, FOAF, RDF, RDFS, SKOS, XSD
@@ -200,54 +201,82 @@ FREQUENCY_MDR = {
 }
 
 #: the authority suffixes of the licences which the spelling table below
-#: also names: one definition per licence, used as the key of
-#: ``DCAT_AP_DE_LICENSES`` and as the value of ``_LICENSE_NAME_SPELLINGS``,
-#: so a suffix is never spelled differently in the two tables
+#: also names: one definition per licence, the value of
+#: ``_LICENSE_NAME_SPELLINGS``, so a suffix is never spelled differently
+#: in the two tables; every one of them is a concept of the pinned
+#: release of the manifest
 _LICENSE_DL_BY_DE = "dl-by-de/2.0"
 _LICENSE_DL_ZERO_DE = "dl-zero-de/2.0"
 _LICENSE_CC_BY = "cc-by/4.0"
 _LICENSE_CC_BY_SA = "cc-by-sa/4.0"
 _LICENSE_CC_BY_ND = "cc-by-nd/4.0"
 _LICENSE_CC_BY_NC = "cc-by-nc/4.0"
-_LICENSE_CC_BY_NC_SA = "cc-by-nc-sa/4.0"
-_LICENSE_CC_BY_NC_ND = "cc-by-nc-nd/4.0"
 _LICENSE_CC_ZERO = "cc-zero"
 
-#: the DCAT-AP.de licence list (version 20210721 of the authority) as the
-#: crosswalk of the persisted ``registry.models.Licence`` identity onto
-#: the official URI. An entry maps the authority suffix onto the source
-#: URL of the authority document where one is known -- that URL is one of
-#: the three recognition inputs of a persisted licence. A licence which
-#: none of the recognition inputs answers stays a local node and is
-#: reported (``license_unmapped``), never guessed into an open or closed
-#: bucket by this module: ``Licence.is_open_data`` stays the sole
-#: statement of openness, which this mapping never derives from a URI.
-DCAT_AP_DE_LICENSES = {
-    _LICENSE_DL_BY_DE: "https://www.govdata.de/dl-de/by-2-0",
-    _LICENSE_DL_ZERO_DE: "https://www.govdata.de/dl-de/zero-2-0",
-    _LICENSE_CC_BY: "https://creativecommons.org/licenses/by/4.0/",
-    _LICENSE_CC_BY_SA: "https://creativecommons.org/licenses/by-sa/4.0/",
-    _LICENSE_CC_BY_ND: "https://creativecommons.org/licenses/by-nd/4.0/",
-    _LICENSE_CC_BY_NC: "https://creativecommons.org/licenses/by-nc/4.0/",
-    _LICENSE_CC_BY_NC_SA: "https://creativecommons.org/licenses/by-nc-sa/4.0/",
-    _LICENSE_CC_BY_NC_ND: "https://creativecommons.org/licenses/by-nc-nd/4.0/",
-    _LICENSE_CC_ZERO: "https://creativecommons.org/publicdomain/zero/1.0/",
-    "ccpdm/1.0": "https://creativecommons.org/publicdomain/mark/1.0/",
-    "other-closed": None,
-    "other-open": None,
-    "other-commercial": None,
-    "other-freeware": None,
-    "official": None,
-    "geonutz/20130319": "https://www.gesetze-im-internet.de/geonutzv/__22.html",
-    "gfdl": "https://www.gnu.org/licenses/fdl.html",
-    "gpl/3.0": "https://www.gnu.org/licenses/gpl-3.0.html",
-    "odbl": "https://opendatacommons.org/licenses/odbl/1.0/",
-    "odby": "https://opendatacommons.org/licenses/by/1.0/",
-    "odcpddl": "https://opendatacommons.org/licenses/pddl/1.0/",
-    "apache": "https://www.apache.org/licenses",
-    "bsd": "https://opensource.org/licenses/bsd-license.php",
-    "mozilla": "https://www.mozilla.org/en-US/MPL/",
-}
+#: the licence list of the release pinned as
+#: ``DCAT_VOCABULARIES["dcat-ap-de-licenses"]`` (``20210721``), transcribed
+#: from the authority document ``http://dcat-ap.de/def/licenses/20210721.ttl``
+#: in its own order: every ``skos:Concept`` of the scheme with the source
+#: URL of its own ``foaf:homepage``. This manifest is the sole authority of
+#: what a licence of the vocabulary is -- no entry is ever added or
+#: reworded by hand, and updating the release means transcribing the new
+#: document whole. The five ``other-*`` concepts state a category and
+#: answer no homepage of their own; the graph's use of a source URL is
+#: recognition input only, the emitted licence URI is always the authority
+#: ``DCAT_AP_LICENSES`` URI of the suffix.
+DCAT_AP_DE_LICENSES_MANIFEST = (
+    ("dl-zero-de/2.0", "https://www.govdata.de/dl-de/zero-2-0"),
+    ("dl-by-de/2.0", "https://www.govdata.de/dl-de/by-2-0"),
+    ("cc-by/4.0", "http://creativecommons.org/licenses/by/4.0/"),
+    ("apache", "http://www.apache.org/licenses"),
+    ("bsd", "http://www.opensource.org/licenses/bsd-license.php"),
+    ("cc-by", "http://www.opendefinition.org/licenses/cc-by"),
+    ("cc-by-de/3.0", "https://creativecommons.org/licenses/by/3.0/de/"),
+    ("cc-by-sa", "http://www.opendefinition.org/licenses/cc-by-sa"),
+    ("cc-by-sa-de/3.0",
+     "https://creativecommons.org/licenses/by-sa/3.0/de/"),
+    ("cc-by-sa/4.0", "http://creativecommons.org/licenses/by-sa/4.0/"),
+    ("ccpdm/1.0", "http://creativecommons.org/publicdomain/mark/1.0/"),
+    ("cc-zero", "http://www.opendefinition.org/licenses/cc-zero"),
+    ("dl-by-de/1.0", "https://www.govdata.de/dl-de/by-1-0"),
+    ("geonutz/20130319",
+     "https://sg.geodatenzentrum.de/web_public/gdz/lizenz/geonutzv.pdf"),
+    ("geoNutz/20131001",
+     "http://www.stadtentwicklung.berlin.de/geoinformation/download/"
+     "nutzIII.pdf"),
+    ("gfdl", "http://www.opendefinition.org/licenses/gfdl"),
+    ("gpl/3.0", "http://www.opensource.org/licenses/gpl-3.0.html"),
+    ("mozilla", "http://www.mozilla.org/MPL"),
+    ("odbl", "http://www.opendefinition.org/licenses/odc-odbl"),
+    ("odby", "http://www.opendefinition.org/licenses/odc-by"),
+    ("odcpddl", "http://www.opendefinition.org/licenses/odc-pddl"),
+    ("officialWork", "http://www.gesetze-im-internet.de/urhg/__5.html"),
+    ("other-open", None),
+    ("other-opensource", None),
+    ("cc-by-nc", "http://creativecommons.org/licenses/by-nc/"),
+    ("cc-by-nc-de/3.0", "https://creativecommons.org/licenses/by-nc/3.0/de/"),
+    ("cc-by-nc/4.0", "http://creativecommons.org/licenses/by-nc/4.0/"),
+    ("cc-by-nd", "http://creativecommons.org/licenses/by-nd/3.0/"),
+    ("cc-by-nd/3.0", "http://creativecommons.org/licenses/by-nd/3.0/"),
+    ("cc-by-nd/4.0", "https://creativecommons.org/licenses/by-nd/4.0/"),
+    ("dl-by-nc-de/1.0", "https://www.govdata.de/dl-de/by-nc-1-0"),
+    ("other-closed", None),
+    ("other-commercial", None),
+    ("other-freeware", None),
+)
+
+#: the crosswalk of the persisted ``registry.models.Licence`` identity onto
+#: the official URI, derived from the manifest above and nothing else: the
+#: authority suffix onto the source URL of its authority document where the
+#: document knows one -- that URL is one of the three recognition inputs of
+#: a persisted licence. A licence which none of the recognition inputs
+#: answers stays a local node or the authority's own "other" statement and
+#: is reported, never guessed into an open or closed bucket by this module:
+#: ``Licence.is_open_data`` stays the sole statement of openness, which
+#: this mapping never derives from a URI.
+DCAT_AP_DE_LICENSES = dict(DCAT_AP_DE_LICENSES_MANIFEST)
+
+
 #: the canonical spellings of the recognised licences as the authority and
 #: their publishers write them, onto the authority suffix above. The
 #: spelling is not significant: every key and every persisted identity is
@@ -271,12 +300,6 @@ _LICENSE_NAME_SPELLINGS = {
     "CC-BY-NC 4.0": _LICENSE_CC_BY_NC,
     "Creative Commons Namensnennung - Nicht kommerziell "
     "4.0 International": _LICENSE_CC_BY_NC,
-    "CC-BY-NC-SA 4.0": _LICENSE_CC_BY_NC_SA,
-    "Creative Commons Namensnennung - Nicht kommerziell - Weitergabe unter "
-    "gleichen Bedingungen 4.0 International": _LICENSE_CC_BY_NC_SA,
-    "CC-BY-NC-ND 4.0": _LICENSE_CC_BY_NC_ND,
-    "Creative Commons Namensnennung - Nicht kommerziell - Keine "
-    "Bearbeitungen 4.0 International": _LICENSE_CC_BY_NC_ND,
     "CC0 1.0 Universell": _LICENSE_CC_ZERO,
     "Creative Commons CC0 1.0 Universell": _LICENSE_CC_ZERO,
     "Public Domain Mark 1.0": "ccpdm/1.0",
@@ -330,6 +353,7 @@ class DcatTermDiagnostic:
     THEME_MISSING = "theme_missing_category"
     CATALOG_MISSING_PUBLISHER = "catalog_missing_publisher"
     LICENSE_UNMAPPED = "license_unmapped"
+    LICENSE_UNKNOWN_CLOSED = "license_unknown_closed"
 
     def __init__(self, record_id, subject_iri, term, defect):
         self.record_id = str(record_id)
@@ -382,7 +406,12 @@ class DcatGraphBuilder:
     # identities ----------------------------------------------------------
 
     def catalog_uri(self):
-        """The stable IRI of the platform catalogue node."""
+        """The stable IRI of the platform catalogue node.
+
+        A minted IRI of the semantic layer, deliberately not an API route:
+        the catalogue is the graph's own aggregate, not a persisted row
+        with a resource of its own.
+        """
         identifier = (MRMAP_DCAT_CATALOG_IDENTIFIER
                       or urlsplit(self.base_url).netloc)
         return self._uri("backend/api/registry/dcat/catalog", identifier)
@@ -390,7 +419,8 @@ class DcatGraphBuilder:
     def dataset_uri(self, record):
         """The stable IRI identifying one dataset.
 
-        The identity is the persisted ``resource_identifier`` -- the
+        A minted IRI of the semantic layer, deliberately not an API route:
+        the identity is the persisted ``resource_identifier`` -- the
         concatenation of ``code_space`` and ``code``, the primary key of
         the selection policy -- falling back to the persisted
         ``file_identifier``, else the primary key. The record's own
@@ -406,34 +436,46 @@ class DcatGraphBuilder:
     def catalog_record_uri(self, record):
         """The stable IRI of the catalogue record of one dataset.
 
-        Derived from the API detail route of the persisted metadata
-        record (the ``datasetmetadata`` route of ``registry.urls``) --
-        the platform's own representation of the record.
+        The platform's own API detail route of the persisted metadata
+        record, reverse-derived from the URLconf
+        (``registry:datasetmetadata-detail``): the route table is the
+        sole authority of the path, so the IRI can never drift from the
+        URL the API actually answers on.
         """
-        return self._uri("backend/api/registry/dataset-metadata",
-                         str(record.pk))
+        return self._route_uri("registry:datasetmetadata-detail", record.pk)
 
     def organization_uri(self, organization):
         """The stable IRI of an organization node (publisher, operator).
 
-        The identity policy is the persisted primary key of the
-        organization row -- the same stable route identity the API
-        exposes. A migrated CKAN UUID is deliberately *not* the identity:
-        the model holds no such field, so an external UUID would be an
-        invented fact, and two organizations can never collide on one URI
-        because the primary key is unique. An unsaved organization has no
-        identity to mint an IRI from and raises rather than emitting a
-        URI of ``None``.
+        The identity policy is the platform's own API detail route of the
+        row (``accounts:organization-detail``), which is the persisted
+        primary key -- reverse-derived from the URLconf, so the IRI is
+        the URL the API actually answers on. A migrated CKAN UUID is
+        deliberately *not* the identity: the model holds no such field,
+        so an external UUID would be an invented fact, and two
+        organizations can never collide on one URI because the primary
+        key is unique. An unsaved organization has no identity to mint an
+        IRI from and raises rather than emitting a URI of ``None``.
         """
         if organization.pk is None:
             raise DcatMappingError(
                 f"the organization {organization!r} is unsaved and has no "
                 f"stable URI to mint")
-        return self._uri("backend/api/registry/organization",
-                         str(organization.pk))
+        return self._route_uri("accounts:organization-detail",
+                               organization.pk)
 
     def _uri(self, route, identifier):
+        """A minted IRI of the semantic layer: base URL, path, quoted id."""
         return URIRef(f"{self.base_url}/{route}/{iri_quote(str(identifier))}")
+
+    def _route_uri(self, route_name, identifier):
+        """The IRI of one of the platform's own API detail routes.
+
+        The URLconf is the sole authority of the path; ``base_url`` only
+        supplies the origin of this deployment.
+        """
+        return URIRef(
+            f"{self.base_url}{reverse(route_name, args=(str(identifier),))}")
 
     # the graph -----------------------------------------------------------
 
@@ -801,12 +843,17 @@ class DcatGraphBuilder:
 
         A licence recognised by any of its three persisted identity
         inputs -- identifier, name or official description URL -- is the
-        DCAT-AP.de authority URI. An unrecognised one is judged by the
-        model's own openness statement and nothing else: closed answers
-        with the authority's own "closed, other" term, open keeps its
-        local node and is reported -- this module never brands an
-        unknown licence as CC0 or "other-open", and openness stays the
-        statement of ``Licence.is_open_data``, never of a URI.
+        DCAT-AP.de authority URI of the pinned release. An unrecognised
+        one is judged by the model's own openness statement and nothing
+        else: closed answers with the authority's own "closed, other"
+        term plus the ``license_unknown_closed`` report -- the vocabulary
+        states the answer, the report names the row no curator has
+        identified --, open keeps its local node and is reported as
+        ``license_unmapped``. This module never brands an unknown licence
+        as CC0 or "other-open", and openness stays the statement of
+        ``Licence.is_open_data``, never of a URI. The row's own literals
+        travel on its local node only: the graph never asserts statements
+        onto the authority's URIs.
         """
         licence = getattr(record, "licence", None)
         if licence is None:
@@ -819,18 +866,35 @@ class DcatGraphBuilder:
             node = URIRef(f"{DCAT_AP_LICENSES}{mapped}")
         elif getattr(licence, "is_open_data", False):
             # open by the model's statement yet unknown to the authority
-            # list: the local node stands, a curator decides, no URI of
-            # the authority is ever guessed towards openness
-            node = URIRef(self._uri("backend/license", str(licence.pk)))
+            # list: the local node stands and carries the row's own
+            # literals, a curator decides, no URI of the authority is
+            # ever guessed towards openness
+            node = self._uri("backend/license", str(licence.pk))
+            self._licence_literals(graph, node, licence)
             diagnostics.append(DcatTermDiagnostic(
                 record.pk, dataset, "dcterms:license",
                 DcatTermDiagnostic.LICENSE_UNMAPPED))
         else:
             # closed and unnamed: "other-closed" is the authority's own
-            # statement of exactly that, not a guess of one licence
+            # statement of exactly that, not a guess of one licence; the
+            # diagnostic still names the row a curator has not identified
             node = URIRef(f"{DCAT_AP_LICENSES}other-closed")
+            diagnostics.append(DcatTermDiagnostic(
+                record.pk, dataset, "dcterms:license",
+                DcatTermDiagnostic.LICENSE_UNKNOWN_CLOSED))
         graph.add((dataset, DCTERMS.license, node))
         graph.add((node, RDF.type, DCTERMS.LicenseDocument))
+
+    @staticmethod
+    def _licence_literals(graph, node, licence):
+        """The persisted statements of one licence row, on its local node.
+
+        Attribution and per-distribution conditions: ``rdfs:label``,
+        ``dcterms:identifier`` and ``foaf:page`` are statements the
+        platform makes *about its own row*, so they are never asserted on
+        a URI of the licence authority, which answers for the vocabulary
+        alone.
+        """
         name = _text(licence.name)
         if name:
             graph.add((node, RDFS.label, Literal(name)))

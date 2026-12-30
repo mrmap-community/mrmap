@@ -101,6 +101,7 @@ class CSWBuilder(XSDSkeletonBuilder):
         sort_by=None,
         constraint=None,
         constraint_language=None,
+        output_schema=None,
     ):
         # a GetRecords which arrives as GET query parameters names typeNames only
         # optionally, and its caller passes exactly what the request answered: without
@@ -118,6 +119,10 @@ class CSWBuilder(XSDSkeletonBuilder):
                 "service": "CSW",
                 "version": "2.0.2",
                 "resultType": result_type,
+                # the schema the answer is asked in belongs to the request element; an
+                # absent value stays absent, as for the page attributes, so the GET
+                # binding and the endpoint callers keep the document they always sent
+                "outputSchema": output_schema,
                 # the page a client asks for belongs to the request element itself, both
                 # for a request which arrives as XML and for one which arrives as query
                 # parameters; a client which names neither is paged by the defaults of
@@ -126,6 +131,14 @@ class CSWBuilder(XSDSkeletonBuilder):
                 "startPosition": start_position,
             },
         )
+        # outputFormat belongs to the response and is no parameter of
+        # GetRecords (CSW 2.0.2, clause 10.2.3.1); the KVP binding never sends
+        # it either. The request element's XSD declares it with the default
+        # "application/xml", which the skeleton builder applies whenever the
+        # value is not given, so the document would advertise a format the
+        # client neither asks for by KVP nor honours. An explicit empty value
+        # is no escape: it would render outputFormat="".
+        root.attrib.pop("outputFormat", None)
         query = self._build_query(root, type_names)
         self._build_element_set_name(query, element_set)
 

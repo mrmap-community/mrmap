@@ -469,22 +469,26 @@ class VCardTermTests(GraphFixtures, TestCase):
             self.assertEqual(self.objects_of(graph, node, predicate), set())
 
     def test_a_record_without_any_contact_reports_the_missing_contact(self):
+        # the dataset contact column is NOT NULL, so the missing contact is
+        # answered on the in-memory instance the builder reads, never on the
+        # persisted row
         record = self.rich_record(code="no-contact")
         record.dataset_contact = None
         record.metadata_contact = None
-        record.save(mark_customized=False)
-        self.published(record)
 
-        graph, diagnostics = build_catalog_graph([record], base_url=BASE)
+        graph, diagnostics = build_record_graph(record, base_url=BASE)
         dataset = self.builder().dataset_uri(record)
+
+        contacts = [diagnostic for diagnostic in diagnostics
+                    if diagnostic.defect == DcatTermDiagnostic.MISSING_CONTACT]
+        # one report for the dataset, never one per contact role
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0].record_id, str(record.pk))
+        self.assertEqual(contacts[0].subject_iri, str(dataset))
+        self.assertEqual(contacts[0].term, "dcat:contactPoint")
+        # nothing is invented in place of the missing contact
         self.assertEqual(
             self.objects_of(graph, dataset, DCAT.contactPoint), set())
-        missing = [
-            diagnostic for diagnostic in diagnostics
-            if diagnostic.defect == DcatTermDiagnostic.MISSING_CONTACT]
-        self.assertEqual(len(missing), 1)
-        self.assertEqual(missing[0].record_id, str(record.pk))
-        self.assertEqual(missing[0].subject_iri, str(dataset))
 
     def test_the_publisher_organisation_answers_its_contact_block(self):
         organization = Organization.objects.create(

@@ -11,7 +11,7 @@
       "const": "/ogcapi/records"
     },
     "operations": {
-      "description": "One entry per operation of the surface, keyed by its path below the base. `params` names the query parameters with their OpenAPI schema type; a parameter which is not listed must not be answered by the surface.",
+      "description": "One entry per operation of the surface, keyed by its path below the base. `params` names the parameters of the operation — the query parameters of the items query and the path parameters of the collection paths — with their location and OpenAPI schema type; a parameter which is not listed must not be answered by the surface.",
       "type": "object",
       "required": [
         "/",
@@ -35,8 +35,8 @@
                 "statuses": {
                   "type": "array",
                   "items": {
-                    "type": "integer",
-                    "enum": [200, 400, 404, 500]
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
                   }
                 },
                 "document": { "const": "landing" },
@@ -60,8 +60,8 @@
                 "statuses": {
                   "type": "array",
                   "items": {
-                    "type": "integer",
-                    "enum": [200, 400, 404, 500]
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
                   }
                 },
                 "document": { "const": "openapi-definition" },
@@ -85,8 +85,8 @@
                 "statuses": {
                   "type": "array",
                   "items": {
-                    "type": "integer",
-                    "enum": [200, 400, 404, 500]
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
                   }
                 },
                 "document": { "const": "conformance" },
@@ -110,8 +110,8 @@
                 "statuses": {
                   "type": "array",
                   "items": {
-                    "type": "integer",
-                    "enum": [200, 400, 404, 500]
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
                   }
                 },
                 "document": { "const": "collections" },
@@ -135,8 +135,8 @@
                 "statuses": {
                   "type": "array",
                   "items": {
-                    "type": "integer",
-                    "enum": [200, 400, 404, 500]
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
                   }
                 },
                 "document": { "const": "collection" },
@@ -160,8 +160,8 @@
                 "statuses": {
                   "type": "array",
                   "items": {
-                    "type": "integer",
-                    "enum": [200, 400, 404, 500]
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
                   }
                 },
                 "document": { "const": "items" },
@@ -186,6 +186,17 @@
                     }
                   },
                   "properties": {
+                    "collectionId": {
+                      "type": "object",
+                      "properties": {
+                        "in": { "const": "path" },
+                        "required": { "const": true },
+                        "schema": {
+                          "type": "object",
+                          "properties": { "type": { "const": "string" } }
+                        }
+                      }
+                    },
                     "q": {
                       "type": "object",
                       "properties": {
@@ -263,8 +274,8 @@
                 "statuses": {
                   "type": "array",
                   "items": {
-                    "type": "integer",
-                    "enum": [200, 400, 404, 500]
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
                   }
                 },
                 "document": { "const": "record" },

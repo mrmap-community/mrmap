@@ -256,7 +256,10 @@ def _schemas():
 def _paths():
     paths = {}
     paths.update(_ogcapi_path(
-        _OGCAPI_BASE, "getRecordAPILandingPage", "Landing page of the surface",
+        # the landing path is keyed with the trailing slash, as every path of
+        # the definition is the base plus the documented suffix of the schema
+        _OGCAPI_BASE + "/", "getRecordAPILandingPage",
+        "Landing page of the surface",
         "The entry point with the links to all other resources of the "
         "surface.", schemas={"application/json": "landing"}))
     paths.update(_ogcapi_path(

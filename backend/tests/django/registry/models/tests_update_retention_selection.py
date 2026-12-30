@@ -16,11 +16,12 @@ from django.test import TestCase
 from django.utils import timezone
 
 from mptt2.models import Tree
+from registry.enums.metadata import MetadataOriginEnum
+from registry.enums.service import OGCServiceVersionEnum
 from registry.enums.update import UpdateJobStatusEnum
-from registry.models.metadata import ReferenceSystem
+from registry.models.metadata import MetadataContact, ReferenceSystem
 from registry.models.service import (CatalogueService, FeatureType, Layer,
-                                     MetadataContact, WebFeatureService,
-                                     WebMapService)
+                                     WebFeatureService, WebMapService)
 from registry.models.update import (CatalogueServiceUpdateJob,
                                     FeatureTypeMapping, LayerMapping,
                                     ServiceUpdateJob,
@@ -56,6 +57,14 @@ ACTIVE_CANDIDATE = ('candidate is active: an activated service is a '
                     'published resource')
 UNCONFIRMED = 'element mapping of the candidate awaits its confirmation'
 
+# the version each service type is really offered in: the fields are integer
+# choice fields, so the enum value and not the version string is stored
+VERSION_BY_MODEL = {
+    WebMapService: OGCServiceVersionEnum.V_1_3_0.value,
+    WebFeatureService: OGCServiceVersionEnum.V_2_0_0.value,
+    CatalogueService: OGCServiceVersionEnum.V_2_0_2.value,
+}
+
 
 class SelectionBaseMixin:
     """Fixture-free builders for the job aggregate."""
@@ -63,8 +72,7 @@ class SelectionBaseMixin:
     @classmethod
     def setUpTestData(cls):
         cls.metadata_contact = MetadataContact.objects.create(
-            name='contact',
-            contact_institution='institution',
+            name='retention selection contact',
         )
         cls.reference_system = ReferenceSystem.objects.create(
             code='25832', prefix='EPSG')
@@ -72,9 +80,10 @@ class SelectionBaseMixin:
     def _service(self, model, title):
         return model.objects.create(
             title=title,
-            version='1.3.0',
+            version=VERSION_BY_MODEL[model],
             service_url='https://example.com/ogc',
-            origin='https://registry.example.com/ogc',
+            origin=MetadataOriginEnum.CAPABILITIES.value,
+            origin_url='https://registry.example.com/ogc',
             metadata_contact=self.metadata_contact,
             service_contact=self.metadata_contact,
         )
@@ -540,8 +549,9 @@ class TestForCandidateReconciliation(SelectionBaseMixin, TestCase):
         """
         csw = CatalogueService.objects.create(
             title='csw debris',
-            version=202,
-            origin='https://registry.example.com/ogc',
+            version=VERSION_BY_MODEL[CatalogueService],
+            origin=MetadataOriginEnum.CAPABILITIES.value,
+            origin_url='https://registry.example.com/ogc',
             service_url='https://example.com/ogc/csw',
             metadata_contact=self.metadata_contact,
             service_contact=self.metadata_contact,

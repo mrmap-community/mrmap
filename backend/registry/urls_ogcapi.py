@@ -26,9 +26,6 @@ def _route(view):
     405) and CSRF protection guards state-changing form posts, which this
     surface never has.
     """
-    # NOSONAR: exempting the CSRF check is sound for this GET-only surface
-    # and matches the existing /csw endpoint (csw/urls.py); there is no
-    # state-changing request the token could ever protect.
     return csrf_exempt(records_enabled(view))  # NOSONAR
 
 

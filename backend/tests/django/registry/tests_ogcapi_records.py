@@ -42,7 +42,9 @@ from django.test import (
     override_settings,
 )
 from django.urls import resolve
+from rest_framework.test import APIRequestFactory
 
+from csw.elementsets import sortable_field
 from csw.views import CswServiceView
 from registry.models.metadata import (
     ApplicationMetadataRecord,
@@ -56,6 +58,9 @@ from registry.models.metadata import (
 from registry.views_ows.records import (
     CONFORMANCE,
     MAX_ITEMS_COUNT,
+    BadRequest,
+    _content_datetime,
+    _params,
     _record_bbox,
     _record_geometry,
     _rfc3339,
@@ -738,6 +743,23 @@ class OgcApiRecordsDocumentPartsTests(SimpleTestCase):
 
         bounding_geometry = Geometry()
 
+    class _Extent:
+        """A record whose time extent is the unsaved row of ``begin``/``end``.
+
+        ``TimeExtent`` is created without a primary key, so the stand-in reads
+        like a record of the catalogue without ever touching the database.
+        """
+
+        def __init__(self, begin, end):
+            extent = TimeExtent(begin=begin, end=end)
+
+            class Extents:
+
+                def first(self):
+                    return extent
+
+            self.time_extents = Extents()
+
     def test_an_unreadable_geometry_refuses_only_the_geometry(self):
         self.assertIsNone(_record_geometry(self.Broken()))
         # ``json.loads(None)`` is the TypeError branch of the same refusal
@@ -759,3 +781,126 @@ class OgcApiRecordsDocumentPartsTests(SimpleTestCase):
         # the CSW's posture: naive values are read in the current time zone
         self.assertEqual('1970-01-01T00:00:00Z',
                          _rfc3339(datetime(1970, 1, 1)))
+
+    def test_a_moment_without_a_value_is_answered_as_no_moment(self):
+        self.assertIsNone(_rfc3339(None))
+
+    def test_a_record_without_an_extent_has_no_content_moment(self):
+        # the empty related manager of a record without any time extent row
+        class NoExtents:
+            class Extents:
+                def first(self):
+                    return None
+
+            time_extents = Extents()
+
+        self.assertIsNone(_content_datetime(NoExtents()))
+
+    def test_a_record_whose_extent_has_no_bounds_has_no_content_moment(self):
+        # an extent row without any of its two moments is no content datetime
+        self.assertIsNone(_content_datetime(self._Extent(begin=None, end=None)))
+
+    def test_the_content_moment_is_the_interval_of_the_extent(self):
+        # the CSW's content datetime is the extent itself as start/end
+        self.assertEqual(
+            '2020-01-01T00:00:00Z/2020-06-01T00:00:00Z',
+            _content_datetime(self._Extent(
+                begin=datetime(2020, 1, 1), end=datetime(2020, 6, 1))))
+
+    def test_an_open_extent_answers_its_open_bound_as_double_dot(self):
+        # an interval open at one end still dates the record, with .. there
+        self.assertEqual(
+            '2021-03-04T05:06:07Z/..',
+            _content_datetime(self._Extent(
+                begin=datetime(2021, 3, 4, 5, 6, 7), end=None)))
+        self.assertEqual(
+            '../2021-03-04T05:06:07Z',
+            _content_datetime(self._Extent(
+                begin=None, end=datetime(2021, 3, 4, 5, 6, 7))))
+
+
+class OgcApiRecordsQueryParsingTests(SimpleTestCase):
+    """The refusals of the query parser, independent of any database.
+
+    Every refusal is the OGC exception report with the parameter named in its
+    description; a malformed value must never reach the SQL layer and never
+    answer the value back.
+    """
+
+    def parse(self, **query):
+        request = APIRequestFactory().get(
+            '/ogcapi/records/collections/dataset/items', query)
+        return _params(request)
+
+    def test_an_empty_bbox_is_the_list_of_numbers_refusal(self):
+        # the empty value is one element which is not a number at all
+        with self.assertRaises(BadRequest) as caught:
+            self.parse(bbox='')
+        self.assertIn('bbox', caught.exception.message)
+
+    def test_a_three_dimensional_bbox_must_rise(self):
+        # the vertical pair is dropped, but its order is still checked
+        with self.assertRaises(BadRequest) as caught:
+            self.parse(bbox='5,48,100,8,51,0')
+        self.assertIn('increasing', caught.exception.message)
+
+    def test_an_empty_datetime_is_no_interval_at_all(self):
+        # the empty bound is no date and no refusal: it is an open interval
+        params = self.parse(datetime='')
+        self.assertEqual((None, None), params.datetime)
+
+    def test_a_fully_open_interval_is_no_filter(self):
+        # both bounds open: the query is verified but narrows nothing
+        params = self.parse(datetime='../..')
+        self.assertEqual((None, None), params.datetime)
+
+    def test_an_empty_sortby_is_the_default_order(self):
+        # no criterion means the merged page's own order, not a hidden default
+        params = self.parse(sortby='')
+        self.assertEqual([], params.sortby)
+
+    def test_a_sortby_list_keeps_its_terms_and_each_direction(self):
+        # the (field, descending) specs are exactly what merged_page orders by
+        params = self.parse(sortby='title,date:desc')
+        self.assertEqual(
+            [(sortable_field('title'), False), (sortable_field('date'), True)],
+            params.sortby)
+
+    def test_a_paging_value_must_be_plain_digits(self):
+        # a float or a unicode digit is not a position in a result list
+        for value in ('1.5', '١٠'):
+            with self.subTest(value=value):
+                with self.assertRaises(BadRequest) as caught:
+                    self.parse(limit=value)
+                self.assertIn('limit', caught.exception.message)
+
+
+@ENABLED
+class OgcApiRecordsStalePageTests(RecordsFixtureMixin, TestCase):
+    """A record deleted between the page and its hydration is dropped.
+
+    The page is read join-free by primary key and hydrated in a second query;
+    a record deleted in that window is still part of the count taken before
+    the page, but the answer must not carry a feature it cannot hydrate.
+    """
+
+    def test_a_record_deleted_between_page_and_hydration_is_dropped(self):
+        first = self.dataset('stays')
+        second = self.dataset('vanishes')
+        page = [{'pk': first.pk}, {'pk': second.pk}]
+
+        def vanish(*_args):
+            # the row is gone after the page read it and before hydration
+            DatasetMetadataRecord.objects.filter(pk=second.pk).delete()
+            return page
+
+        with patch('registry.views_ows.records.merged_page',
+                   side_effect=vanish):
+            document = self.client.get(
+                f'{BASE}/collections/dataset/items').json()
+        # the vanished record is neither a feature nor part of the page size
+        self.assertEqual([str(first.pk)],
+                         [feature['id'] for feature in document['features']])
+        self.assertEqual(1, document['numberReturned'])
+        # the count was taken before the page, as the CSW always takes it
+        self.assertEqual(2, document['numberMatched'])

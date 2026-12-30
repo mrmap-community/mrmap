@@ -538,13 +538,11 @@ def _items_query(request, collection, params):
         )
         queryset = queryset.filter(search_filter(constraint))
     if params.bbox is not None:
-        minimum_x, minimum_y, maximum_x, maximum_y = params.bbox
-        polygon = Polygon(
-            (minimum_x, minimum_y), (minimum_x, maximum_y),
-            (maximum_x, maximum_y), (maximum_x, minimum_y),
-            (minimum_x, minimum_y),
-            srid=4326,
-        )
+        # ``Polygon`` takes ``(shell, *holes)``, not coordinates: the ring is
+        # built by the framework's own bounding box constructor, which closes
+        # it correctly
+        polygon = Polygon.from_bbox(params.bbox)
+        polygon.srid = 4326
         queryset = queryset.filter(bounding_geometry__intersects=polygon)
     if params.datetime is not None:
         queryset = _datetime_filter(queryset, *params.datetime)

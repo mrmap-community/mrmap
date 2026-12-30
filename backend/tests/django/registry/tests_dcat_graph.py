@@ -573,9 +573,13 @@ class GeometryTests(GraphFixtures, TestCase):
 
     def test_geometry_without_srid_is_unknown_not_guessed(self):
         # the persisted extent is Web Mercator by contract; a geometry
-        # without an srid cannot be transformed and must stay unknown
-        record = self.dcat_record(
-            bounding_geometry=GEOSGeometry("POINT (6 50)"))
+        # without an srid cannot be transformed and must stay unknown.
+        # The extent is set on the loaded instance: a persisted one would
+        # come back from the column with its srid, which is not what the
+        # builder is asked about here.
+        record = self.dcat_record()
+        record.bounding_geometry = GEOSGeometry(
+            "MULTIPOLYGON (((6 50, 7 50, 7 51, 6 51, 6 50)))")
         graph, diagnostics = build_catalog_graph([record], base_url=BASE)
         dataset = self.builder().dataset_uri(record)
         self.assertEqual(
@@ -585,8 +589,9 @@ class GeometryTests(GraphFixtures, TestCase):
         self.assertEqual(len(defects), 1)
 
     def test_initially_empty_geometry_is_omitted_as_unknown(self):
-        record = self.dcat_record(
-            bounding_geometry=GEOSGeometry("POINT EMPTY", srid=4326))
+        record = self.dcat_record()
+        record.bounding_geometry = GEOSGeometry(
+            "MULTIPOLYGON EMPTY", srid=4326)
         graph, diagnostics = build_catalog_graph([record], base_url=BASE)
         dataset = self.builder().dataset_uri(record)
         self.assertEqual(
@@ -600,8 +605,10 @@ class GeometryTests(GraphFixtures, TestCase):
         # not serialise either -- the empty check runs again afterwards.
         # The stand-in reports emptiness by the srid the transform leaves
         # behind, so the pre-transform check stays truthful.
-        record = self.dcat_record(
-            bounding_geometry=GEOSGeometry("POINT (6 50)", srid=3857))
+        record = self.dcat_record()
+        record.bounding_geometry = GEOSGeometry(
+            "MULTIPOLYGON (((667737 6446275, 778000 6446275, "
+            "778000 6557000, 667737 6557000, 667737 6446275)))", srid=3857)
 
         def collapsed(self):
             return self.srid == 4326

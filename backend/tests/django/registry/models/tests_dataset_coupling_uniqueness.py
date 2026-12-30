@@ -89,7 +89,10 @@ class CouplingParts:
         self.feature_type = FeatureType.objects.create(
             service=wfs, title='Coupled feature type',
             identifier='coupled-feature-type',
-            default_reference_system=ReferenceSystem.objects.create())
+            # committed by this file's own TransactionTestCase into the shared
+            # parallel database - reuse it instead of colliding with it
+            default_reference_system=ReferenceSystem.objects.get_or_create(
+                code='', prefix='')[0])
 
     def element(self, name):
         """The described element one couple is about"""

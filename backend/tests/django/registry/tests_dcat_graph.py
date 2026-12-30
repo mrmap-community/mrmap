@@ -449,7 +449,10 @@ class VCardTermTests(GraphFixtures, TestCase):
                          {URIRef("tel:+49 211 9111 3000")})
 
     def test_a_contact_without_any_answer_is_the_bare_vcard_kind(self):
-        contact = MetadataContact.objects.create()
+        # the fully blank contact is the one row every migration TransactionTestCase
+        # commits into the shared parallel database, so the manager's default-filled
+        # get_or_create reuses it instead of colliding with its unique constraint
+        contact = MetadataContact.objects.get_or_create()[0]
         record = self.rich_record(code="bare-contact")
         record.dataset_contact = contact
         record.metadata_contact = contact

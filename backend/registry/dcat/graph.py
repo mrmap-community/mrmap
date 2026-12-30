@@ -702,7 +702,7 @@ class DcatGraphBuilder:
         self._contacts(graph, record, dataset, diagnostics)
         self._publisher(graph, record, dataset, diagnostics, publishers)
         self._license(graph, record, dataset, diagnostics)
-        self._hvd(graph, record, dataset, keyword_rows)
+        self._hvd(graph, dataset, keyword_rows)
 
     def _languages(self, graph, record, dataset, diagnostics):
         """``dcterms:language`` from the persisted languages of the model.
@@ -983,7 +983,7 @@ class DcatGraphBuilder:
         return _LICENSED_URLS.get(
             _url_key(getattr(licence, "description_url", None)))
 
-    def _hvd(self, graph, record, dataset, keywords):
+    def _hvd(self, graph, dataset, keywords):
         """The High Value Datasets terms of the persisted keywords.
 
         A dataset is high-value only on evidence: a persisted keyword

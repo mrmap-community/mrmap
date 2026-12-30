@@ -561,8 +561,12 @@ class MonitoringRunRetentionFireTest(MonitoringRunRetentionMixin, TestCase):
         self.fire(kind)
 
         url = reverse(f"{kind['run_url_name']}-list")
-        first = json.loads(client.get(url).content)
-        second = json.loads(client.get(url).content)
+        # the documented contract of the list (#944): the client names the
+        # sort term and the page size — the endpoint has no default ordering
+        # and answers the global page size of 10
+        query = {"sort": "-date_created", "page[size]": "100"}
+        first = json.loads(client.get(url, query).content)
+        second = json.loads(client.get(url, query).content)
         self.assertEqual(first["data"], second["data"])
         kept = list(kind["run_model"].objects.with_is_successful().order_by(
             "setting", "-date_created").values_list("pk", "success"))

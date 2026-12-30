@@ -29,11 +29,12 @@ schema of the issue are validated by ``tests_ogcapi_docs.py``.
 """
 
 from datetime import datetime, timezone as dt_timezone
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import (
     CaptureQueriesContext,
     SimpleTestCase,
@@ -52,7 +53,13 @@ from registry.models.metadata import (
     ServiceMetadataRecord,
     TimeExtent,
 )
-from registry.views_ows.records import CONFORMANCE, MAX_ITEMS_COUNT
+from registry.views_ows.records import (
+    CONFORMANCE,
+    MAX_ITEMS_COUNT,
+    _record_bbox,
+    _record_geometry,
+    _rfc3339,
+)
 
 BASE = '/ogcapi/records'
 ENABLED = override_settings(MRMAP_OGC_API_RECORDS_ENABLED=True)
@@ -301,6 +308,9 @@ class OgcApiRecordsItemsTests(RecordsFixtureMixin, ExceptionReportMixin,
                               TestCase):
     """The items document: counts, the deterministic page, sortby, refusals."""
 
+    # an instance is raised as-is; the text must never reach the client
+    db_err = OperationalError('the database text must not leak')
+
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
@@ -431,6 +441,29 @@ class OgcApiRecordsItemsTests(RecordsFixtureMixin, ExceptionReportMixin,
             self.assertIn(named, body['description'],
                           f'{params} was refused without naming the parameter')
 
+    @patch('registry.views_ows.records.count_records', side_effect=db_err)
+    def test_items_never_answers_a_database_text_to_the_client(self, _count):
+        # a broken query is a server error the client learns about as an OGC
+        # exception report -- never as the database's own words
+        response = self.client.get(f'{BASE}/collections/dataset/items')
+        self.assertEqual(500, response.status_code)
+        self.assert_exception(response, 500, 'InternalServerError')
+        self.assertNotIn('must not leak', response.content.decode())
+
+    @patch('registry.views_ows.records.count_records', side_effect=db_err)
+    def test_the_collections_list_never_answers_a_database_text(self, _count):
+        response = self.client.get(f'{BASE}/collections')
+        self.assertEqual(500, response.status_code)
+        self.assert_exception(response, 500, 'InternalServerError')
+        self.assertNotIn('must not leak', response.content.decode())
+
+    @patch('registry.views_ows.records.count_records', side_effect=db_err)
+    def test_one_collection_never_answers_a_database_text(self, _count):
+        response = self.client.get(f'{BASE}/collections/dataset')
+        self.assertEqual(500, response.status_code)
+        self.assert_exception(response, 500, 'InternalServerError')
+        self.assertNotIn('must not leak', response.content.decode())
+
 
 @ENABLED
 class OgcApiRecordsSearchTests(RecordsFixtureMixin, TestCase):
@@ -539,6 +572,26 @@ class OgcApiRecordsSearchTests(RecordsFixtureMixin, TestCase):
         self.assertEqual([str(self.radar.pk)],
                          [feature['id'] for feature in document['features']])
 
+    def test_an_interval_open_at_its_start_restricts_only_its_end(self):
+        extent = TimeExtent.objects.create(
+            begin=utc(2020, 1, 1), end=utc(2020, 12, 31))
+        self.radar.time_extents.set([extent])
+        document = self.features(datetime='../2020-06-30')
+        self.assertEqual([str(self.radar.pk)],
+                         [feature['id'] for feature in document['features']])
+
+    def test_a_record_without_an_extent_is_time_matched_by_its_date_stamp(self):
+        # ``hidden`` holds no extent at all: its date stamp stands for its time
+        self.hidden.date_stamp = utc(2019, 5, 5)
+        self.hidden.save(mark_customized=False)
+        document = self.features(datetime='2019-01-01/2019-12-31')
+        self.assertEqual([str(self.hidden.pk)],
+                         [feature['id'] for feature in document['features']])
+        # and the same record is gone when the interval misses that date stamp
+        document = self.features(datetime='2020-01-01/2020-12-31')
+        self.assertEqual([],
+                         [feature['id'] for feature in document['features']])
+
 
 @ENABLED
 class OgcApiRecordsItemDetailTests(RecordsFixtureMixin, ExceptionReportMixin,
@@ -598,6 +651,28 @@ class OgcApiRecordsItemDetailTests(RecordsFixtureMixin, ExceptionReportMixin,
         for absent in ('keyword', 'language', 'datetime', 'description'):
             self.assertNotIn(absent, document['properties'])
 
+    def test_an_extent_with_one_null_bound_is_answered_as_open(self):
+        open_end = TimeExtent.objects.create(begin=utc(2020, 1, 1), end=None)
+        self.record.time_extents.set([open_end])
+        document = self.client.get(
+            f'{BASE}/collections/dataset/items/{self.record.pk}').json()
+        self.assertEqual('2020-01-01T00:00:00Z/..',
+                         document['properties']['datetime'])
+
+        open_start = TimeExtent.objects.create(begin=None, end=utc(2020, 6, 30))
+        self.record.time_extents.set([open_start])
+        document = self.client.get(
+            f'{BASE}/collections/dataset/items/{self.record.pk}').json()
+        self.assertEqual('../2020-06-30T00:00:00Z',
+                         document['properties']['datetime'])
+
+    def test_an_extent_without_any_bound_is_no_datetime_at_all(self):
+        self.record.time_extents.set(
+            [TimeExtent.objects.create(begin=None, end=None)])
+        document = self.client.get(
+            f'{BASE}/collections/dataset/items/{self.record.pk}').json()
+        self.assertNotIn('datetime', document['properties'])
+
     def test_an_unknown_id_is_answered_like_a_path_which_does_not_exist(self):
         self.assert_exception(
             self.client.get(f'{BASE}/collections/dataset/items/{uuid4()}'),
@@ -629,3 +704,58 @@ class OgcApiRecordsItemDetailTests(RecordsFixtureMixin, ExceptionReportMixin,
         self.assertEqual(1, document['numberMatched'])
         self.assertEqual([str(self.record.pk)],
                          [feature['id'] for feature in document['features']])
+
+
+class OgcApiRecordsDocumentPartsTests(SimpleTestCase):
+    """The defensive corners of the document helpers.
+
+    A stored record cannot reach these branches through the catalogue, but a
+    broken geometry column must refuse only the geometry or the bbox -- never
+    raise over the record and never answer its text.
+    """
+
+    class Broken:
+        """A record whose bounding geometry cannot be exported."""
+
+        pk = 'broken'
+
+        class Geometry:
+            json = 'no geojson at all'
+
+            @property
+            def extent(self):
+                raise ValueError('the geometry text must not leak')
+
+        bounding_geometry = Geometry()
+
+    class MissingType:
+        """A record whose bounding geometry carries no json at all."""
+
+        pk = 'missing'
+
+        class Geometry:
+            json = None
+
+        bounding_geometry = Geometry()
+
+    def test_an_unreadable_geometry_refuses_only_the_geometry(self):
+        self.assertIsNone(_record_geometry(self.Broken()))
+        # ``json.loads(None)`` is the TypeError branch of the same refusal
+        self.assertIsNone(_record_geometry(self.MissingType()))
+
+    def test_an_unreadable_extent_refuses_only_the_bbox(self):
+        self.assertIsNone(_record_bbox(self.Broken()))
+
+    def test_an_extent_with_a_null_bound_is_no_bbox(self):
+        class HalfBound:
+            class Geometry:
+                extent = (6.0, 49.0, None, 50.0)
+
+            bounding_geometry = Geometry()
+
+        self.assertIsNone(_record_bbox(HalfBound()))
+
+    def test_a_naive_moment_is_answered_as_the_utc_of_its_own_clock(self):
+        # the CSW's posture: naive values are read in the current time zone
+        self.assertEqual('1970-01-01T00:00:00Z',
+                         _rfc3339(datetime(1970, 1, 1)))

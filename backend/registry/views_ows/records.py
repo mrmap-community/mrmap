@@ -26,6 +26,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from functools import wraps
+from typing import Optional
 from urllib.parse import urlencode
 
 from dateutil.parser import isoparse
@@ -108,8 +109,12 @@ MAX_ITEMS_COUNT = 1000
 SORTABLE_ITEM_NAMES = ("title", "date", "modified")
 
 GEOJSON = "application/geo+json"
+JSON = "application/json"
 JSONLD_TYPE = "Dataset"
 CRS84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+#: The title of the landing page, answered in the ``root`` link of every
+#: document of the surface.
+LANDING_PAGE_TITLE = "Landing page of this surface"
 
 
 class BadRequest(Exception):
@@ -131,9 +136,9 @@ class _Params:
     """The parsed and validated query parameters of an items request."""
     limit: int = MAX_ITEMS_COUNT
     offset: int = 0
-    q: str = None
-    bbox: tuple = None
-    datetime: tuple = None
+    q: Optional[str] = None
+    bbox: Optional[tuple] = None
+    datetime: Optional[tuple] = None
     sortby: list = field(default_factory=list)
 
 
@@ -142,7 +147,7 @@ def _ogc_exception(status, code, description):
     return JsonResponse(
         {"code": code, "description": description},
         status=status,
-        content_type="application/json",
+        content_type=JSON,
     )
 
 
@@ -172,7 +177,7 @@ def _json(response_body, geojson=False):
     return JsonResponse(
         response_body,
         safe=False,
-        content_type=GEOJSON if geojson else "application/json",
+        content_type=GEOJSON if geojson else JSON,
     )
 
 
@@ -190,7 +195,7 @@ def _base_url(request):
 def _link(rel, href, title, _type=None, **extra):
     link = {
         "rel": rel,
-        "type": _type or "application/json",
+        "type": _type or JSON,
         "href": href,
         "title": title,
     }
@@ -245,7 +250,7 @@ def _record_links(base, collection, pk):
     return [
         _link("self", href, f"Record {pk}", GEOJSON),
         _link("collection", collection_href, f"Collection {collection}"),
-        _link("root", base, "Landing page of this surface"),
+        _link("root", base, LANDING_PAGE_TITLE),
     ]
 
 
@@ -402,19 +407,13 @@ def _sortable_names():
     return {name: sortable_field(name) for name in SORTABLE_ITEM_NAMES}
 
 
-def _params(request):
-    """The parsed items query parameters of a request, or ``BadRequest``.
+def _parse_paging(request, params):
+    """The validated ``limit`` and ``offset`` of a request.
 
-    The parameters of the record-core subset of the issue: the mandatory
-    search predicates ``q``, ``bbox`` and ``datetime`` plus paging and
-    sorting. Nothing is built from parameters which did not parse: the caller
-    answers :class:`BadRequest` as 400 before the database is touched.
+    The paging parameters are verified before anything touches the database,
+    so a client cannot make the surface build a query just by writing a
+    letter in front of a digit.
     """
-    params = _Params()
-
-    # the paging parameters are verified before anything touches the
-    # database, so a client cannot make the surface build a query just by
-    # writing a letter in front of a digit
     for name in ("limit", "offset"):
         value = request.GET.get(name)
         if value is None:
@@ -432,6 +431,9 @@ def _params(request):
         else min(int(limit_s), MAX_ITEMS_COUNT))
     params.offset = int(request.GET.get("offset") or 0)
 
+
+def _parse_filters(request, params):
+    """The mandatory search predicates ``q``, ``bbox`` and ``datetime``."""
     params.q = request.GET.get("q")
 
     bbox = request.GET.get("bbox")
@@ -445,21 +447,39 @@ def _params(request):
     if dt is not None:
         params.datetime = _parse_datetime(dt)
 
-    sortby = request.GET.get("sortby")
-    if sortby:
-        sortable = _sortable_names()
-        for term in sortby.split(","):
-            term, _, direction = term.partition(":")
-            term = term.strip()
-            direction = direction.strip().lower() or "asc"
-            sort_field = sortable.get(term)
-            if sort_field is None or direction not in ("asc", "desc"):
-                raise BadRequest(
-                    f"parameter 'sortby' has an unknown sort criterion: {term}")
-            # (field, descending), exactly as csw/views.py builds its sort
-            # specs for merged_page
-            params.sortby.append((sort_field, direction == "desc"))
 
+def _parse_sortby(request, params):
+    """The ``(field, descending)`` sort specs of the ``sortby`` parameter."""
+    sortby = request.GET.get("sortby")
+    if not sortby:
+        return
+    sortable = _sortable_names()
+    for term in sortby.split(","):
+        term, _, direction = term.partition(":")
+        term = term.strip()
+        direction = direction.strip().lower() or "asc"
+        sort_field = sortable.get(term)
+        if sort_field is None or direction not in ("asc", "desc"):
+            raise BadRequest(
+                f"parameter 'sortby' has an unknown sort criterion: {term}")
+        # (field, descending), exactly as csw/views.py builds its sort
+        # specs for merged_page
+        params.sortby.append((sort_field, direction == "desc"))
+
+
+def _params(request):
+    """The parsed items query parameters of a request, or ``BadRequest``.
+
+    The parameters of the record-core subset of the issue: the mandatory
+    search predicates ``q``, ``bbox`` and ``datetime`` plus paging and
+    sorting, each parsed by its own helper. Nothing is built from parameters
+    which did not parse: the caller answers :class:`BadRequest` as 400 before
+    the database is touched.
+    """
+    params = _Params()
+    _parse_paging(request, params)
+    _parse_filters(request, params)
+    _parse_sortby(request, params)
     return params
 
 
@@ -507,7 +527,7 @@ def _datetime_filter(queryset, lower, upper):
         | (date_stamp_match & ~Q(_ogc_has_extent=True)))
 
 
-def _items_query(request, collection, params):
+def _items_query(collection, params):
     """The matched queryset of one items request, all predicates combined.
 
     The predicates combine by logical ``and``, which is the plain meaning of
@@ -591,7 +611,7 @@ def _items(request, collection, params):
     ``numberMatched`` is counted like the CSW counts (#1188), never by a
     plain ``count()`` of a queryset which joins the keywords.
     """
-    queryset = _items_query(request, collection, params)
+    queryset = _items_query(collection, params)
     try:
         matched = count_records(queryset)
         documents = _page_of(request, collection, params, queryset)
@@ -609,7 +629,7 @@ def _items(request, collection, params):
               f"The items of collection {collection}", GEOJSON),
         _link("collection", f"{base}/collections/{collection}",
               f"Collection {collection}"),
-        _link("root", base, "Landing page of this surface"),
+        _link("root", base, LANDING_PAGE_TITLE),
     ]
     if params.offset + params.limit < matched:
         links.append(_link(
@@ -755,7 +775,7 @@ def collections(request):
         "collections": documents,
         "links": [
             _link("self", f"{base}/collections", "The collections"),
-            _link("root", base, "Landing page of this surface"),
+            _link("root", base, LANDING_PAGE_TITLE),
         ],
     })
 
@@ -775,5 +795,5 @@ def collection_detail(request, collection=None):
             f"The collection {collection} could not be read.")
     document = _collection_document(request, collection, definition, matched)
     document["links"].append(
-        _link("root", _base_url(request), "Landing page of this surface"))
+        _link("root", _base_url(request), LANDING_PAGE_TITLE))
     return _json(document)

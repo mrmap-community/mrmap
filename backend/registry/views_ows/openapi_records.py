@@ -13,6 +13,8 @@ from django.views.decorators.http import require_GET
 
 from registry.views_ows.records import (
     COLLECTIONS,
+    GEOJSON,
+    JSON,
     MAX_ITEMS_COUNT,
     SORTABLE_ITEM_NAMES,
 )
@@ -42,20 +44,20 @@ def _ogcapi_path(path, operation_id, summary, description, parameters=None,
             "description": "Success",
             "content": {
                 media_type: {"schema": _ref(schema_name)}
-                for media_type, schema_name in (schemas or {"application/json": "generic"}).items()
+                for media_type, schema_name in (schemas or {JSON: "generic"}).items()
             },
         },
         "400": {
             "description": "The request cannot be answered as it is",
-            "content": {"application/json": {"schema": _ref("exception")}},
+            "content": {JSON: {"schema": _ref("exception")}},
         },
         "404": {
             "description": "The addressed document does not exist",
-            "content": {"application/json": {"schema": _ref("exception")}},
+            "content": {JSON: {"schema": _ref("exception")}},
         },
         "500": {
             "description": "The records could not be read",
-            "content": {"application/json": {"schema": _ref("exception")}},
+            "content": {JSON: {"schema": _ref("exception")}},
         },
     }
     return {
@@ -262,22 +264,22 @@ def _paths():
         _OGCAPI_BASE + "/", "getRecordAPILandingPage",
         "Landing page of the surface",
         "The entry point with the links to all other resources of the "
-        "surface.", schemas={"application/json": "landing"}))
+        "surface.", schemas={JSON: "landing"}))
     paths.update(_ogcapi_path(
         f"{_OGCAPI_BASE}/api", "getRecordAPIDefinition",
         "This API definition",
         "The OpenAPI 3.0 definition of this surface, in JSON.",
-        schemas={"application/json": "generic"}))
+        schemas={JSON: "generic"}))
     paths.update(_ogcapi_path(
         f"{_OGCAPI_BASE}/conformance", "getRecordAPIConformance",
         "Conformance classes",
         "The OGC API conformance classes this surface declares and tests.",
-        schemas={"application/json": "conformance"}))
+        schemas={JSON: "conformance"}))
     paths.update(_ogcapi_path(
         f"{_OGCAPI_BASE}/collections", "getRecordAPICollections",
         "Collections",
         "The collections of records this surface answers.",
-        schemas={"application/json": "collections"}))
+        schemas={JSON: "collections"}))
     paths.update(_ogcapi_path(
         f"{_OGCAPI_BASE}/collections/{{collectionId}}",
         "getRecordAPICollection", "One collection",
@@ -286,7 +288,7 @@ def _paths():
             "name": "collectionId", "in": "path", "required": True,
             "schema": {"type": "string", "enum": sorted(COLLECTIONS)},
         }],
-        schemas={"application/json": "collection"}))
+        schemas={JSON: "collection"}))
     paths.update(_ogcapi_path(
         f"{_OGCAPI_BASE}/collections/{{collectionId}}/items",
         "getRecordAPIItems", "Items of a collection",
@@ -300,7 +302,7 @@ def _paths():
             },
             *_items_parameters(),
         ],
-        schemas={"application/geo+json": "items"}))
+        schemas={GEOJSON: "items"}))
     paths.update(_ogcapi_path(
         f"{_OGCAPI_BASE}/collections/{{collectionId}}/items/{{itemId}}",
         "getRecordAPIRecord", "One record",
@@ -315,7 +317,7 @@ def _paths():
                 "schema": {"type": "string", "format": "uuid"},
             },
         ],
-        schemas={"application/geo+json": "record"}))
+        schemas={GEOJSON: "record"}))
     return paths
 
 

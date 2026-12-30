@@ -31,7 +31,7 @@ set -euo pipefail
 
 PORT="${MRMAP_MCP_PORT:-15432}"
 VENV="$HOME/.venvs/orm-lens"
-ORMLENS_PIN="orm-lens[mcp]==1.18.0"
+ORMLENS_PIN="orm-lens[mcp]==1.19.0"
 PG_MCP_PIN="@yawlabs/postgres-mcp@0.13.13"
 PWFILE="$HOME/.mrmap_mcp_ro_pw"
 ERR() { printf '\033[31mmcp-setup:\033[0m %s\n' "$*" >&2; }

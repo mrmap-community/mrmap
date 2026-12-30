@@ -15,7 +15,9 @@ from datetime import timedelta
 from django.test import TestCase
 from django.utils import timezone
 
+from mptt2.models import Tree
 from registry.enums.update import UpdateJobStatusEnum
+from registry.models.metadata import ReferenceSystem
 from registry.models.service import (CatalogueService, FeatureType, Layer,
                                      MetadataContact, WebFeatureService,
                                      WebMapService)
@@ -34,6 +36,11 @@ NOW = timezone.now()
 CUTOFF = NOW - timedelta(days=180)
 OLD = CUTOFF - timedelta(days=10)
 RECENT = NOW - timedelta(days=10)
+
+# the age trigger of the reconciliation: a row is expired once it is older
+# than this *than the cutoff*, so OLD (ten days past it) is stale enough and
+# RECENT is not
+AGE_SECONDS = int(timedelta(days=5).total_seconds())
 
 # the guard reasons the selection reports, verbatim from the model
 REVIEW = 'review decision outstanding'
@@ -59,6 +66,8 @@ class SelectionBaseMixin:
             name='contact',
             contact_institution='institution',
         )
+        cls.reference_system = ReferenceSystem.objects.create(
+            code='25832', prefix='EPSG')
 
     def _service(self, model, title):
         return model.objects.create(
@@ -80,6 +89,29 @@ class SelectionBaseMixin:
                 done_at=done_at,
             ))
         return jobs
+
+    def _candidate(self, service, *, is_active=False):
+        """The candidate an update run stores next to its published service."""
+        return type(service).objects.create(
+            title='Update candidate',
+            service_url=service.service_url,
+            version=service.version,
+            origin=service.origin,
+            update_candidate_of=service,
+            metadata_contact=service.metadata_contact,
+            service_contact=service.service_contact,
+            is_active=is_active,
+        )
+
+    def _layer(self, service, title):
+        return Layer.objects.create(
+            service=service, title=title, mptt_tree=Tree.objects.create(),
+            mptt_lft=1, mptt_rgt=2, mptt_depth=0)
+
+    def _featuretype(self, service, title):
+        return FeatureType.objects.create(
+            service=service, title=title,
+            default_reference_system=self.reference_system)
 
 
 class TestForRetention(SelectionBaseMixin, TestCase):
@@ -367,3 +399,216 @@ class TestForRetention(SelectionBaseMixin, TestCase):
         self.assertEqual(
             list(result.eligible),
             [jobs[0].pk, jobs[1].pk])
+
+
+class TestForCandidateReconciliation(SelectionBaseMixin, TestCase):
+    """``for_candidate_reconciliation`` — the debris of interrupted runs.
+
+    A candidate belongs to the run which stored it (#1030): a decided run takes
+    it back itself, an interrupted one leaves it for the review which may still
+    adopt it. Only what no review will ever answer again — the job whose
+    candidate is published by nobody — is the debris #1505 reconciles. Each
+    test below names the hold it proves; deleting it must fail the test.
+    """
+
+    def test_base_takes_only_jobs_with_a_candidate(self):
+        """A job without a candidate left behind is none of its business.
+
+        The base filter joins the candidate relation, so ordinary finished jobs
+        never enter the selection at all — they are not even counted as
+        protected — and a run which reported an end after the cutoff is too
+        young to be debris.
+        """
+        plain = self._service(WebMapService, 'wms plain')
+        self._jobs(WebMapServiceUpdateJob, plain, [(UPDATED, OLD),
+                                                   (UPDATED, OLD)])
+        debris = self._service(WebMapService, 'wms debris')
+        self._candidate(debris)
+        jobs = self._jobs(WebMapServiceUpdateJob, debris,
+                          [(UPDATED, OLD), (UPDATED, OLD), (UPDATED, RECENT)])
+
+        result = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+
+        # of the two expired runs of the debris service the oldest is taken
+        # and the newest is kept by the absolute minimum; the recent run is
+        # not in the base and the plain service's jobs never enter it at all
+        self.assertEqual(list(result.eligible), [jobs[0].pk])
+        self.assertEqual(result.protected, {})
+        self.assertFalse(result.pending)
+
+    def test_review_hold(self):
+        """A job awaiting its review may still adopt the candidate.
+
+        Without the review hold the reconciliation would delete the very job
+        the operator is about to answer, taking its candidate down with it.
+        """
+        service = self._service(WebMapService, 'wms review')
+        self._candidate(service)
+        jobs = self._jobs(WebMapServiceUpdateJob, service,
+                          [(REVIEW_REQUIRED, OLD), (UPDATED, OLD),
+                           (UPDATED, OLD)])
+
+        result = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+
+        self.assertEqual(list(result.eligible), [jobs[1].pk])
+        self.assertEqual(result.protected, {CAND_REVIEW: 1})
+
+    def test_unfinished_job_hold(self):
+        """A run which has not reported an end still owns the candidate.
+
+        Such a run reuses its service's candidate; answering the older jobs
+        while it runs would pull the candidate out from under it.
+        """
+        service = self._service(WebMapService, 'wms interrupted')
+        self._candidate(service)
+        # the interrupted run itself: never reported an end
+        self._jobs(WebMapServiceUpdateJob, service, [(UPDATED, None)])
+        self._jobs(WebMapServiceUpdateJob, service, [(UPDATED, OLD),
+                                                     (UPDATED, OLD)])
+
+        result = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+
+        self.assertEqual(list(result.eligible), [])
+        self.assertEqual(result.protected, {CAND_UNFINISHED: 2})
+
+    def test_active_candidate_hold(self):
+        """An activated candidate is a published resource, not debris.
+
+        Activation is an operator decision (#1030); its service must survive
+        the reconciliation whatever the jobs say.
+        """
+        service = self._service(WebMapService, 'wms active candidate')
+        self._candidate(service, is_active=True)
+        self._jobs(WebMapServiceUpdateJob, service, [(UPDATED, OLD),
+                                                     (UPDATED, OLD)])
+
+        result = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+
+        self.assertEqual(list(result.eligible), [])
+        self.assertEqual(result.protected, {ACTIVE_CANDIDATE: 2})
+
+    def test_unconfirmed_layer_mapping_hold(self):
+        """A mapping awaiting confirmation still decides over the candidate.
+
+        Confirming a mapping adopts the candidate's element (#1274), so the
+        job owning an unconfirmed mapping is not debris — while a confirmed
+        mapping has answered and holds nothing back.
+        """
+        service = self._service(WebMapService, 'wms mappings')
+        candidate = self._candidate(service)
+        jobs = self._jobs(WebMapServiceUpdateJob, service,
+                          [(UPDATED, OLD), (UPDATED, OLD), (UPDATED, OLD)])
+        LayerMapping.objects.create(
+            job=jobs[0], new_layer=self._layer(candidate, 'awaiting'),
+            is_confirmed=False)
+        LayerMapping.objects.create(
+            job=jobs[1], new_layer=self._layer(candidate, 'answered'),
+            is_confirmed=True)
+
+        result = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+
+        self.assertEqual(list(result.eligible), [jobs[1].pk])
+        self.assertEqual(result.protected, {UNCONFIRMED: 1})
+
+    def test_unconfirmed_featuretype_mapping_hold(self):
+        """The same hold answers the WFS jobs through their own mappings."""
+        service = self._service(WebFeatureService, 'wfs mappings')
+        candidate = self._candidate(service)
+        jobs = self._jobs(WebFeatureServiceUpdateJob, service,
+                          [(UPDATED, OLD), (UPDATED, OLD), (UPDATED, OLD)])
+        FeatureTypeMapping.objects.create(
+            job=jobs[0],
+            new_featuretype=self._featuretype(candidate, 'awaiting'),
+            is_confirmed=False)
+
+        result = WebFeatureServiceUpdateJob.objects \
+            .for_candidate_reconciliation(cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+
+        self.assertEqual(list(result.eligible), [jobs[1].pk])
+        self.assertEqual(result.protected, {UNCONFIRMED: 1})
+
+    def test_catalogue_service_jobs_are_reconciled(self):
+        """A CSW job has no element mappings, so no confirmation can hold it.
+
+        The mapping hold is only built for job classes which have mappings;
+        the catalogue jobs of a debris candidate go on the same bound.
+        """
+        csw = CatalogueService.objects.create(
+            title='csw debris',
+            version=202,
+            origin='https://registry.example.com/ogc',
+            service_url='https://example.com/ogc/csw',
+            metadata_contact=self.metadata_contact,
+            service_contact=self.metadata_contact,
+        )
+        self._candidate(csw)
+        jobs = self._jobs(CatalogueServiceUpdateJob, csw, [(UPDATED, OLD),
+                                                           (UPDATED, OLD)])
+
+        result = CatalogueServiceUpdateJob.objects \
+            .for_candidate_reconciliation(cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+
+        self.assertEqual(list(result.eligible), [jobs[0].pk])
+        self.assertEqual(result.protected, {})
+
+    def test_limit_marks_the_selection_pending(self):
+        """A bounded look stops at its limit and says so.
+
+        The reconciliation command previews per fire; a pending selection is
+        how it knows another look is owed, and the scopes it did not reach are
+        not counted as protected.
+        """
+        first = self._service(WebMapService, 'wms debris one')
+        self._candidate(first)
+        first_jobs = self._jobs(WebMapServiceUpdateJob, first,
+                                [(UPDATED, OLD), (UPDATED, OLD)])
+        second = self._service(WebMapService, 'wms debris two')
+        self._candidate(second)
+        second_jobs = self._jobs(WebMapServiceUpdateJob, second,
+                                 [(UPDATED, OLD), (UPDATED, OLD)])
+
+        result = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS, limit=1)
+
+        # the scopes are read oldest-service first, so the first is answered
+        self.assertEqual(list(result.eligible), [first_jobs[0].pk])
+        self.assertTrue(result.pending)
+        self.assertEqual(result.protected, {})
+        # without the limit both services are answered
+        result = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+        self.assertEqual(
+            list(result.eligible), [first_jobs[0].pk, second_jobs[0].pk])
+        self.assertFalse(result.pending)
+
+    def test_pks_are_answered_again_under_the_bound(self):
+        """The re-check answers the guards and the bound for asked ids only.
+
+        The executor asks again what the choosing pass decided, so a job a
+        guard holds after the first look must not survive the second one.
+        """
+        service = self._service(WebMapService, 'wms recheck')
+        self._candidate(service)
+        jobs = self._jobs(WebMapServiceUpdateJob, service,
+                          [(REVIEW_REQUIRED, OLD), (UPDATED, OLD),
+                           (UPDATED, OLD)])
+        chosen = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+        self.assertEqual(list(chosen.eligible), [jobs[1].pk])
+        self.assertEqual(chosen.kept_by_bound, 1)
+
+        result = WebMapServiceUpdateJob.objects.for_candidate_reconciliation(
+            cutoff=CUTOFF, age_seconds=AGE_SECONDS,
+            pks=[jobs[0].pk, jobs[1].pk])
+
+        # jobs[0] is held by the review guard and jobs[2] by the bound, which
+        # the re-check measures over the whole live scope, not only the asked
+        # ids
+        self.assertEqual(list(result.eligible), [jobs[1].pk])
+        self.assertEqual(result.protected, {CAND_REVIEW: 1})
+        self.assertEqual(result.kept_by_bound, 2)

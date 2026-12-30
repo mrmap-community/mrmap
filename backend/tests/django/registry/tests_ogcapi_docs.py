@@ -25,7 +25,6 @@ documents are checked by ``tests_ogcapi_records.py`` and their links by
 """
 
 import json
-from pathlib import Path
 
 from django.test import SimpleTestCase
 from django.test.client import RequestFactory
@@ -38,14 +37,12 @@ from registry.views_ows.records import (
     MAX_ITEMS_COUNT,
     SORTABLE_ITEM_NAMES,
 )
+from tests.django.registry.ogcapi_records_schema import load_schema
 
 BASE = '/ogcapi/records'
 JSON = 'application/json'
 GEOJSON = 'application/geo+json'
 PARAMETER_TYPES = {'string', 'integer', 'number', 'array'}
-
-SCHEMA_PATH = (Path(__file__).resolve().parents[4]
-               / 'docs' / 'ogcapi-records-schema.json')
 
 
 def built_definition():
@@ -60,7 +57,7 @@ class OgcApiRecordsDefinitionTests(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.schema = json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))
+        cls.schema = load_schema()
         cls.contract = cls.schema['properties']
         cls.definition = built_definition()
 

@@ -11,8 +11,6 @@ The demanded relations are read from the machine-readable schema of the issue
 what every document type must carry; the answers are the documents themselves.
 """
 
-import json
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from django.contrib.gis.geos import MultiPolygon, Polygon
@@ -25,6 +23,7 @@ from registry.models.metadata import (
     MetadataContact,
     ServiceMetadataRecord,
 )
+from tests.django.registry.ogcapi_records_schema import load_schema
 
 BASE = '/ogcapi/records'
 ENABLED = override_settings(MRMAP_OGC_API_RECORDS_ENABLED=True)
@@ -32,9 +31,6 @@ ENABLED = override_settings(MRMAP_OGC_API_RECORDS_ENABLED=True)
 #: the public host a deployment behind nginx forwards (#1907): the links of a
 #: answered document have to carry it, not the host of the application server
 PUBLIC_HOST = 'catalog.example.org'
-
-SCHEMA_PATH = (Path(__file__).resolve().parents[4]
-               / 'docs' / 'ogcapi-records-schema.json')
 
 #: the internal spellings which must never become part of an answered href
 INTERNAL_HOSTS = (
@@ -87,7 +83,7 @@ class OgcApiRecordsLinksTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.schema = json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))
+        cls.schema = load_schema()
         cls.demanded = cls.schema['properties']['link-relations']['properties']
         cls.contact = MetadataContact.objects.create(name='links contact')
         # three records of one collection: the page links of the tests below

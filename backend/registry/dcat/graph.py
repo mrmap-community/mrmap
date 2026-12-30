@@ -39,7 +39,7 @@ Design rules the builder does not negotiate on:
   duplicated records collapse to the same triples.
 """
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone as datetime_timezone
 from urllib.parse import quote as iri_quote
 from urllib.parse import urlsplit
 
@@ -1133,7 +1133,7 @@ def _instant_order(value):
         return (1, "")
     aware = (value if timezone.is_aware(value)
              else timezone.make_aware(value, timezone.get_current_timezone()))
-    return (0, aware.astimezone(timezone.utc).isoformat())
+    return (0, aware.astimezone(datetime_timezone.utc).isoformat())
 
 
 def _time_extent_order(extent):

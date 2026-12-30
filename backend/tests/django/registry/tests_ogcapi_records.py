@@ -57,12 +57,18 @@ from registry.models.metadata import (
 )
 from registry.views_ows.records import (
     CONFORMANCE,
+    GEOJSON,
+    JSON,
     MAX_ITEMS_COUNT,
     BadRequest,
     _content_datetime,
+    _datetime_filter,
+    _link,
     _params,
+    _query_string,
     _record_bbox,
     _record_geometry,
+    _record_links,
     _rfc3339,
 )
 
@@ -904,3 +910,132 @@ class OgcApiRecordsStalePageTests(RecordsFixtureMixin, TestCase):
         self.assertEqual(1, document['numberReturned'])
         # the count was taken before the page, as the CSW always takes it
         self.assertEqual(2, document['numberMatched'])
+
+
+@ENABLED
+class OgcApiRecordsEmptyParametersTests(RecordsFixtureMixin,
+                                        ExceptionReportMixin, TestCase):
+    """An empty filter parameter is no filter at all, not a malformed one.
+
+    A browser or a proxy which keeps a submitted but empty form field in the
+    query string must not turn a working request into an exception report;
+    only a value which is actually present is parsed and refused on its
+    content.
+    """
+
+    def setUp(self):
+        self.dataset('empty parameters')
+
+    def test_empty_filter_parameters_are_ignored(self):
+        for parameter in ('f', 'q', 'sortby', 'bbox-crs'):
+            with self.subTest(parameter=parameter):
+                response = self.client.get(
+                    f'{BASE}/collections/dataset/items?{parameter}=')
+                self.assertEqual(200, response.status_code)
+                self.assertEqual(1, response.json()['numberMatched'])
+
+    def test_an_empty_format_still_answers_geojson(self):
+        response = self.client.get(f'{BASE}/collections/dataset/items?f=')
+        self.assertEqual(GEOJSON, response['Content-Type'])
+
+    def test_an_unknown_sort_criterion_is_refused_over_http(self):
+        # the 400 of the sort parser, with its description naming the term
+        response = self.client.get(
+            f'{BASE}/collections/dataset/items?sortby=nonsense')
+        body = self.assert_exception(response, 400, 'BadRequest')
+        self.assertIn('sortby', body['description'])
+
+
+@ENABLED
+class OgcApiRecordsDocumentEdgeTests(RecordsFixtureMixin, TestCase):
+    """The documents of the records the fixtures cannot build by themselves.
+
+    A record without a geometry is published without its geometry and bbox
+    members, and a language the catalogues do not know is answered by its
+    value rather than lost — both are records the fixture data of the other
+    classes never holds.
+    """
+
+    def setUp(self):
+        self.plain = self.dataset('plain')
+        self.nogeo = self.dataset('nogeo', with_backup=False)
+        self.nogeo.xml_backup_file = backup('nogeo')
+        self.nogeo.save(mark_customized=False)
+
+    def test_a_record_without_a_geometry_has_no_geometry_members(self):
+        response = self.client.get(
+            f'{BASE}/collections/dataset/items/{self.nogeo.pk}')
+        self.assertEqual(200, response.status_code)
+        feature = response.json()
+        self.assertIsNone(feature['geometry'])
+        self.assertNotIn('bbox', feature)
+
+    def test_a_record_without_a_geometry_is_listed_like_the_others(self):
+        response = self.client.get(f'{BASE}/collections/dataset/items')
+        self.assertEqual(200, response.status_code)
+        document = response.json()
+        self.assertEqual(2, document['numberMatched'])
+        self.assertIsNone(
+            {feature['id']: feature for feature in document['features']}
+            [str(self.nogeo.pk)]['geometry'])
+
+    def test_an_unknown_language_is_answered_by_its_value(self):
+        # a language the ISO catalogues do not name cannot be translated;
+        # its value stands in its place rather than disappearing
+        language = Language.objects.create(value=30000)
+        self.plain.languages.set([language])
+        response = self.client.get(
+            f'{BASE}/collections/dataset/items/{self.plain.pk}')
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(['30000'],
+                         response.json()['properties']['language'])
+
+
+class OgcApiRecordsHelperTests(SimpleTestCase):
+    """The building blocks the views compose their documents from.
+
+    The view tests answer these through whole requests; these assertions
+    pin the pieces themselves — the link shapes, the query string echo, the
+    laziness of the time filter — where a request cannot reach them.
+    """
+
+    def test_a_bad_request_needs_a_message_of_text(self):
+        with self.assertRaises(TypeError):
+            BadRequest(42)
+
+    def test_a_link_without_a_type_is_a_json_link(self):
+        link = _link('self', '/h', 'T')
+        self.assertEqual({'rel': 'self', 'href': '/h', 'type': JSON,
+                          'title': 'T'}, link)
+        link = _link('self', '/h', 'T', GEOJSON, hreflang='de')
+        self.assertEqual({'rel': 'self', 'href': '/h', 'type': GEOJSON,
+                          'title': 'T', 'hreflang': 'de'}, link)
+
+    def test_the_query_string_echoes_the_last_value_of_each_key(self):
+        request = APIRequestFactory().get(
+            '/x', {'f': ['json', 'html'], 'q': 'x'})
+        self.assertEqual('f=html&q=x', _query_string(request))
+        # the names the surface sets itself are the ones it replaces, and an
+        # override of None leaves the parameter out of the link entirely
+        self.assertEqual('f=html&q=x&offset=2',
+                         _query_string(request, offset=2))
+        self.assertEqual('f=html&q=x', _query_string(request, offset=None))
+        self.assertEqual('', _query_string(APIRequestFactory().get('/x')))
+
+    def test_the_record_links_are_self_collection_and_root(self):
+        links = _record_links('http://b', 'dataset', 'pk')
+        self.assertEqual(['self', 'collection', 'root'],
+                         [link['rel'] for link in links])
+        self.assertEqual('http://b/collections/dataset/items/pk',
+                         links[0]['href'])
+        self.assertEqual(GEOJSON, links[0]['type'])
+        self.assertEqual('http://b/collections/dataset', links[1]['href'])
+        self.assertEqual(JSON, links[1]['type'])
+        self.assertEqual('http://b', links[2]['href'])
+
+    def test_the_time_filter_stays_lazy_without_a_interval(self):
+        # no interval means no restriction, and no query is run for it
+        queryset = _datetime_filter(DatasetMetadataRecord.objects.all(),
+                                    None, None)
+        self.assertFalse(queryset.query.is_sliced)
+        self.assertIn('_ogc_matching_extent', queryset.query.annotations)

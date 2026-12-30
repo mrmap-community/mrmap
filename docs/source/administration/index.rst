@@ -46,6 +46,7 @@ which stored thing grows, who owns it and what bounds it today.
    media-lifecycle
    authentication
    permissions
+   ogcapi-records-deployment
    fetch-host-policy
    low-memory-operator-runbook
    storage-baseline-operator-runbook

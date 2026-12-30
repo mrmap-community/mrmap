@@ -1,0 +1,631 @@
+"""The OGC API Records surface of #1907 (RECORDS-3): its documents, queries,
+refusals and its read-only boundary.
+
+Route B of the decision record ``docs/cswfacade-benchmark-decision.md``: the
+surface answers the catalogue through :mod:`csw.queryables` and
+:func:`csw.elementsets.merged_page` -- no second search engine, no second
+copy of any metadata. What is pinned here is the observable contract of the
+seven paths under ``/ogcapi/records``:
+
+* the feature flag keeps the surface unpublished (every path answers 404 like
+  a path which does not exist) and publishes it again;
+* the protocol documents (landing page, ``api``, conformance, collections)
+  answer JSON, and the conformance document declares exactly the classes the
+  CI tests;
+* the items paths answer ``application/geo+json`` FeatureCollections with
+  exact ``numberMatched`` / ``numberReturned``, the deterministic merged page
+  of the CSW (#1151), the mandatory predicates ``q``, ``bbox`` and
+  ``datetime``, and the OGC exception report for every query the surface
+  cannot answer;
+* the record id lookup answers one record or refuses 404 -- unknown id,
+  malformed id, foreign collection and a record without its stored document
+  alike;
+* nothing writes: no INSERT, UPDATE or DELETE reaches the database through
+  any path of the surface, and ``q`` is the CSW's own search-vector query.
+
+The link contract of every answered document is the subject of
+``tests_ogcapi_links.py``; the OpenAPI definition and the machine-readable
+schema of the issue are validated by ``tests_ogcapi_docs.py``.
+"""
+
+from datetime import datetime, timezone as dt_timezone
+from uuid import uuid4
+
+from django.contrib.gis.geos import MultiPolygon, Polygon
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test import (
+    CaptureQueriesContext,
+    SimpleTestCase,
+    TestCase,
+    override_settings,
+)
+from django.urls import resolve
+
+from csw.views import CswServiceView
+from registry.models.metadata import (
+    ApplicationMetadataRecord,
+    DatasetMetadataRecord,
+    Keyword,
+    Language,
+    MetadataContact,
+    ServiceMetadataRecord,
+    TimeExtent,
+)
+from registry.views_ows.records import CONFORMANCE, MAX_ITEMS_COUNT
+
+BASE = '/ogcapi/records'
+ENABLED = override_settings(MRMAP_OGC_API_RECORDS_ENABLED=True)
+
+#: every path of the surface, with a plausible record id on the item path
+PATHS = [
+    BASE,
+    f'{BASE}/api',
+    f'{BASE}/conformance',
+    f'{BASE}/collections',
+    f'{BASE}/collections/dataset',
+    f'{BASE}/collections/dataset/items',
+    f'{BASE}/collections/dataset/items/{uuid4()}',
+]
+
+
+def gmd_document(identifier):
+    """The stored document of a record, the shape of ``test_csw_get_record_by_id``."""
+    return (
+        '<gmd:MD_Metadata xmlns:gmd="http://www.isotc211.org/2005/gmd"'
+        ' xmlns:gco="http://www.isotc211.org/2005/gco">'
+        '<gmd:fileIdentifier>'
+        f'<gco:CharacterString>{identifier}</gco:CharacterString>'
+        '</gmd:fileIdentifier>'
+        '</gmd:MD_Metadata>'
+    ).encode('utf-8')
+
+
+def backup(identifier):
+    return SimpleUploadedFile(
+        f'{identifier}.xml', gmd_document(identifier),
+        content_type='application/xml')
+
+
+def box(min_x, min_y, max_x, max_y):
+    geometry = Polygon.from_bbox((min_x, min_y, max_x, max_y))
+    geometry.srid = 4326
+    return MultiPolygon(geometry)
+
+
+def utc(year, month, day):
+    return datetime(year, month, day, tzinfo=dt_timezone.utc)
+
+
+class RecordsFixtureMixin:
+    """One creation helper per record table, all sharing one contact."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.contact = MetadataContact.objects.create(name='ogcapi contact')
+
+    def dataset(self, title, with_backup=True, **fields):
+        record = DatasetMetadataRecord.objects.create(
+            metadata_contact=self.contact, dataset_contact=self.contact,
+            title=title, **fields)
+        if with_backup:
+            record.xml_backup_file = backup(str(record.pk))
+            record.save()
+        return record
+
+    def service(self, title, **fields):
+        return ServiceMetadataRecord.objects.create(
+            metadata_contact=self.contact, title=title,
+            xml_backup_file=backup(title), **fields)
+
+    def application(self, title, **fields):
+        return ApplicationMetadataRecord.objects.create(
+            metadata_contact=self.contact, application_contact=self.contact,
+            title=title, xml_backup_file=backup(title), **fields)
+
+
+class ExceptionReportMixin:
+    """The OGC exception report every refusal of the surface answers."""
+
+    def assert_exception(self, response, status, code):
+        self.assertEqual(status, response.status_code)
+        self.assertEqual('application/json', response['Content-Type'])
+        body = response.json()
+        self.assertEqual(code, body['code'])
+        self.assertIsInstance(body['description'], str)
+        self.assertTrue(body['description'])
+        return body
+
+
+class OgcApiRecordsRoutingTests(SimpleTestCase):
+    """The mount of the surface and the contracts it did not touch.
+
+    The surface adds one ``include`` to the root URLconf. The promise of the
+    issue is the spelling of its paths -- the stable OGC API paths, no
+    MrMap-internal prefix -- and that nothing else stops answering: the CSW
+    and the JSON:API keep their own routes unchanged (#1907).
+    """
+
+    def test_the_surface_is_mounted_at_the_paths_of_the_specification(self):
+        for path, name in (
+            (BASE, 'landing'),
+            (f'{BASE}/api', 'api'),
+            (f'{BASE}/conformance', 'conformance'),
+            (f'{BASE}/collections', 'collections'),
+            (f'{BASE}/collections/dataset', 'collection'),
+            (f'{BASE}/collections/dataset/items', 'items'),
+            (f'{BASE}/collections/dataset/items/{uuid4()}', 'item'),
+        ):
+            match = resolve(path)
+            self.assertEqual('ogcapi-records', match.namespace, path)
+            self.assertEqual(name, match.url_name, path)
+
+    def test_the_neighbouring_contracts_keep_their_own_routes(self):
+        self.assertIs(CswServiceView, resolve('/csw').func.view_class)
+        jsonapi = resolve(
+            '/api/registry/statistical/dataset-metadata-records')
+        self.assertEqual('registry', jsonapi.namespace)
+        self.assertEqual('statistical-dataset-metadata-records',
+                         jsonapi.url_name)
+
+
+@ENABLED
+class OgcApiRecordsProtocolDocumentsTests(RecordsFixtureMixin, TestCase):
+    """The four protocol documents and the two documents of the catalogue."""
+
+    def test_landing_page_links_into_the_surface(self):
+        response = self.client.get(BASE)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual('application/json', response['Content-Type'])
+        document = response.json()
+        self.assertTrue(document['title'])
+        self.assertEqual(
+            {'self', 'service-desc', 'conformance', 'data'},
+            {link['rel'] for link in document['links']})
+
+    def test_the_api_definition_is_an_openapi_3_document(self):
+        document = self.client.get(f'{BASE}/api').json()
+        self.assertTrue(document['openapi'].startswith('3.0'))
+        self.assertEqual(BASE, document['servers'][0]['url'])
+        self.assertEqual(7, len(document['paths']))
+
+    def test_conformance_declares_exactly_the_tested_classes(self):
+        response = self.client.get(f'{BASE}/conformance')
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(list(CONFORMANCE), response.json()['conformsTo'])
+
+    def test_the_three_record_tables_are_the_three_collections(self):
+        document = self.client.get(f'{BASE}/collections').json()
+        self.assertEqual(
+            ['application', 'dataset', 'service'],
+            sorted(collection['id'] for collection in document['collections']))
+        for collection in document['collections']:
+            self.assertEqual('record', collection['itemType'])
+
+    def test_a_collection_names_its_own_matched_number(self):
+        self.dataset('One dataset')
+        self.dataset('Another dataset')
+        self.service('One service')
+        document = self.client.get(f'{BASE}/collections/dataset').json()
+        self.assertEqual('dataset', document['id'])
+        self.assertEqual(2, document['numberMatched'])
+
+    def test_an_unknown_collection_is_answered_as_not_found(self):
+        self.assert_exception(
+            self.client.get(f'{BASE}/collections/harvested'), 404, 'NotFound')
+
+
+@ENABLED
+class OgcApiRecordsReadOnlyBoundaryTests(RecordsFixtureMixin,
+                                         ExceptionReportMixin, TestCase):
+    """The surface reads and never writes -- the boundary of the issue."""
+
+    def setUp(self):
+        self.record = self.dataset(
+            'Rainfall radar stations of the Ruhr')
+
+    def test_every_method_but_get_is_refused_on_every_path(self):
+        for path in PATHS:
+            for method in ('post', 'put', 'patch', 'delete'):
+                response = getattr(self.client, method)(path)
+                self.assertEqual(
+                    405, response.status_code,
+                    f'{method.upper()} {path} was not refused as 405')
+
+    def test_no_statement_but_a_select_reaches_the_database(self):
+        queries = [
+            f'{BASE}/collections/dataset/items'
+            '?q=radar&bbox=6,49,7,50&datetime=2020-01-01/2030-01-01'
+            '&limit=2&offset=0&sortby=title:asc',
+            f'{BASE}/collections/dataset/items/{self.record.pk}',
+            f'{BASE}/collections',
+            BASE,
+        ]
+        before = DatasetMetadataRecord.objects.count()
+        with CaptureQueriesContext(connection) as captured:
+            for path in queries:
+                self.assertIn(self.client.get(path).status_code, (200,))
+        for query in captured.captured_queries:
+            sql = query['sql'].strip().upper()
+            if sql.startswith(('SAVEPOINT', 'RELEASE', 'ROLLBACK', 'BEGIN',
+                               'COMMIT', 'SET ')):
+                continue
+            self.assertTrue(
+                sql.startswith('SELECT'),
+                f'the surface answered a non-reading statement: {sql[:80]}')
+            for forbidden in ('INSERT ', 'UPDATE ', 'DELETE ', 'RAWSQL'):
+                self.assertNotIn(forbidden, sql)
+        self.assertEqual(before, DatasetMetadataRecord.objects.count())
+
+    def test_q_is_the_search_vector_query_of_the_csw(self):
+        """The reuse the issue demands: ``q`` asks the same vector the CSW asks."""
+        with CaptureQueriesContext(connection) as captured:
+            self.client.get(f'{BASE}/collections/dataset/items?q=radar')
+        sql = ' '.join(query['sql'] for query in captured.captured_queries)
+        self.assertIn('search_vector', sql)
+        self.assertIn('tsquery', sql.lower())
+
+
+class OgcApiRecordsDisabledTests(ExceptionReportMixin, TestCase):
+    """The unpublished posture: the flag is asked per request (#1907).
+
+    With ``MRMAP_OGC_API_RECORDS_ENABLED`` off -- the shipped default until
+    RECORDS-4 and RECORDS-5 are done -- every path of the surface answers the
+    same 404 an unknown path gets, for every method: nothing leaks that the
+    surface exists, and the answer is said before the method or the query of
+    the request weighs anything.
+    """
+
+    def test_every_path_answers_like_a_path_which_does_not_exist(self):
+        for path in PATHS:
+            body = self.assert_exception(
+                self.client.get(path), 404, 'NotFound')
+            self.assertEqual('This path does not exist.', body['description'])
+
+    def test_a_disabled_path_does_not_even_admit_its_methods(self):
+        for path in PATHS:
+            for method in ('post', 'put', 'patch', 'delete'):
+                response = getattr(self.client, method)(path)
+                self.assertEqual(404, response.status_code,
+                                 f'{method.upper()} {path} was not hidden')
+
+    def test_the_flag_publishes_the_same_routing_it_hides(self):
+        with override_settings(MRMAP_OGC_API_RECORDS_ENABLED=True):
+            self.assertEqual(
+                200, self.client.get(f'{BASE}/conformance').status_code)
+        self.assertEqual(404, self.client.get(f'{BASE}/conformance').status_code)
+
+
+@ENABLED
+class OgcApiRecordsItemsTests(RecordsFixtureMixin, ExceptionReportMixin,
+                              TestCase):
+    """The items document: counts, the deterministic page, sortby, refusals."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.datasets = [cls.dataset(f'record {index}') for index in range(5)]
+        cls.service = cls.service('One service')
+        cls.application = cls.application('One application')
+
+    def items(self, collection='dataset', **params):
+        response = self.client.get(
+            f'{BASE}/collections/{collection}/items', params)
+        self.assertEqual(200, response.status_code)
+        return response
+
+    def test_items_answer_a_geojson_feature_collection(self):
+        response = self.items()
+        self.assertEqual('application/geo+json', response['Content-Type'])
+        document = response.json()
+        self.assertEqual('FeatureCollection', document['type'])
+        self.assertEqual(5, document['numberMatched'])
+        self.assertEqual(5, document['numberReturned'])
+        self.assertTrue(document['timeStamp'].endswith('Z'))
+        self.assertEqual(
+            [str(record.pk) for record in self.datasets],
+            [feature['id'] for feature in document['features']])
+
+    def test_a_collection_answers_only_its_own_records(self):
+        service_items = self.items('service').json()
+        self.assertEqual([str(self.service.pk)],
+                         [feature['id'] for feature in service_items['features']])
+        application_items = self.items('application').json()
+        self.assertEqual(
+            [str(self.application.pk)],
+            [feature['id'] for feature in application_items['features']])
+
+    def test_paging_hops_through_the_deterministic_page(self):
+        expected = [str(record.pk) for record in self.datasets]
+        seen = []
+        for offset in (0, 2, 4):
+            document = self.items(limit=2, offset=offset).json()
+            self.assertEqual(5, document['numberMatched'])
+            self.assertEqual(2 if offset < 4 else 1,
+                             document['numberReturned'])
+            seen += [feature['id'] for feature in document['features']]
+        self.assertEqual(expected, seen)
+
+    def test_the_paging_links_walk_forward_and_back(self):
+        first = self.items(limit=2).json()
+        rels = {link['rel']: link for link in first['links']}
+        self.assertIn('next', rels)
+        self.assertIn('offset=2', rels['next']['href'])
+        self.assertNotIn('prev', rels)
+
+        last = self.items(limit=2, offset=4).json()
+        rels = {link['rel']: link for link in last['links']}
+        self.assertNotIn('next', rels)
+        self.assertIn('offset=2', rels['prev']['href'])
+
+    def test_the_page_limit_caps_instead_of_blowing_up(self):
+        document = self.items(limit=MAX_ITEMS_COUNT * 10).json()
+        self.assertEqual(5, document['numberReturned'])
+
+    def test_the_default_page_is_the_whole_matched_set(self):
+        document = self.items().json()
+        self.assertEqual(5, document['numberReturned'])
+
+    def test_sortby_orders_over_the_csw_sort_fields(self):
+        self.datasets[0].title = 'Alpha'
+        self.datasets[1].title = 'beta'
+        self.datasets[2].title = 'Gamma'
+        for record in self.datasets[:3]:
+            record.save()
+        ascending = self.items(sortby='title:asc').json()
+        self.assertEqual(
+            ['Alpha', 'beta', 'Gamma'],
+            [feature['properties']['title']
+             for feature in ascending['features'][:3]])
+        descending = self.items(sortby='title:desc').json()
+        self.assertEqual(
+            ['Gamma', 'beta', 'Alpha'],
+            [feature['properties']['title']
+             for feature in descending['features'][:3]])
+
+    def test_sortby_date_orders_by_the_date_stamp(self):
+        for record, year in zip(self.datasets, (2020, 2021, 2022, 2023, 2024)):
+            DatasetMetadataRecord.objects.filter(pk=record.pk).update(
+                date_stamp=utc(year, 1, 1))
+        document = self.items(sortby='date:asc').json()
+        self.assertEqual(
+            [str(record.pk) for record in self.datasets],
+            [feature['id'] for feature in document['features']])
+        document = self.items(sortby='modified:desc').json()
+        self.assertEqual(
+            [str(record.pk) for record in reversed(self.datasets)],
+            [feature['id'] for feature in document['features']])
+
+    def test_an_unknown_collection_is_404_before_the_query_is_read(self):
+        # a malformed query on an unknown collection stays a 404: the surface
+        # says the collection does not exist, not that the query is wrong
+        response = self.client.get(
+            f'{BASE}/collections/harvested/items', {'limit': 'abc'})
+        self.assert_exception(response, 404, 'NotFound')
+
+    def test_a_query_the_surface_cannot_answer_is_refused_as_bad_request(self):
+        refusals = [
+            ({'limit': 'abc'}, 'limit'),
+            ({'limit': '0'}, 'limit'),
+            ({'limit': '-1'}, 'limit'),
+            ({'limit': '1e5'}, 'limit'),
+            ({'offset': '-1'}, 'offset'),
+            ({'offset': '1e3'}, 'offset'),
+            ({'offset': '\u00b2'}, 'offset'),          # isdigit but not ascii
+            ({'sortby': 'owner'}, 'sortby'),
+            ({'sortby': 'title:sideways'}, 'sortby'),
+            ({'bbox': '1,2,3'}, 'bbox'),
+            ({'bbox': 'abc'}, 'bbox'),
+            ({'bbox': '5,91,10,95'}, 'bbox'),           # latitude beyond 90
+            ({'bbox': '10,10,5,5'}, 'bbox'),            # decreasing
+            ({'bbox': '181,0,182,1'}, 'bbox'),          # longitude beyond 180
+            ({'bbox': '5,48,7,50', 'bbox-crs': 'EPSG:4326'}, 'bbox-crs'),
+            ({'datetime': 'not-a-date'}, 'datetime'),
+            ({'datetime': '2020-06-01/2020-01-01'}, 'datetime'),
+            ({'datetime': 'a/b/c'}, 'datetime'),
+        ]
+        for params, named in refusals:
+            body = self.assert_exception(
+                self.client.get(f'{BASE}/collections/dataset/items', params),
+                400, 'BadRequest')
+            self.assertIn(named, body['description'],
+                          f'{params} was refused without naming the parameter')
+
+
+@ENABLED
+class OgcApiRecordsSearchTests(RecordsFixtureMixin, TestCase):
+    """The mandatory predicates q, bbox and datetime of the issue."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.radar = cls.dataset(
+            'Rainfall radar stations', bounding_geometry=box(6, 49, 7, 50))
+        cls.soil = cls.dataset(
+            'Soil moisture maps', bounding_geometry=box(10, 49, 11, 50))
+        cls.hidden = cls.dataset('Inventory of things')
+        cls.water = cls.dataset('Drinking water atlas')
+        keyword = Keyword.objects.create(keyword='hydrology')
+        cls.water.keywords.set([keyword])
+
+    def features(self, **params):
+        response = self.client.get(f'{BASE}/collections/dataset/items', params)
+        self.assertEqual(200, response.status_code)
+        return response.json()
+
+    def test_q_matches_the_words_the_csw_any_text_matches(self):
+        document = self.features(q='radar')
+        self.assertEqual(1, document['numberMatched'])
+        self.assertEqual(str(self.radar.pk), document['features'][0]['id'])
+
+    def test_q_reaches_the_keywords_a_title_does_not_carry(self):
+        document = self.features(q='hydrology')
+        self.assertEqual([str(self.water.pk)],
+                         [feature['id'] for feature in document['features']])
+
+    def test_q_survives_words_a_tsquery_tokenizer_cannot_stem(self):
+        green = self.dataset('Grünflächenkataster der Stadt')
+        document = self.features(q='Grün')
+        self.assertEqual([str(green.pk)],
+                         [feature['id'] for feature in document['features']])
+
+    def test_a_word_no_record_carries_matches_nothing(self):
+        document = self.features(q='glaciation')
+        self.assertEqual(0, document['numberMatched'])
+        self.assertEqual([], document['features'])
+        self.assertNotIn('next', {link['rel'] for link in document['links']})
+
+    def test_a_record_matching_twice_is_matched_once(self):
+        # the count of the CSW (#1188): a keyword join never doubles a record
+        first = Keyword.objects.create(keyword='water quality')
+        self.water.keywords.set([Keyword.objects.get(keyword='hydrology'),
+                                 first])
+        document = self.features(q='water')
+        self.assertEqual(1, document['numberMatched'])
+        self.assertEqual(1, document['numberReturned'])
+
+    def test_bbox_answers_the_records_whose_extent_intersects(self):
+        document = self.features(bbox='5,48,8,51')
+        self.assertEqual([str(self.radar.pk)],
+                         [feature['id'] for feature in document['features']])
+
+    def test_the_vertical_pair_of_a_bbox_is_verified_and_dropped(self):
+        document = self.features(bbox='5,48,0,8,51,100')
+        self.assertEqual([str(self.radar.pk)],
+                         [feature['id'] for feature in document['features']])
+
+    def test_a_record_without_extent_is_never_matched_by_bbox(self):
+        document = self.features(bbox='-180,-90,180,90')
+        self.assertNotIn(str(self.hidden.pk),
+                         [feature['id'] for feature in document['features']])
+        self.assertEqual(3, document['numberMatched'])
+
+    def test_the_predicates_combine_by_and(self):
+        document = self.features(q='radar', bbox='10,49,11,50')
+        self.assertEqual(0, document['numberMatched'])
+        document = self.features(q='radar', bbox='5,48,8,51')
+        self.assertEqual(1, document['numberMatched'])
+
+    def test_datetime_matches_the_overlapping_extent(self):
+        TimeExtent.objects.create(begin=utc(2020, 1, 1), end=utc(2020, 12, 31))
+        extent = TimeExtent.objects.create(
+            begin=utc(2020, 1, 1), end=utc(2020, 12, 31))
+        self.radar.time_extents.set([extent])
+        document = self.features(datetime='2020-06-15')
+        self.assertIn(str(self.radar.pk),
+                      [feature['id'] for feature in document['features']])
+
+    def test_an_open_bound_of_an_extent_stays_open(self):
+        extent = TimeExtent.objects.create(begin=utc(2021, 6, 1), end=None)
+        self.soil.time_extents.set([extent])
+        document = self.features(datetime='2021-08-01')
+        self.assertEqual([str(self.soil.pk)],
+                         [feature['id'] for feature in document['features']])
+
+    def test_a_record_without_extent_is_matched_by_its_date_stamp(self):
+        plain = DatasetMetadataRecord.objects.create(
+            metadata_contact=self.contact, dataset_contact=self.contact,
+            title='Emission inventory 2019', xml_backup_file=backup('2019'),
+            date_stamp=utc(2019, 5, 5))
+        document = self.features(datetime='2019-01-01/2019-12-31')
+        self.assertEqual([str(plain.pk)],
+                         [feature['id'] for feature in document['features']])
+
+    def test_a_half_open_interval_restricts_only_its_closed_bound(self):
+        extent = TimeExtent.objects.create(
+            begin=utc(2020, 1, 1), end=utc(2020, 12, 31))
+        self.radar.time_extents.set([extent])
+        document = self.features(datetime='2020-12-01/..')
+        self.assertEqual([str(self.radar.pk)],
+                         [feature['id'] for feature in document['features']])
+
+
+@ENABLED
+class OgcApiRecordsItemDetailTests(RecordsFixtureMixin, ExceptionReportMixin,
+                                   TestCase):
+    """The record id lookup and the documents of one record."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.german = Language.objects.get(value=110)  # ger
+        cls.keyword = Keyword.objects.create(keyword='hydrology')
+        cls.extent = TimeExtent.objects.create(
+            begin=utc(2020, 1, 1), end=utc(2020, 12, 31))
+        cls.record = cls.dataset(
+            'Flood zones of the Rhine',
+            abstract='Hundred year flood zones.',
+            bounding_geometry=box(6, 49, 7, 50),
+            date_stamp=utc(2021, 3, 2))
+        cls.record.keywords.set([cls.keyword])
+        cls.record.languages.set([cls.german])
+        cls.record.time_extents.set([cls.extent])
+
+    def test_the_record_answers_as_a_geojson_feature(self):
+        response = self.client.get(
+            f'{BASE}/collections/dataset/items/{self.record.pk}')
+        self.assertEqual(200, response.status_code)
+        self.assertEqual('application/geo+json', response['Content-Type'])
+        document = response.json()
+        self.assertEqual(str(self.record.pk), document['id'])
+        self.assertEqual('Feature', document['type'])
+        self.assertEqual(
+            ['http://www.opengis.net/spec/ogcapi-records-1/1.0/req/record-core'],
+            document['conformanceClasses'])
+        self.assertEqual('MultiPolygon', document['geometry']['type'])
+        self.assertEqual(4, len(document['bbox']))
+
+    def test_the_properties_carry_the_record_the_catalogue_knows(self):
+        document = self.client.get(
+            f'{BASE}/collections/dataset/items/{self.record.pk}').json()
+        properties = document['properties']
+        self.assertEqual(str(self.record.pk), properties['id'])
+        self.assertEqual('Dataset', properties['type'])
+        self.assertEqual('Flood zones of the Rhine', properties['title'])
+        self.assertEqual('Hundred year flood zones.', properties['description'])
+        self.assertEqual(['hydrology'], properties['keyword'])
+        self.assertEqual(['ger'], properties['language'])
+        self.assertEqual('2020-01-01T00:00:00Z/2020-12-31T00:00:00Z',
+                         properties['datetime'])
+        self.assertEqual('2021-03-02T00:00:00Z', properties['updated'])
+
+    def test_what_a_record_does_not_hold_is_not_answered(self):
+        plain = self.dataset('Plain record')
+        document = self.client.get(
+            f'{BASE}/collections/dataset/items/{plain.pk}').json()
+        self.assertIsNone(document['geometry'])
+        self.assertNotIn('bbox', document)
+        for absent in ('keyword', 'language', 'datetime', 'description'):
+            self.assertNotIn(absent, document['properties'])
+
+    def test_an_unknown_id_is_answered_like_a_path_which_does_not_exist(self):
+        self.assert_exception(
+            self.client.get(f'{BASE}/collections/dataset/items/{uuid4()}'),
+            404, 'NotFound')
+
+    def test_an_id_malformed_as_a_primary_key_is_answered_as_not_found(self):
+        self.assert_exception(
+            self.client.get(f'{BASE}/collections/dataset/items/not-a-uuid'),
+            404, 'NotFound')
+
+    def test_a_record_of_a_foreign_collection_does_not_exist_here(self):
+        service = self.service('A service')
+        self.assert_exception(
+            self.client.get(f'{BASE}/collections/dataset/items/{service.pk}'),
+            404, 'NotFound')
+
+    def test_a_record_without_its_stored_document_is_not_answered(self):
+        # the decision of the CSW for a missing backup (#912): the record the
+        # surface cannot vouch for does not exist for it -- and the list of
+        # the collection stays consistent with its own count
+        orphan = self.dataset('Orphaned record', with_backup=False)
+        self.assert_exception(
+            self.client.get(f'{BASE}/collections/dataset/items/{orphan.pk}'),
+            404, 'NotFound')
+        # and the list of the collection says the very same: it never promises
+        # a feature its own record path does not answer
+        document = self.client.get(
+            f'{BASE}/collections/dataset/items').json()
+        self.assertEqual(1, document['numberMatched'])
+        self.assertEqual([str(self.record.pk)],
+                         [feature['id'] for feature in document['features']])

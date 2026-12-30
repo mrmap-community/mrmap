@@ -418,9 +418,10 @@ def _cors_decisions_from_env(environ, production: bool):
       credentialed CORS (#835);
     * production gets no cross-origin allowance at all. The shipped topology is
       same-origin - the nginx of ``docker/nginx/mrmap.conf`` serves the SPA and
-      proxies ``/api``, ``/csw`` and ``/ws`` on the very host and port the SPA is
-      loaded from - so there is no cross-origin consumer left to serve, and the
-      previous ``CORS_ALLOW_ALL_ORIGINS = True`` let any website read the API as
+      proxies ``/api``, ``/csw``, ``/ws`` and ``/ogcapi`` on the very host and
+      port the SPA is loaded from - so there is no cross-origin consumer left
+      to serve, and the previous ``CORS_ALLOW_ALL_ORIGINS = True`` let any
+      website read the API as
       the logged-in user of any browser which visited it (audit SEC-17, #1473):
       requests authenticated by an ``Authorization`` header need no cookies at
       all, so the credentialed flag was never the guard.
@@ -1462,8 +1463,9 @@ SESSION_SAVE_EVERY_REQUEST = True
 # deliberately not readable by JavaScript (``HttpOnly``), so an injected script
 # cannot copy it the way it could copy the knox token out of ``localStorage``.
 # ``SameSite=Lax`` is enough here and is what the same-origin topology allows:
-# nginx serves the SPA and proxies ``/api``, ``/csw`` and ``/ws`` on the very
-# host and port the SPA is loaded from (``docker/nginx/mrmap.conf``), so every
+# nginx serves the SPA and proxies ``/api``, ``/csw``, ``/ws`` and
+# ``/ogcapi`` on the very host and port the SPA is loaded from
+# (``docker/nginx/mrmap.conf``), so every
 # request which has to carry the credential is a same-site one anyway. A
 # cross-site subresource which Lax blocks is therefore not a request which
 # needs the session.
@@ -1912,6 +1914,26 @@ UPDATE_JOB_STALE_HORIZON_HOURS = int(
 # answers the record writes with 403 and keeps the editor read-only.
 MRMAP_METADATA_EDITOR_WRITES_ENABLED = os.environ.get(
     "MRMAP_METADATA_EDITOR_WRITES_ENABLED", "True") == "True"
+
+# The publication gate of the OGC API Records surface (RECORDS-3, #1907).
+# The routes of registry.urls_ogcapi are mounted always and answered only
+# while this is set, the flag being asked per request; the epic keeps it
+# unset until RECORDS-4 (authorization) and RECORDS-5 (publish) are done: an
+# unpublished surface answers 404 on every path, so the default is False and
+# only the environment of a deployment opens it.
+#
+# The authorization boundary is the one the surface was approved with: it
+# reads the catalogue exactly as the CSW reads it - an anonymous read of the
+# record tables through csw.queryables and csw.elementsets, no write path,
+# no RawSQL, no second search engine and no second catalogue - and the OGC
+# documents are generated from ORM fields and stored documents only.
+# Nothing upstream is fetched while answering, no service credential is
+# involved, and neither exception reports nor logs ever carry an upstream
+# URL, a credential or a document body. Enabling this flag before
+# RECORDS-4 has decided the surface's own visibility rules is a deployment
+# decision, not a default.
+MRMAP_OGC_API_RECORDS_ENABLED = os.environ.get(
+    "MRMAP_OGC_API_RECORDS_ENABLED", "False") == "True"
 
 
 SIMPLE_HISTORY_HISTORY_ID_USE_UUID = True

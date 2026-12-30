@@ -82,6 +82,15 @@ urlpatterns = [
          CswServiceView.as_view(),
          name="csw-endpoint"),
 
+    # OGC API Records (issue #1907). Mounted always and answered only while the
+    # surface is enabled: it stays unpublished until RECORDS-4 (authorization)
+    # and RECORDS-5 (publish) are done, and while the feature flag is off every
+    # one of its paths answers 404 like a path which does not exist. The stable
+    # /ogcapi/records prefix is the OGC API contract; it carries no
+    # MrMap-internal spelling.
+    path('ogcapi/records',
+         include('registry.urls_ogcapi', namespace='ogcapi-records')),
+
     path("mapbender/search",
          MapBenderSearchApi.as_view(),
          name="mapbender-search")

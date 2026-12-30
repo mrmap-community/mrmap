@@ -227,43 +227,45 @@ _LICENSE_CC_ZERO = "cc-zero"
 DCAT_AP_DE_LICENSES_MANIFEST = (
     ("dl-zero-de/2.0", "https://www.govdata.de/dl-de/zero-2-0"),
     ("dl-by-de/2.0", "https://www.govdata.de/dl-de/by-2-0"),
-    ("cc-by/4.0", "http://creativecommons.org/licenses/by/4.0/"),
-    ("apache", "http://www.apache.org/licenses"),
-    ("bsd", "http://www.opensource.org/licenses/bsd-license.php"),
-    ("cc-by", "http://www.opendefinition.org/licenses/cc-by"),
+    ("cc-by/4.0", "http://creativecommons.org/licenses/by/4.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("apache", "http://www.apache.org/licenses"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("bsd", "http://www.opensource.org/licenses/bsd-license.php"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by", "http://www.opendefinition.org/licenses/cc-by"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
     ("cc-by-de/3.0", "https://creativecommons.org/licenses/by/3.0/de/"),
-    ("cc-by-sa", "http://www.opendefinition.org/licenses/cc-by-sa"),
+    ("cc-by-sa", "http://www.opendefinition.org/licenses/cc-by-sa"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
     ("cc-by-sa-de/3.0",
      "https://creativecommons.org/licenses/by-sa/3.0/de/"),
-    ("cc-by-sa/4.0", "http://creativecommons.org/licenses/by-sa/4.0/"),
-    ("ccpdm/1.0", "http://creativecommons.org/publicdomain/mark/1.0/"),
-    ("cc-zero", "http://www.opendefinition.org/licenses/cc-zero"),
+    ("cc-by-sa/4.0", "http://creativecommons.org/licenses/by-sa/4.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("ccpdm/1.0", "http://creativecommons.org/publicdomain/mark/1.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-zero", "http://www.opendefinition.org/licenses/cc-zero"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
     ("dl-by-de/1.0", "https://www.govdata.de/dl-de/by-1-0"),
     ("geonutz/20130319",
      "https://sg.geodatenzentrum.de/web_public/gdz/lizenz/geonutzv.pdf"),
-    ("geoNutz/20131001",
-     "http://www.stadtentwicklung.berlin.de/geoinformation/download/"
-     "nutzIII.pdf"),
-    ("gfdl", "http://www.opendefinition.org/licenses/gfdl"),
-    ("gpl/3.0", "http://www.opensource.org/licenses/gpl-3.0.html"),
-    ("mozilla", "http://www.mozilla.org/MPL"),
-    ("odbl", "http://www.opendefinition.org/licenses/odc-odbl"),
-    ("odby", "http://www.opendefinition.org/licenses/odc-by"),
-    ("odcpddl", "http://www.opendefinition.org/licenses/odc-pddl"),
-    ("officialWork", "http://www.gesetze-im-internet.de/urhg/__5.html"),
+    ("geoNutz/20131001", "http://www.stadtentwicklung.berlin.de/geoinformation/download/nutzIII.pdf"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("gfdl", "http://www.opendefinition.org/licenses/gfdl"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("gpl/3.0", "http://www.opensource.org/licenses/gpl-3.0.html"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("mozilla", "http://www.mozilla.org/MPL"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("odbl", "http://www.opendefinition.org/licenses/odc-odbl"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("odby", "http://www.opendefinition.org/licenses/odc-by"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("odcpddl", "http://www.opendefinition.org/licenses/odc-pddl"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("officialWork", "http://www.gesetze-im-internet.de/urhg/__5.html"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
     ("other-open", None),
     ("other-opensource", None),
-    ("cc-by-nc", "http://creativecommons.org/licenses/by-nc/"),
+    ("cc-by-nc", "http://creativecommons.org/licenses/by-nc/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
     ("cc-by-nc-de/3.0", "https://creativecommons.org/licenses/by-nc/3.0/de/"),
-    ("cc-by-nc/4.0", "http://creativecommons.org/licenses/by-nc/4.0/"),
-    ("cc-by-nd", "http://creativecommons.org/licenses/by-nd/3.0/"),
-    ("cc-by-nd/3.0", "http://creativecommons.org/licenses/by-nd/3.0/"),
+    ("cc-by-nc/4.0", "http://creativecommons.org/licenses/by-nc/4.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by-nd", "http://creativecommons.org/licenses/by-nd/3.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by-nd/3.0", "http://creativecommons.org/licenses/by-nd/3.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
     ("cc-by-nd/4.0", "https://creativecommons.org/licenses/by-nd/4.0/"),
     ("dl-by-nc-de/1.0", "https://www.govdata.de/dl-de/by-nc-1-0"),
     ("other-closed", None),
     ("other-commercial", None),
     ("other-freeware", None),
 )
+
+#: the RDF property of the licence node of a distribution; the same term the
+#: recognition diagnostics of :meth:`DcatGraphBuilder._license` name
+_LICENSE_TERM = "dcterms:license"
 
 #: the crosswalk of the persisted ``registry.models.Licence`` identity onto
 #: the official URI, derived from the manifest above and nothing else: the
@@ -858,7 +860,7 @@ class DcatGraphBuilder:
         licence = getattr(record, "licence", None)
         if licence is None:
             diagnostics.append(DcatTermDiagnostic(
-                record.pk, dataset, "dcterms:license",
+                record.pk, dataset, _LICENSE_TERM,
                 DcatTermDiagnostic.MISSING_LICENSE))
             return
         mapped = self._licence_uri(licence)
@@ -872,7 +874,7 @@ class DcatGraphBuilder:
             node = self._uri("backend/license", str(licence.pk))
             self._licence_literals(graph, node, licence)
             diagnostics.append(DcatTermDiagnostic(
-                record.pk, dataset, "dcterms:license",
+                record.pk, dataset, _LICENSE_TERM,
                 DcatTermDiagnostic.LICENSE_UNMAPPED))
         else:
             # closed and unnamed: "other-closed" is the authority's own
@@ -880,7 +882,7 @@ class DcatGraphBuilder:
             # diagnostic still names the row a curator has not identified
             node = URIRef(f"{DCAT_AP_LICENSES}other-closed")
             diagnostics.append(DcatTermDiagnostic(
-                record.pk, dataset, "dcterms:license",
+                record.pk, dataset, _LICENSE_TERM,
                 DcatTermDiagnostic.LICENSE_UNKNOWN_CLOSED))
         graph.add((dataset, DCTERMS.license, node))
         graph.add((node, RDF.type, DCTERMS.LicenseDocument))

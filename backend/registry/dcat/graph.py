@@ -843,10 +843,15 @@ class DcatGraphBuilder:
         longitude/latitude order in OGC:CRS84, so the geometry is
         transformed before its WKT is read. A missing or empty geometry
         answers ``None`` and the caller omits the term rather than
-        fabricating a world bbox.
+        fabricating a world bbox. A geometry without an srid answers
+        ``None`` too: its coordinates belong to no known CRS and GDAL
+        would silently assume lon/lat on transform -- a guess the
+        profile forbids as much as a world bbox.
         """
         geometry = getattr(record, "bounding_geometry", None)
         if geometry is None or geometry.empty:
+            return None
+        if not geometry.srid:
             return None
         try:
             if geometry.srid != 4326:

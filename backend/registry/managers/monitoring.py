@@ -168,12 +168,19 @@ class MonitoringRunQuerySet(models.QuerySet):
         with_bodies = None
         for relation in self.model._meta.related_objects:
             try:
-                relation.related_model._meta.get_field("response_body")
+                related_model = relation.related_model
+                related_model._meta.get_field("response_body")
             except FieldDoesNotExist:
                 continue
-            query = Q(
-                **{f"{relation.related_query_name}"
-                   f"__response_body__isnull": False})
+            # the same rule the sweep itself applies, spelled once in
+            # ``ProbeResultQuerySet.with_stored_response_body``; EXISTS rather
+            # than the reverse join, since one run dispatches many probes and
+            # a joined guard would count such a run once per stored body in
+            # the row counts of ``system.retention_selection``
+            query = Q(Exists(
+                related_model.objects.filter(
+                    **{relation.field.name: OuterRef("pk")})
+                .with_stored_response_body()))
             with_bodies = query if with_bodies is None else with_bodies | query
         # an empty Q() would match every row and an empty disjunction match
         # none of the intended ones, so name the empty set explicitly
@@ -250,6 +257,16 @@ class ProbeResultQuerySet(models.QuerySet):
     the retention sweep over the stored response artifacts.
     """
 
+    def with_stored_response_body(self):
+        """The results which still name a stored response body.
+
+        A ``FileField`` spells "no file" with an empty string, and the sweep
+        clears a taken body back to ``NULL``; neither holds a file, so only a
+        row naming a path still does. The one spelling of that rule, shared
+        by the retention hold of #1504 and the cleanup sweep of #1394.
+        """
+        return self.exclude(response_body='').exclude(response_body=None)
+
     def for_cleanup_batch(self):
         """Read plan of the artifact retention sweep for one result model.
 
@@ -266,8 +283,8 @@ class ProbeResultQuerySet(models.QuerySet):
         top. Every concrete result model resolves it against its own table,
         which carries the inherited ``response_body`` column.
         """
-        return self.exclude(response_body='').exclude(
-            response_body=None).values_list('pk', 'response_body')
+        return self.with_stored_response_body().values_list(
+            'pk', 'response_body')
 
 
 class ProbeResultManager(models.Manager):

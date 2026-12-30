@@ -177,6 +177,14 @@ class FeatureTypeDistributionTests(DistributionFixtures, TestCase):
         self.assertEqual(str(self.graph.value(self.node, DCTERMS.format)),
                          WFS_FORMAT)
 
+    def test_a_feature_type_without_output_formats_omits_the_media_type(self):
+        # the access point still answers; only the format stays unknown
+        self.feature_type.output_formats.clear()
+        graph, _ = build_record_graph(self.record, base_url=BASE)
+        node = next(iter(self.distributions_of(graph, self.dataset)))
+        self.assertIn((node, RDF.type, DCAT.Distribution), graph)
+        self.assertIsNone(graph.value(node, DCAT.mediaType))
+
 
 class MultipleDistributionTests(DistributionFixtures, TestCase):
     """Several services deliver one dataset; one service serves many."""

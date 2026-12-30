@@ -26,16 +26,17 @@ from datetime import datetime, timezone
 import re
 from unittest.mock import patch
 
-from django.contrib.gis.geos import MultiPolygon, Polygon
+from django.contrib.gis.geos import GEOSGeometry, MultiPolygon, Polygon
 from django.test import TestCase
 from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import DCAT, DCTERMS, FOAF, RDF, RDFS, SKOS, XSD
+from accounts.models.groups import Organization
 from registry.dcat import (DcatGraphBuilder, DcatMappingError,
                            DcatTermDiagnostic, build_catalog_graph,
                            build_record_graph)
 from registry.dcat import graph as dcat_graph
 from registry.models.metadata import (IsoCategory, Keyword, Language,
-                                      TimeExtent)
+                                      MetadataContact, TimeExtent)
 from tests.django.registry.tests_dcat_selection import DcatFixtures
 
 BASE = "https://geo.example.de"
@@ -47,6 +48,10 @@ LANG = "http://publications.europa.eu/resource/authority/language/"
 DATA_THEME = "http://publications.europa.eu/resource/authority/data-theme/"
 INSPIRE = "http://inspire.ec.europa.eu/theme/"
 VCARD_FN = URIRef("http://www.w3.org/2006/vcard/ns#fn")
+VCARD_KIND = URIRef("http://www.w3.org/2006/vcard/ns#Kind")
+VCARD_HAS_EMAIL = URIRef("http://www.w3.org/2006/vcard/ns#hasEmail")
+VCARD_HAS_TELEPHONE = URIRef("http://www.w3.org/2006/vcard/ns#hasTelephone")
+VCARD_HAS_ADDRESS = URIRef("http://www.w3.org/2006/vcard/ns#hasAddress")
 
 
 class GraphFixtures(DcatFixtures):
@@ -353,6 +358,20 @@ class LiteralTermTests(GraphFixtures, TestCase):
         self.assertEqual(self.objects_of(self.graph, contact, VCARD_FN),
                          {Literal("DCAT contact")})
 
+    def test_a_language_without_a_label_is_omitted_not_guessed(self):
+        labels = {self.german.value: "ger", self.english.value: ""}
+        with patch.object(Language, "get_label",
+                          lambda self: labels[self.value]):
+            graph, diagnostics = build_catalog_graph(
+                [self.dataset_record], base_url=BASE)
+        # the empty label is skipped, never completed by a guess; the other
+        # language still answers and the term is not reported as missing
+        self.assertEqual(
+            self.objects_of(graph, self.dataset, DCTERMS.language),
+            {URIRef(f"{LANG}GER")})
+        self.assertNotIn(DcatTermDiagnostic.MISSING_LANGUAGE,
+                         {diagnostic.defect for diagnostic in diagnostics})
+
     def test_a_record_without_any_mandatory_answer_reports_never_invents(self):
         bare = self.record(code="bare", title="   ", abstract="")
         # the column is NOT NULL, so the missing date stamp is answered on
@@ -399,6 +418,101 @@ class LiteralTermTests(GraphFixtures, TestCase):
         self.assertEqual(
             catalogue_defects[0].subject_iri,
             str(self.builder().catalog_uri()))
+
+
+class VCardTermTests(GraphFixtures, TestCase):
+    """vCard contact points and organization nodes answer what is stored."""
+
+    def test_a_contact_answers_with_person_name_email_and_phone(self):
+        contact = MetadataContact.objects.create(
+            person_name="Katharina Meier", email="katrin@example.de",
+            phone="+49 211 9111 3000")
+        record = self.rich_record(code="vcard-contact")
+        record.dataset_contact = contact
+        record.metadata_contact = contact
+        record.save(mark_customized=False)
+        self.published(record)
+
+        graph, _ = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        nodes = self.objects_of(graph, dataset, DCAT.contactPoint)
+        self.assertEqual(len(nodes), 1)
+        node = next(iter(nodes))
+        self.assertEqual(self.objects_of(graph, node, RDF.type),
+                         {VCARD_KIND})
+        # the name is empty, so the person name answers vcard:fn
+        self.assertEqual(self.objects_of(graph, node, VCARD_FN),
+                         {Literal("Katharina Meier")})
+        self.assertEqual(self.objects_of(graph, node, VCARD_HAS_EMAIL),
+                         {URIRef("mailto:katrin@example.de")})
+        self.assertEqual(self.objects_of(graph, node, VCARD_HAS_TELEPHONE),
+                         {URIRef("tel:+49 211 9111 3000")})
+
+    def test_a_contact_without_any_answer_is_the_bare_vcard_kind(self):
+        contact = MetadataContact.objects.create()
+        record = self.rich_record(code="bare-contact")
+        record.dataset_contact = contact
+        record.metadata_contact = contact
+        record.save(mark_customized=False)
+        self.published(record)
+
+        graph, _ = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        nodes = self.objects_of(graph, dataset, DCAT.contactPoint)
+        self.assertEqual(len(nodes), 1)
+        node = next(iter(nodes))
+        # nothing to say about the contact: only its type is ever emitted
+        self.assertEqual(self.objects_of(graph, node, RDF.type),
+                         {VCARD_KIND})
+        for predicate in (VCARD_FN, VCARD_HAS_EMAIL, VCARD_HAS_TELEPHONE,
+                          VCARD_HAS_ADDRESS):
+            self.assertEqual(self.objects_of(graph, node, predicate), set())
+
+    def test_a_record_without_any_contact_reports_the_missing_contact(self):
+        record = self.rich_record(code="no-contact")
+        record.dataset_contact = None
+        record.metadata_contact = None
+        record.save(mark_customized=False)
+        self.published(record)
+
+        graph, diagnostics = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        self.assertEqual(
+            self.objects_of(graph, dataset, DCAT.contactPoint), set())
+        missing = [
+            diagnostic for diagnostic in diagnostics
+            if diagnostic.defect == DcatTermDiagnostic.MISSING_CONTACT]
+        self.assertEqual(len(missing), 1)
+        self.assertEqual(missing[0].record_id, str(record.pk))
+        self.assertEqual(missing[0].subject_iri, str(dataset))
+
+    def test_the_publisher_organisation_answers_its_contact_block(self):
+        organization = Organization.objects.create(
+            name="Bezirksregierung Düsseldorf",
+            person_name="Amtsleitung", email="post@brd.nrw.de",
+            phone="+49 211 6110", address="Brüsseler Platz 1",
+            postal_code="40221", city="Düsseldorf",
+            state_or_province="NRW", country="DE")
+        record = self.rich_record(code="org-contact")
+        self.published(record, organization=organization)
+
+        graph, _ = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        publisher = self.builder().organization_uri(organization)
+        self.assertEqual(
+            self.objects_of(graph, dataset, DCTERMS.publisher),
+            {URIRef(publisher)})
+        self.assertEqual(self.objects_of(graph, publisher, VCARD_FN),
+                         {Literal("Amtsleitung")})
+        self.assertEqual(self.objects_of(graph, publisher, VCARD_HAS_EMAIL),
+                         {URIRef("mailto:post@brd.nrw.de")})
+        self.assertEqual(self.objects_of(graph, publisher,
+                                         VCARD_HAS_TELEPHONE),
+                         {URIRef("tel:+49 211 6110")})
+        # the structured address is the non-empty parts, one per line
+        self.assertEqual(
+            self.objects_of(graph, publisher, VCARD_HAS_ADDRESS),
+            {Literal("Brüsseler Platz 1\n40221\nDüsseldorf\nNRW\nDE")})
 
 
 class GeometryTests(GraphFixtures, TestCase):
@@ -449,6 +563,50 @@ class GeometryTests(GraphFixtures, TestCase):
             if "POLYGON((-180" in str(literal) or "90 -90" in str(literal)])
         self.assertIn(DcatTermDiagnostic.UNKNOWN_EXTENT,
                       {diagnostic.defect for diagnostic in diagnostics})
+
+    def test_geometry_without_srid_is_unknown_not_guessed(self):
+        # the persisted extent is Web Mercator by contract; a geometry
+        # without an srid cannot be transformed and must stay unknown
+        record = self.dcat_record(
+            bounding_geometry=GEOSGeometry("POINT (6 50)"))
+        graph, diagnostics = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        self.assertEqual(
+            self.objects_of(graph, dataset, DCTERMS.spatial), set())
+        defects = [diagnostic.defect for diagnostic in diagnostics
+                   if diagnostic.defect == DcatTermDiagnostic.UNKNOWN_EXTENT]
+        self.assertEqual(len(defects), 1)
+
+    def test_initially_empty_geometry_is_omitted_as_unknown(self):
+        record = self.dcat_record(
+            bounding_geometry=GEOSGeometry("POINT EMPTY", srid=4326))
+        graph, diagnostics = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        self.assertEqual(
+            self.objects_of(graph, dataset, DCTERMS.spatial), set())
+        defects = [diagnostic.defect for diagnostic in diagnostics
+                   if diagnostic.defect == DcatTermDiagnostic.UNKNOWN_EXTENT]
+        self.assertEqual(len(defects), 1)
+
+    def test_geometry_empty_after_transform_is_unknown(self):
+        # a geometry which only collapses during the CRS transform must
+        # not serialise either -- the empty check runs again afterwards.
+        # The stand-in reports emptiness by the srid the transform leaves
+        # behind, so the pre-transform check stays truthful.
+        record = self.dcat_record(
+            bounding_geometry=GEOSGeometry("POINT (6 50)", srid=3857))
+
+        def collapsed(self):
+            return self.srid == 4326
+
+        with patch.object(GEOSGeometry, "empty", property(collapsed)):
+            graph, diagnostics = build_catalog_graph([record], base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        self.assertEqual(
+            self.objects_of(graph, dataset, DCTERMS.spatial), set())
+        defects = [diagnostic.defect for diagnostic in diagnostics
+                   if diagnostic.defect == DcatTermDiagnostic.UNKNOWN_EXTENT]
+        self.assertEqual(len(defects), 1)
 
     def test_temporal_extents_become_dcterms_temporal(self):
         record = self.rich_record(code="pruem-time")

@@ -631,6 +631,22 @@ class SingleGraphTests(GraphFixtures, TestCase):
                 reparsed.parse(data=text, format=serialisation_format)
                 self.assertTrue(graph.isomorphic(reparsed))
 
+    def test_the_serialisation_declares_only_bound_used_prefixes(self):
+        """No prefix is advertised for a vocabulary no term references."""
+        record = self.rich_record(code="prefix-hygiene")
+        # one Annex I keyword so the r5r profile terms are genuinely used
+        record.keywords.add(self.keyword("Georaum"))
+        self.published(record)
+        graph, _ = build_catalog_graph([record], base_url=BASE)
+
+        text = DcatGraphBuilder(base_url=BASE).serialise(graph,
+                                                         format="turtle")
+        # the module once bound "dcatap" to a non-canonical namespace no
+        # term used; the DCAT-AP profile terms travel under "r5r" (#1899)
+        self.assertNotIn("@prefix dcatap:", text)
+        self.assertNotIn("http://data.europa.eu/aod/namespace", text)
+        self.assertIn("@prefix r5r:", text)
+
     def test_the_builder_walks_the_record_set_exactly_once(self):
         """One build is one pass: no per-term re-iteration of the records."""
         records = []
@@ -815,6 +831,19 @@ class LicenceVocabularyTests(GraphFixtures, TestCase):
 class HighValueDatasetTests(GraphFixtures, TestCase):
     """The HVD terms rest on keyword evidence and on nothing else."""
 
+    #: the top concepts of the EU Vocabularies high-value-dataset-category
+    #: NAL as literals -- asserted verbatim so a drifted module constant
+    #: can never certify itself (#1899 review)
+    AUTHORITY_CONCEPT_URIS = {
+        "geospatial": "http://data.europa.eu/bna/c_ac64a52d",
+        "earth_observation_environment":
+            "http://data.europa.eu/bna/c_dd313021",
+        "meteorological": "http://data.europa.eu/bna/c_164e0bf5",
+        "statistics": "http://data.europa.eu/bna/c_e1da4e07",
+        "companies_company_ownership": "http://data.europa.eu/bna/c_a9135398",
+        "mobility": "http://data.europa.eu/bna/c_b79e35eb",
+    }
+
     def build_with_keywords(self, *keywords):
         record = self.rich_record()
         record.keywords.clear()
@@ -837,26 +866,45 @@ class HighValueDatasetTests(GraphFixtures, TestCase):
     def test_keyword_evidence_answers_both_mandatory_terms_together(self):
         graph, _, dataset = self.build_with_keywords("Georaum", "Statistik")
 
+        geospatial = URIRef("http://data.europa.eu/bna/c_ac64a52d")
+        statistics = URIRef("http://data.europa.eu/bna/c_e1da4e07")
         self.assertEqual(
             self.objects_of(graph, dataset,
                             dcat_graph.R5R.applicableLegislation),
             {dcat_graph.HVD_APPLICABLE_LEGISLATION})
         self.assertEqual(
             self.objects_of(graph, dataset, dcat_graph.R5R.hvdCategory),
-            {dcat_graph.HVD_CONCEPT_URIS["geospatial"],
-             dcat_graph.HVD_CONCEPT_URIS["statistics"]})
+            {geospatial, statistics})
+        # the literal authority IRI, not the module constant, so a drifted
+        # constant cannot certify itself (#1899 review)
+        self.assertIn((dataset, dcat_graph.R5R.hvdCategory, geospatial),
+                      graph)
         self.assertEqual(
-            self.objects_of(graph, dcat_graph.HVD_CONCEPT_URIS["geospatial"],
-                            RDF.type),
+            self.objects_of(graph, geospatial, RDF.type),
             {SKOS.Concept})
         self.assertEqual(
-            self.objects_of(graph, dcat_graph.HVD_CONCEPT_URIS["geospatial"],
-                            SKOS.inScheme),
+            self.objects_of(graph, geospatial, SKOS.inScheme),
             {dcat_graph.HVD_CATEGORY_SCHEME})
         self.assertEqual(
-            self.objects_of(graph, dcat_graph.HVD_CONCEPT_URIS["geospatial"],
-                            SKOS.prefLabel),
+            self.objects_of(graph, geospatial, SKOS.prefLabel),
             {Literal("Geospatial", lang="en"), Literal("Georaum", lang="de")})
+
+    def test_all_six_categories_carry_their_authority_concept_iri(self):
+        """Every NAL concept is a single-bna authority IRI, not the constant."""
+        keywords = ["Georaum", "Erdbeobachtung und Umwelt", "Meteorologie",
+                    "Statistik",
+                    "Unternehmen und Eigentümerschaft von Unternehmen",
+                    "Mobilität"]
+        graph, _, dataset = self.build_with_keywords(*keywords)
+
+        for category, iri in self.AUTHORITY_CONCEPT_URIS.items():
+            with self.subTest(category=category):
+                concept = URIRef(iri)
+                self.assertIn((dataset, dcat_graph.R5R.hvdCategory, concept),
+                              graph)
+                self.assertNotIn(
+                    (dataset, dcat_graph.R5R.hvdCategory,
+                     URIRef(iri.replace("/bna/", "/bna/bna/"))), graph)
 
     def test_a_keyword_which_merely_names_geodata_is_no_evidence(self):
         graph, _, dataset = self.build_with_keywords(
@@ -900,6 +948,13 @@ class MappingAuthorityTests(GraphFixtures, TestCase):
         self.assertIn("other-closed", dcat_graph.DCAT_AP_DE_LICENSES)
         self.assertEqual(set(dcat_graph.HVD_CONCEPT_URIS),
                          set(dcat_graph.HVD_CONCEPTS))
+        # the NAL's concepts live under the one 'bna' segment of the
+        # scheme base -- a doubled segment resolves to no concept (#1899)
+        for category, concept in dcat_graph.HVD_CONCEPT_URIS.items():
+            with self.subTest(category=category):
+                self.assertRegex(
+                    str(concept),
+                    r"\Ahttp://data\.europa\.eu/bna/c_[0-9a-f]{8}\Z")
 
     def test_the_licence_crosswalk_is_the_pinned_release_and_nothing_else(self):
         """Every concept of the table is a concept of the pinned document."""
@@ -933,7 +988,7 @@ class MappingAuthorityTests(GraphFixtures, TestCase):
         self.assertEqual(
             self.objects_of(graph, self.builder().dataset_uri(record),
                             dcat_graph.R5R.hvdCategory),
-            {dcat_graph.HVD_CONCEPT_URIS["geospatial"]})
+            {URIRef("http://data.europa.eu/bna/c_ac64a52d")})
 
 
 class RepresentativeCasesTests(GraphFixtures, TestCase):

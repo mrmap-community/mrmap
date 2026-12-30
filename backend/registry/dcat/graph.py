@@ -67,8 +67,6 @@ GEOSPARQL = Namespace("http://www.opengis.net/ont/geosparql#")  # NOSONAR normat
 CRS84 = URIRef("http://www.opengis.net/def/crs/OGC/1.3/CRS84")  # NOSONAR normative OGC CRS84 identifier of the linked data platform - not a network endpoint
 GML = Namespace("http://www.opengis.net/ont/gml#")  # NOSONAR normative GML RDF vocabulary identifier of the linked data platform - not a network endpoint
 LOCN = Namespace("http://www.w3.org/ns/locn#")  # NOSONAR normative LOCN RDF vocabulary identifier of the linked data platform - not a network endpoint
-DCATAP = Namespace(
-    "http://data.europa.eu/aod/namespace#")  # NOSONAR normative DCAT-AP RDF vocabulary identifier of the linked data platform - not a network endpoint
 #: the EU Vocabularies data-theme authority GeoDCAT-AP 3.1.0 mandates for
 #: ``dcat:theme``. Every data-theme concept of the graph is this URI plus
 #: the bare NAL code of the crosswalk below -- the authority is named once.
@@ -102,23 +100,25 @@ HVD_APPLICABLE_LEGISLATION = URIRef(
 HVD_CATEGORY_SCHEME = URIRef(
     "http://data.europa.eu/bna/asd487ae75")  # NOSONAR normative EU Vocabularies scheme identifier of the linked data platform - not a network endpoint
 #: the six Annex I categories of Regulation (EU) 2023/138 as concepts of
-#: the EU Vocabularies high-value-dataset-category NAL; the preferred
-#: labels are the English ones of the pinned DCAT-AP HVD release, the
-#: German ones are the Annex I wording of the regulation itself (verified
-#: against EUR-Lex CELEX 32023R0138)
+#: the EU Vocabularies high-value-dataset-category NAL; each entry is the
+#: bare NAL code plus the preferred labels -- the English ones of the
+#: pinned DCAT-AP HVD release, the German ones the Annex I wording of the
+#: regulation itself (verified against EUR-Lex CELEX 32023R0138)
 HVD_CONCEPTS = {
-    "geospatial": ("bna/c_ac64a52d", "Geospatial", "Georaum"),
+    "geospatial": ("c_ac64a52d", "Geospatial", "Georaum"),
     "earth_observation_environment": (
-        "bna/c_dd313021", "Earth observation and environment",
+        "c_dd313021", "Earth observation and environment",
         "Erdbeobachtung und Umwelt"),
-    "meteorological": ("bna/c_164e0bf5", "Meteorological", "Meteorologie"),
-    "statistics": ("bna/c_e1da4e07", "Statistics", "Statistik"),
+    "meteorological": ("c_164e0bf5", "Meteorological", "Meteorologie"),
+    "statistics": ("c_e1da4e07", "Statistics", "Statistik"),
     "companies_company_ownership": (
-        "bna/c_a9135398", "Companies and company ownership",
+        "c_a9135398", "Companies and company ownership",
         "Unternehmen und Eigentümerschaft von Unternehmen"),
-    "mobility": ("bna/c_b79e35eb", "Mobility", "Mobilität"),
+    "mobility": ("c_b79e35eb", "Mobility", "Mobilität"),
 }
-#: the concept URI of each category: the scheme above plus the NAL code
+#: the concept URI of each category: the base of the scheme above --
+#: the one 'bna' segment the NAL's concepts live under -- plus the bare
+#: NAL code, e.g. http://data.europa.eu/bna/c_ac64a52d
 HVD_CONCEPT_URIS = {
     category: URIRef(
         f"{str(HVD_CATEGORY_SCHEME).rsplit('/', 1)[0]}/{suffix}")
@@ -569,7 +569,7 @@ class DcatGraphBuilder:
     def _bind(self, graph):
         """Bind the conventional prefixes of the profile vocabularies."""
         for prefix, namespace in (
-                ("dcat", DCAT), ("dcatap", DCATAP), ("dcterms", DCTERMS),
+                ("dcat", DCAT), ("dcterms", DCTERMS),
                 ("foaf", FOAF), ("geosparql", GEOSPARQL), ("gml", GML),
                 ("locn", LOCN), ("rdfs", RDFS), ("skos", SKOS),
                 ("vcard", VCARD), ("xsd", XSD)):

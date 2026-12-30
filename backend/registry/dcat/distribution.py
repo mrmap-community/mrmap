@@ -43,6 +43,7 @@ Design rules, the same the graph holds:
   never assumed to differ from it.
 """
 from dataclasses import dataclass, field
+from typing import Optional
 
 from django.urls import reverse
 
@@ -99,7 +100,7 @@ class DcatDataService:
     title: str
     endpoint_url: str
     protocol: str
-    version: str = None
+    version: Optional[str] = None
 
     def key(self):
         return self.identifier
@@ -139,13 +140,13 @@ class DcatDistribution:
     title: str
     access_url: str
     protocol: str
-    version: str = None
-    media_type: str = None
-    description: str = None
-    download_url: str = None
-    data_service: DcatDataService = field(default=None, compare=False)
+    version: Optional[str] = None
+    media_type: Optional[str] = None
+    description: Optional[str] = None
+    download_url: Optional[str] = None
+    data_service: Optional[DcatDataService] = field(default=None, compare=False)
     licence: object = field(default=None, compare=False)
-    rights: str = None
+    rights: Optional[str] = None
 
     def key(self):
         return self.identifier

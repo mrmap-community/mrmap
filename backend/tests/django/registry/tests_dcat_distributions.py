@@ -26,12 +26,14 @@ the issue and the DCAT-AP.de profile, not from the implementation:
 from unittest.mock import patch
 
 from django.test import TestCase
-from rdflib import URIRef
+from rdflib import Graph, URIRef
 from rdflib.compare import is_isomorphic
 from rdflib.namespace import DCAT, DCTERMS, RDF
-from registry.dcat import (DcatDistributionError, DcatTermDiagnostic,
+from registry.dcat import (DcatDistribution, DcatDistributionBuilder,
+                           DcatDistributionError, DcatTermDiagnostic,
                            build_catalog_graph, build_record_graph)
 from registry.dcat import graph as dcat_graph
+from registry.enums.metadata import MetadataOriginEnum
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum
 from registry.models.metadata import (DatasetMetadataRecord, MimeType)
 from registry.models.service import WebMapServiceOperationUrl
@@ -322,3 +324,212 @@ class DistributionGateTests(DistributionFixtures, TestCase):
                           True):
             with self.assertRaises(DcatDistributionError):
                 build_record_graph(self.record, base_url=BASE)
+
+
+class ServiceDistributionTests(DistributionFixtures, TestCase):
+    """A relation naming a service without an element delivers the service.
+
+    The third branch of the derivation: the access point is the service
+    itself, its ``dcat:accessURL`` is the platform's service route, and
+    it shares the ``dcat:DataService`` node of that service.
+    """
+
+    def setUp(self):
+        self.record = self.record(code="dienste")
+        self.wfs_service = self.wfs()
+        self.wms_service = self.wms()
+        for service in (self.wfs_service, self.wms_service):
+            self.record.add_metadata_relation(
+                service, origin=MetadataOriginEnum.EDITOR.value,
+                is_internal=True)
+
+    def test_each_named_service_answers_one_distribution(self):
+        distributions, services = (
+            DcatDistributionBuilder(BASE).for_record(self.record))
+        self.assertEqual(
+            [d.identifier for d in distributions],
+            [f"wfs-service/{self.wfs_service.pk}",
+             f"wms-service/{self.wms_service.pk}"])
+        self.assertEqual(len(services), 2)
+        for distribution in distributions:
+            self.assertIsNone(distribution.media_type)
+            self.assertIsNone(distribution.download_url)
+            self.assertIsNotNone(distribution.data_service)
+
+    def test_the_access_url_is_the_platform_service_route(self):
+        graph, diagnostics = build_record_graph(self.record, base_url=BASE)
+        dataset = self.builder().dataset_uri(self.record)
+        nodes = self.distributions_of(graph, dataset)
+        self.assertEqual(len(nodes), 2)
+        self.assertSetEqual(
+            {str(graph.value(node, DCAT.accessURL)) for node in nodes},
+            {f"{BASE}/mrmap-proxy/wfs/{self.wfs_service.pk}",
+             f"{BASE}/mrmap-proxy/wms/{self.wms_service.pk}"})
+        self.assertListEqual(
+            [d for d in diagnostics
+             if d.defect == DcatTermDiagnostic.DISTRIBUTION_NO_FORMAT], [])
+
+    def test_a_delivered_service_without_an_element_is_no_access_point(self):
+        """Only elements deliver: an imported service row stays private."""
+        record = self.record(code="gelieferter-dienst")
+        record.add_metadata_relation(
+            self.wms(), origin=MetadataOriginEnum.CAPABILITIES.value,
+            is_internal=False)
+        distributions, services = (
+            DcatDistributionBuilder(BASE).for_record(record))
+        self.assertEqual(distributions, ())
+        self.assertEqual(services, ())
+
+
+class ServiceNodeDerivationTests(DistributionFixtures, TestCase):
+    """Version, title and format of a service come from the model only."""
+
+    def setUp(self):
+        self.record = self.record(code="dienst-knoten")
+        self.service = self.wms()
+        self.record.add_metadata_relation(
+            self.service, origin=MetadataOriginEnum.EDITOR.value,
+            is_internal=True)
+
+    def service_node(self):
+        distribution = DcatDistributionBuilder(BASE).for_record(
+            self.record)[0][0]
+        return distribution.data_service
+
+    def test_a_service_version_answers_its_label_or_literal(self):
+        # the enum label for a persisted choice, the own text for a value
+        # the enum does not know (data drift)
+        self.service.version = 130
+        self.assertEqual(self.service_node().version, "1.3.0")
+        self.service.version = "3.1.4"
+        self.assertEqual(self.service_node().version, "3.1.4")
+
+    def test_a_versionless_service_has_no_version(self):
+        self.service.version = None
+        self.assertIsNone(self.service_node().version)
+
+    def test_a_service_without_title_answers_the_protocol(self):
+        self.service.title = ""
+        self.assertEqual(self.service_node().title, "OGC:WMS")
+
+    def test_a_versionless_service_answers_a_single_part_format(self):
+        self.service.version = None
+        graph, diagnostics = build_record_graph(self.record, base_url=BASE)
+        dataset = self.builder().dataset_uri(self.record)
+        node = next(iter(self.distributions_of(graph, dataset)))
+        self.assertEqual(str(graph.value(node, DCTERMS.format)), "OGC:WMS")
+        self.assertListEqual(
+            [d for d in diagnostics
+             if d.defect == DcatTermDiagnostic.DISTRIBUTION_NO_FORMAT], [])
+
+    def test_a_coupled_element_without_title_answers_its_identifier(self):
+        record = self.record(code="element-titel")
+        _, layer = self.published(record)
+        layer.title = ""
+        layer.save()
+        distribution = DcatDistributionBuilder(BASE).for_record(
+            record)[0][0]
+        self.assertEqual(distribution.title, layer.identifier)
+
+    def test_a_blank_element_description_is_not_published(self):
+        record = self.record(code="element-leer")
+        _, layer = self.published(record)
+        layer.abstract = "   "
+        layer.save()
+        graph, _ = build_record_graph(record, base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        node = next(iter(self.distributions_of(graph, dataset)))
+        self.assertIsNone(graph.value(node, DCTERMS.description))
+
+    def test_a_persisted_element_description_answers_dcterms_description(self):
+        record = self.record(code="element-beschreibung")
+        _, layer = self.published(record)
+        layer.abstract = "Kurzbeschreibung des Dienstes"
+        layer.save()
+        graph, _ = build_record_graph(record, base_url=BASE)
+        dataset = self.builder().dataset_uri(record)
+        node = next(iter(self.distributions_of(graph, dataset)))
+        self.assertEqual(
+            str(graph.value(node, DCTERMS.description)),
+            "Kurzbeschreibung des Dienstes")
+
+
+class PrefetchedDistributionTests(DistributionFixtures, TestCase):
+    """The prefetch answers the curated and the delivered rows together."""
+
+    def test_merged_prefetch_answers_the_ondemand_derivation(self):
+        record = self.record(code="gemischt")
+        wms_service = self.wms()
+        layer = self.layer(wms_service)
+        self.couple(record, layer, curated=True)
+        wfs_service = self.wfs()
+        feature_type = self.feature_type(wfs_service)
+        self.couple(record, feature_type, curated=False)
+
+        fetched = (DatasetMetadataRecord.objects
+                   .dcat_records.filter(pk=record.pk)
+                   .with_dcat_distributions().get())
+        self.assertEqual(len(fetched.dcat_curated_relations), 1)
+        self.assertEqual(len(fetched.dcat_delivered_relations), 1)
+
+        distributions, _ = DcatDistributionBuilder(
+            BASE).for_record(fetched)
+        self.assertEqual(
+            [d.identifier for d in distributions],
+            [f"wfs-featuretype/{feature_type.pk}",
+             f"wms-layer/{layer.pk}"])
+        on_demand = DcatDistributionBuilder(BASE).for_record(record)[0]
+        self.assertEqual(distributions, on_demand)
+
+
+class NoFormatDiagnosticTests(DcatFixtures, TestCase):
+    """A distribution without any format answer is reported, not dropped."""
+
+    def setUp(self):
+        self.builder = dcat_graph.DcatGraphBuilder(BASE)
+        self.record = self.record(code="diag")
+        self.dataset = URIRef(f"{BASE}/distribution/diag")
+        self.distribution = DcatDistribution(
+            identifier="wms-service/no-format",
+            title="Ohne Format",
+            access_url=f"{BASE}/distribution/no-format",
+            protocol="",
+            version=None,
+            media_type=None,
+            download_url=None,
+            data_service=None)
+
+    def node_of(self, graph, distribution, diagnostics):
+        self.builder._distribution_node(
+            graph, self.record, self.dataset, distribution, {}, diagnostics)
+        node = graph.value(self.dataset, DCAT.distribution)
+        self.assertIsNotNone(node)
+        return node
+
+    def test_a_distribution_without_format_answers_a_diagnostic(self):
+        graph, diagnostics = Graph(), []
+        node = self.node_of(graph, self.distribution, diagnostics)
+        self.assertIsNone(graph.value(node, DCTERMS.format))
+        self.assertIsNone(graph.value(node, DCAT.mediaType))
+        self.assertIsNone(graph.value(node, DCAT.downloadURL))
+        self.assertListEqual(
+            [d.defect for d in diagnostics],
+            [DcatTermDiagnostic.DISTRIBUTION_NO_FORMAT])
+
+    def test_a_media_type_prevents_the_diagnostic(self):
+        graph, diagnostics = Graph(), []
+        distribution = DcatDistribution(**{
+            **self.distribution.__dict__, "media_type": "image/png"})
+        node = self.node_of(graph, distribution, diagnostics)
+        self.assertEqual(str(graph.value(node, DCAT.mediaType)), "image/png")
+        self.assertListEqual(diagnostics, [])
+
+    def test_a_protocol_and_version_answer_a_format_without_diagnostic(self):
+        graph, diagnostics = Graph(), []
+        distribution = DcatDistribution(**{
+            **self.distribution.__dict__,
+            "protocol": "OGC:WMS", "version": "1.3.0"})
+        node = self.node_of(graph, distribution, diagnostics)
+        self.assertEqual(str(graph.value(node, DCTERMS.format)),
+                         "OGC:WMS 1.3.0")
+        self.assertListEqual(diagnostics, [])

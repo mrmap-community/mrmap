@@ -571,7 +571,7 @@ class DcatGraphBuilder:
         for prefix, namespace in (
                 ("dcat", DCAT), ("dcterms", DCTERMS),
                 ("foaf", FOAF), ("geosparql", GEOSPARQL), ("gml", GML),
-                ("locn", LOCN), ("rdfs", RDFS), ("skos", SKOS),
+                ("locn", LOCN), ("r5r", R5R), ("rdfs", RDFS), ("skos", SKOS),
                 ("vcard", VCARD), ("xsd", XSD)):
             graph.bind(prefix, namespace, override=False)
 

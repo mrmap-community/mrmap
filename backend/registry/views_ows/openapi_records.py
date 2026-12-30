@@ -9,6 +9,7 @@ keeps the definition and the surface from ever disagreeing.
 """
 from django.conf import settings
 from django.http import JsonResponse
+from django.views.decorators.http import require_GET
 
 from registry.views_ows.records import (
     COLLECTIONS,
@@ -314,6 +315,7 @@ def _paths():
     return paths
 
 
+@require_GET
 def api_definition(request):
     """``GET /ogcapi/records/api`` — the OpenAPI 3.0 definition document."""
     return JsonResponse({

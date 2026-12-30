@@ -142,7 +142,7 @@ def _ogc_exception(status, code, description):
     return JsonResponse(
         {"code": code, "description": description},
         status=status,
-        headers={"Content-Type": "application/json"},
+        content_type="application/json",
     )
 
 
@@ -172,7 +172,7 @@ def _json(response_body, geojson=False):
     return JsonResponse(
         response_body,
         safe=False,
-        headers={"Content-Type": GEOJSON if geojson else "application/json"},
+        content_type=GEOJSON if geojson else "application/json",
     )
 
 

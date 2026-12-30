@@ -88,8 +88,12 @@ urlpatterns = [
     # one of its paths answers 404 like a path which does not exist. The stable
     # /ogcapi/records prefix is the OGC API contract; it carries no
     # MrMap-internal spelling.
-    path('ogcapi/records',
-         include('registry.urls_ogcapi', namespace='ogcapi-records')),
+    # re_path, not path: the prefix is itself a document (the landing page), so
+    # the mount has to answer the bare prefix too. A trailing slash in a path()
+    # mount would drop that document, no slash would leave the slash of every
+    # sub-path in the remainder the included patterns are matched against.
+    re_path(r'^ogcapi/records/?',
+            include('registry.urls_ogcapi', namespace='ogcapi-records')),
 
     path("mapbender/search",
          MapBenderSearchApi.as_view(),

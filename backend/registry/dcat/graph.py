@@ -199,6 +199,20 @@ FREQUENCY_MDR = {
     "unknown": "UNKNOWN",
 }
 
+#: the authority suffixes of the licences which the spelling table below
+#: also names: one definition per licence, used as the key of
+#: ``DCAT_AP_DE_LICENSES`` and as the value of ``_LICENSE_NAME_SPELLINGS``,
+#: so a suffix is never spelled differently in the two tables
+_LICENSE_DL_BY_DE = "dl-by-de/2.0"
+_LICENSE_DL_ZERO_DE = "dl-zero-de/2.0"
+_LICENSE_CC_BY = "cc-by/4.0"
+_LICENSE_CC_BY_SA = "cc-by-sa/4.0"
+_LICENSE_CC_BY_ND = "cc-by-nd/4.0"
+_LICENSE_CC_BY_NC = "cc-by-nc/4.0"
+_LICENSE_CC_BY_NC_SA = "cc-by-nc-sa/4.0"
+_LICENSE_CC_BY_NC_ND = "cc-by-nc-nd/4.0"
+_LICENSE_CC_ZERO = "cc-zero"
+
 #: the DCAT-AP.de licence list (version 20210721 of the authority) as the
 #: crosswalk of the persisted ``registry.models.Licence`` identity onto
 #: the official URI. An entry maps the authority suffix onto the source
@@ -209,15 +223,15 @@ FREQUENCY_MDR = {
 #: bucket by this module: ``Licence.is_open_data`` stays the sole
 #: statement of openness, which this mapping never derives from a URI.
 DCAT_AP_DE_LICENSES = {
-    "dl-by-de/2.0": "https://www.govdata.de/dl-de/by-2-0",
-    "dl-zero-de/2.0": "https://www.govdata.de/dl-de/zero-2-0",
-    "cc-by/4.0": "https://creativecommons.org/licenses/by/4.0/",
-    "cc-by-sa/4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
-    "cc-by-nd/4.0": "https://creativecommons.org/licenses/by-nd/4.0/",
-    "cc-by-nc/4.0": "https://creativecommons.org/licenses/by-nc/4.0/",
-    "cc-by-nc-sa/4.0": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
-    "cc-by-nc-nd/4.0": "https://creativecommons.org/licenses/by-nc-nd/4.0/",
-    "cc-zero": "https://creativecommons.org/publicdomain/zero/1.0/",
+    _LICENSE_DL_BY_DE: "https://www.govdata.de/dl-de/by-2-0",
+    _LICENSE_DL_ZERO_DE: "https://www.govdata.de/dl-de/zero-2-0",
+    _LICENSE_CC_BY: "https://creativecommons.org/licenses/by/4.0/",
+    _LICENSE_CC_BY_SA: "https://creativecommons.org/licenses/by-sa/4.0/",
+    _LICENSE_CC_BY_ND: "https://creativecommons.org/licenses/by-nd/4.0/",
+    _LICENSE_CC_BY_NC: "https://creativecommons.org/licenses/by-nc/4.0/",
+    _LICENSE_CC_BY_NC_SA: "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+    _LICENSE_CC_BY_NC_ND: "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+    _LICENSE_CC_ZERO: "https://creativecommons.org/publicdomain/zero/1.0/",
     "ccpdm/1.0": "https://creativecommons.org/publicdomain/mark/1.0/",
     "other-closed": None,
     "other-open": None,
@@ -241,30 +255,30 @@ DCAT_AP_DE_LICENSES = {
 #: German umlauts never decide a match. An "unknown"-like statement has no
 #: entry here at all -- it names no licence, so it maps nothing.
 _LICENSE_NAME_SPELLINGS = {
-    "Datenlizenz Deutschland - Namensnennung - Version 2.0": "dl-by-de/2.0",
-    "DL-By-DE": "dl-by-de/2.0",
-    "DL-By-DE Version 2.0": "dl-by-de/2.0",
-    "Datenlizenz Deutschland - Zero - Version 2.0": "dl-zero-de/2.0",
-    "DL-Zero-DE": "dl-zero-de/2.0",
-    "CC-BY 4.0": "cc-by/4.0",
-    "Creative Commons Namensnennung 4.0 International": "cc-by/4.0",
-    "CC-BY-SA 4.0": "cc-by-sa/4.0",
+    "Datenlizenz Deutschland - Namensnennung - Version 2.0": _LICENSE_DL_BY_DE,
+    "DL-By-DE": _LICENSE_DL_BY_DE,
+    "DL-By-DE Version 2.0": _LICENSE_DL_BY_DE,
+    "Datenlizenz Deutschland - Zero - Version 2.0": _LICENSE_DL_ZERO_DE,
+    "DL-Zero-DE": _LICENSE_DL_ZERO_DE,
+    "CC-BY 4.0": _LICENSE_CC_BY,
+    "Creative Commons Namensnennung 4.0 International": _LICENSE_CC_BY,
+    "CC-BY-SA 4.0": _LICENSE_CC_BY_SA,
     "Creative Commons Namensnennung - Weitergabe unter gleichen "
-    "Bedingungen 4.0 International": "cc-by-sa/4.0",
-    "CC-BY-ND 4.0": "cc-by-nd/4.0",
+    "Bedingungen 4.0 International": _LICENSE_CC_BY_SA,
+    "CC-BY-ND 4.0": _LICENSE_CC_BY_ND,
     "Creative Commons Namensnennung - Keine Bearbeitungen "
-    "4.0 International": "cc-by-nd/4.0",
-    "CC-BY-NC 4.0": "cc-by-nc/4.0",
+    "4.0 International": _LICENSE_CC_BY_ND,
+    "CC-BY-NC 4.0": _LICENSE_CC_BY_NC,
     "Creative Commons Namensnennung - Nicht kommerziell "
-    "4.0 International": "cc-by-nc/4.0",
-    "CC-BY-NC-SA 4.0": "cc-by-nc-sa/4.0",
+    "4.0 International": _LICENSE_CC_BY_NC,
+    "CC-BY-NC-SA 4.0": _LICENSE_CC_BY_NC_SA,
     "Creative Commons Namensnennung - Nicht kommerziell - Weitergabe unter "
-    "gleichen Bedingungen 4.0 International": "cc-by-nc-sa/4.0",
-    "CC-BY-NC-ND 4.0": "cc-by-nc-nd/4.0",
+    "gleichen Bedingungen 4.0 International": _LICENSE_CC_BY_NC_SA,
+    "CC-BY-NC-ND 4.0": _LICENSE_CC_BY_NC_ND,
     "Creative Commons Namensnennung - Nicht kommerziell - Keine "
-    "Bearbeitungen 4.0 International": "cc-by-nc-nd/4.0",
-    "CC0 1.0 Universell": "cc-zero",
-    "Creative Commons CC0 1.0 Universell": "cc-zero",
+    "Bearbeitungen 4.0 International": _LICENSE_CC_BY_NC_ND,
+    "CC0 1.0 Universell": _LICENSE_CC_ZERO,
+    "Creative Commons CC0 1.0 Universell": _LICENSE_CC_ZERO,
     "Public Domain Mark 1.0": "ccpdm/1.0",
     "Gesetz ueber die Lizenzierung geographischer Daten": "geonutz/20130319",
 }

@@ -129,7 +129,8 @@ class OgcApiRecordsLinksTests(TestCase):
             {'landing', 'conformance', 'collections', 'collection',
              'items', 'record'},
             set(self.demanded))
-        for name in ('landing', 'collections', 'collection', 'items', 'record'):
+        for name in ('landing', 'conformance', 'collections', 'collection',
+                     'items', 'record'):
             self.assertTrue(
                 self.demanded[name]['allOf'],
                 f'the schema demands no relation of {name}')

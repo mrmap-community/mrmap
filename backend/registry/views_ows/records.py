@@ -533,8 +533,8 @@ def _items_query(request, collection, params):
         # csw/queryables, so the same words find the same records in both
         # surfaces
         constraint = (
-            Q(SEARCH_VECTOR, params.q)
-            | Q(f"{SEARCH_VECTOR}__icontains", params.q)
+            Q(**{SEARCH_VECTOR: params.q})
+            | Q(**{f"{SEARCH_VECTOR}__icontains": params.q})
         )
         queryset = queryset.filter(search_filter(constraint))
     if params.bbox is not None:
@@ -709,7 +709,15 @@ def landing_page(request):
 @require_GET
 def conformance(request):
     """``GET /ogcapi/records/conformance`` — the classes tested in CI."""
-    return _json({"conformsTo": list(CONFORMANCE)})
+    base = _base_url(request)
+    return _json({
+        "conformsTo": list(CONFORMANCE),
+        # OGC API Common /req/core/fcr/links: every resource, this document
+        # among them, answers a link of the "self" relation
+        "links": [
+            _link("self", f"{base}/conformance", "OGC API conformance classes"),
+        ],
+    })
 
 
 def _collection_document(request, name, definition, matched):

@@ -206,6 +206,7 @@ def _schemas():
             "properties": {
                 "conformsTo": {
                     "type": "array", "items": {"type": "string"}},
+                "links": {"type": "array", "items": link},
             },
         },
         "collections": {

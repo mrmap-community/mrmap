@@ -314,7 +314,10 @@
         },
         "conformance": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": { "type": "string" },
+          "allOf": [
+            { "contains": { "const": "self" } }
+          ]
         },
         "collections": {
           "type": "array",

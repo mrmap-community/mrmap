@@ -5,7 +5,7 @@ from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import ContentFile
 from django.db import models
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.db.models.deletion import Collector
 from django.db.models.query import QuerySet
 from django.db.transaction import atomic, on_commit
@@ -246,6 +246,53 @@ class ServiceUpdateJobQuerySet(QuerySet):
     row lock — is :func:`system.retention_selection.select_eligible`'s.
     """
 
+    def _with_open_run_hold(self):
+        """Annotate the rows a run of their own service still occupies.
+
+        The queue of a service is reconciled as a whole, so a reported run is
+        cleanup material only while no run of the same service is still open.
+        Two shapes hold a row back, both read from the ``(date_created, pk)``
+        order of the service's rows:
+
+        *   an open run is *older* than the row — the flow has not caught up
+            with what it reported back then;
+        *   the run which *follows* the row is open — the row is the last
+            reported outcome while the newest run is still in flight, so the
+            audit of the service reads both together.
+
+        A row which merely has a *younger* open run, with a reported run in
+        between, is not held: the flow moved past the open run, which is what
+        the monitor of #1274 abandons it as.
+
+        Returns:
+            (annotated queryset, Q) the queryset to select from and the Q to
+                use as the guard of the selection.
+        """
+        older_open_run = self.model.objects.filter(
+            service_id=OuterRef('service_id'),
+            done_at__isnull=True,
+        ).filter(
+            Q(date_created__lt=OuterRef('date_created'))
+            | Q(date_created=OuterRef('date_created'),
+                pk__lt=OuterRef('pk'))
+        )
+        following_run = self.model.objects.filter(
+            service_id=OuterRef('service_id'),
+        ).filter(
+            Q(date_created__gt=OuterRef('date_created'))
+            | Q(date_created=OuterRef('date_created'),
+                pk__gt=OuterRef('pk'))
+        ).order_by('date_created', 'pk')
+        return (
+            self.annotate(
+                held_by_older_open_run=Exists(older_open_run),
+                next_run_pk=Subquery(following_run.values('pk')[:1]),
+                next_run_done_at=Subquery(following_run.values('done_at')[:1]),
+            ),
+            Q(held_by_older_open_run=True)
+            | Q(next_run_pk__isnull=False, next_run_done_at__isnull=True),
+        )
+
     def for_retention(self, *, cutoff, age_seconds=None, cap=None, floor=0,
                       limit=None, pks=None, scope_offset=0):
         """Select the pruneable completed jobs of one policy fire.
@@ -292,8 +339,13 @@ class ServiceUpdateJobQuerySet(QuerySet):
             'service_id', '-date_created', '-pk',
         ).distinct('service_id').values('pk')
 
+        # the open-run hold reads the (date_created, pk) order of the
+        # service's rows: only a reported run which no open run of its
+        # service occupies anymore is cleanup material
+        base, open_run_hold = self._with_open_run_hold()
+
         return select_eligible(
-            self.filter(done_at__isnull=False, done_at__lt=cutoff),
+            base.filter(done_at__isnull=False, done_at__lt=cutoff),
             scope_field="service_id",
             time_field="done_at",
             protected=(
@@ -301,8 +353,7 @@ class ServiceUpdateJobQuerySet(QuerySet):
                  Q(status=UpdateJobStatusEnum.REVIEW_REQUIRED.value)),
                 ("service runs an unfinished job of its own: the update "
                  "flow of the service is not over",
-                 Q(service_id__in=self.model.objects.filter(
-                     done_at__isnull=True).values('service_id'))),
+                 open_run_hold),
                 ("newest reported outcome of its service: the alert "
                  "summary and the operator audit read it (#1030)",
                  Q(pk__in=newest_outcome)),
@@ -350,14 +401,14 @@ class ServiceUpdateJobQuerySet(QuerySet):
         candidate = (
             f"{service_field.related_model._meta.model_name}"
             f"_update_candidate")
-        unfinished = self.model.objects.filter(done_at__isnull=True)
+        base, open_run_hold = self._with_open_run_hold()
         protected = [
             ("review decision outstanding: confirming a mapping adopts "
              "the candidate",
              Q(status=UpdateJobStatusEnum.REVIEW_REQUIRED.value)),
             ("service runs an unfinished job of its own: such a run reuses "
              "the candidate of its service",
-             Q(service_id__in=unfinished.values('service_id'))),
+             open_run_hold),
             ("candidate is active: an activated service is a published "
              "resource",
              Q(**{f"service__{candidate}__is_active": True})),
@@ -367,10 +418,10 @@ class ServiceUpdateJobQuerySet(QuerySet):
             # records without owning copies of them
             protected.append(
                 ("element mapping of the candidate awaits its confirmation",
-                 Q(mappings__is_confirmed=False)))
+                 Q(mapping__is_confirmed=False)))
 
         return select_eligible(
-            self.filter(
+            base.filter(
                 done_at__isnull=False,
                 done_at__lt=cutoff,
                 **{f"service__{candidate}__isnull": False}),

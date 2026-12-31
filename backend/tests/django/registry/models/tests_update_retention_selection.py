@@ -165,14 +165,21 @@ class TestForRetention(SelectionBaseMixin, TestCase):
         for status in (UPDATED, NO_UPDATE_NEEDED, ERROR):
             with self.subTest(status=status):
                 wms = self._service(WebMapService, f'wms {status}')
-                jobs = self._jobs(
-                    WebMapServiceUpdateJob, wms,
-                    [(status, OLDER), (status, OLD), (status, OLD)])
+                try:
+                    jobs = self._jobs(
+                        WebMapServiceUpdateJob, wms,
+                        [(status, OLDER), (status, OLD), (status, OLD)])
 
-                result = WebMapServiceUpdateJob.for_retention(
-                    cutoff=CUTOFF, cap=1)
+                    result = WebMapServiceUpdateJob.for_retention(
+                        cutoff=CUTOFF, cap=1)
 
-                self.assertEqual(list(result.eligible), [jobs[0].pk])
+                    self.assertEqual(list(result.eligible), [jobs[0].pk])
+                finally:
+                    # TestCase rolls back between test methods, not between
+                    # subTests: the rows of one status would otherwise still be
+                    # a second scope in the fire of the next, and the per-scope
+                    # bound would answer for both
+                    WebMapServiceUpdateJob.objects.filter(service=wms).delete()
 
     def test_review_guard(self):
         """A job awaiting the operator's review is held back.
@@ -743,16 +750,22 @@ class TestForCandidateReconciliation(SelectionBaseMixin, TestCase):
             with self.subTest(status=status):
                 service = self._service(WebMapService, f'wms {status}')
                 self._candidate(service)
-                jobs = self._jobs(WebMapServiceUpdateJob, service,
-                                  [(status, OLDER), (status, OLD)])
+                try:
+                    jobs = self._jobs(WebMapServiceUpdateJob, service,
+                                      [(status, OLDER), (status, OLD)])
 
-                result = WebMapServiceUpdateJob.objects \
-                    .for_candidate_reconciliation(
-                        cutoff=CUTOFF, age_seconds=AGE_SECONDS)
+                    result = WebMapServiceUpdateJob.objects \
+                        .for_candidate_reconciliation(
+                            cutoff=CUTOFF, age_seconds=AGE_SECONDS)
 
-                self.assertEqual(list(result.eligible),
-                                 [jobs[0].pk, jobs[1].pk])
-                self.assertEqual(result.protected, {})
+                    self.assertEqual(list(result.eligible),
+                                     [jobs[0].pk, jobs[1].pk])
+                    self.assertEqual(result.protected, {})
+                finally:
+                    # as above: a candidate whose runs still stand would be a
+                    # second expired scope for the fire of the next status
+                    WebMapServiceUpdateJob.objects \
+                        .filter(service=service).delete()
 
     def test_the_whole_call_signature_reaches_the_generic_selection(self):
         """The bounds of the command and the executor arrive unbroken (#1505).

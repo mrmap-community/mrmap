@@ -127,14 +127,22 @@ class SeededRecordsAnswerTheCswFilters(TestCase):
 
         Without the Keyword rows and the links, the subject scenarios of
         k6 would time an empty result set behind 200 responses.
+
+        A keyword belongs to many records: the generator draws from the one
+        pool of ``KEYWORDS``, which is why the manifest deduplicates it. The
+        count a keyword answers is therefore the number of records of this
+        dataset which name it, as ``setUp`` recorded it independently of the
+        database.
         """
         for record, names in zip(
                 DatasetMetadataRecord.objects.filter(
                     code_space=SEED.code_space(self.dataset)),
                 self.names):
+            keyword = names[0]
+            expected = sum(1 for other in self.names if keyword in other)
             self.assertEqual(
-                1, self.matched(f"subject = '{names[0]}'"),
-                f'{record.code} is not found by its first keyword')
+                expected, self.matched(f"subject = '{keyword}'"),
+                f'{record.code} does not answer its first keyword')
         self.assertEqual(
             0, self.matched("subject = 'no such keyword of the bench'"))
 

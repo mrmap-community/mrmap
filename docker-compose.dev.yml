@@ -169,12 +169,21 @@ services:
         source: ./docker/grafana/provisioning
         target: /opt/mrmap-deployment/grafana/provisioning
         read_only: true
+      # the scripts of the checkout are a generation artifact under test:
+      # tests.django.test_csw_seed_dataset execs the seeder of #1906, which
+      # lives outside the backend mount above, so it gets its own read-only
+      # view named by the env below
+      - type: bind
+        source: ./scripts
+        target: /opt/mrmap-deployment/scripts
+        read_only: true
     networks:
       - mrmap-internal
     env_file:
       - ./docker/backend/.mrmap.env
     environment:
       MRMAP_GRAFANA_PROVISIONING_DIR: /opt/mrmap-deployment/grafana/provisioning
+      MRMAP_SCRIPTS_DIR: /opt/mrmap-deployment/scripts
       DJANGO_DEBUG: 1
       MRMAP_PRODUCTION: False
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"

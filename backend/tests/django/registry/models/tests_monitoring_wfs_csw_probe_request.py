@@ -29,7 +29,6 @@ from registry.models.monitoring import (
 from registry.ows_lib.csw.csw import CatalogueServiceClient
 from registry.ows_lib.wfs.wfs import WebFeatureServiceClient
 from requests import Session
-from tests.django.model_isolation import register_model, unregister_model
 
 CAPABILITIES = Path("tests/django/test_data/capabilities")
 
@@ -93,25 +92,8 @@ class ConfigurableGetFeatureProbe:
         return WebFeatureServiceGetFeatureProbe.build_request(self, service)
 
 
-# defining the class already registered it in the global app registry, where a
-# model which is missing from the migration graph haunts the autodetector as a
-# pending CreateModel for the whole test run; the test class which builds
-# probes of it registers it again while it runs
-unregister_model(ConfigurableGetFeatureProbe)
-
-
 class GetFeatureProbeRequestTest(SimpleTestCase):
     """What the get feature probe actually asks the service for."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        register_model(ConfigurableGetFeatureProbe)
-
-    @classmethod
-    def tearDownClass(cls):
-        unregister_model(ConfigurableGetFeatureProbe)
-        super().tearDownClass()
 
     def _probe(self, feature_types=("example:roads",), **fields):
         return ConfigurableGetFeatureProbe(feature_types=feature_types, **fields)

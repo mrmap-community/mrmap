@@ -362,7 +362,8 @@ class ServiceUpdateJobQuerySet(QuerySet):
             limit=limit, pks=pks, scope_offset=scope_offset)
 
     def for_candidate_reconciliation(self, *, cutoff, age_seconds=None,
-                                     limit=None, pks=None, scope_offset=0):
+                                     cap=None, floor=0, limit=None,
+                                     pks=None, scope_offset=0):
         """Select the jobs whose update candidate is genuinely abandoned.
 
         A candidate is the service an update stores next to the published one
@@ -373,8 +374,11 @@ class ServiceUpdateJobQuerySet(QuerySet):
         this selection answers the jobs whose candidate is that debris, which
         the reconciliation command of #1505 previews and an operator applies.
         The answer is the *job*, because ownership — which run the candidate
-        and its element mappings belong to — is what decides. The holds name
-        what makes a candidate live work rather than debris:
+        and its element mappings belong to — is what decides, while the command
+        itself removes the candidate and no job. The candidate is one row per
+        service, so the holds are read over the whole service: what makes a
+        candidate live work in any of its runs makes it live work for all of
+        them. The holds name:
 
         *   a review decision outstanding: confirming a mapping adopts the
             candidate's elements into the published service;
@@ -388,6 +392,9 @@ class ServiceUpdateJobQuerySet(QuerySet):
         Args:
             cutoff (datetime): the one instant the fire decides against.
             age_seconds (int|None): the age bound, None when age does not bound.
+            cap (int|None): newest jobs per service the count protects, as the
+                executor of #1499 passes it to any registered selection.
+            floor (int): newest jobs per service the protected floor protects.
             limit (int|None): the most ids this batch may answer.
             pks (iterable|None): the ids to re-check under the lock instead
                 of choosing new ones.
@@ -401,14 +408,22 @@ class ServiceUpdateJobQuerySet(QuerySet):
         candidate = (
             f"{service_field.related_model._meta.model_name}"
             f"_update_candidate")
-        base, open_run_hold = self._with_open_run_hold()
+        # the candidate is one row per *service*, shared by all its runs, and
+        # the command which uses this answer removes that row and no job at
+        # all. Every hold is therefore read over the service: a run of the
+        # service which still needs the candidate holds it for the older runs
+        # too, because they name the very row the review is about to adopt.
         protected = [
             ("review decision outstanding: confirming a mapping adopts "
              "the candidate",
-             Q(status=UpdateJobStatusEnum.REVIEW_REQUIRED.value)),
+             Q(service_id__in=self.model.objects.filter(
+                 status=UpdateJobStatusEnum.REVIEW_REQUIRED.value
+             ).values("service_id"))),
             ("service runs an unfinished job of its own: such a run reuses "
              "the candidate of its service",
-             open_run_hold),
+             Q(service_id__in=self.model.objects.filter(
+                 done_at__isnull=True
+             ).values("service_id"))),
             ("candidate is active: an activated service is a published "
              "resource",
              Q(**{f"service__{candidate}__is_active": True})),
@@ -418,18 +433,25 @@ class ServiceUpdateJobQuerySet(QuerySet):
             # records without owning copies of them
             protected.append(
                 ("element mapping of the candidate awaits its confirmation",
-                 Q(mapping__is_confirmed=False)))
+                 Q(service_id__in=self.model.objects.filter(
+                     mapping__is_confirmed=False
+                 ).values("service_id"))))
 
         return select_eligible(
-            base.filter(
+            self.filter(
                 done_at__isnull=False,
                 done_at__lt=cutoff,
                 **{f"service__{candidate}__isnull": False}),
             scope_field="service_id",
             time_field="done_at",
             protected=tuple(protected),
-            cutoff=cutoff, age_seconds=age_seconds,
-            limit=limit, pks=pks, scope_offset=scope_offset)
+            cutoff=cutoff, age_seconds=age_seconds, cap=cap, floor=floor,
+            limit=limit, pks=pks, scope_offset=scope_offset,
+            # the fire takes no job rows — the ids only answer which service's
+            # candidate is debris — so no scope owes a shielded newest row:
+            # the age of the reported runs is the bound, the holds above are
+            # the protection
+            keep_newest=0)
 
 
 class ServiceUpdateJob(models.Model):

@@ -23,6 +23,7 @@ are unique, and every shipped policy validates against its model.
 
 import inspect
 from datetime import datetime, timedelta, timezone as dt_timezone
+from unittest import mock
 
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -462,3 +463,106 @@ class ShippedRegistryTests(SimpleTestCase):
                     if entry.max_per_scope is not None:
                         self.assertGreaterEqual(entry.max_per_scope,
                                                 ABSOLUTE_MIN_PER_SCOPE)
+
+
+class UpdateJobPoliciesTests(SimpleTestCase):
+    """The three update-job entries of #1505, as an operator meets them.
+
+    One entry per concrete job model — the three service types are three
+    tables and every guard is read per service. The tests pin the reviewed
+    bounds (180 d, 100 per service, floor of 5), the preview-only shipping
+    promise of #1497, and the dependency notes which name the real CASCADE
+    dependants of the job rows.
+    """
+
+    UPDATE_JOB_IDS = ("wms_update_jobs", "wfs_update_jobs", "csw_update_jobs")
+
+    def test_the_three_job_tables_are_registered(self):
+        for policy_id, model_name in zip(
+                self.UPDATE_JOB_IDS,
+                ("WebMapServiceUpdateJob", "WebFeatureServiceUpdateJob",
+                 "CatalogueServiceUpdateJob")):
+            with self.subTest(policy=policy_id):
+                entry = get_policy(policy_id)
+                self.assertEqual(entry.app_label, "registry")
+                self.assertEqual(entry.model_name, model_name)
+                self.assertEqual(entry.time_field, "done_at")
+                self.assertEqual(entry.scope_field, "service")
+                self.assertEqual(entry.selection_method, "for_retention")
+                # the contract fields resolve against the real model
+                entry.validate()
+
+    def test_the_reviewed_bounds_are_answered(self):
+        for policy_id in self.UPDATE_JOB_IDS:
+            with self.subTest(policy=policy_id):
+                self.assertEqual(get_policy(policy_id).bounds(),
+                                 (180, 100, 5))
+
+    def test_they_ship_disabled_and_ungated(self):
+        # unlike the security trio these answer no open decision of #1497 —
+        # the operator may opt them in, but only after the preview
+        for policy_id in self.UPDATE_JOB_IDS:
+            with self.subTest(policy=policy_id):
+                entry = get_policy(policy_id)
+                self.assertFalse(entry.enabled)
+                self.assertIsNone(entry.decision_gate)
+                self.assertTrue(entry.is_destructive)
+                self.assertIsNone(entry.narrowed(enabled=True).skip_reason())
+
+    @override_settings(RETENTION_CLEANUP_ENABLED=True)
+    def test_the_switch_alone_keeps_them_preview_only(self):
+        # #1497: a new destructive policy is preview-only until an operator
+        # opts it in — the deployment switch alone opens nothing
+        for policy_id in self.UPDATE_JOB_IDS:
+            with self.subTest(policy=policy_id):
+                entry = get_policy(policy_id)
+                self.assertFalse(entry.is_enabled)
+                self.assertIn("preview-only", entry.skip_reason())
+                self.assertNotIn(entry.id,
+                                 [p.id for p in enabled_policies()])
+
+    def test_the_mapping_cascade_is_named_where_it_exists(self):
+        # the dependency note names the real CASCADE dependants: only the
+        # WMS and WFS jobs own element mappings, a CSW update compares
+        # records without owning copies of them
+        wms = get_policy("wms_update_jobs").protected_dependencies
+        self.assertTrue(any(d.startswith("registry.LayerMapping.job:")
+                            for d in wms), wms)
+        wfs = get_policy("wfs_update_jobs").protected_dependencies
+        self.assertTrue(any(d.startswith("registry.FeatureTypeMapping.job:")
+                            for d in wfs), wfs)
+        csw = get_policy("csw_update_jobs").protected_dependencies
+        self.assertFalse(any("Mapping" in d for d in csw), csw)
+        # and all three name the alert reader which the newest-outcome
+        # guard protects
+        for policy_id in self.UPDATE_JOB_IDS:
+            with self.subTest(policy=policy_id):
+                self.assertTrue(any("registry/querys/alerts.py" in d
+                                    for d in
+                                    get_policy(policy_id)
+                                    .protected_dependencies))
+
+
+class UpdateJobFireWiringTests(TestCase):
+    """A fire of an update-job policy reaches the model's own selection."""
+
+    def test_the_preview_hands_the_fire_to_for_retention(self):
+        # the wiring the operator's preview depends on: the policy names
+        # for_retention of the job model, and the fire answers it with the
+        # one cutoff and the reviewed bounds of the entry
+        from registry.models.update import WebMapServiceUpdateJob
+        from system.retention_cleanup import run_policy
+        from system.retention_selection import RetentionSelection
+
+        with mock.patch.object(WebMapServiceUpdateJob, "for_retention",
+                               return_value=RetentionSelection()) as chosen:
+            summary = run_policy(get_policy("wms_update_jobs"))
+
+        self.assertEqual(summary["policy"], "wms_update_jobs")
+        self.assertEqual(summary["mode"], "preview")
+        self.assertEqual(summary["rows_deleted"], 0)
+        chosen.assert_called_once()
+        kwargs = chosen.call_args.kwargs
+        self.assertIsNotNone(kwargs["cutoff"])
+        self.assertEqual(kwargs["cap"], 100)
+        self.assertEqual(kwargs["floor"], 5)

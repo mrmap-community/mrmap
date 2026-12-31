@@ -64,6 +64,24 @@ SECURITY_PROXY_DECISION_GATE = (
     "the trio preview-only until the operator's audit decides it"
 )
 
+#: the one dependency note all three service update job policies of #1505
+#: carry: the alert summary reads the newest reported outcome of a service,
+#: so the selection keeps it whatever the cap says
+ALERT_SUMMARY_KEEPS_NEWEST = (
+    "registry/querys/alerts.py:the alert summary reads the newest "
+    "reported outcome of a service, so the selection keeps it "
+    "whatever the cap says"
+)
+
+#: the one ordering all three service update job policies of #1505 share: a
+#: row is material only once its run reported an end, whatever its status
+#: column says
+UPDATE_JOB_ORDERING_NOTES = (
+    "ordered by done_at, the moment the run reported its "
+    "end, and by pk; a job without a reported end is no "
+    "material at all, whatever its status column says"
+)
+
 
 class RetentionPolicyError(Exception):
     """A policy which cannot be answered with, as an error to report."""
@@ -788,13 +806,9 @@ RETENTION_POLICIES = (
             "cascade from the job, so the selection holds every job with an "
             "unconfirmed mapping — a pending review must never lose its "
             "copies to an age or a cap",
-            "registry/querys/alerts.py:the alert summary reads the newest "
-            "reported outcome of a service, so the selection keeps it "
-            "whatever the cap says",
+            ALERT_SUMMARY_KEEPS_NEWEST,
         ),
-        ordering_notes="ordered by done_at, the moment the run reported its "
-                       "end, and by pk; a job without a reported end is no "
-                       "material at all, whatever its status column says",
+        ordering_notes=UPDATE_JOB_ORDERING_NOTES,
         decision_gate=None,
         notes="the job's own xml_backup_file leaves with the row through the "
               "ledger of #1501; the backup of the service is a different "
@@ -816,13 +830,9 @@ RETENTION_POLICIES = (
             "update cascade from the job, so the selection holds every job "
             "with an unconfirmed mapping — a pending review must never lose "
             "its copies to an age or a cap",
-            "registry/querys/alerts.py:the alert summary reads the newest "
-            "reported outcome of a service, so the selection keeps it "
-            "whatever the cap says",
+            ALERT_SUMMARY_KEEPS_NEWEST,
         ),
-        ordering_notes="ordered by done_at, the moment the run reported its "
-                       "end, and by pk; a job without a reported end is no "
-                       "material at all, whatever its status column says",
+        ordering_notes=UPDATE_JOB_ORDERING_NOTES,
         decision_gate=None,
         notes="the job's own xml_backup_file leaves with the row through the "
               "ledger of #1501; the backup of the service is a different "
@@ -840,13 +850,9 @@ RETENTION_POLICIES = (
         max_per_scope=100,
         protected_min=5,
         protected_dependencies=(
-            "registry/querys/alerts.py:the alert summary reads the newest "
-            "reported outcome of a service, so the selection keeps it "
-            "whatever the cap says",
+            ALERT_SUMMARY_KEEPS_NEWEST,
         ),
-        ordering_notes="ordered by done_at, the moment the run reported its "
-                       "end, and by pk; a job without a reported end is no "
-                       "material at all, whatever its status column says",
+        ordering_notes=UPDATE_JOB_ORDERING_NOTES,
         decision_gate=None,
         notes="a CSW update compares records without owning element mapping "
               "copies, so the WMS and WFS mapping dependency does not apply "

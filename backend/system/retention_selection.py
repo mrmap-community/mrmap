@@ -346,10 +346,15 @@ def _recheck(queryset, *, scope_field, time_field, guards, held, pks,
     # choosing pass ranked the free rows, and only free rows may survive
     still_free = set(wanted.exclude(held).values_list("pk", flat=True))
 
+    # every scope an asked row sits in is re-answered, not only the scopes which
+    # still have a free asked row: a scope whose asked rows all became protected
+    # in between is exactly the race the re-check exists to close, and skipping
+    # its counts would hide the very protection the preview reports
     candidates = OrderedDict()
     for pk, scope in rows:
+        in_scope = candidates.setdefault(scope, [])
         if pk in still_free:
-            candidates.setdefault(scope, []).append(pk)
+            in_scope.append(pk)
 
     allowed = set()
     protected = {}

@@ -569,6 +569,23 @@ class BoundedLookTests(TestCase):
         self.assertEqual(rechecked.protected, {"attempt without an end": 1})
         self.assertFalse(rechecked.pending)
 
+    def test_the_recheck_answers_a_scope_whose_asked_rows_all_protected(self):
+        # a guard which fired over the whole scope between the two looks must
+        # still be answered: skipping the counts of a scope whose asked rows all
+        # became protected would report the very protection the re-check exists
+        # to close as nothing held at all
+        rows = seed_rows(3, oldest_seconds=OLD)
+        cutoff = timezone.now()
+        chosen = select(cutoff=cutoff, age_seconds=3600, cap=None, floor=0)
+        self.assertEqual(chosen.eligible, tuple(row.pk for row in rows[:2]))
+        CeleryTaskAttempt.objects.filter(
+            pk__in=[row.pk for row in rows]).update(outcome="")
+        rechecked = select(cutoff=cutoff, age_seconds=3600, cap=None,
+                           floor=0, pks=list(chosen.eligible))
+        self.assertEqual(rechecked.eligible, ())
+        self.assertEqual(rechecked.protected, {"attempt without an end": 3})
+        self.assertFalse(rechecked.pending)
+
     def test_the_recheck_does_not_re_decide_the_bounds(self):
         # the bounds belong to the choosing pass: the executor locked exactly
         # those ids, and a row which is still unprotected survives whatever the

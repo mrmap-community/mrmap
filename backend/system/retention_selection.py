@@ -47,7 +47,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from django.db.models import Count, Q
+from django.db.models import Count, Min, Q
 
 #: how many scopes one batch of one fire looks at. A scope is the unit the cap
 #: and the floor are counted in, so this is also the bound on how many
@@ -183,7 +183,8 @@ def select_eligible(queryset, *, scope_field, time_field, protected=(),
         floor (int): newest rows per scope the protected floor protects.
         limit (int|None): the most ids this look may answer.
         pks (iterable|None): the ids to re-check instead of choosing new ones.
-        scope_offset (int): the first scope of the page, in scope order.
+        scope_offset (int): the first scope of the page, in the order the page
+            walks them — a scope's oldest row first.
         scopes_per_batch (int|None): how many scopes the page covers.
         keep_newest (int): how many newest rows of the table the clamp always
             spares, by default :data:`ABSOLUTE_MIN_PER_SCOPE`. A policy without
@@ -226,8 +227,8 @@ def select_eligible(queryset, *, scope_field, time_field, protected=(),
                         cap=cap, floor=floor, keep_newest=keep_newest)
 
     scopes, total_scopes = _scope_page(
-        queryset, scope_field=scope_field, offset=scope_offset,
-        page_size=page_size)
+        queryset, scope_field=scope_field, time_field=time_field,
+        offset=scope_offset, page_size=page_size)
     return _choose(queryset, scope_field=scope_field, time_field=time_field,
                    guards=guards, held=held, age_bound=age_bound,
                    scopes=scopes, scope_offset=scope_offset,
@@ -319,8 +320,10 @@ def _recheck(queryset, *, scope_field, time_field, guards, held, pks,
 
     Returns:
         RetentionSelection: the survivors, in the order they were asked for;
-            ``kept_by_bound`` counts the candidates which the bounds released
-            again, ``protected`` the rows a guard now holds.
+            ``kept_by_bound`` counts what the bound keeps of every scope it
+            covers whole — the rows of the scope outside the eligible prefix,
+            the protected ones among them —, ``protected`` the rows a guard now
+            holds.
     """
     if not pks:
         return RetentionSelection()
@@ -367,7 +370,12 @@ def _recheck(queryset, *, scope_field, time_field, guards, held, pks,
         # the candidates are the oldest of their scope, so the first ``take`` of
         # them are exactly the ones still inside the prefix
         allowed.update(in_scope[:take])
-        kept += max(0, len(in_scope) - take)
+        # what the bound keeps is the whole scope minus the prefix, not merely
+        # the asked rows outside it: the rows of the scope which were not asked
+        # about are kept by the very same bound, and a re-check which counted
+        # only the asked ones would report a scope the choosing pass said it
+        # keeps as keeping nothing
+        kept += max(0, counts["total"] - take)
     return RetentionSelection(
         eligible=tuple(pk for pk in pks if pk in allowed),
         protected=protected,
@@ -375,23 +383,32 @@ def _recheck(queryset, *, scope_field, time_field, guards, held, pks,
         scanned=scanned)
 
 
-def _scope_page(queryset, *, scope_field, offset, page_size):
-    """The scopes one look covers, in scope order, and how many there are.
+def _scope_page(queryset, *, scope_field, time_field, offset, page_size):
+    """The scopes one look covers, oldest first, and how many there are.
 
-    Ordered by the scope column rather than by arrival, so two workers walk the
-    same scopes in the same sequence and a second one meets the page the first
-    is locking instead of choosing a different one and both deleting into each
-    other's work. Enumerated over **all** rows rather than the free ones: a
-    scope whose every row a guard holds is still a scope, and leaving it out
-    would hide exactly the protection counts the preview exists to report.
+    Ordered by the age of a scope's oldest row rather than by the scope column
+    or by arrival: a bounded look takes back what has waited longest, and a
+    scope id says nothing about age. The order is still one the workers share —
+    the scope column breaks a tie between two scopes of the same age, so a
+    second worker meets the page the first is locking instead of choosing a
+    different one and both deleting into each other's work. Enumerated over
+    **all** rows rather than the free ones: a scope whose every row a guard
+    holds is still a scope, and leaving it out would hide exactly the protection
+    counts the preview exists to report. One aggregate answers the page; the
+    grouping is over scopes, never over rows.
     """
     if scope_field is None:
         return [None], 1
     total = (queryset.values_list(scope_field, flat=True)
              .distinct().count())
-    page = list(queryset.order_by(scope_field)
-                .values_list(scope_field, flat=True).distinct()
-                [offset:offset + page_size])
+    # the default ordering of the model would join into the grouping, so it is
+    # dropped before the aggregation; the grouping already answers one row per
+    # scope, which is why no distinct is needed on top of it
+    grouped = (queryset.order_by().values(scope_field)
+               .annotate(oldest=Min(time_field)))
+    page = [row[scope_field] for row in
+            grouped.order_by("oldest", scope_field)
+            [offset:offset + page_size]]
     return page, total
 
 

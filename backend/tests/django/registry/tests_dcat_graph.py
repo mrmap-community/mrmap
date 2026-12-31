@@ -24,6 +24,7 @@ GeoDCAT-AP 3.1.0 encodings, the selection policy of #1897):
 """
 from datetime import datetime, timezone
 import re
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.gis.geos import GEOSGeometry, MultiPolygon, Polygon
@@ -574,19 +575,43 @@ class GeometryTests(GraphFixtures, TestCase):
     def test_geometry_without_srid_is_unknown_not_guessed(self):
         # the persisted extent is Web Mercator by contract; a geometry
         # without an srid cannot be transformed and must stay unknown.
-        # The extent is set on the loaded instance: a persisted one would
-        # come back from the column with its srid, which is not what the
-        # builder is asked about here.
-        record = self.dcat_record()
-        record.bounding_geometry = GEOSGeometry(
+        # The guard is asked about directly: an instance of the model hands
+        # out its extent with the srid of the field, so it never answers the
+        # question the builder is asked here. srid 0 is the "no CRS at all"
+        # of a geometry: GDAL would assume lon/lat on the transform, the
+        # guess the profile forbids as much as a world bbox.
+        geometry = GEOSGeometry(
             "MULTIPOLYGON (((6 50, 7 50, 7 51, 6 51, 6 50)))")
+        geometry.srid = 0
+        self.assertFalse(geometry.srid)
+        self.assertIsNone(self.builder()._geometry_wkt(
+            SimpleNamespace(bounding_geometry=geometry)))
+        # the very same coordinates do answer with an extent once the CRS
+        # is known: the missing srid is the only reason for the unknown
+        self.assertIsNotNone(self.builder()._geometry_wkt(
+            SimpleNamespace(bounding_geometry=GEOSGeometry(
+                geometry.wkt, srid=4326))))
+
+        # the same answer for the record the catalogue is built from; the
+        # srid is stated after the assignment, because that is the moment a
+        # CRS arrives on the geometry of a model instance
+        record = self.dcat_record()
+        record.bounding_geometry = geometry
+        stored = record.bounding_geometry
+        stored.srid = 0
+        record.bounding_geometry = stored
+        self.assertFalse(record.bounding_geometry.srid)
         graph, diagnostics = build_catalog_graph([record], base_url=BASE)
         dataset = self.builder().dataset_uri(record)
         self.assertEqual(
             self.objects_of(graph, dataset, DCTERMS.spatial), set())
-        defects = [diagnostic.defect for diagnostic in diagnostics
+        defects = [diagnostic for diagnostic in diagnostics
                    if diagnostic.defect == DcatTermDiagnostic.UNKNOWN_EXTENT]
+        # exactly one report, naming this record and its dataset node
         self.assertEqual(len(defects), 1)
+        self.assertEqual(defects[0].record_id, str(record.pk))
+        self.assertEqual(defects[0].subject_iri, str(dataset))
+        self.assertEqual(defects[0].term, "dcat:spatial/resolvedAtLeastTo")
 
     def test_initially_empty_geometry_is_omitted_as_unknown(self):
         record = self.dcat_record()

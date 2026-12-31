@@ -204,7 +204,7 @@ class ReconcileUpdateCandidatesCommandTests(TestCase):
 
     def test_the_guards_hold_their_candidates_back_under_execute(self):
         # one service per guard, plus the clean debris of the crashed run
-        _, active_candidate, _ = self._debris(title='wms active')
+        active_service, active_candidate, _ = self._debris(title='wms active')
         WebMapService.objects.filter(
             pk=active_candidate.pk).update(is_active=True)
 
@@ -228,14 +228,14 @@ class ReconcileUpdateCandidatesCommandTests(TestCase):
             job=jobs[0], new_layer=self._layer(mapping_candidate, 'awaiting'),
             is_confirmed=False)
 
-        clean, clean_candidate, _ = self._debris(title='wms clean')
+        _, clean_candidate, _ = self._debris(title='wms clean')
 
         report = self._report('--execute')
 
         self.assertEqual(report['candidates_deleted'], 1)
         self.assertFalse(WebMapService.objects.filter(
             pk=clean_candidate.pk).exists())
-        for held in (active_candidate, review, running, mapping):
+        for held in (active_service, review, running, mapping):
             self.assertTrue(WebMapService.objects.filter(
                 update_candidate_of=held).exists(), held.title)
         protected = self._entry(
@@ -246,7 +246,6 @@ class ReconcileUpdateCandidatesCommandTests(TestCase):
         self.assertEqual(protected.get(CAND_REVIEW, 0), 3)
         self.assertEqual(protected.get(CAND_UNFINISHED, 0), 2)
         self.assertEqual(protected.get(UNCONFIRMED, 0), 3)
-        del clean
 
     # -- the media lifecycle of #1501
 

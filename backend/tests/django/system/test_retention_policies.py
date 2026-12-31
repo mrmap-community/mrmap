@@ -498,9 +498,12 @@ class UpdateJobPoliciesTests(SimpleTestCase):
                 self.assertEqual(get_policy(policy_id).bounds(),
                                  (180, 100, 5))
 
+    @override_settings(RETENTION_CLEANUP_ENABLED=True)
     def test_they_ship_disabled_and_ungated(self):
         # unlike the security trio these answer no open decision of #1497 —
-        # the operator may opt them in, but only after the preview
+        # the operator may opt them in, but only after the preview. The
+        # deployment switch is on here so the answer is the policy's own:
+        # skip_reason() names the global switch first (#1499)
         for policy_id in self.UPDATE_JOB_IDS:
             with self.subTest(policy=policy_id):
                 entry = get_policy(policy_id)

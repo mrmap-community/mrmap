@@ -154,9 +154,13 @@ class TestForRetention(SelectionBaseMixin, TestCase):
         review state of the jobs mappings).
         """
         wms = self._service(WebMapService, 'wms review')
+        # four reported runs: the review guard and the newest-outcome guard
+        # each hold one row back, so two unprotected rows are left for the
+        # cap of one to prune
         jobs = self._jobs(
             WebMapServiceUpdateJob, wms,
-            [(UPDATED, OLD), (REVIEW_REQUIRED, OLD), (UPDATED, OLD)])
+            [(UPDATED, OLD), (REVIEW_REQUIRED, OLD), (UPDATED, OLD),
+             (UPDATED, OLD)])
 
         result = WebMapServiceUpdateJob.for_retention(
             cutoff=CUTOFF, cap=1, floor=1)
@@ -181,7 +185,9 @@ class TestForRetention(SelectionBaseMixin, TestCase):
             cutoff=CUTOFF, cap=1, floor=1)
 
         self.assertEqual(list(result.eligible), [])
-        self.assertEqual(result.protected.get(UNFINISHED, 0), 1)
+        # the guard holds the whole aggregate back, so both of the service's
+        # completed rows are counted under it
+        self.assertEqual(result.protected.get(UNFINISHED, 0), 2)
         self.assertEqual(result.protected.get(NEWEST, 0), 1)
 
     def test_newest_outcome_guard(self):
@@ -237,7 +243,8 @@ class TestForRetention(SelectionBaseMixin, TestCase):
         result = WebMapServiceUpdateJob.for_retention(cutoff=CUTOFF)
 
         self.assertEqual(list(result.eligible), [])
-        self.assertEqual(result.protected.get(UNFINISHED, 0), 1)
+        # both completed rows of the busy service are held back by the guard
+        self.assertEqual(result.protected.get(UNFINISHED, 0), 2)
         self.assertEqual(result.protected.get(NEWEST, 0), 1)
 
     def test_newest_outcome_of_service_is_held_back(self):
@@ -387,12 +394,15 @@ class TestForRetention(SelectionBaseMixin, TestCase):
         selection must not hand out young rows just because the cap allows.
         """
         wms = self._service(WebMapService, 'wms aged')
+        # the younger pair sits just below the cutoff, so it is scanned but
+        # spared: the newest of them is held by the newest-outcome guard and
+        # the age bound decides what the remaining prefix may take
         jobs = self._jobs(
             WebMapServiceUpdateJob, wms,
             [(UPDATED, CUTOFF - timedelta(days=90)),
              (UPDATED, CUTOFF - timedelta(days=90)),
-             (UPDATED, NOW - timedelta(days=1)),
-             (UPDATED, NOW - timedelta(days=1))])
+             (UPDATED, CUTOFF - timedelta(hours=1)),
+             (UPDATED, CUTOFF - timedelta(hours=1))])
 
         # the age bound is stricter than the cap: nothing may go
         result = WebMapServiceUpdateJob.for_retention(

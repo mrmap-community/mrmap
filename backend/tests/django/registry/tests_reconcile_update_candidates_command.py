@@ -116,6 +116,10 @@ class ReconcileUpdateCandidatesCommandTests(TestCase):
         return service, candidate, jobs
 
     def _report(self, *args):
+        # one report per call: a second _report() in the same test would else
+        # read its JSON concatenated to the first one's
+        self.out.seek(0)
+        self.out.truncate()
         call_command('reconcile_update_candidates', '--json', *args,
                      stdout=self.out)
         return json.loads(self.out.getvalue())

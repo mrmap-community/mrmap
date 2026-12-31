@@ -557,7 +557,12 @@ class UpdateJobFireWiringTests(TestCase):
         from system.retention_cleanup import run_policy
         from system.retention_selection import RetentionSelection
 
+        # autospec, not a bare mock: run_policy validates the policy first and
+        # _check_schema inspects the signature of the selector — a mock
+        # without the real signature would report a broken contract rather
+        # than the wiring this test is about
         with mock.patch.object(WebMapServiceUpdateJob, "for_retention",
+                               autospec=True,
                                return_value=RetentionSelection()) as chosen:
             summary = run_policy(get_policy("wms_update_jobs"))
 

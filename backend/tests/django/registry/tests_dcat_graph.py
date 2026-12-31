@@ -575,11 +575,17 @@ class GeometryTests(GraphFixtures, TestCase):
     def test_geometry_without_srid_is_unknown_not_guessed(self):
         # the persisted extent is Web Mercator by contract; a geometry
         # without an srid cannot be transformed and must stay unknown.
-        # The guard is asked about directly: an instance of the model hands
-        # out its extent with the srid of the field, so it never answers the
-        # question the builder is asked here. srid 0 is the "no CRS at all"
-        # of a geometry: GDAL would assume lon/lat on the transform, the
-        # guess the profile forbids as much as a world bbox.
+        # srid 0 is the "no CRS at all" of a geometry: GDAL would assume
+        # lon/lat on the transform, the guess the profile forbids as much
+        # as a world bbox.
+        #
+        # The guard is asked about at the seam which owns the decision. It
+        # cannot be asked of a model instance: bounding_geometry is a
+        # MultiPolygonField which declares no srid, so Django's field
+        # default of 4326 arrives on every geometry handed to the instance
+        # (witness below). Only an in-memory geometry can be without a CRS
+        # at all, which is also the only shape the exporter meets besides a
+        # persisted one.
         geometry = GEOSGeometry(
             "MULTIPOLYGON (((6 50, 7 50, 7 51, 6 51, 6 50)))")
         geometry.srid = 0
@@ -592,17 +598,24 @@ class GeometryTests(GraphFixtures, TestCase):
             SimpleNamespace(bounding_geometry=GEOSGeometry(
                 geometry.wkt, srid=4326))))
 
-        # the same answer for the record the catalogue is built from; the
-        # srid is stated after the assignment, because that is the moment a
-        # CRS arrives on the geometry of a model instance
+        # the witness for why the model cannot be asked: the srid the field
+        # declares wins over the one the geometry carries, so an instance
+        # always reports a CRS and never answers "unknown"
         record = self.dcat_record()
-        record.bounding_geometry = geometry
-        stored = record.bounding_geometry
-        stored.srid = 0
-        record.bounding_geometry = stored
-        self.assertFalse(record.bounding_geometry.srid)
-        graph, diagnostics = build_catalog_graph([record], base_url=BASE)
-        dataset = self.builder().dataset_uri(record)
+        record.bounding_geometry = GEOSGeometry(geometry.wkt, srid=0)
+        self.assertEqual(record.bounding_geometry.srid, 4326)
+
+        # the same answer for the record the catalogue is built from, taken
+        # from the term's own builder: no spatial node, one diagnostic which
+        # names this record and the dataset node it belongs to
+        builder = self.builder()
+        dataset = builder.dataset_uri(record)
+        graph = Graph()
+        diagnostics = []
+        builder._spatial(
+            graph,
+            SimpleNamespace(pk=str(record.pk), bounding_geometry=geometry),
+            dataset, diagnostics)
         self.assertEqual(
             self.objects_of(graph, dataset, DCTERMS.spatial), set())
         defects = [diagnostic for diagnostic in diagnostics

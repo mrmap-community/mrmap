@@ -694,6 +694,22 @@ def otel_passthrough_names(text):
                           re.MULTILINE))
 
 
+def starts_pinned_image(compose_text, name, pinned):
+    """Whether the deployment pulls the pin, or builds its wrapper of it.
+
+    A derivative of the monitoring convention (code-quality.rst, #2355 for
+    victoria-metrics) replaces ``image: <pinned>`` with the first-party tag
+    ``mrmap-<name>:<pinned version>-w<N>`` and a matching
+    "# Derivative of <pinned>" comment; the build is the pin plus apk
+    upgrades, so the live run still starts the store #1778 pins.
+    """
+    if f"image: {pinned}" in compose_text:
+        return True
+    version = pinned.rsplit(":", 1)[1]
+    return (f"image: mrmap-{name}:{version}-w" in compose_text
+            and f"Derivative of {pinned}:" in compose_text)
+
+
 def backend_block_has_ports(text):
     """Whether the ``backend:`` service block of the compose text declares ports.
 
@@ -763,8 +779,8 @@ def offline_checks():
     # 4. the stores the live run starts are the #1778 pins
     for name, contract in stores.STORES.items():
         check(f"the live run starts {name} at the image #1778 pins "
-              f"({contract['image']})",
-              f"image: {contract['image']}" in compose_text)
+              f"({contract['image']}) or its patched derivative build",
+              starts_pinned_image(compose_text, name, contract["image"]))
 
     # 5. the sink compiles and the override stays inside the check's own scope
     try:

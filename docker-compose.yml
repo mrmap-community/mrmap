@@ -703,7 +703,17 @@ services:
   # left on its volume VictoriaMetrics stops merging parts rather than filling
   # the host's disk.
   victoria-metrics:
-    image: victoriametrics/victoria-metrics:v1.158.0
+    # Derivative of victoriametrics/victoria-metrics:v1.158.0:
+    # docker/victoria-metrics/Dockerfile apk-upgrades the busybox family
+    # (busybox, busybox-binsh, ssl_client) of the pinned Alpine base, whose
+    # build carries one open CVE per package while Alpine already ships the
+    # fixes (#2260, #2261, #2262, consolidated in #2355). Like grafana this
+    # is "build from a checkout"; the deployment builds it, and the daily
+    # monitoring scans the same build as its develop-wrapper-victoria-metrics
+    # target.
+    build:
+      context: ./docker/victoria-metrics
+    image: mrmap-victoria-metrics:v1.158.0-w1
     restart: unless-stopped
     hostname: "victoria-metrics"
     command:

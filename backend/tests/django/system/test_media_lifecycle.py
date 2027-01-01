@@ -1269,6 +1269,12 @@ class CommandTests(StorageTestCase):
                     xml_backup_file__in=replayed).delete()
             historical.objects.filter(
                 **{pk_attr: MRMAP_CSW_PK}).delete()
+        # the shard's migration classes can leave such owner-less history
+        # rows on any inventoried storage model, not only the catalogue;
+        # sweep them the same way the discovery tests' setUp does, so the
+        # registered tally is this test's orphan only
+        _drop_seeded_orphan_residue()
+
         PendingMediaDeletion.objects.all().delete()
 
     def test_default_preview_is_read_only(self):

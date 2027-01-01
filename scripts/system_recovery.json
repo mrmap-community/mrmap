@@ -42,6 +42,7 @@
       "role": "wrapper: profiles, scheduling, hooks, lock handling, retention",
       "upstream": "https://github.com/creativeprojects/resticprofile",
       "pinned_version": "0.34.0",
+      "pinned_image": "creativeprojects/resticprofile:0.34.0@sha256:f5495831c9ebed368c4241a58752475a90cbbabd1db6c81931933881e6d231d6",
       "packaging": "pinned release binary (minimal packaging; verification of its SHA256 against the upstream checksums file is host preparation of the backup actor, the runner records the version it actually ran)",
       "schedule_support": "schedule section per profile (time, permission); the PoC runs on demand with `resticprofile run mrmap-cold` and validates the schedule shape with `resticprofile check <profile>`",
       "lock_semantics": "restic itself refuses to run against a locked repository; the PoC never auto-unlocks: a locked repository makes the run red and the operator resolves it through the documented `restic unlock` path (a stale lock surviving a cold run is an operational signal, not something the harness hides)",
@@ -85,8 +86,8 @@
       }
     ],
     "non_production_variants_excluded": {
-      "files": ["docker-compose.dev.yml", "docker-compose.vscode.yml", "docker-compose.test-low-memory.yml", "docker-compose.prebuilt-frontend.yml"],
-      "reason": "development and CI overlays bind-mount the checkout and hold no durable state; their volumes are job-local and disposable by the Docker ownership rules of AGENTS.md"
+      "files": ["docker-compose.dev.yml", "docker-compose.vscode.yml", "docker-compose.test-low-memory.yml", "docker-compose.prebuilt-frontend.yml", "docker-compose.backup.yml"],
+      "reason": "development and CI overlays bind-mount the checkout and hold no durable state; their volumes are job-local and disposable by the Docker ownership rules of AGENTS.md. docker-compose.backup.yml (#1747) is excluded on a different ground: it is not a deployment shape but an opt-in add-on the profiles gate - it defines no application service, mounts every stack volume read-only and holds no state of its own (the repository lives outside the project, on operator storage) - so no production variant is defined by it, and scripts/backup_service_smoke.py is what validates it"
     },
     "source_image_digests": "run_poc.sh records `docker image inspect --format '{{.Id}} {{.RepoDigests}}'` for every image used; tags alone are never evidence",
     "postgres_version": "the stack's PostGIS major is pinned in docker-compose.yml (image postgis/postgis); a restore replays into the same pinned image - cross-major restore is out of scope and belongs to the upgrade runbook"
@@ -114,7 +115,7 @@
     {
       "id": "db-data-19",
       "kind": "named-volume",
-      "owner": "postgresql (mrmap-postgis:19-3.7-w2), mounted at /var/lib/postgresql",
+      "owner": "postgresql (mrmap-postgis:19-3.7-w3), mounted at /var/lib/postgresql",
       "decision": "include",
       "cold_backup": true,
       "note": "the whole PostgreSQL volume, PGDATA included, backed up only while the container is stopped; tablespaces are not configured by this stack (no TABLESPACE clause anywhere in the checkout) - a deployment that adds one extends the include set with its location and this row's cold rule applies unchanged"

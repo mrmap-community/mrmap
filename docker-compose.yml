@@ -70,12 +70,14 @@ services:
     # carries the bulk of this image's open findings (crypto/tls class,
     # CVSS 10.0), with a build on a fixed toolchain, and apk-upgrades
     # packages whose fixed build the alpine repository carries before the
-    # upstream image does (krb5-libs, #2037). Like backend and frontend this
-    # is "build from a checkout"; the deployment builds it, and the daily
-    # monitoring scans the same build as its develop-wrapper-postgis target.
+    # upstream image does (krb5-libs, #2037; busybox, busybox-binsh,
+    # libcrypto3, libexpat, libssl3, libxml2, libxslt, sqlite-libs and
+    # ssl_client, #2353). Like backend and frontend this is "build from a
+    # checkout"; the deployment builds it, and the daily monitoring scans
+    # the same build as its develop-wrapper-postgis target.
     build:
       context: ./docker/postgis
-    image: mrmap-postgis:19-3.7-w2
+    image: mrmap-postgis:19-3.7-w3
     # Every service in this file declares the same restart policy (#901): after
     # a host reboot the docker engine brings the whole stack back and the
     # backend's readiness wait plus the healthcheck-gated depends_on converge
@@ -703,7 +705,17 @@ services:
   # left on its volume VictoriaMetrics stops merging parts rather than filling
   # the host's disk.
   victoria-metrics:
-    image: victoriametrics/victoria-metrics:v1.158.0
+    # Derivative of victoriametrics/victoria-metrics:v1.158.0:
+    # docker/victoria-metrics/Dockerfile apk-upgrades the busybox family
+    # (busybox, busybox-binsh, ssl_client) of the pinned Alpine base, whose
+    # build carries one open CVE per package while Alpine already ships the
+    # fixes (#2260, #2261, #2262, consolidated in #2355). Like grafana this
+    # is "build from a checkout"; the deployment builds it, and the daily
+    # monitoring scans the same build as its develop-wrapper-victoria-metrics
+    # target.
+    build:
+      context: ./docker/victoria-metrics
+    image: mrmap-victoria-metrics:v1.158.0-w1
     restart: unless-stopped
     hostname: "victoria-metrics"
     command:

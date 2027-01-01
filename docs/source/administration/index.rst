@@ -38,6 +38,14 @@ reading can be taken to any host, including one the platform does not own. Its
 subject is what #1498 inventoried in :ref:`retention-storage-inventory` -
 which stored thing grows, who owns it and what bounds it today.
 
+The backup runbook is what an operator does with that knowledge once the
+durable volumes are known: it drives the optional, opt-in Restic/resticprofile
+add-on of #1747 - one Compose overlay and a pinned resticprofile container
+which reads the stack read-only and writes encrypted snapshots to storage the
+operator owns. Like the storage baseline page it ships as commands, and like
+the low-memory page its activation is an explicit opt-in: a deployment which
+never names the ``backup`` profile keeps exactly the stack it had.
+
 .. toctree::
    :maxdepth: 2
 
@@ -49,3 +57,4 @@ which stored thing grows, who owns it and what bounds it today.
    fetch-host-policy
    low-memory-operator-runbook
    storage-baseline-operator-runbook
+   backup-operator-runbook

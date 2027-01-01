@@ -1223,7 +1223,12 @@ class CommandTests(StorageTestCase):
     def _seeded_stranger_rows(self):
         """Drop the committed stranger of a re-run ``0002_data`` — see
         :func:`sweep_seeded_stranger_rows`, the one implementation shared
-        with the discovery tallies."""
+        with the discovery tallies.
+
+        The sweep is also what takes the owner-less audit rows a re-run
+        leaves on any inventoried storage model, so the registered tally of
+        a discovery test here is this test's orphan only.
+        """
         sweep_seeded_stranger_rows()
 
     def test_default_preview_is_read_only(self):

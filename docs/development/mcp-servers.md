@@ -13,9 +13,9 @@ Current policy: controller-managed coding workers use Grounded Docs for versione
 
 | Server | Version | Transport | Config scope | Purpose |
 |--------|---------|-----------|--------------|---------|
-| `playwright` | `@playwright/mcp@0.0.85` | stdio (npx) | global + repo base | Browser automation: UI smoke tests, console/network inspection |
+| `playwright` | `@playwright/mcp@0.0.88` | stdio (npx) | global + repo base | Browser automation: UI smoke tests, console/network inspection |
 | `grounded_docs` | Deployment-managed exact-version index | internal MCP | runner system policy / explicit local opt-in | Read-only framework and standards documentation; no arbitrary URL fetching |
-| `orm-lens` | `orm-lens[mcp]==1.18.0` | stdio (venv) | repo base + local venv | Static Django ORM analysis: models, relations, N+1, indexes — no DB, no Django boot |
+| `orm-lens` | `orm-lens[mcp]==1.19.0` | stdio (venv) | repo base + local venv | Static Django ORM analysis: models, relations, N+1, indexes — no DB, no Django boot |
 | `github` | official `github-mcp-server` `v2.2.0` (GHCR image) | stdio (Docker) | repo base (committed) | GitHub issues, PRs, commits, code search, releases; auth via the local `gh` CLI token |
 | `postgres` | `@yawlabs/postgres-mcp@0.13.13` | stdio (npx) | local override (DSN) | Dev-database schema inspection, read-only SQL, EXPLAIN, index/health checks |
 | `sonarqube` | SonarQube Cloud hosted service | remote HTTPS (user token header) | repo base (committed) + per-host token file | Quality gates, issues, rules and measures for MrMap (read-only) |
@@ -112,7 +112,7 @@ independent of the token's own permissions. US-region organizations need
 cd <checkout> && ./scripts/mcp-setup.sh
 ```
 
-It installs orm-lens (`orm-lens[mcp]==1.18.0` into `~/.venvs/orm-lens`),
+It installs orm-lens (`orm-lens[mcp]==1.19.0` into `~/.venvs/orm-lens`),
 checks node and the SonarQube token file (it never writes token material),
 ensures the read-only DB role, (re)starts the loopback forwarder for the
 slot's postgis container and merges the `postgres` entry into the local
@@ -143,13 +143,13 @@ image pulls on first use, the token comes from the gh keyring). ORM Lens require
 
 # 2. ORM Lens (isolated venv; static analyzer, does not touch the repo venv)
 python3 -m venv ~/.venvs/orm-lens
-~/.venvs/orm-lens/bin/pip install "orm-lens[mcp]==1.18.0"
+~/.venvs/orm-lens/bin/pip install "orm-lens[mcp]==1.19.0"
 
 # 3. Playwright MCP + Postgres MCP need no install: `npx -y <pkg>@<pinned>`
 #    fetches on first use. Node.js >= 18 required (nvm node 22.23.3 here).
 #    Playwright uses the cached Chromium in ~/.cache/ms-playwright
 #    (chromium-1254); refresh with:
-npx -y @playwright/mcp@0.0.85 --version   # probe only
+npx -y @playwright/mcp@0.0.88 --version   # probe only
 
 # 4. Dev PostgreSQL access (read-only role + loopback proxy)
 #    Read the slot by key name instead of sourcing it: .env is written for
@@ -351,7 +351,7 @@ and authenticated and prints a note if it is not.
   repository change.
 - **orm-lens** is static, read-only, sandboxable (`ORM_LENS_ALLOWED_ROOTS` is
   set to `/home/ota/git/mrmap`), zero runtime deps. Third-party single-
-  maintainer project (MIT, on the MCP registry) — pinned to 1.18.0.
+  maintainer project (MIT, on the MCP registry) — pinned to 1.19.0.
 - **github** runs the official server from GitHub's own GHCR org, image tag
   pinned (`v2.2.0`), not floating. No token ever touches a config file: the
   entry shells out to `gh auth token` at startup, so it inherits whatever

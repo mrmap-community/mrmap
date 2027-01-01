@@ -510,6 +510,32 @@ def datasource_fields(text):
 # --------------------------------------------------------- offline: the files
 
 
+def runs_pin_or_wrapper(name, service, pinned):
+    """Whether the service runs the ADR pin itself, or its wrapper build.
+
+    The derivative-image convention (code-quality.rst, set by postgis,
+    pgadmin, flower and grafana and taken up for victoria-metrics by #2355)
+    replaces the pull of a CVE-patched base with a first-party
+    ``image: mrmap-<service>:<pinned version>-w<N>`` plus a ``build:``
+    context holding the patching Dockerfile, and the daily monitoring scans
+    that build instead of the pin. Those bytes are the pin plus apk
+    upgrades, so the store still runs what ADR-0003 pins.
+    """
+    image = service.get("image")
+    if image == pinned:
+        return True, image
+    version = pinned.rsplit(":", 1)[1]
+    build = service.get("build")
+    context = build.get("context") if isinstance(build, dict) else build
+    wrapper_tag = rf"mrmap-{re.escape(name)}:{re.escape(version)}-w\d+"
+    runs_wrapper = (isinstance(image, str)
+                    and re.fullmatch(wrapper_tag, image) is not None
+                    and isinstance(context, str)
+                    and ".." not in context
+                    and context.rstrip("/").endswith(f"docker/{name}"))
+    return runs_wrapper, f"image {image!r}, build context {context!r}"
+
+
 def store_checks(config):
     print("\nthe two stores of #1778 in the committed deployment")
     services = config.get("services") or {}
@@ -517,8 +543,9 @@ def store_checks(config):
         service = services.get(name)
         if not check(f"{name} is defined in {BASE}", service is not None):
             continue
-        check(f"{name} runs the image ADR-0003 pins ({contract['image']})",
-              service.get("image") == contract["image"], service.get("image"))
+        ok, detail = runs_pin_or_wrapper(name, service, contract["image"])
+        check(f"{name} runs the image ADR-0003 pins ({contract['image']}) or "
+              f"its patched derivative build (#2355)", ok, detail)
         check(f"{name} publishes no host port - ingestion and query stay "
               f"network-internal and Grafana stays the only web entry point",
               not (service.get("ports") or []), service.get("ports"))

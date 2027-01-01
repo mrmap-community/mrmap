@@ -289,10 +289,18 @@ time, and the next triage run legitimately recreated them. Cleanup therefore run
 ``scripts/vuln_ledger_cleanup.py``, which encodes the evidence rules: the open-alert list is
 read twice and must agree; the newest successful monitoring run is cross-checked against its
 uploaded artifacts and any disagreement aborts the run; an issue may close as fixed only when
-its findings are absent from the artifacts of two consecutive successful runs, or as moved
-only when another ledger issue demonstrably tracks each still-open finding; everything
-undecidable is deferred to a human. The summary issue is never cleaned, and nothing mutates
-without ``--apply``. The monitoring prefixes every scan result's location with its category,
+its findings are absent from the artifacts of two consecutive successful runs, where the
+issue's own scan category must have produced an artifact in both runs (a C key names no
+category, so it is derived from the alerts still open on that image and any ambiguity defers),
+or as moved only when exactly one other ledger issue demonstrably tracks each still-open
+finding; everything undecidable is deferred to a human. The summary issue is never cleaned,
+and nothing mutates without ``--apply``. Consolidated umbrella issues close when their PR
+merges, but GitHub does not read closing keywords across issues, so the residual ledger
+children are reconciled with the ``--umbrella`` evidence file: it names the merged PR, the
+merge time and the verified children, only those children may close, their body rules must
+agree with the file, and both evidence runs must postdate the merge - a scan from before the
+merge cannot show the merge fixed anything. Repeat runs are a no-op because closed children
+are no longer owned. The monitoring prefixes every scan result's location with its category,
 which keeps each Code Scanning alert owned by exactly one scanned target (GitHub identifies
 alerts by tool, rule and location rather than by category, so without the prefix identical
 rules in different images shared one alert whose reported lane flipped with the scan order).
@@ -338,8 +346,14 @@ repository while the upstream image still ships the vulnerable one. The
 krb5-libs patch of issue #2037 (17 HIGH findings on ``1.22.2-r1``) is that
 case - ``RUN apk upgrade --no-cache krb5-libs`` takes the repository build
 under a ``vuln-expires`` marker, dropped once upstream ships an image with
-the fixed package. ``scripts/test_postgis_wrapper.py`` pins the contract
-between the Compose service and these patches offline.
+the fixed package. The consolidated patch of issue #2353 (merging #2039,
+#2041, #2042, #2043, #2255, #2256, #2257, #2258 and #2259 - 31 CVEs) applies
+the same recipe to ``busybox``, ``busybox-binsh``, ``libcrypto3``,
+``libexpat``, ``libssl3``, ``libxml2``, ``libxslt``, ``sqlite-libs`` and
+``ssl_client`` in one apk transaction, because ``busybox-binsh`` and
+``ssl_client`` pin ``busybox`` at its exact version and ``libcrypto3`` and
+``libssl3`` are one openssl build. ``scripts/test_postgis_wrapper.py`` pins
+the contract between the Compose service and these patches offline.
 
 ``docker/pgadmin/Dockerfile`` is the second derivative: it rebuilds the
 ``krb5-libs`` apk package of ``dpage/pgadmin4:9.20``, whose 1.22.2-r1 carries
@@ -434,6 +448,19 @@ of the named set is again the smallest fix and the ``vuln-expires`` marker
 retires the wrapper once upstream ships the fixed image.
 ``scripts/test_haproxy_wrapper.py`` pins the contract between the Compose
 service and these patches offline.
+
+``docker/victoria-metrics/Dockerfile`` is the sixth derivative: it apk-upgrades
+the busybox family - ``busybox``, ``busybox-binsh`` and ``ssl_client``, the two
+children pinning busybox at its exact version so all three move together - of
+``victoriametrics/victoria-metrics:v1.158.0``, on which the monitoring reported
+one open CVE per package (#2260, #2261, #2262, consolidated into the one
+wrapper change #2355) while Alpine ships the fixes and no newer release exists
+to move to. Unlike the flower and grafana wrappers this one carries no ``USER``
+instruction: the upstream release Dockerfile ships none, so the image runs as
+root and changing the runtime user would reach past the patched packages. The
+``vuln-expires`` marker retires the wrapper once upstream ships the fixed
+image, and ``scripts/test_victoria_metrics_wrapper.py`` pins the Compose
+service, the lockstep tag pair and the patch set offline.
 
 Renovate maintains only the base side of a derivative: its dockerfile manager
 bumps the Dockerfile ``FROM``, while the Compose ``image:

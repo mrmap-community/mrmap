@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline checks for the PostGIS derivative image (issues #1692, #2037).
+"""Offline checks for the PostGIS derivative image (issues #1692, #2037, #2353).
 
 Run from the repository root: `python3 scripts/test_postgis_wrapper.py`.
 Needs no docker and no network: the checks are over the committed Compose
@@ -15,7 +15,7 @@ base must stay in lockstep with the Compose image tag, and every patched
 package must be apk-upgraded under a ``vuln-expires`` marker so the patch
 retires when upstream ships the fixed package - the recipe
 ``scripts/vuln_triage.py`` generates for a class-C finding, of which
-krb5-libs (#2037) is today's instance.
+krb5-libs (#2037) and the nine-package set of #2353 are today's instances.
 
 Exit 0 when every check passed, 1 otherwise.
 """
@@ -87,9 +87,39 @@ def main():
     check("the krb5-libs patch states the fixed version it takes",
           "1.22.4-r0" in dockerfile)
 
+    # #2353 (merging #2039, #2041, #2042, #2043, #2255, #2256, #2257,
+    # #2258, #2259): nine base packages with open CVE findings whose fixed
+    # builds the alpine repository already carries. They must move in ONE
+    # apk transaction: busybox-binsh and ssl_client depend on busybox at its
+    # exact version, and libcrypto3 and libssl3 are one openssl build, so a
+    # subset upgrade leaves a version-pinned dependency tree behind - the
+    # same coupling docker/flower/Dockerfile documents for its set.
+    lines = dockerfile.splitlines()
+    transactions = [
+        {pkg for pkg in line.split()[3:] if not pkg.startswith("-")}
+        for line in lines
+        if re.match(r"^RUN\s+apk\s+upgrade\s+--no-cache\s", line)
+    ]
+    patched_2353 = {"busybox", "busybox-binsh", "libcrypto3", "libexpat",
+                    "libssl3", "libxml2", "libxslt", "sqlite-libs",
+                    "ssl_client"}
+    check("the nine patched packages of #2353 are apk-upgraded in one "
+          "transaction",
+          any(patched_2353 <= packages for packages in transactions),
+          f"apk upgrade transactions: {sorted(map(sorted, transactions))}")
+    busybox_set = next((packages for packages in transactions
+                        if "busybox" in packages), set())
+    check("busybox moves together with its exact-version dependents",
+          {"busybox-binsh", "ssl_client"} <= busybox_set,
+          f"transaction carrying busybox: {sorted(busybox_set)}")
+    openssl_set = next((packages for packages in transactions
+                        if "libcrypto3" in packages), set())
+    check("libcrypto3 moves together with libssl3",
+          "libssl3" in openssl_set,
+          f"transaction carrying libcrypto3: {sorted(openssl_set)}")
+
     # The retire-every-patch rule: without a vuln-expires marker a patched
     # package is a permanent fork of the base with no way back.
-    lines = dockerfile.splitlines()
     for index in apk_upgrade_lines(dockerfile):
         window = "\n".join(lines[max(0, index - 12):index + 2])
         check(f"apk upgrade at line {index + 1} carries a vuln-expires marker",

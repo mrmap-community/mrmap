@@ -1,5 +1,8 @@
 node_modules/
 .output/
+# the staging directory of the #1602 documentation camera: outside outputDir on
+# purpose, so a normal run's wipe does not touch pictures awaiting review
+.output-docs/
 # the outputDir of the discovery config of #1691: it never executes a test, but
 # Playwright owns the directory it is given
 .output-discovery/

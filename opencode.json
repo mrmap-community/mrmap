@@ -13,14 +13,14 @@
           "-lc",
           "exec \"$HOME/.venvs/orm-lens/bin/orm-lens-mcp\""
         ],
-        "$comment": "Static ORM analysis (pip: orm-lens[mcp]==1.18.0 into ~/.venvs/orm-lens, see scripts/mcp-setup.sh). Resolves the Django project from the session cwd, so worktrees analyze their own tree."
+        "$comment": "Static ORM analysis (pip: orm-lens[mcp]==1.19.0 into ~/.venvs/orm-lens, see scripts/mcp-setup.sh). Resolves the Django project from the session cwd, so worktrees analyze their own tree."
       },
       "playwright": {
         "type": "local",
         "command": [
           "npx",
           "-y",
-          "@playwright/mcp@0.0.85",
+          "@playwright/mcp@0.0.88",
           "--headless",
           "--isolated",
           "--caps=network",

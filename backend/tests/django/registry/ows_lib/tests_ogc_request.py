@@ -76,6 +76,19 @@ class KVPGetFeatureRequestTest(SimpleTestCase):
         self.assertEqual(
             "EPSG:25832", self.queries(ogc_request)[0].get("srsName"))
 
+    def test_the_output_format_is_collected_under_the_uppercase_parameter_name(self):
+        # the consumers of the collected parameters index them by the name the
+        # OGC KVP binding spells: registry/helper/preview.py reads
+        # ogc_query_params["OUTPUTFORMAT"] directly, so a whitelist answering the
+        # parameter under another name turns that index into a KeyError whatever
+        # spelling the client used
+        for spelled in ("OUTPUTFORMAT", "outputFormat"):
+            with self.subTest(spelled=spelled):
+                ogc_request = self.kv_get(**{spelled: "application/json"})
+                self.assertEqual(
+                    "application/json",
+                    ogc_request.ogc_query_params["OUTPUTFORMAT"])
+
     def test_MAXFEATURES_becomes_the_count_of_the_document(self):
         # WFS 2.0 spells the limit of answered features "count"; the 1.x
         # spelling of a client is translated, not answered as an attribute the

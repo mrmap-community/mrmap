@@ -244,9 +244,17 @@ route nor a selector.
        ``When I open the record {string} of {word}``;
        ``When I open the record I created of {word}``;
        ``When I open the path {string}``;
-       ``When I search for {string}``
+       ``When I search for {string}``;
+       ``When I clear the search field``;
+       ``When I open the deep link {string}``;
+       ``When I open the filter options``;
+       ``When I toggle the map view of the list``;
+       ``When I zoom the map {word} {int} time(s)``;
+       ``When I search this area``
      - ``When I open the record "{seed.wms.title}" of wms`` and
-       ``When I open the record I created of keyword``
+       ``When I open the record I created of keyword``; the deep-link,
+       filter-options and map steps are #1695's migration of the plain
+       specs, whose routes live in ``DEEP_LINKS`` of ``support/paths.ts``
    * - When-form
      - ``When I open the create form of {word}``;
        ``When I fill the form field {string} with {string}``;
@@ -258,6 +266,9 @@ route nor a selector.
      - ``When I create a record of keyword with values:`` and
        ``When I submit the create form of keyword`` of
        ``record-crud.feature``
+   * - When-async
+     - ``When I queue the {word} job for the record named {string}``
+     - ``When I queue the update job for the record named "{seed.wms.title}"``
    * - Then-outcome
      - ``Then I should see {string}``;
        ``Then the list answers with rows``;
@@ -270,15 +281,25 @@ route nor a selector.
        ``Then the notification confirms the record was {word}``;
        ``Then the create form of {word} marks the field {string} invalid``;
        ``Then the record still exists``;
-       ``Then the record is gone``
+       ``Then the record is gone``;
+       ``Then the document is answered at the edge with {int}``;
+       ``Then the map is rendered``;
+       ``Then the map reports the datasets on the page``;
+       ``Then no invalid GeoJSON was reported``;
+       ``Then the list orders {string} before {string}``
      - ``Then the list shows the record named "{seed.dataset.title}"``
-       and ``Then the notification confirms the record was created``
+       and ``Then the notification confirms the record was created``;
+       the edge-status and map steps are #1695's, read from the boot
+       status and the GeoJSON watch of the world
    * - Then-async
      - ``Then every API call of the scenario is answered below 400``;
        ``Then a {word} request matching {string} is answered below 400``;
-       ``Then the {word} background process reaches {word}``
-     - ``Then every API call of the scenario is answered below 400`` -
-       the background-process step is #1693's
+       ``Then a {word} request matching {string} is answered with {int}``;
+       ``Then the {word} background process reaches {state}``
+     - ``Then every API call of the scenario is answered below 400``;
+       the wait and the answer check are written by
+       ``async-processing.feature`` (#1693), where ``{state}`` is the
+       observable vocabulary of ``notify/enums.py``
    * - Then-never
      - ``Then I should not see {string}``;
        ``Then the {string} action of the record {string} of {word} is missing``;

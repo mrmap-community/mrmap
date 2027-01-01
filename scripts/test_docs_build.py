@@ -42,6 +42,7 @@ Exit 0 when every check passes, 1 with the failed ones listed.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import posixpath
 import re
@@ -60,6 +61,7 @@ DOCKERFILE = ROOT / "docker" / "docs" / "Dockerfile"
 READTHEDOCS = ROOT / ".readthedocs.yaml"
 WORKFLOW = ROOT / ".github" / "workflows" / "docs.yml"
 GENERATOR = ROOT / "scripts" / "gen_docs_design.py"
+TUTORIALS_SCRIPT = ROOT / "scripts" / "docs_tutorials.py"
 GENERATED = ("design", "release_notes")
 SKIP_DIRS = {"_ext", "_static", "_templates", "locale", "build", "_build"}
 
@@ -223,6 +225,25 @@ def test_generated_pages_match_the_generator() -> None:
         | {str(key) for key in produced if produced[key] != committed.get(key)})
     check("the generated pages are what scripts/gen_docs_design.py writes",
           produced == committed, ", ".join(difference))
+
+
+# ---------------------------------------------------------------- tutorials ---
+def test_tutorials_still_agree_with_the_harness() -> None:
+    """The generated tutorial page matches the scenarios, steps and pictures (#1602).
+
+    The walkthroughs quote the acceptance harness verbatim, so the harness is
+    their source of truth: a reworded step, a route that left ``support/paths.ts``,
+    a picture without its manifest entry or a manifest that left the page all
+    build successfully and publish a page that quietly stopped describing the
+    product. The checks are the harness's own files read offline — no node, no
+    stack, milliseconds.
+    """
+    spec = importlib.util.spec_from_file_location("docs_tutorials", TUTORIALS_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    problems = module.check()
+    check("the tutorial page agrees with the features, the step library and the pictures",
+          not problems, "; ".join(problems))
 
 
 # ----------------------------------------------------------------- coverage ---
@@ -964,6 +985,33 @@ def workflow_jobs(text: str) -> list[str]:
     return re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", body[1], re.MULTILINE)
 
 
+def test_the_decision_record_of_the_benchmark_says_the_same_as_the_policy():
+    """The benchmark docs are claims, the machine files are the truth.
+
+    ``docs/cswfacade-benchmark-decision.md`` advertises a gate whose verdict
+    is enforced and a tooling which is merged; both are derived from the
+    policy and from the CI of the repository. If either moves, the prose has
+    to move with it — a decision record which promises an unenforced gate is
+    how a benchmark becomes theatre (#1906).
+    """
+    decision = read(ROOT / "docs" / "cswfacade-benchmark-decision.md")
+    policy = json.loads(read(ROOT / "scripts" / "csw_bench_policy.json"))
+    enforced = bool(policy.get("reviewed")) and bool(policy.get("block"))
+    check("the decision record's status matches the enforcement of the "
+          "policy it names",
+          ("ready for maintainer decision" in decision) is not enforced,
+          {"reviewed": policy.get("reviewed"),
+           "block": policy.get("block")})
+    ci_sources = "\n".join(read(w)
+                            for w in sorted((ROOT / ".github" / "workflows")
+                                            .glob("*.yml")))
+    tooling_merged = "csw_bench" in ci_sources
+    check("the decision record claims the tooling is merged only once CI "
+          "runs it",
+          ("is merged" in decision) is tooling_merged,
+          {"tooling_merged": tooling_merged})
+
+
 def test_requirements_are_pinned_and_isolated() -> None:
     requirements = read(REQUIREMENTS)
     lines = [line.strip() for line in requirements.splitlines()
@@ -1436,6 +1484,7 @@ def _test_provenance_names_the_requested_revision() -> None:
 
 def main() -> int:
     test_generated_pages_match_the_generator()
+    test_tutorials_still_agree_with_the_harness()
     test_every_authored_note_is_rendered_exactly_once()
     test_every_document_is_reachable_from_the_root()
     test_no_directive_is_written_in_the_wrong_dialect()
@@ -1452,6 +1501,7 @@ def main() -> int:
     test_developer_reference_pages_tie_to_the_code()
     test_the_generated_openapi_reference_is_optional_and_honest()
     test_hosting_is_managed_and_the_force_push_publisher_stays_gone()
+    test_the_decision_record_of_the_benchmark_says_the_same_as_the_policy()
     test_requirements_are_pinned_and_isolated()
     test_the_strict_build_is_the_gate()
     test_code_fence_languages_have_a_lexer()

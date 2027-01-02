@@ -36,11 +36,11 @@ from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError, connection
 from django.test import (
-    CaptureQueriesContext,
     SimpleTestCase,
     TestCase,
     override_settings,
 )
+from django.test.utils import CaptureQueriesContext
 from django.urls import resolve
 from rest_framework.test import APIRequestFactory
 

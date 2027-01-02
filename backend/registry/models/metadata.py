@@ -1578,18 +1578,17 @@ class MetadataRecord(MetadataTermsOfUse, AbstractMetadata):
     )
 
     # the keywords of the record as one denormalized array, kept in sync by the
-    # database (see registry/migrations/0021_metadatarecords_keywords_list.py).
+    # database (the rules are the triggers of registry/triggers.py, arriving
+    # with the initial migration).
     # Aggregating the keywords relation is not expressible in a column expression,
     # so this array is what allows a searchable representation of a record to be a
     # column of the record itself instead of a projection which has to be rebuilt.
-    # A write which brings a different array is answered by the relation instead
-    # (registry/migrations/0024_keep_the_keywords_list_of_a_record_on_every_write.py).
+    # A write which brings a different array is answered by the relation instead.
     # The element follows the column of the keyword it copies: an array of a fixed
     # width would answer another text than the relation of the very same record and
     # would refuse the long keyword on the write of the record row, which is where
-    # #894 would have landed otherwise. Widening it is what asks the generated
-    # vector below to be rebuilt by the migration which changes this
-    # (registry/migrations/0028_a_keyword_is_as_long_as_its_catalogue_says.py).
+    # #894 would have landed otherwise. Widening it asks the generated
+    # vector below to be rebuilt by the migration which changes this.
     keywords_list = ArrayField(
         base_field=models.TextField(),
         default=list,

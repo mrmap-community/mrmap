@@ -307,23 +307,30 @@ def base_files(version):
         "backend/MrMap/settings.py": "INSTALLED_APPS = ['registry', 'notify']\n",
         "app.txt": f"state of {version}\n",
     }
-    # the migration graph of the walk carries every node the committed #1180
-    # constraints protect, under exactly those names, with the marker node among
-    # them: the upgrade gate then has the same boundaries to find as in mrmap.
-    chain = ["0001_initial",
-             "0002_alter_backgroundprocess_date_created_and_more",
-             "0003_backgroundprocess_status",
-             "0004_backgroundprocess_bgproc_date_created_idx",
-             "0005_alter_backgroundprocess_process_type",
-             "0006_remove_backgroundprocess_threads"]
-    mig = "backend/notify/migrations"
-    previous = None
-    for name in chain:
-        files[f"{mig}/{name}.py"] = migration_file(
-            [] if previous is None else [("notify", previous)], ADD_FIELD)
-        previous = name
-    files["backend/registry/migrations/0001_initial.py"] = migration_file(
-        [], ADD_FIELD)
+    # the migration graph of the walk carries every node the committed
+    # upgrade-baseline constraints protect, under exactly those names, with the
+    # marker node among them: the upgrade gate then has the same boundaries to
+    # find as in mrmap. #1849 rebuilt the own chains of the four apps, so the
+    # protected set is the rebuilt chain (accounts 0001..0003, notify 0001..0002,
+    # registry 0001..0004, system 0001) - one leaf per app.
+    protected = {
+        "accounts": ["0001_initial",
+                     "0002_the_builtin_role_catalogue_is_seeded",
+                     "0003_the_anonymous_viewer_role_group_is_seeded"],
+        "notify": ["0001_initial",
+                   "0002_the_registry_owned_fields_arrive"],
+        "registry": ["0001_initial", "0002_data",
+                     "0003_history_records_know_their_own_diff_size",
+                     "0004_the_profile_of_metadata_is_data"],
+        "system": ["0001_initial"],
+    }
+    for app, chain in protected.items():
+        mig = f"backend/{app}/migrations"
+        previous = None
+        for name in chain:
+            files[f"{mig}/{name}.py"] = migration_file(
+                [] if previous is None else [(app, previous)], ADD_FIELD)
+            previous = name
     files["scripts/release_contract_baseline.json"] = (
         json.dumps(BASELINE_FIXTURE, indent=2) + "\n")
     # an empty ledger of its own: the reviewed one guards the migration graph of
@@ -348,7 +355,7 @@ def planned_release_files(version, notes=True):
             "### Features\n\n- a reviewed feature\n\n"
             "\n## [0.1.0] - 2023-03-23\n\n- the first shape of it all\n"),
         "backend/notify/migrations/0007_a_new_column.py": migration_file(
-            [("notify", "0006_remove_backgroundprocess_threads")], ADD_FIELD),
+            [("notify", "0002_the_registry_owned_fields_arrive")], ADD_FIELD),
         "app.txt": f"state of {version}\n",
     }
     return files
@@ -854,7 +861,7 @@ def phase_pre_release(w, lifecycle):
     # reviewed marker makes it green again.
     fake = "backend/notify/migrations/0008_a_hollow_node.py"
     w.write({fake: migration_file(
-        [("notify", "0006_remove_backgroundprocess_threads")], EMPTY_OPS)})
+        [("notify", "0002_the_registry_owned_fields_arrive")], EMPTY_OPS)})
     w.commit("feat: a hollow migration node")
     proc = w.gates("upgrade")
     expect(proc.returncode == 1, "pre-release",

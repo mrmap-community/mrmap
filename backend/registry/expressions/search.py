@@ -84,7 +84,7 @@ class KeywordsAsText(Func):
     ``array_to_tsvector`` is the only immutable way out of the array and it refuses an
     array holding an empty string or a null. That is the shape the database maintains
     for the keywords of a record: ``registry_keyword`` has not allowed a blank keyword
-    since ``0016_enforce_non_blank_keywords`` and the trigger which maintains the array
+    since its initial migration and the trigger which maintains the array
     excludes a blank keyword as well.
     """
 

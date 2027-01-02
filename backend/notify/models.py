@@ -988,6 +988,11 @@ class OperationalIncident(models.Model):
             models.Index(
                 fields=["dedup_key"],
                 name="opinc_dedup_idx"),
+            models.Index(
+                fields=["resolved_at"],
+                name="opinc_resolved_at_idx"),
+        ]
+        constraints = [
             # one active incident per problem, enforced by the database:
             # the history of a resolved key may keep its rows, but a
             # recurrence never finds an open slot twice. The partial unique
@@ -997,11 +1002,6 @@ class OperationalIncident(models.Model):
                 fields=["dedup_key"],
                 condition=Q(status=IncidentStatusEnum.ACTIVE.value),
                 name="opinc_active_dedup_uniq"),
-            models.Index(
-                fields=["resolved_at"],
-                name="opinc_resolved_at_idx"),
-        ]
-        constraints = [
             models.CheckConstraint(
                 condition=_at_most_one_resource_check(
                     INCIDENT_RESOURCE_FIELDS),

@@ -1,25 +1,29 @@
 {
-  "note": "The staged upgrade boundaries the release gates must keep (#1583, epic #1577; the procedure a human operator follows is docs/source/development/celery-result-backend.rst, section 'Removal of django-celery-results (#1180)').",
+  "note": "The staged upgrade boundaries the release gates must keep (#1583, epic #1577; the procedure a human operator follows is docs/source/development/celery-result-backend.rst, section 'Removal of django-celery-results (#1180)'). The own-history chains of accounts, notify, registry and system were rebuilt by #1849 on the maintainer review of PR #2386 (comment 6586413325): releases published before that rebuild have no supported upgrade path onto the new chain and are reinstall-only.",
   "upgrade_window": {
-    "policy": "single-hop upgrade from an explicitly supported AND tested released baseline; two MINOR releases of deprecation notice before a removal; the staged intermediate boundaries of #1180 honoured; no promise of a direct upgrade from an unverified historical checkout",
-    "recorded_by": "Q5 of #1578 - Accepted: A, qualified, on 2026-11-25 (#1578 comment 7171857760, recorded via scripts/decisions; policy text: docs/architecture/decisions/ADR-0002-semantic-versioning-and-release-baseline-policy.md, section 5)",
+    "policy": "single-hop upgrade from an explicitly supported AND tested released baseline; two MINOR releases of deprecation notice before a removal; the staged intermediate boundaries of #1180 honoured; an application's own migration history is rebuilt only below 1.0.0 or at a major version transition, and the reset boundary is a clean reinstall (ADR-0002 section 5, #1849); no promise of a direct upgrade from an unverified historical checkout",
+    "recorded_by": "Q5 of #1578 - Accepted: A, qualified, on 2026-11-25 (#1578 comment 7171857760, recorded via scripts/decisions; policy text: docs/architecture/decisions/ADR-0002-semantic-versioning-and-release-baseline-policy.md, section 5); re-recorded for the #1849 history rebuild on the maintainer review of PR #2386 (comment 6586413325)",
     "deprecation_notice": "two MINOR releases",
-    "supported_baselines": "named by 'oldest_supported_baseline' plus every release published after it; the list becomes a released set only when a tag exists (Q1 of #1578: first published tag v0.2.0)",
+    "supported_baselines": "named by 'oldest_supported_baseline' plus every release published after it; the releases published before the #1849 rebuild (v0.2.0, v0.4.0) are reinstall-only - their own migration chains no longer exist on disk",
     "verification": "the oldest supported baseline is actually upgraded from before the FIRST stable publication - #1800 owns that verification; a recorded answer is not a verification",
-    "measured": "0 tags and 0 releases exist (measured_by below), so today the supported set is empty by measurement rather than by omission: there is no baseline to claim yet, and nothing an operator could upgrade from"
+    "measured": "released baselines exist (scripts/release_contract_baseline.json names v0.4.0, published by #2333); below the first release published after the #1849 rebuild the only supported installation path is a fresh install"
   },
-  "oldest_supported_baseline": "the release carrying #1178 and #1179 - the intermediate release of #1180 answer 3",
-  "marker_migration": "notify/0006_remove_backgroundprocess_threads",
-  "marker_how_to_read": "a deployment is only allowed to upgrade to a #1180-or-later release when django_migrations records the marker; without it, stop at the intermediate release first - migrate alone will NOT warn (#1180)",
+  "oldest_supported_baseline": "the first release published after the #1849 history rebuild (the MINOR carrying the rebuilt chain); until that release exists, fresh installs only - a pre-rebuild deployment reinstalls cleanly",
+  "marker_migration": "registry/0003_history_records_know_their_own_diff_size",
+  "marker_how_to_read": "a deployment is only allowed to upgrade to a post-#1849 release when django_migrations records the marker; a checkout whose recorded history predates the rebuild has no supported upgrade path - migrate alone will NOT warn, the operator reinstalls the schema cleanly (#1849, ADR-0002 section 5)",
   "protected_nodes": [
+    "accounts/0001_initial",
+    "accounts/0002_the_builtin_role_catalogue_is_seeded",
+    "accounts/0003_the_anonymous_viewer_role_group_is_seeded",
     "notify/0001_initial",
-    "notify/0002_alter_backgroundprocess_date_created_and_more",
-    "notify/0003_backgroundprocess_status",
-    "notify/0004_backgroundprocess_bgproc_date_created_idx",
-    "notify/0005_alter_backgroundprocess_process_type",
-    "notify/0006_remove_backgroundprocess_threads"
+    "notify/0002_the_registry_owned_fields_arrive",
+    "registry/0001_initial",
+    "registry/0002_data",
+    "registry/0003_history_records_know_their_own_diff_size",
+    "registry/0004_the_profile_of_metadata_is_data",
+    "system/0001_initial"
   ],
-  "protected_nodes_why": "the names are load-bearing while the bodies are empty: registry/0014, registry/0020 and registry/0037 parent on notify 0005, and 0007 parents on 0006 - a node whose parent is gone fails the whole graph, so #1180 kept the names and emptied the contents",
+  "protected_nodes_why": "the rebuilt chain of #1849 is the whole own history of its four applications: deleting any of these nodes is a history reset that the upgrade gate refuses unless ADR-0002 section 5 permits it (below 1.0.0 or at a major transition) and a migration-reset ledger entry names the deleted node; the graph gate separately requires one leaf per app and no dangling parent",
   "retired_apps": ["django_celery_results"],
-  "retired_apps_why": "the package was removed by #1180; no migration dependency and no INSTALLED_APPS entry may name it as a Django application again (the guarded raw-SQL reads of its orphaned legacy tables inside notify/0006 are legitimate D03 evidence and are not hits)"
+  "retired_apps_why": "the package was removed by #1180; no migration dependency and no INSTALLED_APPS entry may name it as a Django application again"
 }

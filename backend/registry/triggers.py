@@ -3,11 +3,10 @@
 A record which is searchable by keyword needs the keywords *of the record row*:
 aggregating the keywords relation is not expressible as a column expression, so
 the ``keywords_list`` array of a record is kept in sync by the database. These
-are the rules which ``0021``, ``0024`` and ``0033`` of the registry migrations
-introduced by hand; django-pgtrigger owns them now, so they travel through the
-migrations as declarative objects and their ``CREATE FUNCTION`` / ``CREATE
-TRIGGER`` boilerplate is replaced by the transfer migration
-``0039_the_keyword_maintenance_is_managed_by_pgtrigger`` (#1009). Importing this
+rules were introduced by hand as ``CREATE FUNCTION`` / ``CREATE TRIGGER`` sql in
+migrations; django-pgtrigger owns them now (#1009), so they travel through the
+migrations as declarative ``AddTrigger`` operations of the initial migration.
+Importing this
 module registers the triggers on their models -- ``registry.apps`` does that
 when the app registry is ready, which is when the makemigrations autodetector
 and the migrate command read them. There are three kinds:
@@ -36,13 +35,12 @@ existing keywords relation tables and expose their triggers to migrations.
 
 Trigger objects in the database are named ``pgtrigger_<name>_<hash>``, not by
 the legacy names -- the package manages its objects under that prefix and reads
-them back with it. The *value* every trigger writes is the statement of
-``0021`` verbatim, which is what makes the transfer a no-op for the data.
+them back with it. The *value* every trigger writes is the aggregate below,
+which is what makes the transfer to pgtrigger a no-op for the data.
 """
 
 from pgtrigger import (After, Before, Delete, Insert, Trigger, Update,
                        UpdateOf, register)
-from pgtrigger.migrations import AddTrigger
 
 from registry.models.metadata import (ApplicationMetadataRecord,
                                       DatasetMetadataRecord, Keyword,
@@ -54,25 +52,10 @@ METADATA_RECORD_MODELS = (
 )
 
 
-class AddKeywordsLinkTrigger(AddTrigger):
-    """Historical operation used by the unmanaged link models in migration 0039.
-
-    The link models in that migration were unmanaged: their tables belonged to
-    the automatic keywords relations. Django skipped their database operations,
-    so this operation checked only the database vendor to install the triggers
-    (#1009). Its reverse uses the same check.
-    Keep this class for applying and reversing that migration; the managed
-    through models now use the ordinary pgtrigger operations.
-    """
-
-    def allow_migrate_model_trigger(self, schema_editor, model):
-        return schema_editor.connection.vendor == "postgresql"
-
-
-# the aggregate answering the keywords of one record -- the statement of
-# 0021 with the one thing 0035 answered differently: the empty array carries
-# the element type the columns have since 0028, so COALESCE has one type to
-# agree on and nothing is re-cast on the way into the widened column (#1075).
+# the aggregate answering the keywords of one record -- the statement of the
+# original hand written trigger with the one thing #1075 answered differently:
+# the empty array carries the element type of the columns, so COALESCE has one
+# type to agree on and nothing is re-cast on the way into the widened column.
 # pgtrigger keeps storing what the legacy triggers stored.
 AGGREGATE = """(SELECT COALESCE(array_agg(DISTINCT keyword.keyword ORDER BY keyword.keyword),
                              '{{}}'::text[])
@@ -83,8 +66,8 @@ AGGREGATE = """(SELECT COALESCE(array_agg(DISTINCT keyword.keyword ORDER BY keyw
 
 
 class SyncKeywordsList(Trigger):
-    """The trigger of ``0021``: every write of a keywords relation re-answers
-    the array of the record the relation row points at."""
+    """Every write of a keywords relation re-answers the array of the record
+    the relation row points at."""
 
     when = After
     operation = Insert | Update | Delete
@@ -118,7 +101,7 @@ class SyncKeywordsList(Trigger):
 
 
 class KeepKeywordsList(Trigger):
-    """The guard of ``0024``: a write of a record row which brings an array it
+    """A write of a record row which brings an array it
     never read gets the value of the relation instead."""
 
     when = Before
@@ -150,7 +133,7 @@ class KeepKeywordsList(Trigger):
 
 
 class SyncKeywordRenameToMetadatarecords(Trigger):
-    """The fan-out of ``0021``, knowing the three record types of ``0033``: a
+    """The fan-out over the three maintained record types: a
     rename of a keyword is the one change which does not pass through a
     keywords relation."""
 

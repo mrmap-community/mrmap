@@ -51,9 +51,9 @@ Concrete record tables additionally carry `harvested_through` (M2M to `Catalogue
 added by `TemporaryMdMetadataFile.update_relations` on every harvest write, accumulating all
 catalogues which ever delivered the record), a persisted `search_vector`
 (`GeneratedField` + GIN index, `expressions/search.py`) and a `keywords_list` array — the
-`SearchableDatasetMetadataRecord`/`SearchableServiceMetadataRecord` materialized views were
-dropped by migration `0023_drop_the_searchable_projections_of_a_record.py` (#855, epic
-#851); the CSW and MapBender searches read the record tables directly. `ApplicationMetadataRecord`
+`SearchableDatasetMetadataRecord`/`SearchableServiceMetadataRecord` materialized views of #855
+(epic #851) are not created at all — the rebuilt chain (#1849) starts from the models as they
+are; the CSW and MapBender searches read the record tables directly. `ApplicationMetadataRecord`
 exists as model, manager, mapping config and harvest target but has no registry API resource,
 serializer or viewset yet — it is answered only through the CSW and MapBender search endpoints.
 
@@ -276,8 +276,9 @@ sources of a record" must read those, not the columns (and consumers needing a p
 reference read `origin_url`, per the publication policy).
 
 **D8 — Minimal schema for #983 (sketch; unblocks migration numbering).** Additive only; the
-next free registry migration number is **0047** (current head:
-`0046_explicit_keyword_through_models.py`; 0043 was skipped historically).
+next free registry migration number is **0005** (current head, since the #1849 rebuild:
+`0004_the_profile_of_metadata_is_data.py`; the explicit keyword through models of the former
+`0046` are part of `0001_initial`).
 
 - table **metadata reference** (one row per source-document-declared reference): typed FK
   `source_record` to one of the three record tables (FK per kind + CHECK, or one table per

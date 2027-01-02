@@ -278,7 +278,7 @@ the same resource (#727 called the disagreement the bug):
 
 - **public** — the `view_<model>` grant over the resource is held by the
   *anonymous viewer* role group: a PLATFORM-scope, non-assignable role which
-  migration `0009_the_anonymous_viewer_role_group_is_seeded` writes and the
+  migration `0003_the_anonymous_viewer_role_group_is_seeded` writes and the
   `post_migrate` guard of `accounts/apps.py` keeps; guardian's anonymous user
   row is its only member and nothing ever joins it. Publishing is the only
   code path that grants onto it — decision Q2 of #727: public is an explicit
@@ -521,7 +521,7 @@ Every name above, with the file it comes from.
 | `filter[user_has_perm]` | `backend/accounts/filters/groups.py` |
 | `Visibility`, `allowed`, `objects_for_user`, `set_public`, `authorized_public_object_grant` | `backend/extras/permissions.py` |
 | the `anonymous_viewer` slug and the platform group prefix | `backend/accounts/models/roles.py` |
-| the seed of the anonymous viewer's role group and member | `backend/accounts/migrations/0009_the_anonymous_viewer_role_group_is_seeded.py`, guarded by `accounts/apps.py` and `accounts.utils.ensure_anonymous_viewer` |
+| the seed of the anonymous viewer's role group and member | `backend/accounts/migrations/0003_the_anonymous_viewer_role_group_is_seeded.py`, guarded by `accounts/apps.py` and `accounts.utils.ensure_anonymous_viewer` |
 | `visibility_expression`, `anonymous_viewer_group_ids` | `backend/registry/expressions/visibility.py` |
 | `PermissionVisibilityMixin` | `backend/extras/viewsets.py` |
 | `VisibilitySerializerMixin`, `VisibilityField` | `backend/registry/serializers/service.py` |

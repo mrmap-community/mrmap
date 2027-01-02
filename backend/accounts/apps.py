@@ -93,7 +93,7 @@ def ensure_anonymous_viewer_hook(sender, **kwargs):
 
     A ``post_migrate`` receiver, so - like ``create_default_user_and_org`` -
     it never sees the ``raw`` signal of a ``loaddata`` and takes no part in
-    the rule of ``accounts/signals.py``. It creates what migration 0009
+    the rule of ``accounts/signals.py``. It creates what migration 0003
     cannot make durable: guardian's anonymous user row (guardian 3.x only
     reads it) and its membership in the role group the migration seeded. The
     work is idempotent and small; a database which was migrated normally
@@ -101,7 +101,7 @@ def ensure_anonymous_viewer_hook(sender, **kwargs):
 
     It answers nothing when the catalogue holds no definition to build on.
     The ``flush`` of a ``TransactionTestCase`` emits ``post_migrate`` over the
-    tables it has just truncated, so the rows 0009 seeded are gone with the
+    tables it has just truncated, so the rows 0003 seeded are gone with the
     rest and the next ``migrate`` or ``sync_role_definitions`` writes them
     again: a hook which raised here would take the teardown of every flushing
     test down with it, which is the trap #1141 tells for the default

@@ -165,12 +165,35 @@ supported and tested released baselines**:
 - A deprecation stays **two MINOR releases** before removal. That is the unit
   #1180's "accepted compatibility period" needed, and it is what makes the
   sequencing of that issue's Release A (transition) and Release B (removal)
-  datable; the ledger already names the intermediate release and its marker
-  migration (`notify/0006_remove_backgroundprocess_threads`).
-- The migration history is **never squashed**. Migration authoring must survive
-  both directions — forward and reverse — because the upgrade promise depends on
-  it (#1530's non-reversible `RemoveField` beside its `DeleteModel` is the
-  measured failure this rule exists to prevent).
+  datable; the ledger names the intermediate release and its marker migration.
+- Inside one major the migration history is **never squashed**: the nodes a
+  deployment recorded must still exist and still apply. Migration authoring must
+  survive both directions — forward and reverse — because the upgrade promise
+  depends on it (#1530's non-reversible `RemoveField` beside its `DeleteModel`
+  is the measured failure this rule exists to prevent).
+- **Rebuilding an application's own history is a reviewed act, not a routine
+  one** (#1849, maintainer review `6586413325` on PR #2386). It is permitted
+  while the major is `0` — where no upgrade promise exists yet for a chain that
+  was never published — and at a **major transition** at or above `1.0.0`, where
+  the major itself already declares that the history does not carry over. A
+  reset *inside* one major at or above `1.0.0` stays refused: that major's
+  deployments recorded those node names. The gate decides, not the prose of a
+  pull request — `scripts/release_gates.py upgrade` names every migration node
+  the range deletes and refuses one the reviewed ledger does not name as a
+  `migration-reset` entry (`scripts/release_contract_exceptions.json`), and it
+  fails closed when no released baseline exists to decide the transition
+  against. Third-party applications' histories are outside this permission: an
+  upgrade of a dependency is a `build`/`chore` change that carries that
+  package's own migrations, and no reset of MrMap's chain may be used to paper
+  over one.
+- **The boundary of a 0.x reset is a clean reinstall.** A deployment whose
+  `django_migrations` recorded the old chain cannot advance into the rebuilt
+  one, and `python manage.py migrate --fake-initial` does not bridge it: Django
+  fakes an initial migration only where its tables are absent or match its
+  `CreateModel` operations exactly, and it has no way to fake the *deleted*
+  nodes, which stay recorded under names the new chain never applies. An
+  operator of a pre-reset installation exports the data and installs the rebuilt
+  chain on an empty schema, and the release notes of the reset say so.
 - The staged boundaries of #1180 are honoured by the upgrade gate: a deployment
   may only advance to a #1180-or-later release when the marker migration is
   recorded, and `scripts/release_gates.py` refuses a candidate that breaks a
@@ -241,6 +264,7 @@ rather than disagreeing with a paragraph.
 | V-12 | The contract gate refuses to treat an undeclared `pre-baseline` as an anything-goes window: `reviewed_0_x` plus `declared_on` are required, and `version`/`upgrade` still enforce what a breaking change owes. | `scripts/test_release_gates.py` | enforced |
 | V-13 | The decision audit trail exists on #1578 for Q1..Q6 with the maintainer source recorded, and the register of the ADR page agrees with it. | `scripts/decisions scan --issue 1578` (a human run; the tool verifies `author_association`) | Q1–Q6 Accepted, Q5 qualified |
 | V-14 | Every first-release readiness gate is closed before a tag exists; no recorded answer substitutes for one. | #1798, #1799, #1800, #1801, #1610; `publish` refuses a release without both image digests and without its reviewed changelog section | all five open |
+| V-15 | An application's own migration history is rebuilt only below `1.0.0` or at a major transition, and only when the reviewed ledger names every deleted node as a `migration-reset` entry; an unreviewed deletion of a migration node fails the upgrade gate, and so does one above `1.0.0` whose transition cannot be decided (§5). | `scripts/release_gates.py upgrade`, the reset scenarios of `scripts/test_release_gates.py` | enforced (#1849) |
 
 ## Consequences
 
@@ -298,3 +322,4 @@ by a test that fails when the tool fixes it.
 | #1801 | end-to-end validation of the first `v0.2.0` candidate |
 | #1610 | the autonomous documentation release gate in front of publication |
 | #1180 | the Release A/B sequencing that §5's two-MINOR unit makes datable |
+| #1849 (landed) | the rebuilt own-history chains of accounts, notify, registry and system, and the reset gate of §5 that keeps a rebuild a reviewed act (V-15) |

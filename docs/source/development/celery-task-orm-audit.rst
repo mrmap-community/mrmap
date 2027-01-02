@@ -836,7 +836,10 @@ Family: conformity checks (scoping for #1394)
     managers, enums, the plugin helpers, the seed fixtures and all twelve
     tables - through ``registry/migrations/0062_retire_conformity_check_family``,
     per the decision record of gate #1528
-    (:ref:`etf-conformity-retirement`). Everything below describes the
+    (:ref:`etf-conformity-retirement`). That node belonged to the pre-#1849
+    chain; the rebuilt chain never creates the family, so the removal is today
+    the absence of a ``CreateModel`` rather than a migration on disk.
+    Everything below describes the
     state as scoped for #1394 and stays as its audit trail; the
     keep-or-remove question it left open is closed by the removal.
 

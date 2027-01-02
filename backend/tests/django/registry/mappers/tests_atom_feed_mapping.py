@@ -173,7 +173,7 @@ class AtomFeedGenerationTests(SimpleTestCase):
     def test_feed_level_values_are_written_in_the_declared_order(self):
         children = [etree.QName(el).localname for el in self.root]
         self.assertEqual(
-            children, ["title", "id", "updated", "entry", "entry"])
+            children, ["title", "id", "updated", "entry", "entry", "entry"])
         self.assertEqual(self.root.findtext("./atom:title", namespaces=NS),
                          "Download-Feed")
         self.assertEqual(self.root.findtext("./atom:id", namespaces=NS),

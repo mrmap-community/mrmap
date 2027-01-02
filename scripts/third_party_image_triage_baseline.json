@@ -134,6 +134,7 @@
       "reported_findings": "no HIGH or CRITICAL finding",
       "develop_tag": "3.5-alpine",
       "develop_pin_kind": "same",
+      "wrapper_tag": "3.5-w1",
       "evidence_links": []
     },
     {

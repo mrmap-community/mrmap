@@ -224,6 +224,17 @@ def baseline(text):
         if entry.get("develop_pin_kind") not in PIN_KINDS | {None}:
             raise SystemExit(f"{BASELINE}: {entry['service']}: unknown "
                              f"develop_pin_kind {entry['develop_pin_kind']!r}")
+        wrapper = entry.get("wrapper_tag")
+        if wrapper is not None:
+            if not TAG.fullmatch(str(wrapper)):
+                raise SystemExit(f"{BASELINE}: {entry['service']}: wrapper_tag "
+                                 f"{wrapper!r} is not a tag; it is read verbatim "
+                                 "against the Compose line, so nothing derives it")
+            if wrapper.split("-")[0] != entry["develop_tag"].split("-")[0]:
+                raise SystemExit(f"{BASELINE}: {entry['service']}: wrapper_tag "
+                                 f"{wrapper!r} is a build of another upstream "
+                                 f"version than {entry['develop_tag']}, which is "
+                                 "the pin the row of this service speaks of")
         source = entry.get("digest_source", "")
         if entry["job_id"] not in source:
             raise SystemExit(f"{BASELINE}: {entry['service']}: digest_source "
@@ -356,6 +367,24 @@ def pin_state(compose, dockerfile):
             VOLUME.search(compose))
 
 
+def pin_and_record(entry, compose_tag):
+    """The two sides of the pin comparison of one service.
+
+    The Compose line of a wrapper build names the locally built image, whose tag is
+    the upstream tag with a ``-w<N>`` suffix (``mrmap-pgadmin:9.20-w2`` is built
+    FROM ``dpage/pgadmin4:9.20``), so the suffix is stripped and the upstream tag
+    the fixture records is compared. A wrapper whose tag dropped part of the
+    upstream tag (``mrmap-docker-api`` is built FROM ``haproxy:3.5-alpine`` and
+    pins ``3.5-w1``) records its Compose tag verbatim in ``wrapper_tag``, since no
+    rule derives it; the tag itself is what the wrapper suite holds in lockstep
+    with the build's FROM line.
+    """
+    recorded = entry.get("wrapper_tag")
+    if recorded:
+        return compose_tag, recorded
+    return re.sub(r"-w\d+$", "", compose_tag), entry["develop_tag"]
+
+
 def bot_reaches(rule):
     """Whether a rule of the two container managers covers the files whose tags
     the postgis comment talks about. Computed as a glob, which is how a rule names
@@ -459,16 +488,18 @@ def main():
         check(f"{where} the row decides with a disposition of the enumeration",
               statuses[service] in DISPOSITIONS, cells[DECISION][:60])
         # The Compose line pins the locally built wrapper image, whose tag is the
-        # scanned upstream tag plus a wrapper suffix (mrmap-pgadmin:9.20-w1 is
+        # scanned upstream tag plus a wrapper suffix (mrmap-pgadmin:9.20-w2 is
         # built FROM dpage/pgadmin4:9.20).  The ledger and the fixture speak about
         # the upstream reference, so the wrapper suffix is stripped before the
-        # comparison.  Drift of the wrapper's own FROM line is the wrapper suites'
-        # boundary, and a planted drift of the Compose pin still goes red.
-        compose_tag = re.sub(r"-w\d+$", "", images[service][1])
+        # comparison, except for a wrapper whose tag dropped part of the upstream
+        # tag and records its tag verbatim.  Drift of the wrapper's own FROM line
+        # is the wrapper suites' boundary, and a planted drift of the Compose pin
+        # still goes red.
+        pinned, recorded = pin_and_record(entry, images[service][1])
         check(f"{where} the pin of the branch the ledger calls develop is the "
-              "fixture's record of it", compose_tag == pending_tag,
+              "fixture's record of it", pinned == recorded,
               f"Compose pins {images[service][1]}, the fixture records "
-              f"{pending_tag}; a bump without a triage is what this checks for")
+              f"{recorded}; a bump without a triage is what this checks for")
         if pending_tag != assessed_tag:
             check(f"{where} the pending pin is named and called unscanned",
                   pending_tag in pending_cell and "unscanned" in pending_cell,
@@ -771,6 +802,25 @@ def main():
               '"commit": "29b939aa5bd4dc588af765b8248f6e39150d2565",', "", 1)),
           "the fixture accepts a gosu build with no commit, which is the value the "
           "Dockerfile of the derivative is checked against")
+    # a wrapper tag is read verbatim, so the two ways it can stop being evidence are
+    # a Compose line that moved away from it and a record that is no tag at all
+    wrapper_pin = external_images(compose)["docker-api"][1]
+    drift_pin, drift_record = pin_and_record(
+        evidence["docker-api"], re.sub(r"-w\d+$", "-w0", wrapper_pin))
+    check("a wrapper pin the fixture does not record is reported",
+          drift_pin != drift_record,
+          "the pin check has no teeth: it accepts a build tag the fixture does not "
+          "record")
+    check("a wrapper tag that is not a tag is rejected",
+          rejected(recorded_text, recorded_text.replace(
+              '"wrapper_tag": "3.5-w1",', '"wrapper_tag": "3.5 w1",', 1)),
+          "the fixture accepts a wrapper tag no Compose file could pin, and nothing "
+          "derives that value from the upstream tag")
+    check("a wrapper tag of another upstream version than the pin is rejected",
+          rejected(recorded_text, recorded_text.replace(
+              '"wrapper_tag": "3.5-w1",', '"wrapper_tag": "3.6-w1",', 1)),
+          "the fixture accepts a wrapper build of a version the row of the service "
+          "does not speak of")
 
     for disposition in ("not-affected", "unfixed", "unknown"):
         count = sum(1 for status in statuses.values() if status == disposition)

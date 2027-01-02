@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q, UniqueConstraint
 from django.test import TestCase, override_settings
 from django.utils.timezone import now
 from notify.enums import (IncidentSeverityEnum, IncidentSourceEnum,
@@ -252,6 +253,26 @@ class DatabaseConstraintTests(TestCase):
         again = self.new(summary="the problem returned")
         again.save(force_insert=True)
         self.assertNotEqual(again.pk, first.pk)
+
+    def test_the_active_dedup_slot_is_declared_as_a_constraint(self):
+        """The partial unique index is a ``UniqueConstraint``, never an index.
+
+        Declared among ``Meta.indexes`` the autodetector emits ``AddIndex``,
+        and PostgreSQL's schema editor dies on it: ``add_index`` hands the
+        operation to ``UniqueConstraint.create_sql``, which knows no
+        ``concurrently`` keyword (#1849). The placement is what keeps the
+        rebuilt migration chain applicable, so it is pinned here.
+        """
+        constraint = next(
+            (c for c in OperationalIncident._meta.constraints
+             if c.name == "opinc_active_dedup_uniq"), None)
+        self.assertIsInstance(constraint, UniqueConstraint)
+        self.assertEqual(list(constraint.fields), ["dedup_key"])
+        self.assertEqual(
+            constraint.condition, Q(status=IncidentStatusEnum.ACTIVE.value))
+        self.assertFalse(
+            any(getattr(index, "name", None) == "opinc_active_dedup_uniq"
+                for index in OperationalIncident._meta.indexes))
 
     def test_the_dedup_key_carries_the_typed_resource_label(self):
         key = OperationalIncident.objects.build_dedup_key(

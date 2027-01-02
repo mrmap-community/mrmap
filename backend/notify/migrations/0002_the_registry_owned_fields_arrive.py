@@ -85,11 +85,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name='operationalincident',
-            index=models.UniqueConstraint(condition=models.Q(('status', 'active')), fields=('dedup_key',), name='opinc_active_dedup_uniq'),
-        ),
-        migrations.AddIndex(
-            model_name='operationalincident',
             index=models.Index(fields=['resolved_at'], name='opinc_resolved_at_idx'),
+        ),
+        migrations.AddConstraint(
+            model_name='operationalincident',
+            constraint=models.UniqueConstraint(condition=models.Q(('status', 'active')), fields=('dedup_key',), name='opinc_active_dedup_uniq'),
         ),
         migrations.AddConstraint(
             model_name='operationalincident',

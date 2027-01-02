@@ -41,12 +41,7 @@ from registry.querys.historical import with_delta_size, with_prev_record_id
 # migration has to be named to be found by Django
 HISTORY_DIFF = import_module(
     "registry.migrations."
-    "0025_history_records_know_their_own_diff_size")
-
-# the migration which attached a record type added after 0025 to the same rule
-APPLICATION_DIFF = import_module(
-    "registry.migrations."
-    "0033_application_metadata_records_are_maintained_like_the_others")
+    "0003_history_records_know_their_own_diff_size")
 
 DAY1 = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
 
@@ -297,16 +292,15 @@ class HistoryDiffCoversEveryTrackedFieldTest(TestCase):
                 )
 
     def test_the_migration_answers_every_audit_table_it_names(self):
-        """Every table a migration writes a trigger for is one of the resources.
+        """Every table the migration writes a trigger for is one of the resources.
 
-        A table which drops out of a migration while its statistics stay -- or the
-        other way round -- leaves an audit table answering nothing or a statement
-        for a table which is gone. The record types are spread over more than one
-        migration: a type which arrives after 0025 gets its trigger from a later
-        one, so all of them are asked together.
+        A table which drops out of the migration while its statistics stay -- or
+        the other way round -- leaves an audit table answering nothing or a
+        statement for a table which is gone. All eight audit tables are written
+        by the one migration, so they are asked together.
         """
         self.assertEqual(
-            set(HISTORY_DIFF.HISTORY_TABLES) | {APPLICATION_DIFF.HISTORY_TABLE},
+            set(HISTORY_DIFF.HISTORY_TABLES),
             {resource.change_log.model._meta.db_table
              for resource in self.RESOURCES},
         )

@@ -1227,7 +1227,7 @@ class CommandTests(StorageTestCase):
         drive ``migrate`` backwards and forwards, which re-runs ``0002_data``
         and commits a fresh Mr. Map CSW whose backup file was named against
         the persistent media root (see the note in
-        tests_keyword_migrations about the seeded catalogue). Those committed
+        ``registry/migrations/0002_data.py`` about the seeded catalogue). Those committed
         rows are the only ones this class can see — its own rows never
         outlive the test — while every tally the command reports reads the
         whole table. A reversal after the re-run drops the base row and keeps

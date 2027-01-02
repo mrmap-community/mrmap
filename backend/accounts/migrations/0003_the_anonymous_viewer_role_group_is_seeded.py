@@ -9,9 +9,9 @@ grant needs to exist on every migrated database:
   #731's ``sync_role_definitions`` also knows (the frozen copy below is
   checked against the live catalogue by
   ``tests/django/accounts/test_anonymous_viewer_role.py``, the same way
-  ``test_role_definitions.py`` pins 0005);
+  ``test_role_definitions.py`` pins 0002);
 * the PLATFORM-scope ``Role`` of that definition and its group, named like
-  the platform roles seeded by 0008;
+  the platform roles of the model layer;
 * guardian's anonymous user row and its membership in that group. Guardian
   3.x only *reads* the row (``guardian.utils.get_anonymous_user`` raises when
   it is absent), so nothing else in this project ever writes it before the
@@ -160,7 +160,7 @@ def unseed_anonymous_viewer(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('accounts', '0008_roles_for_the_groups_of_an_existing_instance'),
+        ('accounts', '0002_the_builtin_role_catalogue_is_seeded'),
         ('auth', '0012_alter_user_first_name_max_length'),
         ('contenttypes', '0002_remove_content_type_name'),
     ]

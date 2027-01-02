@@ -93,27 +93,32 @@ version   Decide what the candidate's version must be from the classified
 
 upgrade   The migration and upgrade surface, statically: (1) the graph gate of
           `migration_graph_smoke.py` runs unchanged - one leaf per app; (2) the
-          staged #1180 constraints hold: the named intermediate-release nodes
-          (notify/0001..0006) still exist on disk because the graph parents on
-          their names even though their bodies are empty, and nothing of
+          constraints of `scripts/release_upgrade_baseline.json` hold: every
+          `protected_nodes` entry still exists on disk, and nothing of
           backend/ depends on a retired app again (`django_celery_results`);
           (3) NO FAKE MIGRATIONS: a migration ADDED by the range must carry
           operations - an empty `operations` list or a RunPython whose both
           sides are a noop is a node that lies about changing the schema -
           unless the file itself carries the reviewed marker
-          `# release-gates: empty-operations -- refs #<issue>` (the #1180
-          nodes predate this gate and are not in any checked range; the marker
+          `# release-gates: empty-operations -- refs #<issue>` (the marker
           is only for additions, so a human had to say yes); (4) DESTRUCTIVE
           CHANGES NEED APPROVAL: RemoveField, DeleteModel, RenameField,
           RemoveIndex and a RunSQL containing DROP in a new migration must
           each appear in the exceptions ledger with `refs` - the PR that adds
-          them is where a human reviews that entry. The gate also prints the
-          oldest supported upgrade baseline of #1180 answer 3 (a deployment
-          whose `django_migrations` records `notify.0006_...`) as the directive
-          the CI upgrade run must start from. A fresh-install and an
-          upgrade-from-baseline run against PostgreSQL stay with the existing
-          QA containers - this gate decides what such a run may assume, it
-          does not duplicate the suites.
+          them is where a human reviews that entry; (5) HISTORY RESETS NEED
+          APPROVAL AND PERMISSION (#1849): a range that DELETES migration
+          files rewrites an application's own history, which ADR-0002
+          section 5 permits only below 1.0.0 or at a major version
+          transition - the candidate's major against the baseline manifest
+          decides, fail closed - and every deleted node must be covered by a
+          `migration-reset` ledger entry with `refs` (a bounded trailing-*
+          target such as `registry.*` names the rebuilt chain of one app).
+          The gate also prints the oldest supported upgrade baseline
+          (`marker_migration`) as the directive the CI upgrade run must
+          start from. A fresh-install and an upgrade-from-baseline run
+          against PostgreSQL stay with the existing QA containers - this
+          gate decides what such a run may assume, it does not duplicate
+          the suites.
 
 The release range (#1936)
 -------------------------
@@ -145,8 +150,9 @@ Tested on purpose, both ways
 `scripts/test_release_gates.py` (offline, in `scripts/check_repo_tooling.sh`)
 drives every gate through its intentional failure AND its pass: an unreviewed
 removed endpoint, a stale exception, a fake migration, an unapproved
-RemoveField, a missing migration note, a wrong bump - and the same inputs once
-reviewed and corrected. A gate nobody woke up red is a decoration.
+RemoveField, an unreviewed history reset, a missing migration note, a wrong
+bump - and the same inputs once reviewed and corrected. A gate nobody woke up
+red is a decoration.
 """
 
 import argparse
@@ -725,7 +731,28 @@ MIGRATION_ADDED_RE = re.compile(r"backend/([^/]+)/migrations/(\d+_[^/]+)\.py$")
 
 
 def new_migration_files(root, merge_base):
-    out = git(root, "diff", "--name-only", "--diff-filter=A",
+    # --no-renames: a migration file renamed by the range is a NEW node -
+    # django_migrations records node NAMES, so the old name stays recorded by
+    # every deployment while the new one is applied again. Rename detection
+    # would hide exactly the history rewrite these scans exist to see.
+    out = git(root, "diff", "--no-renames", "--name-only", "--diff-filter=A",
+              f"{merge_base}..HEAD", "--", "backend")
+    found = []
+    for line in out.splitlines():
+        match = MIGRATION_ADDED_RE.match(line)
+        if match:
+            found.append({"app": match.group(1), "name": match.group(2),
+                          "path": line})
+    return found
+
+
+def deleted_migration_files(root, merge_base):
+    """Migration files the range DELETED - the shape of a history reset
+    (#1849). A reset is judged on the nodes that vanish from the graph, not
+    on the prose of the PR; a rebuilt chain whose nodes keep their old names
+    shows no deletion, and the graph gate plus the protected nodes are what
+    catch that the surviving name changed its body."""
+    out = git(root, "diff", "--no-renames", "--name-only", "--diff-filter=D",
               f"{merge_base}..HEAD", "--", "backend")
     found = []
     for line in out.splitlines():
@@ -1132,8 +1159,9 @@ def cmd_upgrade(args):
                 "Django application again by:\n  " + "\n  ".join(hits))
 
     # 3) + 4) what the ADDED migrations of the range are
+    baseline = read_baseline(root, args.baseline, document_required=False)
     merge_base, range_source = resolve_base(
-        root, args.base, baseline=read_baseline(root, args.baseline, document_required=False),
+        root, args.base, baseline=baseline,
         baseline_path=args.baseline, promotion=args.promotion)
     rng = f"{merge_base}..HEAD"
     new = new_migration_files(root, merge_base)
@@ -1189,6 +1217,45 @@ def cmd_upgrade(args):
                 f"stale exception {entry['id']}: {entry['target']} "
                 "matches no destructive operation")
 
+    # 5) HISTORY RESETS (#1849): deleting a migration node rewrites an
+    # application's own history. ADR-0002 section 5 permits that only below
+    # 1.0.0 or at a major version transition, and only where a human
+    # reviewed it: the majors are the permission, the ledger entry is the
+    # review. Both are decided fail closed. A `migration-reset` entry is
+    # exempt from the staleness scan above - deleted files are never on
+    # disk to re-produce its finding, and the entry documents a permanent
+    # property of the rebuilt chain until a later reset replaces it.
+    deleted = deleted_migration_files(root, merge_base)
+    reset_nodes = sorted(f"{d['app']}.{d['name']}" for d in deleted)
+    if reset_nodes:
+        candidate = canonical_candidate_version(root)
+        candidate_major = semver_parse(candidate, "VERSION")[0]
+        if candidate_major == 0:
+            pass  # pre-1.0: the reset boundary is a clean reinstall (#1849)
+        elif baseline["mode"] != "released":
+            problems.append(
+                f"migration history reset not authorised: {len(reset_nodes)} "
+                f"migration node(s) deleted by the range at candidate "
+                f"{candidate} with no released baseline to decide the major "
+                "transition against (ADR-0002 section 5)")
+        else:
+            baseline_major = semver_parse(
+                baseline["version"], "baseline version")[0]
+            if baseline_major == candidate_major:
+                problems.append(
+                    f"migration history reset not authorised: candidate "
+                    f"{candidate} and baseline {baseline['version']} share "
+                    f"major {candidate_major} - an application's own history "
+                    "may be rebuilt only below 1.0.0 or at a major version "
+                    "transition (ADR-0002 section 5)")
+        for node in reset_nodes:
+            if not match_exception("migration-reset", node, exceptions):
+                problems.append(
+                    f"migration history reset without approval: {node} was "
+                    "deleted by the range - name it in "
+                    f"{args.exceptions} as a 'migration-reset' entry with "
+                    "the issue a human reviewed")
+
     report = {
         "gate": "upgrade", "ok": not problems,
         "graph": graph.get("ok"),
@@ -1196,6 +1263,7 @@ def cmd_upgrade(args):
         "range_base_source": range_source,
         "new_migrations": [
             f"{m['app']}.{m['name']}" for m in new],
+        "deleted_migrations": reset_nodes,
         "destructive": destructive_targets,
         "oldest_supported_baseline": constraints.get(
             "oldest_supported_baseline"),
@@ -1213,6 +1281,12 @@ def cmd_upgrade(args):
     print(f"upgrade: ok - graph one leaf per app, "
           f"{len(constraints.get('protected_nodes', []))} protected nodes "
           f"present, {len(new)} new migration(s) checked")
+    if reset_nodes:
+        print(f"upgrade: note - {len(reset_nodes)} migration node(s) deleted "
+              "by the range under reviewed migration-reset entries; a "
+              "deployment predating the reset has no supported upgrade path "
+              "and reinstalls cleanly - --fake-initial cannot bridge a "
+              "rebuilt chain")
     print(f"upgrade: note - the CI upgrade run must start from the oldest "
           f"supported baseline: {constraints.get('oldest_supported_baseline')} "
           f"(marker {constraints.get('marker_migration')}); a fresh install "
@@ -1263,8 +1337,8 @@ def main(argv=None):
     range_args(p)
     p.set_defaults(func=cmd_version)
 
-    p = sub.add_parser("upgrade", help="graph, #1180 constraints, fake and "
-                                       "destructive migrations")
+    p = sub.add_parser("upgrade", help="graph, protected nodes, fake, "
+                                       "destructive and reset migrations")
     common(p)
     p.add_argument("--constraints", default=UPGRADE_BASELINE_DEFAULT)
     p.add_argument("--head", default="HEAD")

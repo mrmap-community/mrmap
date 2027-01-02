@@ -172,10 +172,12 @@ Reading it correctly:
 
 Only ``relkind = 'r'`` is measured. A materialized view (``'m'``) would be a
 different question — refresh cost and staleness — and the platform's own nine
-statistics views were dropped by ``registry/0026_drops_the_statistics_materialized_views.py``
-under #857, which also removed the task that rebuilt them, so a baseline which
-still sees one is a deployment on older code. (The ETF conformity tables were
-retired the same way by ``registry/0062_retire_conformity_check_family.py``;
+statistics views are not created at all: the old chain dropped them by
+``registry/0026_drops_the_statistics_materialized_views.py`` under #857, which
+also removed the task that rebuilt them, and the rebuilt chain of #1849 starts
+from the models as they are, so a fresh installation has none. A baseline which
+still sees one is a deployment on the pre-#1849 chain. (The ETF conformity
+tables went the same way by ``registry/0062_retire_conformity_check_family.py``;
 neither family is a growth driver on a current deployment.)
 
 Bloat, and the space which is free but not gone

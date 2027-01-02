@@ -42,7 +42,7 @@ from registry.models.service import WebMapService
 #: the migration whose frozen copy is pinned against the live catalogue
 MIGRATION = importlib.import_module(
     "accounts.migrations."
-    "0009_the_anonymous_viewer_role_group_is_seeded")
+    "0003_the_anonymous_viewer_role_group_is_seeded")
 
 #: the catalogue entry the migration mirrors
 SPEC = next(spec for spec in BUILTIN_ROLES

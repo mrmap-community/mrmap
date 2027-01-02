@@ -32,14 +32,12 @@ from registry.serializers.metadata import DatasetMetadataRecordSerializer
 from registry.urls import urlpatterns
 from tests.django.registry.tests_query_performance import QueryMeasurementMixin
 
-# the migration which seeds the generic profile, named the way a migration has
-# to be named to be found by Django (same reading as tests_history_delta_size)
+# the migration which seeds the generic profile and fills its ISO 19139 rule
+# set (#1243), named the way a migration has to be named to be found by Django
+# (same reading as tests_history_delta_size); a recreated row carries the rules
+# like the migrated one
 PROFILE_SEED = import_module(
-    "registry.migrations.0049_the_profile_of_metadata_is_data")
-# the migration which fills the generic profile's ISO 19139 rule set (#1243);
-# a recreated row carries it like the migrated one
-PROFILE_RULES = import_module(
-    "registry.migrations.0052_the_generic_profile_names_its_rules")
+    "registry.migrations.0004_the_profile_of_metadata_is_data")
 
 
 def ensure_generic_profile():
@@ -56,7 +54,7 @@ def ensure_generic_profile():
             "name": "iso19139-generic",
             "label": "Generic",
             "sections": PROFILE_SEED.GENERIC_ISO19139_SECTIONS,
-            "rules": PROFILE_RULES.GENERIC_ISO19139_RULES,
+            "rules": PROFILE_SEED.GENERIC_ISO19139_RULES,
         })
     return profile
 
@@ -178,7 +176,7 @@ class MetadataProfileResourceTests(QueryMeasurementMixin, TestCase):
         # plain json:api attribute (Q1 option C): the editor rail and the
         # save-time evaluation on the server read the very same list
         self.assertEqual(attributes["rules"],
-                         PROFILE_RULES.GENERIC_ISO19139_RULES)
+                         PROFILE_SEED.GENERIC_ISO19139_RULES)
 
     @classmethod
     def setUpTestData(cls):

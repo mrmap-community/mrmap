@@ -49,7 +49,7 @@ ISO_DATA = (Path(__file__).resolve().parents[1]
             / "test_data" / "iso_metadata")
 
 GENERIC_RULES = import_module(
-    "registry.migrations.0052_the_generic_profile_names_its_rules"
+    "registry.migrations.0004_the_profile_of_metadata_is_data"
 ).GENERIC_ISO19139_RULES
 
 JSONAPI = "application/vnd.api+json"

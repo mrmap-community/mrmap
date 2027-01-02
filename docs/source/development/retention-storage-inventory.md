@@ -39,8 +39,9 @@ Unbounded means no sweep exists which takes rows or files back; it does **not**
 mean a deployment is in trouble — an installation which never runs the writer
 never grows. Which of these actually matters on a real host is exactly what the
 baseline in the runbook answers, and which of them are already retired is
-recorded in {ref}`etf-conformity-retirement` and the migration that dropped the
-conformity family (`registry/0062`), so the ETF tables are *not* a growth driver
+recorded in {ref}`etf-conformity-retirement`; the rebuilt chain of #1849 never
+creates the conformity tables (`registry/0062` of the old chain dropped them),
+so the ETF tables are *not* a growth driver
 any more.
 
 ## Database growth drivers
@@ -116,11 +117,14 @@ running deployment instead of assuming the path. The compose volume behind it is
   (R14). An orphan sweep is a correctness fix, and the two need different code:
   the media orphan question is answered from the storage side, the grant
   question from the catalog side.
-- **Already retired**: the ETF conformity family, dropped by
-  `registry/migrations/0062_retire_conformity_check_family.py` under #1527/#1530,
-  and the statistics materialized views of #857, dropped by
-  `registry/migrations/0026_drops_the_statistics_materialized_views.py`. If a
-  baseline still sees such a table, the deployment is not on this develop.
+- **Already retired**: the ETF conformity family and the statistics
+  materialized views of #857. The old chain dropped them through
+  `registry/migrations/0062_retire_conformity_check_family.py` under #1527/#1530
+  and `registry/migrations/0026_drops_the_statistics_materialized_views.py`;
+  the rebuilt chain of #1849 never creates either, so a fresh installation has
+  no such table. If a baseline still sees one, the deployment is on the
+  pre-#1849 chain and is a reinstall candidate, not a migration away from this
+  develop.
 
 ## Findings in risk order
 

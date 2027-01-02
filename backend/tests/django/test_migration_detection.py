@@ -1,37 +1,21 @@
 """Django's standard migration commands detect the registered triggers.
 
 The retired pgviews app previously shadowed pgtrigger's command integration.
-Historical view operations still load from the dependency without activating
-that app or requiring project-specific commands.
+It stays out of the installed apps and out of the migration state, so the
+vendor commands keep answering for this project's schema.
 """
 
 from types import SimpleNamespace
 
 from django.apps import apps
 from django.core.management import get_commands, load_command_class
-from django.db import connection, models
+from django.db import connection
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.state import ProjectState
 from django.test import SimpleTestCase
 from pgtrigger import Insert, Protect
 from pgtrigger.migrations import AddTrigger, MigrationAutodetectorMixin
 from pgtrigger.registry import registered
-
-
-def unique_pairs(model):
-    """The pair uniqueness of a model, however it declares it.
-
-    An automatic through model of a M2M relation gets ``unique_together`` from
-    Django itself; the explicit through models of the metadata records name a
-    ``UniqueConstraint`` of their own now (#1483). The rule is the same one, so
-    the comparison of table definitions which follows reads both ways.
-    """
-    pairs = {tuple(fields) for fields in model._meta.unique_together}
-    pairs |= {
-        tuple(constraint.fields)
-        for constraint in model._meta.constraints
-        if isinstance(constraint, models.UniqueConstraint)}
-    return pairs
 
 
 class CommandLookupTest(SimpleTestCase):
@@ -48,11 +32,16 @@ class CommandLookupTest(SimpleTestCase):
         self.assertTrue(issubclass(makemigrations.autodetector,
                                    MigrationAutodetectorMixin))
 
-    def test_historical_view_migrations_load_without_the_retired_app(self):
+    def test_the_retired_app_stays_out_of_the_state(self):
+        """The package is still installed, so the guard is that it never returns.
+
+        Activating it again would shadow pgtrigger's command integration, which
+        is what the two command lookups above keep; the view models it once
+        created are gone from the code, so the migration state must not answer
+        any of them either.
+        """
         self.assertFalse(apps.is_installed('django_pgviews'))
         loader = MigrationLoader(None)
-        old_state = loader.project_state([('registry', '0017_auto_20261022_1331')])
-        self.assertIn(('registry', 'servicealertview'), old_state.models)
         self.assertNotIn(('registry', 'servicealertview'), loader.project_state().models)
 
 
@@ -108,36 +97,7 @@ class TriggerRegistrationTest(SimpleTestCase):
 
 
 class KeywordThroughMigrationStateTest(SimpleTestCase):
-    """The ownership transfer changes Django's state without issuing DDL."""
-
-    def test_the_transfer_preserves_table_definitions_in_both_directions(self):
-        loader = MigrationLoader(None)
-        migration = loader.get_migration('registry', '0046_explicit_keyword_through_models')
-        before = loader.project_state(migration.dependencies)
-        # No schema-editor methods are available: any attempted database operation fails.
-        schema_editor = SimpleNamespace(atomic_migration=True)
-        after = migration.apply(before.clone(), schema_editor)
-        reversed_state = migration.unapply(before.clone(), schema_editor)
-
-        for name in ('DatasetMetadataRecord', 'ServiceMetadataRecord',
-                     'ApplicationMetadataRecord'):
-            with self.subTest(record=name):
-                automatic = before.apps.get_model('registry', name).keywords.through
-                managed = after.apps.get_model('registry', name).keywords.through
-                reversed_model = reversed_state.apps.get_model('registry', name).keywords.through
-                self.assertTrue(managed._meta.managed)
-                self.assertFalse(managed._meta.auto_created)
-                self.assertTrue(reversed_model._meta.auto_created)
-                for link in (managed, reversed_model):
-                    self.assertEqual(link._meta.db_table, automatic._meta.db_table)
-                    self.assertEqual(unique_pairs(link),
-                                     unique_pairs(automatic))
-                    self.assertEqual(
-                        [(field.column, field.get_internal_type(), field.primary_key,
-                          field.null) for field in link._meta.fields],
-                        [(field.column, field.get_internal_type(), field.primary_key,
-                          field.null) for field in automatic._meta.fields])
-                self.assertEqual(len(managed._meta.triggers), 1)
+    """A trigger added to a link model arrives as an ordinary migration operation."""
 
     def test_future_link_triggers_use_ordinary_migration_operations(self):
         loader = MigrationLoader(None)

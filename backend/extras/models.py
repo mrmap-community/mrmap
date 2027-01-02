@@ -93,7 +93,7 @@ class DeltaSizeHistoricalModel(Model):
 
     ``delta_size`` is how many of the tracked fields the row differs in from the
     row it precedes, written by the database when the row is inserted (see
-    ``registry`` migration ``0025``). It is what the per-day statistics need to
+    ``registry`` migration ``0003``). It is what the per-day statistics need to
     tell an update which changed something from a save which changed nothing --
     until now they answered it by comparing every row with its predecessor per
     request, which is why they could only be answered from a rebuild.

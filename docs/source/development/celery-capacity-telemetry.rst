@@ -51,7 +51,8 @@ The attempt table
 =================
 
 One row per observed attempt, written by the worker process that observed it:
-``system.models.CeleryTaskAttempt`` (migration ``system.0002_celery_attempt_samples``).
+``system.models.CeleryTaskAttempt`` (migration ``system.0001_initial``, the
+rebuilt chain of #1849).
 
 ================================  ===========================================================================
 column                            meaning

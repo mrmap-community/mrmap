@@ -3,7 +3,8 @@
 MrMap ships a builtin catalogue of role definitions: a versioned, readable
 answer to "what may an editor do". The catalogue arrives twice:
 
-* migration ``0005_...`` seeds it into every database, fresh or upgraded, and
+* migration ``0002_the_builtin_role_catalogue_is_seeded`` seeds it into every
+  database, fresh or upgraded, and
 * this command reconciles it afterwards.
 
 The command is idempotent: run once or run hourly, an unchanged catalogue

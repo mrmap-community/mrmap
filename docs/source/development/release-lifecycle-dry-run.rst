@@ -68,9 +68,9 @@ A synthetic mrmap-shaped repository: ``VERSION``, its generated projection
 never retyped) and ``.release-please-manifest.json``; a ``CHANGELOG.md``
 whose release section is the ``## [<version>] - <date>`` fold ``plan`` demands
 and whose ``### Migration notes`` subsection names the migration the range adds;
-and a ``backend/`` tree of migration directories carrying the #1180 protected
-nodes under exactly the names ``scripts/release_upgrade_baseline.json`` lists,
-the marker node among them. The reviewed contract baseline, exceptions ledger and
+and a ``backend/`` tree of migration directories carrying the 11 protected nodes
+of the rebuilt own-history chains (#1849) under exactly the names
+``scripts/release_upgrade_baseline.json`` lists, the marker node among them. The reviewed contract baseline, exceptions ledger and
 upgrade constraint files of this checkout are copied in unchanged, as are the
 release tools and the lifecycle JSON, so every phase runs the real tool against
 real files with real git history. A bare repository plays the remote.
@@ -232,7 +232,7 @@ The second half of the report, which the acceptance criteria require. Nothing in
 it is a hardcoded list: every entry is derived from the tooling itself - the
 required jobs read out of the promotion workflow's own ``needs``, the images
 whose digests its publishing step demands, the oldest supported baseline of the
-#1180 constraint file and the protected environment of the lifecycle's own
+upgrade ledger and the protected environment of the lifecycle's own
 ``promote`` phase. A mechanism that becomes drivable offline therefore drops out
 of the blocked list by itself instead of sitting there unnoticed - which is what
 happened to the attestation parser #1800 removed.
@@ -261,7 +261,7 @@ happened to the attestation parser #1800 removed.
        trusting the text.
      - #1799 (build and promote images by digest)
    * - The CI upgrade run from the oldest supported baseline
-     - The upgrade gate checks the migration graph and the #1180 boundaries
+     - The upgrade gate checks the migration graph and the upgrade ledger
        offline; migrating a deployment needs PostgreSQL.
      - ``.github/workflows/quality-assurance.yml``
    * - The rollback drill

@@ -71,13 +71,19 @@ def main():
 
     # Lockstep: the compose tag mrmap-postgis:<base>-w<n> names the upstream
     # base this derivative is built from (see "Keep the base in lockstep").
-    from_base = re.search(r"^FROM\s+postgis/postgis:(\S+)", dockerfile, re.MULTILINE)
+    from_base = re.search(r"^FROM\s+(?:[^\s/]*/)?postgis/postgis:([^\s@]+)", dockerfile, re.MULTILINE)
     check("the Dockerfile is a derivative of postgis/postgis",
           from_base is not None)
     if image and from_base:
+        # The Compose tag either already is the upstream tag (mrmap-postgis:
+        # 18-3.6-alpine) or carries a wrapper suffix above it (18-3.6-w1 built
+        # FROM 18-3.6-alpine), the same convention the triage suite applies.
+        base_tag = re.sub(r"-w\d+$", "", image.group(1))
+        expected_base = base_tag if base_tag.endswith("-alpine") else f"{base_tag}-alpine"
         check("the base stays in lockstep with the Compose image tag",
-              from_base.group(1) == f"{image.group(1).split('-w')[0]}-alpine",
-              f"FROM {from_base.group(1)} vs image {image.group(1)}")
+              from_base.group(1) == expected_base,
+              f"FROM {from_base.group(1)} vs image {image.group(1)} "
+              f"(expected base {expected_base})")
 
     # #2037: the base ships a krb5-libs with open HIGH findings; the fixed
     # build comes from the alpine repository until upstream re-ships it.

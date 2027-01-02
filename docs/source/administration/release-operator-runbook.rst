@@ -138,6 +138,18 @@ does not update the SQL extension versions stored in an existing database.
 A healthy PostgreSQL container alone is not evidence that the extensions were
 upgraded.
 
+The procedure below covers a change that keeps the PostgreSQL major version.
+That major is the number that opens the tag (``18`` in
+``postgis/postgis:18-3.6-alpine``, and the same number in the built
+``mrmap-postgis:18-3.6-alpine`` of the ``postgis`` service): another major
+cannot open the data directory of the volume in place, so the newer lines
+monitoring reports for the branch are not a patch that a scan result recommends
+adopting. Moving to one is a maintainer and operator decision, tracked in
+`#2298 <https://github.com/mrmap-community/mrmap/issues/2298>`_, and needs a
+dump and reload into a fresh volume of the new major instead of the steps below.
+The ledger of the pinned images names what is decided and what is still open
+(:ref:`third-party triage <third-party-image-triage>`).
+
 Before changing the image:
 
 1. Stop application and worker services that can write to the database.

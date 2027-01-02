@@ -113,14 +113,14 @@ planted("a legacy volume re-mounted as legacy-unmounted goes red",
         lambda inv: next(r for r in inv["inventory"] if r.get("id") == "db-data")
         .__setitem__("decision", "include"),
         poc.check_mounted_matches_decisions, True, "db-data")
-planted("the retained PostgreSQL 18 volume cannot be treated as mounted",
-        lambda inv: next(r for r in inv["inventory"] if r.get("id") == "db-data-18")
-        .__setitem__("decision", "include"),
-        poc.check_mounted_matches_decisions, True, "db-data-18")
-planted("un-marking the database volume cold goes red",
+planted("the unmounted PostgreSQL 19 upgrade target cannot be treated as mounted",
         lambda inv: next(r for r in inv["inventory"] if r.get("id") == "db-data-19")
+        .__setitem__("decision", "include"),
+        poc.check_mounted_matches_decisions, True, "db-data-19")
+planted("un-marking the database volume cold goes red",
+        lambda inv: next(r for r in inv["inventory"] if r.get("id") == "db-data-18")
         .__setitem__("cold_backup", False),
-        poc.check_cold_policy, False, "db-data-19")
+        poc.check_cold_policy, False, "db-data-18")
 def _tampered_profile(drop_hook_containing):
     """The committed profile with one hook block removed (tmp copy, repo untouched)."""
     profile = (POC_DIR / "resticprofile.profile.yaml").read_text()

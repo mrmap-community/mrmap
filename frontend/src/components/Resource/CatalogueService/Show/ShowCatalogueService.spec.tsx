@@ -19,6 +19,10 @@ const state = vi.hoisted(() => ({ isHarvestable: true, ready: 0 }));
 const relatedTabs = vi.hoisted(() => ({
   props: [] as RelatedTabProps[],
 }));
+/** Every tab the show page registers, whatever screen it renders. */
+const declaredTabs = vi.hoisted(() => ({
+  tabs: [] as ServiceTab[],
+}));
 vi.mock("../../../../context/HttpClientContext", () => ({
   useHttpClientContext: () => ({ realtimeIsReady: state.ready }),
 }));
@@ -28,9 +32,12 @@ vi.mock("react-admin", async importOriginal => ({
   useTranslate: () => (key: string) => key,
 }));
 vi.mock("../../Generic/ServiceShow/ServiceShow", () => ({
-  default: ({ tabs }: { tabs: ServiceTab[] }) => tabs
-    .filter(tab => ["HarvestingJob", "PeriodicHarvestingJob"].includes(tab.resource ?? ""))
-    .map(tab => <section key={tab.resource}>{tab.content}</section>),
+  default: ({ tabs }: { tabs: ServiceTab[] }) => {
+    declaredTabs.tabs = tabs;
+    return tabs
+      .filter(tab => ["HarvestingJob", "PeriodicHarvestingJob"].includes(tab.resource ?? ""))
+      .map(tab => <section key={tab.resource}>{tab.content}</section>);
+  },
 }));
 vi.mock("../../Generic/ServiceShow/ServiceRelatedTab", () => ({
   default: (props: RelatedTabProps) => {
@@ -41,6 +48,7 @@ vi.mock("../../Generic/ServiceShow/ServiceRelatedTab", () => ({
 
 beforeEach(() => {
   relatedTabs.props = [];
+  declaredTabs.tabs = [];
   state.ready = 0;
 });
 
@@ -87,5 +95,19 @@ describe("catalogue harvesting tabs", () => {
     render(<ShowCatalogueService />);
     const openRuns = relatedTabs.props.find(props => props.resource === "HarvestingJob");
     expect(openRuns?.refetchInterval).toBe(false);
+  });
+
+  it("registers the catalogue client right after the stored records tab", () => {
+    state.isHarvestable = true;
+    render(<ShowCatalogueService />);
+    const paths = declaredTabs.tabs.map(tab => tab.path);
+    expect(paths).toEqual(
+      expect.arrayContaining(["records/*", "csw-client"]),
+    );
+    expect(paths.indexOf("csw-client")).toBe(paths.indexOf("records/*") + 1);
+    const client = declaredTabs.tabs.find(tab => tab.path === "csw-client");
+    expect(client?.label).toBe("serviceShow.cswClient");
+    expect(client?.resource).toBeUndefined();
+    expect(client?.content).toBeDefined();
   });
 });

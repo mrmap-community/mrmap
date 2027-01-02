@@ -3,6 +3,7 @@ import { DateField, useRecordContext, useTranslate } from "react-admin";
 import { ReadyState } from "react-use-websocket";
 
 import AutoGraphIcon from "@mui/icons-material/AutoGraph";
+import SearchIcon from "@mui/icons-material/Search";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { Alert } from "@mui/material";
 
@@ -15,6 +16,7 @@ import ServiceRelatedTab from "../../Generic/ServiceShow/ServiceRelatedTab";
 import ServiceShow, {
   type ServiceTab,
 } from "../../Generic/ServiceShow/ServiceShow";
+import CswClientTab from "../CswClient/CswClientTab";
 import HarvestingScheduleWarnings from "./HarvestingScheduleWarnings";
 import HarvestStepSizeField from "./HarvestStepSizeField";
 import MonitoringTab from "./MonitoringTab";
@@ -137,6 +139,12 @@ const tabs: ServiceTab[] = [
     ),
   },
   { path: "records/*", label: "serviceShow.records", content: <Records /> },
+  {
+    path: "csw-client",
+    label: "serviceShow.cswClient",
+    icon: <SearchIcon />,
+    content: <CswClientTab />,
+  },
   {
     path: "HarvestingJob/*",
     label: "serviceShow.harvesting",

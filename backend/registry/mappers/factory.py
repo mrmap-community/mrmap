@@ -268,3 +268,27 @@ class MDMetadataXmlMapper(XmlMapper):
             raise UnknownMetadataKind(
                 f"No mapping for hierarchyLevel '{hierarchy_level}'")
         return mapping
+
+
+def record_node_positions(records, record) -> list:
+    """The positions of the nodes which stand for ``record`` in a mapped document.
+
+    The one node-identity rule of the mapped corpus: a node describes the row
+    when it was mapped with the row's model and names the ``file_identifier``
+    the row carries to identify its own document, which is what
+    ``gmd:fileIdentifier`` of that document maps to. An aggregated document
+    carries one node per member, so the count of matches is what tells the
+    record's own node apart from a foreign member of the same kind.
+
+    What a count other than one means is the caller's decision: the publish of
+    #1244 refuses the save, a read side consumer answers nothing. Both ask
+    here, so the rule keeps one authoritative implementation.
+    """
+    model_label = f"{record._meta.app_label}.{record.__class__.__name__}"
+    file_identifier = str(record.file_identifier)
+    return [
+        index for index, candidate in enumerate(records)
+        if candidate.get("model") == model_label
+        and str((candidate.get("values") or {})
+                .get("file_identifier") or "").strip() == file_identifier
+    ]

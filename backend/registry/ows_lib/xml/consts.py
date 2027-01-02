@@ -22,6 +22,8 @@ NAMESPACE_LOOKUP = {
     "gml_3_1_1": "http://www.opengis.net/gml",
     "gml_3_2_2": "http://www.opengis.net/gml/3.2",
     "xlink": "http://www.w3.org/1999/xlink",
+    "atom": "http://www.w3.org/2005/Atom",  # NOSONAR normative RFC 4287 Atom namespace identifier, compared literally by lxml - not a network endpoint
+    "georss": "http://www.georss.org/georss",  # NOSONAR normative GeoRSS namespace identifier, compared literally by lxml - not a network endpoint
     "csw_2_0_2": "http://www.opengis.net/cat/csw/2.0.2",
     "wfs_1_1_2": "http://www.opengis.net/wfs",
     "wfs_2_0_0": "http://www.opengis.net/wfs/2.0",

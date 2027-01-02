@@ -997,20 +997,30 @@ class XmlMapper:
         if base_el is None:
             base_el = self.current_element
 
+        self._remove_value_rows(spec, removals, steps, nsmap, base_el)
+        if additions:
+            self._add_value_rows(
+                name, spec, additions, steps, nsmap, element_order, base_el)
+
+    def _remove_value_rows(self, spec, removals, steps, nsmap, base_el):
+        """Drop exactly the rows *removals* name, leaving the rest alone."""
         for item in removals:
             for row in self._value_row_matches(spec, item, steps, nsmap,
                                                base_el):
                 remove_mapped_element(row, base_el)
-        if not additions:
-            return
 
+    def _add_value_rows(self, name, spec, additions, steps, nsmap,
+                        element_order, base_el):
+        """Append the rows *additions* declares which the document lacks.
+
+        A base path which names the base element itself is a
+        single-row value spec - the one ATOM feed of a feed document -
+        and the row to write into is the base element (#1887).
+        """
         row_steps = [step for step in steps[-1:] if step.name != "."]
         for item in additions:
             if self._value_row_matches(spec, item, steps, nsmap, base_el):
                 continue
-            # a base path which names the base element itself is a
-            # single-row value spec - the one ATOM feed of a feed document -
-            # and the row to write into is the base element (#1887)
             leaf = (base_el if not row_steps else self._ensure_value_row(
                 row_steps, steps, nsmap, element_order, base_el))
             self._write_row_values(
@@ -1061,14 +1071,19 @@ class XmlMapper:
                 continue
             if not isinstance(field_spec, str):
                 return False  # pragma: no cover - configs are hand checked
-            value = (item or {}).get(field_name)
-            field_steps, attr, _is_text = parse_write_path(field_spec)
-            attr_tag = resolve_write_qname(attr, nsmap) if attr else None
-            targets = find_mapped_elements(row, field_steps, nsmap)
-            current = get_mapped_value(targets[0], attr_tag) if targets else None
-            if (current or "") != ("" if value is None else str(value)):
+            if not self._value_field_equals(
+                    field_spec, item, field_name, row, nsmap):
                 return False
         return True
+
+    def _value_field_equals(self, field_spec, item, field_name, row, nsmap):
+        """Whether *row* carries the value *item* names for one field."""
+        value = (item or {}).get(field_name)
+        field_steps, attr, _is_text = parse_write_path(field_spec)
+        attr_tag = resolve_write_qname(attr, nsmap) if attr else None
+        targets = find_mapped_elements(row, field_steps, nsmap)
+        current = get_mapped_value(targets[0], attr_tag) if targets else None
+        return (current or "") == ("" if value is None else str(value))
 
     def _write_flat_field(self, name, field_spec, value, base_el, nsmap,
                           element_order):

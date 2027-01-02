@@ -106,6 +106,64 @@ const en = lodashMerge(
         "The form changed since this answer; run the preview again.",
       error: "The preview could not be answered: %{detail}",
     },
+    // the guided monitoring setup of #745: the dialog proposes the probes
+    // which make sense for the protocol; applying only creates records, it
+    // never runs a probe and never activates a schedule
+    monitoringSetup: {
+      button: "Set up monitoring",
+      title: "Set up monitoring",
+      description:
+        "The proposed checks are created as probes of one monitoring setting. Nothing is executed and no schedule is activated by this dialog.",
+      target: {
+        title: "Monitoring setting",
+        new: "Create a new setting",
+        noneExisting:
+          "This service has no monitoring settings yet; a new deactivated one will be created.",
+        schedule: "Schedule (crontab)",
+        scheduleHelper:
+          "The new setting is created deactivated. Activate it in its edit form to run the checks automatically.",
+        scheduleInvalid:
+          "Expected five crontab fields, optionally followed by a timezone.",
+        enabled: "activated",
+        disabled: "deactivated",
+        probes: "%{smart_count} probe |||| %{smart_count} probes",
+      },
+      proposals: {
+        title: "Proposed checks",
+        getCapabilities: "GetCapabilities request",
+        getMap: "GetMap of layer %{name}",
+        getFeature: "GetFeature of feature type %{name}",
+        getRecords: "GetRecords of the catalogue",
+        alreadyConfigured: "Already configured",
+        optionalHint:
+          "Additional checks of single layers or feature types — select the ones to add.",
+        emptyChildren:
+          "This service has no layers or feature types, so only the GetCapabilities request can be proposed. Refresh the service if it should have some.",
+        timeout: "Timeout (seconds)",
+        typeNames: "Type names",
+        typeNamesHelper:
+          "The record type names the catalogue search asks for.",
+        unavailable: {
+          layer: "Name, bounding box or reference system of this layer are unknown; refresh the service to load them.",
+          featureType:
+            "This feature type cannot be requested; refresh the service and try again.",
+          records: "The catalogue cannot be searched at the moment.",
+        },
+      },
+      apply: "Apply",
+      applying: "Creating the checks…",
+      notify: {
+        applied: "The selected checks were set up.",
+      },
+      summary: {
+        created: "%{smart_count} record created |||| %{smart_count} records created",
+        skipped: "%{smart_count} check already existed and was skipped |||| %{smart_count} checks already existed and were skipped",
+      },
+      error: {
+        load: "The current monitoring could not be loaded: %{detail}",
+        create: "%{label}: %{detail}",
+      },
+    },
     viewerAdd: {
       title: "Add map service",
       description: "Select WMS or WFS and enter its GetCapabilities URL.",

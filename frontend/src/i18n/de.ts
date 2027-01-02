@@ -103,6 +103,64 @@ const germanMessages: TranslationMessages & { ra: Record<string, unknown> } = {
       "Das Formular wurde nach dieser Antwort geändert; Vorschau erneut ausführen.",
     error: "Die Vorschau konnte nicht beantwortet werden: %{detail}",
   },
+  // die geführte Monitoring-Einrichtung von #745: der Dialog schlägt die
+  // zum Protokoll passenden Sonden vor; Anwenden erzeugt nur Datensätze, es
+  // läuft keine Sonde und kein Zeitplan wird über diesen Dialog aktiviert
+  monitoringSetup: {
+    button: "Monitoring einrichten",
+    title: "Monitoring einrichten",
+    description:
+      "Die vorgeschlagenen Prüfungen werden als Sonden einer Monitoring-Einstellung angelegt. Dieser Dialog führt nichts aus und aktiviert keinen Zeitplan.",
+    target: {
+      title: "Monitoring-Einstellung",
+      new: "Neue Einstellung anlegen",
+      noneExisting:
+        "Dieser Dienst hat noch keine Monitoring-Einstellungen; es wird eine neue deaktivierte angelegt.",
+      schedule: "Zeitplan (Crontab)",
+      scheduleHelper:
+        "Die neue Einstellung wird deaktiviert angelegt. Aktivieren Sie sie in ihrer Bearbeitungsformular, um die Prüfungen automatisch auszuführen.",
+      scheduleInvalid:
+        "Erwartet fünf Crontab-Felder, optional gefolgt von einer Zeitzone.",
+      enabled: "aktiviert",
+      disabled: "deaktiviert",
+      probes: "%{smart_count} Sonde |||| %{smart_count} Sonden",
+    },
+    proposals: {
+      title: "Vorgeschlagene Prüfungen",
+      getCapabilities: "GetCapabilities-Anfrage",
+      getMap: "GetMap der Ebene %{name}",
+      getFeature: "GetFeature des Featuretyps %{name}",
+      getRecords: "GetRecords des Katalogs",
+      alreadyConfigured: "Bereits eingerichtet",
+      optionalHint:
+        "Zusätzliche Prüfungen einzelner Ebenen oder Featuretypen — wählen Sie die aus, die hinzukommen sollen.",
+      emptyChildren:
+        "Dieser Dienst hat keine Ebenen oder Featuretypen, daher kann nur die GetCapabilities-Anfrage vorgeschlagen werden. Aktualisieren Sie den Dienst, falls er welche haben sollte.",
+      timeout: "Timeout (Sekunden)",
+      typeNames: "Typnamen",
+      typeNamesHelper:
+        "Die Typnamen der Datensätze, nach denen der Katalog durchsucht wird.",
+      unavailable: {
+        layer: "Name, Bounding Box oder Referenzsystem dieser Ebene sind unbekannt; aktualisieren Sie den Dienst, um sie zu laden.",
+        featureType:
+          "Dieser Featuretyp kann nicht angefragt werden; aktualisieren Sie den Dienst und versuchen Sie es erneut.",
+        records: "Der Katalog kann zurzeit nicht durchsucht werden.",
+      },
+    },
+    apply: "Anwenden",
+    applying: "Prüfungen werden angelegt…",
+    notify: {
+      applied: "Die ausgewählten Prüfungen wurden eingerichtet.",
+    },
+    summary: {
+      created: "%{smart_count} Datensatz angelegt |||| %{smart_count} Datensätze angelegt",
+      skipped: "%{smart_count} Prüfung war bereits eingerichtet und wurde übersprungen |||| %{smart_count} Prüfungen waren bereits eingerichtet und wurden übersprungen",
+    },
+    error: {
+      load: "Das aktuelle Monitoring konnte nicht geladen werden: %{detail}",
+      create: "%{label}: %{detail}",
+    },
+  },
   viewerAdd: {
     title: "Kartendienst hinzufügen",
     description: "Wählen Sie WMS oder WFS und geben Sie die GetCapabilities-URL ein.",

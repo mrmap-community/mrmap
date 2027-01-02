@@ -27,7 +27,9 @@
         "pk": "1236",
         "fields": {
             "allowed_groups": [
-                2
+                [
+                    "Group2"
+                ]
             ],
             "allowed_area": "SRID=4326;MULTIPOLYGON (((40 -40, 50 -40, 50 -30, 40 -30, 40 -40)))",
             "description": "rule of Group2 for ms:Countries, which Group1 of User1 must not see (#1470)",
@@ -45,7 +47,9 @@
         "pk": "1237",
         "fields": {
             "allowed_groups": [
-                2
+                [
+                    "Group2"
+                ]
             ],
             "allowed_area": "SRID=4326;MULTIPOLYGON (((5 5, 10 5, 10 10, 5 10, 5 5)))",
             "description": "first of two rules of ms:Rivers, both of Group2 (#1470)",
@@ -63,7 +67,9 @@
         "pk": "1238",
         "fields": {
             "allowed_groups": [
-                2
+                [
+                    "Group2"
+                ]
             ],
             "allowed_area": "SRID=4326;MULTIPOLYGON (((15 15, 20 15, 20 20, 15 20, 15 15)))",
             "description": "second of two rules of ms:Rivers, both of Group2, to read a union over rules of one user (#1470)",

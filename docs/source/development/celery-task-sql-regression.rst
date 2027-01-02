@@ -196,7 +196,8 @@ assertion was not tightened with it - that is the intent.
        regress; #1530 then retired the rest of the family - models,
        managers, enums, plugin helpers, fixtures and all twelve tables -
        through ``registry/migrations/0062_retire_conformity_check_family``,
-       per the decision record of gate #1528
+       per the decision record of gate #1528; that node belonged to the
+       pre-#1849 chain, whose rebuilt successor never creates the family
      - #1458, gate #1528, #1530
    * - security log analysis
      - not pinned

@@ -101,7 +101,7 @@ def anonymous_viewer_group():
 def ensure_anonymous_viewer():
     """Create the anonymous viewer's role group and its member, idempotently.
 
-    Migration 0009 seeds the role for every migrated database; this is the
+    Migration 0003 seeds the role for every migrated database; this is the
     runtime guard for the rows the migration cannot make durable:
 
     * guardian 3.x *reads* its anonymous user row and never writes one - the
@@ -141,7 +141,7 @@ def ensure_anonymous_viewer():
         # the check-then-create shape of RoleQuerySet.create_for_organization:
         # a group written before a failed create would stay behind as an orphan
         # - and a group of exactly the base name which no role manages is
-        # REUSED, the way migration 0009 does, so a truncate and re-seed round
+        # REUSED, the way migration 0003 does, so a truncate and re-seed round
         # does not stack a second group beside the first
         base = role_group_name(None, ANONYMOUS_VIEWER_ROLE)
         group = Group.objects.filter(

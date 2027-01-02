@@ -61,7 +61,7 @@ class DefaultHistoryManager(models.Manager):
 
         # How many tracked fields an audit row differs in from the row it
         # precedes is something the row knows about itself: the database wrote
-        # it when the row was written (registry migration 0025), which is what
+        # it when the row was written (registry migration 0003), which is what
         # leaves this aggregation with a single pass over the table. Without a
         # predecessor a row has no diff size at all, which is how a record which
         # was created before history existed is told apart from a save which

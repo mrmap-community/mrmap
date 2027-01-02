@@ -1539,6 +1539,124 @@ def test_upgrade_graph_conflict_caught():
               code == 1 and "leaves" in err, err)
 
 
+def reset_repo(tmp, version="0.1.0", baseline_manifest=None):
+    """make_repo() where the notify history was REBUILT the way #1849 did it:
+    both old nodes are deleted and one new node with a NEW name replaces them
+    (a rebuilt chain whose nodes kept their old names shows git no deletion -
+    that shape is the protected nodes' and the graph gate's, not this one).
+    The fixture's constraints protect only the surviving node, so what is left
+    to judge is the reset itself."""
+    repo = make_repo(tmp, version=version)
+    if baseline_manifest is not None:
+        (repo / "scripts" / "release_contract_baseline.json").write_text(
+            json.dumps(baseline_manifest), encoding="utf-8")
+    branch_from_develop(repo)
+    mig = repo / "backend" / "notify" / "migrations"
+    git(repo, "rm", "-q", str(
+        (mig / "0001_initial.py").relative_to(repo)))
+    git(repo, "rm", "-q", str(
+        (mig / "0006_remove_backgroundprocess_threads.py").relative_to(repo)))
+    mig.mkdir(parents=True, exist_ok=True)  # git rm removes the empty dir
+    (mig / "0001_rebuilt.py").write_text(
+        migration("notify", "0001_rebuilt", [], ADD_FIELD), encoding="utf-8")
+    (repo / "constraints.json").write_text(json.dumps({
+        "oldest_supported_baseline": "x",
+        "marker_migration": "notify/0001_rebuilt",
+        "protected_nodes": ["notify/0001_rebuilt"],
+        "retired_apps": ["django_celery_results"]}), encoding="utf-8")
+    commit_all(repo, "feat!: rebuild the notify history")
+    return repo
+
+
+def reset_ledger(target="notify.*"):
+    return {"exceptions": [{
+        "id": "R1", "kind": "migration-reset", "target": target,
+        "refs": ["#1849"], "note": "rebuilt on review"}]}
+
+
+def test_upgrade_history_reset_pre_1_x():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = reset_repo(tmp)
+        code, out, err = run_gates(["upgrade", "--base", "develop",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: deleted migration nodes without a ledger entry fail",
+              code == 1 and "migration history reset without approval" in err
+              and "notify.0001_initial" in err
+              and "notify.0006_remove_backgroundprocess_threads" in err, err)
+
+        (repo / "scripts" / "release_contract_exceptions.json").write_text(
+            json.dumps(reset_ledger("registry.*")), encoding="utf-8")
+        code, out, err = run_gates(["upgrade", "--base", "develop",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: a reset entry for another app does not cover it",
+              code == 1 and "migration history reset without approval" in err,
+              err)
+
+        (repo / "scripts" / "release_contract_exceptions.json").write_text(
+            json.dumps(reset_ledger("notify.*")), encoding="utf-8")
+        code, out, err = run_gates(["upgrade", "--base", "develop",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: the reviewed migration-reset entry approves the reset",
+              code == 0, err)
+        # the entry is exempt from the staleness scan although no on-disk
+        # finding can reproduce it - the pass above already proves it did not
+        # fail as stale; the report names the deleted nodes
+        code, out, err = run_gates(
+            ["upgrade", "--base", "develop", "--constraints",
+             "constraints.json", "--report", "report.json"], repo)
+        report = json.loads((repo / "report.json").read_text(encoding="utf-8"))
+        check("upgrade: the report names the deleted nodes of the reset",
+              code == 0 and report["deleted_migrations"] == [
+                  "notify.0001_initial",
+                  "notify.0006_remove_backgroundprocess_threads"],
+              json.dumps(report))
+
+
+def test_upgrade_history_reset_same_major_fails():
+    """At or above 1.0.0 a reset is only legal AT a major transition - a
+    MINOR inside a major must preserve the history its deployments recorded."""
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = reset_repo(tmp, version="2.1.0",
+                          baseline_manifest=released_manifest(
+                              version="2.0.0", source="v2.0.0"))
+        (repo / "scripts" / "release_contract_exceptions.json").write_text(
+            json.dumps(reset_ledger("notify.*")), encoding="utf-8")
+        code, out, err = run_gates(["upgrade", "--base", "develop",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: a reset inside one major fails even when reviewed",
+              code == 1 and "not authorised" in err and "share major 2" in err,
+              err)
+
+
+def test_upgrade_history_reset_major_transition_passes():
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = reset_repo(tmp, version="2.0.0",
+                          baseline_manifest=released_manifest(
+                              version="1.9.0", source="v1.9.0"))
+        (repo / "scripts" / "release_contract_exceptions.json").write_text(
+            json.dumps(reset_ledger("notify.*")), encoding="utf-8")
+        code, out, err = run_gates(["upgrade", "--base", "develop",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: a reset at a major transition is permitted",
+              code == 0, err)
+
+
+def test_upgrade_history_reset_without_baseline_fails_closed():
+    """Pre-baseline mode has no released version to decide the transition
+    against; above 1.0.0 that is a cannot-decide, and the gate decides
+    AGAINST the candidate."""
+    with tempfile.TemporaryDirectory(prefix="rg-repo-") as tmp:
+        repo = reset_repo(tmp, version="2.1.0")
+        (repo / "scripts" / "release_contract_exceptions.json").write_text(
+            json.dumps(reset_ledger("notify.*")), encoding="utf-8")
+        code, out, err = run_gates(["upgrade", "--base", "develop",
+                                    "--constraints", "constraints.json"], repo)
+        check("upgrade: a reset above 1.0.0 with no released baseline "
+              "fails closed",
+              code == 1 and "not authorised" in err
+              and "no released baseline" in err, err)
+
+
 def main():
     for fn in (
             test_api_identical_is_green,
@@ -1587,6 +1705,10 @@ def main():
             test_upgrade_protected_node_gone_fails,
             test_upgrade_retired_app_named_again,
             test_upgrade_graph_conflict_caught,
+            test_upgrade_history_reset_pre_1_x,
+            test_upgrade_history_reset_same_major_fails,
+            test_upgrade_history_reset_major_transition_passes,
+            test_upgrade_history_reset_without_baseline_fails_closed,
     ):
         fn()
 

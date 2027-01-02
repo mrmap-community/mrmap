@@ -24,16 +24,14 @@ it honest with three kinds of triggers:
     change which does not pass through a keywords relation, so it is fanned
     out over the records holding the keyword.
 
-These rules were introduced by the registry migrations ``0021``, ``0024`` and
-``0033`` as hand written ``CREATE FUNCTION`` / ``CREATE TRIGGER`` statements.
-Since #1009 they are managed by `django-pgtrigger
-<https://django-pgtrigger.readthedocs.io/>`_: the statements moved to
-``backend/registry/triggers.py``, the migration
-``0039_the_keyword_maintenance_is_managed_by_pgtrigger`` transferred the
-database objects to the package, and a change of a rule now arrives as a
-reviewable migration operation. The aggregate inside all of them carries the
-empty array of the widened element type, the one thing ``0035`` (#1075) answered
-differently on the statements of ``0021``.
+These rules were introduced as hand written ``CREATE FUNCTION`` / ``CREATE
+TRIGGER`` statements in registry migrations. Since #1009 they are managed by
+`django-pgtrigger <https://django-pgtrigger.readthedocs.io/>`_: the statements
+live in ``backend/registry/triggers.py`` and, in the rebuilt chain, arrive as
+``AddTrigger`` operations of the initial migration, so a change of a rule
+still arrives as a reviewable migration operation. The aggregate inside all of
+them carries the empty array of the widened element type, the one thing #1075
+answered differently on the original statements.
 
 
 Working with the triggers
@@ -58,26 +56,19 @@ Three facts matter when reading or extending this:
 *   A trigger is declared **on a model**, and the trigger objects in the
     database are named ``pgtrigger_<name>_<hash>``, not by the ``name``
     attribute alone. The legacy names (``registry_sync_metadatarecord_
-    keywords_list`` and friends) are gone after ``0039``.
+    keywords_list`` and friends) do not exist in a database built from the
+    rebuilt chain.
 *   A trigger on a keywords **relation** sits on the explicit, managed
     ``*KeywordsLink`` through models of ``registry/models/metadata.py``.
     Each record's ``keywords`` field names its through model; that model owns
     the existing relation table, including the unique record/keyword pair,
     and uses ordinary ``pgtrigger.migrations.AddTrigger`` operations.
-    The conversion preserves the existing table names, columns, relations and
-    triggers through the state-only migration
-    ``0046_explicit_keyword_through_models``. Other metadata types retain
-    their automatic keywords relations. Migration ``0039`` originally used
-    unmanaged mappings to expose these tables to the autodetector, which
-    cannot track automatic through models. ``AddKeywordsLinkTrigger`` remains
-    available solely for applying and reversing that historical migration.
+    The through models keep the table names of the former automatic keywords
+    relations through their ``db_table`` overrides. Other metadata types
+    retain their automatic keywords relations.
 *   The reverse of a trigger migration drops the trigger but leaves the
     ``pgtrigger_`` function behind (this is how the package removes triggers);
     a later forward migration or ``manage.py pgtrigger uninstall`` removes it.
-    ``0039`` reverses to the legacy objects as ``0035`` left them -- their
-    statements, reproduced verbatim in the migration with the widened empty
-    array of #1075 -- so the rollback of the whole transfer is a supported
-    path.
 
 
 Migration compatibility
@@ -96,17 +87,18 @@ and ``1b1db1855`` replaced the final alerts view with stored rows. The combined
 autodetector, command wrappers, missing-view startup hook and view settings
 are therefore obsolete.
 
-Keep ``django-pgviews-redux`` as a dependency until a first-release
-migration reset: historical registry migrations still import its view
-operations. Those migrations carry the SQL needed to restore the old views
-on rollback, independently of an installed pgviews app or startup hook.
-Likewise, the old keyword SQL and ``AddKeywordsLinkTrigger`` remain necessary
-for applying and reversing the existing migration chain.
+``django-pgviews-redux`` is no longer an installed app and nothing imports
+its view operations any more: the rebuilt migration chain holds no view
+operations, and the old keyword SQL and the historical link-trigger operation
+which existed to replay the retired transfer migration are gone with the
+chain they served. The package stays a dependency only as a guard -- the test
+in ``tests/django/test_migration_detection.py`` pins that it never returns to
+the installed apps -- and dropping it entirely is a separate decision.
 
 The live tests check installation through pgtrigger's status API and retain
-the keyword value, fixture, history and long-keyword regressions. Historical
-object replacement and rollback are tested in
-``tests/django/registry/models/tests_keyword_migrations.py``.
+the keyword value, fixture, history and long-keyword regressions in
+``tests/django/registry/models/tests_keywords.py`` and
+``tests/django/registry/tests_keywords_list.py``.
 
 
 Writing a new trigger

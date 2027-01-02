@@ -1,6 +1,6 @@
 """Retiring the legacy per-model role groups (#741).
 
-Migration 0008 could not delete the per-model ``<Org> WebMapService Admins``
+The retired bootstrap could not delete the per-model ``<Org> WebMapService Admins``
 groups a running instance already had: django-guardian's rows point at a
 ``Group`` by key, so a group which is still granted something has to outlive
 the bootstrap which wrote it. It marked them as *inactive roles* instead and
@@ -56,9 +56,10 @@ PRESERVED_PER_USER = "preserved_per_user"
 DROPPED = "dropped"
 
 #: whether an uncovered grant is preserved per user (``True``) or dropped with
-#: the group (``False``). ``True`` is the reading of Q5 = B this repository pins
-#: in ``tests/django/accounts/test_role_migration.py``: the person who could
-#: change something before the upgrade can change the same thing after it. The
+#: the group (``False``). ``True`` is the reading of Q5 = B this repository
+#: pins in ``tests/django/accounts/test_group_retirement.py``: the person who
+#: could change something before the upgrade can change the same thing after
+#: it. The
 #: catalogue of #731 grants no ``delete_<model>`` to any role, so the delete
 #: grants of the legacy per-model administrators are exactly such an uncovered
 #: grant: dropping them would silently narrow rights. An operator who decides
@@ -75,17 +76,16 @@ ANONYMOUS_VIEWER_SLUG = "anonymous_viewer"
 #: the label of the model whose rows are the organizations
 ORGANIZATION_LABEL = "accounts.Organization"
 
-#: the suffix migration 0008 found on the per-model groups of an organization,
-#: between the organization name and it the Django-lowercased model name
-#: (``LEGACY_MODEL_ADMINS`` of that migration, repeated because a migration and
-#: this module may not import each other's state)
+#: the suffix found on the per-model groups of an organization, between the
+#: organization name and it the Django-lowercased model name -- the shape the
+#: legacy per-model administrator groups were written with
 LEGACY_MODEL_ADMINS = "Admins"
 
 
 def is_legacy_model_group(apps, role) -> bool:
-    """Whether ``role`` is one of the per-model groups migration 0008 left.
+    """Whether ``role`` is one of the legacy per-model groups.
 
-    The name is the evidence: 0008 only ever took a group called
+    The name is the evidence: the legacy groups were only ever called
     ``"<organization> <model> Admins"``, while a role created over the api of
     #736 carries ``"<organization>: <slug>"`` (``role_group_name``). Asking the
     shape instead of ``is_active`` matters: an administrator may retire a live
@@ -306,8 +306,8 @@ def plan_role(apps, role) -> dict:
         "declined": None,
     }
 
-    # an Organization IS an auth.Group row: 0008 never took one for a legacy
-    # role, and nothing here ever deletes one either
+    # an Organization IS an auth.Group row: the legacy bootstrap never took one
+    # for a legacy role, and nothing here ever deletes one either
     if apps.get_model("accounts", "Organization").objects.filter(
             pk=group.pk).exists():
         plan["declined"] = "the group row is an organization"

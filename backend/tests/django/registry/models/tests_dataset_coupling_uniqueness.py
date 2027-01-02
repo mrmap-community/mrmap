@@ -18,15 +18,12 @@ collection finds standing beside the one it asserts itself, which
 which left ``origin`` out refuses what that flow writes.
 
 ``DatasetCouplingUniquenessTests`` pins what the schema answers for the live
-model. ``DatasetCouplingDedupeMigrationTest`` travels the real
-``MigrationExecutor`` back to the schema before the constraint, writes the
-repetitions that schema allowed, and runs the upgrade which removes them before
-it refuses them.
+model: the constraints are part of the table since the initial migration, so
+the refusal is asked of the schema itself.
 """
 
-from django.db import IntegrityError, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TestCase, TransactionTestCase
+from django.db import IntegrityError, transaction
+from django.test import TestCase
 
 from mptt2.models import Tree
 
@@ -53,10 +50,6 @@ KINDS = {
     'curated from the catalogue': (MetadataOriginEnum.EDITOR.value, False),
 }
 
-#: the kind the repetitions of a couple are written as, and whose oldest row
-#: the dedupe of the upgrade has to leave standing
-FIRST_KIND = 'imported evidence'
-
 
 class CouplingParts:
     """One dataset record, one layer and one feature type to couple it to."""
@@ -64,9 +57,8 @@ class CouplingParts:
     def make_coupling_parts(self):
         """Create the couple's three parts for this test run.
 
-        Not ``setUpTestData``: the migration test below is a
-        ``TransactionTestCase``, which has no class level data to set up, and
-        both classes want the same rows.
+        Not ``setUpTestData``: the rows are written per test so a case which
+        mutates a coupling cannot leave its shape to the next one.
         """
         contact = MetadataContact.objects.create(name='Coupling contact')
         self.dataset = DatasetMetadataRecord.objects.create(
@@ -200,142 +192,3 @@ class DatasetCouplingUniquenessTests(CouplingParts, TestCase):
             MetadataRelation.objects.filter(
                 dataset_metadata=self.dataset, layer__isnull=True,
                 feature_type__isnull=True).count(), 2)
-
-
-class DatasetCouplingDedupeMigrationTest(CouplingParts, TransactionTestCase):
-    """0060 removes the repetitions of a couple, then refuses them."""
-
-    migrate_from = [
-        ('registry',
-         '0059_remove_catalogueservice_registry_ca_update__7b419c_idx_and_more')]
-    migrate_to = [
-        ('registry', '0060_the_dataset_coupling_is_unique_per_kind')]
-
-    def setUp(self):
-        super().setUp()
-        self.addCleanup(self.restore_schema)
-        self.make_coupling_parts()
-
-    def restore_schema(self):
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes())
-
-    def repetitions(self):
-        """The rows a deployment carries under the schema which allowed them.
-
-        Written with the models of the state before the constraint, because
-        that is the schema which let them in: three rows of one couple and one
-        kind - the first of them is what the dedupe has to leave behind, the
-        two after it are what it has to remove - beside a row of the very same
-        pair of every other kind, which is a coupling of its own and has to
-        survive, beside a row which names no element at all, which is no pair
-        and has to survive too.
-
-        Returns:
-            dict: per element the primary key of the first row of
-                ``FIRST_KIND`` and of the row of every other kind, plus the key
-                of the row which names no element
-        """
-        executor = MigrationExecutor(connection)
-        executor.migrate(self.migrate_from)
-        apps = executor.loader.project_state(self.migrate_from).apps
-        Relation = apps.get_model('registry', 'MetadataRelation')
-        dataset = apps.get_model(
-            'registry', 'DatasetMetadataRecord').objects.get(pk=self.dataset.pk)
-        described = {
-            'layer': apps.get_model('registry', 'Layer').objects.get(
-                pk=self.layer.pk),
-            'feature_type': apps.get_model(
-                'registry', 'FeatureType').objects.get(pk=self.feature_type.pk),
-        }
-
-        written = {}
-        for element in ELEMENTS:
-            origin, is_internal = KINDS[FIRST_KIND]
-            rows = [Relation.objects.create(
-                dataset_metadata=dataset, **{element: described[element]},
-                origin=origin, is_internal=is_internal)
-                for _ in range(3)]
-            others = {
-                kind: Relation.objects.create(
-                    dataset_metadata=dataset,
-                    **{element: described[element]},
-                    origin=kind_origin, is_internal=kind_internal).pk
-                for kind, (kind_origin, kind_internal) in KINDS.items()
-                if kind != FIRST_KIND}
-            written[element] = {'first': rows[0].pk, 'others': others}
-        written['without_element'] = Relation.objects.create(
-            dataset_metadata=dataset,
-            origin=MetadataOriginEnum.CATALOGUE.value).pk
-        return written
-
-    def rows_per_couple(self):
-        """The rows the upgrade left behind, grouped by the coupling they form.
-
-        Grouped by what the pair constraint compares - the element, the origin
-        and the flag - and answered as the primary keys of the rows, so an
-        assertion about a survivor names the row it means.
-
-        Returns:
-            dict: per (element, kind) the primary keys of its rows, in the
-                order they were written
-        """
-        couples = {}
-        for element in ELEMENTS:
-            for kind, (origin, is_internal) in KINDS.items():
-                couples[(element, kind)] = list(
-                    MetadataRelation.objects.filter(
-                        dataset_metadata=self.dataset, origin=origin,
-                        is_internal=is_internal,
-                        **{element: self.element(element)}).order_by('pk')
-                    .values_list('pk', flat=True))
-        return couples
-
-    def test_the_upgrade_keeps_one_row_per_coupling(self):
-        """The oldest row of a coupling stands, its repetitions are gone.
-
-        The oldest one stands because that is the row every writer of the
-        coupling would have re-used: ``get_or_create`` returns the row it finds,
-        and before the constraint existed it found the first one written. Every
-        other kind of the very same pair is a coupling of its own and keeps its
-        row, which is why the assertion reads per kind and not per pair.
-        """
-        seeded = self.repetitions()
-
-        executor = MigrationExecutor(connection)
-        executor.migrate(self.migrate_to)
-
-        survivors = self.rows_per_couple()
-        for element in ELEMENTS:
-            with self.subTest(element=element):
-                self.assertEqual(
-                    survivors[(element, FIRST_KIND)],
-                    [seeded[element]['first']],
-                    'the dedupe kept a repetition of the imported coupling, or '
-                    'dropped its first row')
-                for kind, pk in seeded[element]['others'].items():
-                    self.assertEqual(
-                        survivors[(element, kind)], [pk],
-                        f'the dedupe treated the {kind} of a pair as a '
-                        'repetition of another kind')
-
-        self.assertTrue(
-            MetadataRelation.objects.filter(
-                pk=seeded['without_element']).exists(),
-            'the dedupe compared a row which names no element to a repetition')
-
-    def test_the_upgraded_schema_refuses_a_new_repetition(self):
-        """After the upgrade it is the constraint which answers the race."""
-        self.repetitions()
-        executor = MigrationExecutor(connection)
-        executor.migrate(self.migrate_to)
-
-        for element in ELEMENTS:
-            origin, is_internal = KINDS[FIRST_KIND]
-            with self.subTest(element=element):
-                with self.assertRaises(IntegrityError):
-                    with transaction.atomic():
-                        MetadataRelation.objects.create(
-                            dataset_metadata=self.dataset,
-                            **{element: self.element(element)},
-                            origin=origin, is_internal=is_internal)

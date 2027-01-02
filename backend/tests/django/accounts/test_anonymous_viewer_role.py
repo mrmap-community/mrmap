@@ -3,15 +3,16 @@
 Decision Q2 of #727: public is an explicit grant, never a side effect. The
 grant needs something to be granted TO, and that something is this role: the
 ``anonymous_viewer`` definition of the catalogue (#731), a PLATFORM-scope
-``Role`` with its group (0009 seeds both), and guardian's anonymous user row
+``Role`` with its group (0003 seeds both, beside the platform roles of 0002),
+and guardian's anonymous user row
 as the group's only member - so every anonymous permission check, mapped to
 that row, reads exactly the grants which say "the public may view this".
 
-Three things are pinned here:
+Four things are pinned here:
 
-* the frozen copy in migration 0009 and the live catalogue of
+* the frozen copy in migration 0003 and the live catalogue of
   ``sync_role_definitions`` agree - the same guard ``test_role_definitions.py``
-  runs for 0005, because a drift would make an upgraded instance mean
+  runs for 0002, because a drift would make an upgraded instance mean
   something else than a fresh install;
 * ``ensure_anonymous_viewer`` recreates what a truncation removed and does it
   twice without duplicating anything - guardian 3.5.2 only *reads* its
@@ -20,11 +21,18 @@ Three things are pinned here:
 * the meaning itself: a service which comes into the world through the ORM is
   **not** public - the creation bootstrap grants the roles of the owning
   organization and never the anonymous group; only ``set_public`` writes that
-  grant, and taking it back leaves every other grant exactly as it was.
+  grant, and taking it back leaves every other grant exactly as it was;
+* the identity of the group that meaning rests on: the history seeds a role
+  and a group per PLATFORM definition, so the anonymous viewer's group is not
+  the first row of ``auth_group``. A test fixture which names a group by its
+  primary key may not take that row over - if it does, the group it granted
+  something to *is* the public, and every read authorization for that row
+  answers "public" for everybody.
 """
 import importlib
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.management import call_command
 from django.test import TestCase
 
@@ -32,7 +40,8 @@ from accounts.apps import ensure_anonymous_viewer_hook
 from accounts.management.commands.sync_role_definitions import BUILTIN_ROLES
 from accounts.models.groups import Organization
 from accounts.models.roles import (ANONYMOUS_VIEWER_ROLE, PLATFORM_GROUP_PREFIX,
-                                   Role, RoleDefinition, role_group_name)
+                                   Role, RoleDefinition, RoleScope,
+                                   role_group_name)
 from accounts.utils import anonymous_viewer_group, ensure_anonymous_viewer
 from extras.permissions import Visibility, allowed, set_public
 from guardian.utils import get_anonymous_user
@@ -42,7 +51,7 @@ from registry.models.service import WebMapService
 #: the migration whose frozen copy is pinned against the live catalogue
 MIGRATION = importlib.import_module(
     "accounts.migrations."
-    "0009_the_anonymous_viewer_role_group_is_seeded")
+    "0003_the_anonymous_viewer_role_group_is_seeded")
 
 #: the catalogue entry the migration mirrors
 SPEC = next(spec for spec in BUILTIN_ROLES
@@ -115,6 +124,94 @@ class CatalogueMirrorTestCase(TestCase):
         self.assertEqual(get_anonymous_user().username, ANONYMOUS_USERNAME)
 
 
+class SeededPlatformRolesTestCase(TestCase):
+    """The roles and groups the rebuilt history seeds, before anybody asks."""
+
+    #: the groups the history itself creates: one per PLATFORM definition of
+    #: the catalogue, the anonymous viewer included - an ORGANIZATION role gets
+    #: its group when an organization gets its role, not with the migrations.
+    #: The viewer is named besides the catalogue too: 0003 seeds that group on
+    #: its own, whatever the live catalogue of #731 says about it
+    SEEDED_GROUP_NAMES = sorted({
+        role_group_name(None, slug) for slug in
+        {spec["slug"] for spec in BUILTIN_ROLES
+         if spec["scope"] == RoleScope.PLATFORM} | {ANONYMOUS_VIEWER_ROLE}})
+
+    def test_every_platform_definition_has_a_role_and_a_group(self):
+        """The platform roles arrive with the migrations, not with a command.
+
+        A ``Role`` is what joins a membership to a definition and a group is
+        what guardian resolves the grants of the public on, so a history which
+        seeds only the definitions leaves both the membership axis and the
+        public axis without anything to read - which answers "nobody" for every
+        row and every caller, the platform roles included.
+        """
+        for spec in BUILTIN_ROLES:
+            if spec["scope"] != RoleScope.PLATFORM:
+                continue
+            with self.subTest(slug=spec["slug"]):
+                role = Role.objects.with_definition(spec["slug"]).get()
+                self.assertIsNone(role.organization)
+                self.assertEqual(
+                    role.group.name, role_group_name(None, spec["slug"]))
+
+        groups = list(Role.objects.filter(
+            organization__isnull=True).values_list("group_id", flat=True))
+        self.assertEqual(len(set(groups)), len(groups),
+                         "two platform roles share one group")
+
+    def test_the_history_creates_every_group_of_the_catalogue(self):
+        """No role is left to pick its group up from wherever it finds one.
+
+        The groups the history creates decide which primary key of
+        ``auth_group`` is still free afterwards, and the public group is the row
+        a ``view_<model>`` grant makes public. A group which is missing when the
+        migrations end is picked up by the next guard from the free keys - and a
+        fixture or an operator's export naming that row by primary key takes the
+        public over, see ``FixturesMayNotTakeThePublicTestCase``.
+        """
+        seeded = set(Group.objects.values_list("name", flat=True))
+        missing = set(self.SEEDED_GROUP_NAMES) - seeded
+        self.assertFalse(
+            missing,
+            f"the migrations never created these role groups: {sorted(missing)}")
+
+
+class FixturesMayNotTakeThePublicTestCase(TestCase):
+    """The groups a fixture names by primary key are not the seeded ones."""
+
+    #: the groups of the read-authorization tests, written with an explicit
+    #: primary key - which ``loaddata`` does not refuse: it *renames* the row
+    #: which already has that key
+    fixtures = ["test_users.json"]
+
+    def test_loading_the_user_groups_leaves_the_public_alone(self):
+        """A fixture group may not become the group which means "public".
+
+        When the history seeds too few groups, the anonymous viewer's group is
+        among the keys ``test_users.json`` claims: ``loaddata`` renames it to
+        ``Group1``, the grants of the fixture land on the public, and every read
+        authorization for a row granted to ``Group1`` answers "the public may
+        view this" - for the anonymous caller as well as for the member which
+        was granted. That is the 200 where a 404 is required.
+        """
+        group = anonymous_viewer_group()
+
+        self.assertIsNotNone(group, "the fixtures left no public behind")
+        self.assertEqual(
+            group.name, role_group_name(None, ANONYMOUS_VIEWER_ROLE),
+            "a fixture renamed the group which means public, so the grants of "
+            "that fixture are the grants of the public")
+        # the same fact from the other side: none of the fixture's groups is a
+        # role's group, whatever key it was loaded under
+        self.assertFalse(
+            Role.objects.filter(
+                group__name__in=("Group1", "Group2",
+                                 "Default-Permissions")).exists(),
+            "a fixture group is managed by a role, so its grants are the "
+            "grants of that role")
+
+
 class EnsureAnonymousViewerTestCase(TestCase):
     """The post-migrate guard, asked out of turn and twice."""
 
@@ -136,7 +233,7 @@ class EnsureAnonymousViewerTestCase(TestCase):
 
         The guard runs the way the ``post_migrate`` hook runs it - on a
         database which still holds the catalogue (the builtin definitions are
-        protected) but no longer the rows 0009 wrote beside it.
+        protected) but no longer the rows 0003 wrote beside it.
         """
         role = Role.objects.with_definition(ANONYMOUS_VIEWER_ROLE).get()
         name = role.group.name

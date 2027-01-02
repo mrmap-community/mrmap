@@ -29,7 +29,7 @@ def with_delta_size(queryset):
     """Alias the diff size which every audit row of the queryset carries.
 
     ``delta_size`` is written by the database when the row is inserted -- see
-    the ``registry`` migration ``0025`` -- so this reads a column instead of
+    the ``registry`` migration ``0003`` -- so this reads a column instead of
     comparing the row with its predecessor per row, which is what it used to be.
     The meaning is the one the filters and aggregations of the project were
     written against: NULL for a row without a predecessor, otherwise how many of

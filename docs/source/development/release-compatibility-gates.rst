@@ -23,8 +23,9 @@ What this is, in one line
 Three gates that decide - offline, on the host, against reviewed baselines -
 whether a candidate may be called a release: the **contract diff** against the
 previous supported stable release, the **version bump** and migration notes
-the range owes, and the **upgrade surface** (graph, #1180 boundaries, fake and
-destructive migrations). Nothing here approves, merges, tags or publishes
+the range owes, and the **upgrade surface** (graph, the upgrade ledger, fake,
+destructive and deleted migrations). Nothing here approves, merges, tags or
+publishes
 anything; a gate says ok, FAIL or *cannot run*, and a human owns the decision.
 
 Whether a candidate may be *published* is a fourth question, and it is not
@@ -111,12 +112,17 @@ answer, it never re-asks it and never accepts an answer at the command line.
     happens to expose today, which is the opposite of a baseline.
 
 ``scripts/release_contract_exceptions.json``
-    The reviewed exceptions ledger. A breaking contract finding, or a
-    destructive operation in a new migration, passes only when an entry names
-    it and cites the issue or pull request that reviewed it (``refs``). An
-    entry that matches no current finding is itself a failure - **stale
-    exceptions are how a ledger starts covering changes nobody reviewed.** A
-    target is matched exactly, or as a *bounded* trailing-``*`` prefix
+    The reviewed exceptions ledger. A breaking contract finding, a destructive
+    operation in a new migration, or the deletion of a migration node passes
+    only when an entry names it and cites the issue or pull request that
+    reviewed it (``refs``). An entry that matches no current finding is itself
+    a failure - **stale exceptions are how a ledger starts covering changes
+    nobody reviewed.** The one kind with no finding to match is
+    ``migration-reset``: it names a deleted migration node (``notify.*``), the
+    static scan can never reproduce it from a file that no longer exists, and
+    it is therefore exempt from the staleness scan - which is exactly why the
+    upgrade gate demands it before a node may vanish (ADR-0002 §5).
+    A target is matched exactly, or as a *bounded* trailing-``*`` prefix
     (``notify.0007_*``); a bare ``*`` is refused as a cannot-run, because its
     empty prefix matches everything of that kind - one reviewed entry would
     approve every future breaking change of the kind, and the stale check could
@@ -124,12 +130,14 @@ answer, it never re-asks it and never accepts an answer at the command line.
     review, and what a human approved there was a named change.
 
 ``scripts/release_upgrade_baseline.json``
-    The staged #1180 boundaries: the oldest supported upgrade baseline (the
-    release carrying #1178 and #1179, marker ``notify.0006_remove_backgroundprocess_threads``
-    in ``django_migrations`` - #1180 answer 3), the migration nodes whose
-    *names* stay load-bearing although #1180 emptied their bodies
-    (``registry/0014``/``0020``/``0037`` parent on ``notify/0005``, and
-    ``0007`` parents on ``0006``), and the retired application
+    The staged upgrade boundaries: the oldest supported baseline, the marker
+    migration a deployment must have recorded before it may advance
+    (``registry/0003_history_records_know_their_own_diff_size`` since the
+    #1849 rebuild), the migration nodes whose names the chain is built on
+    (the 10 nodes of the rebuilt own-history chains of ``accounts``,
+    ``notify``, ``registry`` and ``system`` - deleting one is a history reset
+    the gate refuses unless ADR-0002 §5 permits it and a ``migration-reset``
+    entry names it), and the retired application
     ``django_celery_results`` that may never again be named as a Django
     application. What an operator does about them stays written in
     :ref:`celery-result-backend`; this file is the machine-checkable echo, and
@@ -190,7 +198,8 @@ What each gate decides
     Runs the graph gate of ``scripts/migration_graph_smoke.py`` unchanged (one
     leaf per app - #1157's reader, not a second one), then the static rules
     the QA containers cannot see from inside a fresh test database: the
-    protected #1180 nodes still exist; the retired app is not named by any
+    protected nodes of the ledger still exist; the retired app is not named by
+    any
     migration dependency or ``INSTALLED_APPS`` entry; **no fake migrations** -
     a new migration with an empty ``operations`` or a noop-only ``RunPython``
     is a node lying about the schema it changes, unless the file itself
@@ -198,7 +207,14 @@ What each gate decides
     #<issue>`` (the marker is only for additions, so a human said yes to
     exactly that node); **no destructive changes without approval** -
     RemoveField, DeleteModel, RenameField, RemoveIndex and a DROP-ing RunSQL
-    in a new migration each need a ledger entry. The gate also prints the
+    in a new migration each need a ledger entry; and **no history reset
+    without approval** - every migration node the range *deletes* is named, and
+    one the ledger does not carry as a ``migration-reset`` entry fails the gate.
+    A reviewed entry is not enough on its own: above ``1.0.0`` a reset is
+    permitted only at a major transition, so a candidate sharing its major with
+    the released baseline fails even with the entry, and one whose transition
+    cannot be decided (no released baseline) fails closed (ADR-0002 section 5,
+    #1849). The gate also prints the
     directive the CI upgrade run must start from. The PostgreSQL runs
     themselves stay where they are: the QA containers already prove the fresh
     install by migrating from zero, and the upgrade-from-baseline run becomes

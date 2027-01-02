@@ -8,9 +8,8 @@ answer reads, which the tests about the API and the read cost pin.
 """
 
 from django.contrib.postgres.search import SearchQuery
-from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase
 
 from registry.expressions.search import TEXT_CONFIGURATION_NAME
 from registry.mappers.persistence.custom import _defaults_of_instance
@@ -350,100 +349,3 @@ class SearchVectorReadCostTest(TestCase):
             with self.subTest(model=model.__name__):
                 deferred, is_deferred = model.objects.all().query.deferred_loading
                 self.assertFalse(is_deferred and 'search_vector' in deferred)
-
-
-class SearchableViewsMigrationTest(TransactionTestCase):
-    """Going back over the migration which dropped the searchable projections.
-
-    The projections of a record are what a search was answered from before a record
-    answered its keywords and its vector as columns of its own; the CSW and the MapBender
-    search answer the record tables themselves since #855. A projection is not part of
-    the migration state -- django-pgviews used to create it from the model -- and its
-    models and startup hook are gone. The migration carries the statement of both
-    projections itself, and that statement is what this test asks for.
-
-    Rolling further back, below the migration which gave a record its vector, drops both
-    projections again -- 0022 answers that -- and nothing creates them anymore, because
-    the column they answer is gone with it. That is what a rollback below that revision
-    means.
-    """
-
-    MIGRATE_BACK_TO = '0022_datasetmetadatarecord_search_vector_and_more'
-
-    VIEWS = ('registry_searchabledatasetmetadatarecord',
-             'registry_searchableservicemetadatarecord')
-
-    def view_exists(self, view):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'SELECT 1 FROM pg_matviews WHERE schemaname = %s AND matviewname = %s',
-                ['public', view])
-            return bool(cursor.fetchone())
-
-    def migrate(self, *args):
-        call_command('migrate', *args, verbosity=0, interactive=False)
-
-    def setUp(self):
-        # the way back is only worth something if the projection it creates is the one
-        # the code of that revision can read a record out of, so a record is here while
-        # the migration answers it
-        self.contact = MetadataContact.objects.create(name='Migration contact')
-        self.dataset = DatasetMetadataRecord.objects.create(
-            metadata_contact=self.contact, dataset_contact=self.contact,
-            title='Wasserversorgung Migration')
-        self.service = ServiceMetadataRecord.objects.create(
-            metadata_contact=self.contact, title='Bodenrichtwerte Migration')
-        self.addCleanup(self.migrate)
-        for view in self.VIEWS:
-            self.assertFalse(self.view_exists(view), f'{view} survived the migration')
-        self.migrate('registry', self.MIGRATE_BACK_TO)
-
-    def vector_of(self, record):
-        """The vector the record itself answers, which the projection has to answer too."""
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'SELECT "search_vector" FROM ' + record._meta.db_table
-                + ' WHERE "id" = %s', [record.pk])
-            return cursor.fetchone()[0]
-
-    def hits(self, view, word):
-        """The records of a projection a search for a word matches.
-
-        A rolled back deployment searches the projection, so the words of a record have
-        to be searchable in it; the word is not compared as text because a tsvector
-        holds the stemmed word, which is the whole point of searching a vector.
-        """
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'SELECT count(*) FROM ' + view
-                + ' WHERE "search_vector" @@ plainto_tsquery(%s, %s)',
-                [TEXT_CONFIGURATION_NAME, word])
-            return cursor.fetchone()[0]
-
-    def test_the_projection_comes_back_and_answers_the_record_it_projects(self):
-        """The statement of the way back is a projection of a record, with its data."""
-        for view, record, level in (
-                (self.VIEWS[0], self.dataset, 'dataset'),
-                (self.VIEWS[1], self.service, 'service')):
-            with self.subTest(view=view):
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        'SELECT "title", "search_vector", "keywords_list",'
-                        ' "hierarchy_level" FROM ' + view + ' WHERE "id" = %s',
-                        [record.pk])
-                    row = cursor.fetchone()
-                self.assertIsNotNone(row, f'{record.pk} is not in {view}')
-                title, vector, keywords, hierarchy_level = row
-                self.assertEqual(title, record.title)
-                self.assertEqual(self.vector_of(record), vector,
-                                 f'{view} does not answer the vector of the record')
-                self.assertEqual(1, self.hits(view, record.title.split()[0]),
-                                 f'{view} does not answer a search for its title')
-                self.assertEqual([], keywords)
-                self.assertEqual(level, hierarchy_level)
-
-    def test_the_projection_is_gone_again_on_the_way_forward(self):
-        self.migrate()
-        for view in self.VIEWS:
-            with self.subTest(view=view):
-                self.assertFalse(self.view_exists(view), f'{view} came back for good')

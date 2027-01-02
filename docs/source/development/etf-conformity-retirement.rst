@@ -25,6 +25,20 @@ presented as an accepted decision. What the open rows still govern is the
 destructive half: applying ``0062`` to a live database (Q2), any scope a
 deployment still retains (Q1) and the fate of #1507 (Q3).
 
+.. note::
+    **Superseded for the migration surface by #1849.** The migration names on
+    this page — ``0052``, ``0053``, ``0062``, ``0063`` — belong to the
+    pre-#1849 chain of ``registry``, which was rebuilt from the models of the
+    release itself (ADR-0002 §5). The rebuilt chain never *creates* the twelve
+    legacy tables, so the destructive node ``0062_retire_conformity_check_family``
+    no longer exists on disk and Q2 has nothing left to apply: a fresh
+    installation simply has no conformity family. A deployment whose
+    ``django_migrations`` still records the old chain is on the reinstall
+    boundary of :ref:`celery-result-backend` and carries its leftover tables by
+    hand, not by a migration. The inventory, the liveness evidence and the
+    owner decisions of this page are unaffected — they were about whether the
+    family may go, and it is gone.
+
 Recommendation (agent): **full retirement** of the family — the ETF validator
 stack, the tasks, the plugin helpers and all twelve legacy tables — not the
 ETF-only variant that would retain the internal rule machinery. The evidence

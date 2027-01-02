@@ -528,7 +528,11 @@ stay in front of the first publication.
        **explicitly supported and tested** released baselines only, two MINORs
        of deprecation notice, the staged intermediate boundaries of #1180
        honoured, and **no** promise of a direct upgrade from every historical
-       checkout. The oldest supported baseline is verified before the first
+       checkout. Rebuilding an application's own history is permitted below
+       ``1.0.0`` or at a major transition and is a reviewed act otherwise
+       refused by the upgrade gate, and the boundary of such a reset is a clean
+       reinstall (#1849, ADR-0002 section 5). The oldest supported baseline is
+       verified before the first
        stable publication (#1800); ``scripts/release_upgrade_baseline.json``
        carries the ledger
    * - contract version
@@ -551,8 +555,10 @@ stay in front of the first publication.
        (removal release) can be dated
      - Q5 gives the unit (two MINORs of deprecation notice). Sequencing stays
        with #1180 and with the ledger of
-       ``scripts/release_upgrade_baseline.json``, which already names the
-       intermediate release and its marker migration
+       ``scripts/release_upgrade_baseline.json``, which names the oldest
+       supported baseline and its marker migration — since the #1849 rebuild
+       the first release published after the history reset, whose deployments
+       are fresh installs
 
 Release promotion design
 ========================
@@ -727,7 +733,10 @@ itself as permission to publish.
        supported **and tested** baselines, two MINORs of deprecation notice,
        the staged #1180 boundaries honoured, no unverified promise from every
        historical checkout; the oldest supported baseline is verified before
-       the first stable publication (#1800)
+       the first stable publication (#1800). Amended for #1849: rebuilding an
+       application's own migration history is permitted below ``1.0.0`` or at a
+       major transition, is gate-refused otherwise, and its boundary is a clean
+       reinstall (ADR-0002 section 5)
    * - Q6
      - a separate external contract version
      - four version consumers, ``SUPPORTED_CSW_VERSIONS`` already negotiates

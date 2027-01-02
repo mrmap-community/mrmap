@@ -128,11 +128,11 @@ Profiles are **data**, not code ([decision 2, r4537433349](https://github.com/mr
 | `sections` | JSON list: the ordered sections of the editor's section rail; each section names the fields it groups and, per field, the requirement `mandatory` / `recommended` / `optional` |
 | `rules` | JSON list: the structural rules validated on save (§3) |
 
-The model and the v1 profile are seeded by migration `0049_the_profile_of_metadata_is_data`
-under the fixed UUID `0180721f-bf34-4281-b367-648a74dd8ff9`, and migration
-`0052_the_generic_profile_names_its_rules` fills its ISO 19139 rule set
-(§3.4). Migration `0050` gives every record table (and its history mirror) a
-`profile` relationship; existing rows answer `iso19139-generic`. The column is
+The model arrives with the initial schema (`registry/0001_initial`); the v1 profile with its
+sections and its ISO 19139 rule set (§3.4) is seeded by migration
+`0004_the_profile_of_metadata_is_data` under the fixed UUID
+`0180721f-bf34-4281-b367-648a74dd8ff9`. Every record table (and its history mirror)
+carries a `profile` relationship from the initial schema. The column is
 deliberately nullable with no default — creation paths (mapper persistence and
 api POST) look the seeded row up via `MetadataProfile.generic()` instead of
 naming it in a column default.

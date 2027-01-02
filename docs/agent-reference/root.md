@@ -689,7 +689,32 @@ documents:
 - Scope backend lint runs to the files you touched (`../.venv/bin/flake8 <paths>` from
   `backend/`) during development. CI also checks migrations and translations; see
   `backend/AGENTS.md`.
-- Squashing the migration history to initial migrations was evaluated and rejected: the 35
-  migration files are light and a cold targeted test run costs 18-20 s, with or without `--keepdb`.
-  Raise the squash again when a cold targeted run exceeds ~60 s or the migration file count passes
-  ~100.
+- The own-history chains of `accounts`, `notify`, `registry` and `system` are the 10 files rebuilt
+  by #1849 on the maintainer review of PR #2386 (comment `6586413325`): `accounts` 3, `notify` 2,
+  `registry` 4, `system` 1, one leaf per app, third-party applications' migrations untouched. That
+  question started from a measurement, not a feeling: a cold targeted run cost 2 m 11.9 s of which
+  1 m 15 s was Django walking the then 104-file chain (`accounts` 15, `notify` 10, `registry` 72,
+  `system` 7, measured 2026-12-29).
+- Rebuilding a chain is not an agent's routine move. Section 5 of
+  `docs/architecture/decisions/ADR-0002-semantic-versioning-and-release-baseline-policy.md`
+  (Accepted) permits it only below `1.0.0` or at a major transition, and
+  `scripts/release_gates.py upgrade` names every migration node a range deletes and refuses one
+  the reviewed ledger does not name as a `migration-reset` entry in
+  `scripts/release_contract_exceptions.json`; above `1.0.0` a reset inside one major fails even
+  when reviewed, and one whose transition cannot be decided fails closed. `#1180`'s retired-app
+  prohibition, the one-leaf graph check and the destructive-operation ledger are unchanged by a
+  reset.
+- A deployment whose `django_migrations` recorded the pre-#1849 chain has **no supported upgrade
+  path** onto the rebuilt one: it exports its data and reinstalls on an empty schema, and
+  `migrate --fake-initial` does not bridge the boundary (ADR-0002 §5).
+  `scripts/release_upgrade_baseline.json` records that state — `oldest_supported_baseline` is the
+  first release published after the rebuild, `marker_migration` is
+  `registry/0003_history_records_know_their_own_diff_size`, `protected_nodes` are the 10 rebuilt
+  nodes — and #1800 owns verifying the oldest supported baseline by actually upgrading from it.
+- The evidence that a rebuild lost nothing is not available on a plain host:
+  `makemigrations --check --dry-run` does not start without GDAL/GEOS (`backend/MrMap/settings.py`
+  resolves the libraries from `/usr/lib`), and the object inventory and the row-by-row comparison
+  of the old and the rebuilt schema need PostgreSQL. Both run in the Docker stack of "Common
+  commands"; on the host `python3 scripts/migration_graph_smoke.py` still answers one leaf per app
+  and `python3 scripts/release_gates.py upgrade` answers the ledger questions, which together are
+  the host-side half of the check.

@@ -128,8 +128,8 @@ def sweep_seeded_stranger_rows():
     The migration test classes sharing this shard's parallel database drive
     ``migrate`` backwards and forwards, which re-runs ``0002_data`` and
     commits a fresh Mr. Map CSW whose backup file was named against the
-    persistent media root (see the note in tests_keyword_migrations about
-    the seeded catalogue). Discovery reads the audit rows too, whose owner
+    persistent media root (see the note in
+    ``registry/migrations/0002_data.py`` about the seeded catalogue). Discovery reads the audit rows too, whose owner
     check passes for a deleted stranger, so one committed stranger becomes
     one history-sourced candidate no assertion of this module accounts for.
     The inventory reports residue for every deletable namespace, not just

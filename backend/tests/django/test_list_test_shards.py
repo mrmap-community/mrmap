@@ -11,6 +11,7 @@ worst failure this file can produce).
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import TestLoader
 from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
@@ -90,6 +91,20 @@ class ModuleOfTest(SimpleTestCase):
     def test_uses_the_class_module(self):
         self.assertEqual(module_of(_Case("tests.django.accounts.test_groups")),
                          "tests.django.accounts.test_groups")
+
+
+    def test_a_real_failed_import_cannot_become_a_shard_label(self):
+        # Reproduce the stdlib placeholder, not a mock of its module name.
+        with TemporaryDirectory(prefix="mrmap-shard-import-") as tmp:
+            path = Path(tmp) / "test_broken_shard_import.py"
+            path.write_text("from math import mrmap_nonexistent_export\n", encoding="utf-8")
+            suite = TestLoader().discover(tmp)
+            failed = list(list(suite)[0])[0]
+            self.assertEqual(failed.__class__.__module__, "unittest.loader")
+            # Loading the inferred stdlib module would quietly run nothing.
+            self.assertEqual(TestLoader().loadTestsFromName("unittest.loader").countTestCases(), 0)
+            with self.assertRaisesMessage(CommandError, "test_broken_shard_import"):
+                module_of(failed)
 
 
 class CommandTest(SimpleTestCase):

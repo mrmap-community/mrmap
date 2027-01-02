@@ -54,6 +54,11 @@ def module_of(test):
     """
     cls = getattr(test, "__class__", None)
     module = getattr(cls, "__module__", None) if cls is not None else None
+    # unittest discovery represents a failed import as a _FailedTest whose
+    # class lives in unittest.loader. Naming that module as a shard label
+    # runs zero tests and silently loses the real import failure (#1907).
+    if module == "unittest.loader":
+        raise CommandError(f"test discovery failed: {test.id()!r}; fix the import before sharding")
     if module:
         return module
     test_id = getattr(test, "id", None)

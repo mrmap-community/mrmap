@@ -22,9 +22,19 @@
 # (that model comment says why ``WebMapService`` carries the service-wide
 # capabilities).
 #
-# Reverse deletes the seeded role rows and the five new custom permissions.
-# It leaves the default permissions: they belong to their model's migration,
-# and a later forward re-creates the customs idempotently.
+# The three definitions of PLATFORM scope also get their ``Role`` instance and
+# the ``Group`` it manages here. A role row is not decoration: ``Role`` is what
+# joins a membership to a definition, so the platform permissions of #732 are
+# unanswerable without it, and the group is the row a role points at - 0003
+# creates the group of ``anonymous_viewer`` in the same table, and a database
+# without these rows would hand that group the first primary key of
+# ``auth_group``, the key an instance's own groups and their guardian grants
+# are written under.
+#
+# Reverse deletes the seeded role rows, the platform roles of #732 and the five
+# new custom permissions. It leaves the default permissions: they belong to
+# their model's migration, and a later forward re-creates the customs
+# idempotently. It leaves the groups too - a rollback never deletes a group.
 
 from django.apps import apps as global_apps
 from django.contrib.auth.management import create_permissions
@@ -210,6 +220,29 @@ CUSTOM_PERMISSIONS = [
 
 SEED_SLUGS = [role["slug"] for role in BUILTIN_ROLES]
 
+#: the scope of the definitions whose role reaches over all organizations, as
+#: ``RoleScope`` of the model layer names it
+PLATFORM_SCOPE = "PLATFORM"
+
+#: the slugs of the definitions of PLATFORM scope: the forward step writes the
+#: role of exactly these definitions and the reverse deletes exactly them,
+#: whatever else the catalogue of a database may call PLATFORM
+PLATFORM_SLUGS = [
+    role["slug"] for role in BUILTIN_ROLES if role["scope"] == PLATFORM_SCOPE]
+
+#: the prefix of the group name of a role without an organization, mirroring
+#: ``PLATFORM_GROUP_PREFIX`` of ``accounts/models/roles.py``. A migration may
+#: not import the models of an app, so the naming is repeated here; the test of
+#: this migration asserts that both spellings agree
+PLATFORM_GROUP_PREFIX = "platform"
+
+#: the separator between the prefix and the slug, same reason as the prefix
+ROLE_GROUP_SEPARATOR = ": "
+
+#: the max_length of ``auth.Group.name``; read as a literal because a migration
+#: names the state it runs on instead of importing the live model
+GROUP_NAME_LIMIT = 150
+
 
 def create_permission_rows(apps, schema_editor):
     """Have Django build the ``Permission`` rows the catalogue reads.
@@ -278,6 +311,95 @@ def unseed_role_catalogue(apps, schema_editor):
     RoleDefinition.objects.filter(slug__in=SEED_SLUGS).delete()
 
 
+def role_group_name(prefix, slug, marker=""):
+    """The name of a role group, as ``accounts.models.roles`` names it.
+
+    Args:
+        prefix (str): the name of the organization, or the platform prefix
+        slug (str): the slug of the role definition
+        marker (str): the numbering which keeps a truncated name unique
+
+    Returns:
+        str: a name of at most the ``auth_group`` limit of characters
+    """
+    suffix = f"{ROLE_GROUP_SEPARATOR}{slug}{marker}"
+    return f"{prefix[:GROUP_NAME_LIMIT - len(suffix)]}{suffix}"
+
+
+def managed_group(apps, prefix, slug):
+    """The group a new role takes over: an unmanaged one, or a new one.
+
+    A group of exactly this name which no role manages yet is reused - that is
+    what a reverse of this migration leaves behind, and stealing a name from a
+    group which *is* managed by a role is impossible by the filter.
+
+    Args:
+        apps: the app registry of this migration
+        prefix (str): the name of the organization, or the platform prefix
+        slug (str): the slug of the role definition
+
+    Returns:
+        the ``Group`` the role manages
+    """
+    Group = apps.get_model("auth", "Group")
+    name = role_group_name(prefix, slug)
+    unmanaged = Group.objects.filter(name=name, role__isnull=True).first()
+    if unmanaged is not None:
+        return unmanaged
+    counter = 1
+    while Group.objects.filter(name=name).exists():
+        counter += 1
+        name = role_group_name(prefix, slug, marker=f" ({counter})")
+    return Group.objects.create(name=name)
+
+
+def seed_platform_roles(apps, schema_editor):
+    """Give the platform definitions the role and group the model layer expects.
+
+    A platform role has no organization: that is the other half of "organization
+    is null iff the scope is PLATFORM" of #732. The rows are created without a
+    member - nothing here hands the platform to anybody, the superuser of the
+    instance least of all (decision Q6 of #727) - and idempotently, so a run
+    which was interrupted half-way re-runs without doubling a role.
+
+    Args:
+        apps: the app registry of this migration
+        schema_editor: the editor, never asked
+    """
+    RoleDefinition = apps.get_model("accounts", "RoleDefinition")
+    Role = apps.get_model("accounts", "Role")
+
+    for definition in RoleDefinition.objects.filter(
+            slug__in=PLATFORM_SLUGS).order_by("slug"):
+        if Role.objects.filter(
+                role_definition=definition,
+                organization__isnull=True).exists():
+            continue
+        Role.objects.create(
+            role_definition=definition,
+            organization=None,
+            group=managed_group(apps, PLATFORM_GROUP_PREFIX, definition.slug))
+
+
+def unseed_platform_roles(apps, schema_editor):
+    """Undo the role rows this step wrote; the groups of an instance stay.
+
+    Only the platform roles of the seeded definitions go, and their memberships
+    with them through the cascade. Every group stays with its guardian rows and
+    its members - one of them may hold a grant written onto it after the
+    migration ran, and deleting a group is the deliberate work of #741, never
+    the side effect of a rollback.
+
+    Args:
+        apps: the app registry of this migration
+        schema_editor: the editor, never asked
+    """
+    Role = apps.get_model("accounts", "Role")
+    Role.objects.filter(
+        role_definition__slug__in=PLATFORM_SLUGS,
+        organization__isnull=True).delete()
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -294,5 +416,9 @@ class Migration(migrations.Migration):
         migrations.RunPython(
             seed_role_catalogue,
             unseed_role_catalogue,
+        ),
+        migrations.RunPython(
+            seed_platform_roles,
+            unseed_platform_roles,
         ),
     ]

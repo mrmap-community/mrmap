@@ -59,14 +59,14 @@ PLATFORM_GROUP_PREFIX = "platform"
 #: ``ensure_anonymous_viewer`` of ``accounts/apps.py`` runs the next migrate
 ANONYMOUS_USERNAME = "AnonymousUser"
 
-#: the max_length of ``auth.Group.name``, as the literal of migration 0008
+#: the max_length of ``auth.Group.name``, as the literal of migration 0002
 GROUP_NAME_LIMIT = 150
 
 
 def create_permission_rows(apps, schema_editor):
     """Have Django build the ``Permission`` rows the seed reads.
 
-    The same call 0005 makes: on a fresh database the rows do not exist
+    The same call 0002 makes: on a fresh database the rows do not exist
     before ``post_migrate``, and on an upgraded one this is a no-op over
     what is already there.
     """
@@ -107,7 +107,7 @@ def seed_anonymous_viewer(apps, schema_editor):
 
     # a group of exactly this name which no role manages yet is reused -
     # that is what the reverse of this migration leaves behind, in the shape
-    # ``managed_group`` of 0008 established for the platform roles
+    # ``managed_group`` of 0002 established for the platform roles
     # check-then-create, as ``RoleQuerySet.create_for_organization`` does:
     # a group written before a create which would not run stays behind as an
     # orphan which ``accounts.E005`` would report
@@ -116,7 +116,7 @@ def seed_anonymous_viewer(apps, schema_editor):
     if role is None:
         # a group of exactly this name which no role manages yet is reused -
         # that is what the reverse of this migration leaves behind, in the
-        # shape ``managed_group`` of 0008 established for the platform roles
+        # shape ``managed_group`` of 0002 established for the platform roles
         name = f"{PLATFORM_GROUP_PREFIX}: {SLUG}"[:GROUP_NAME_LIMIT]
         group = Group.objects.filter(
             name=name, role__isnull=True).first()

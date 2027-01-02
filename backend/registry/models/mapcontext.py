@@ -9,6 +9,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from extras.models import RetentionEligibleHistoricalModel
 from extras.permissions import allowed
 from mptt2.models import Node
 from registry.enums.mapcontext import OWSOfferingTypeEnum
@@ -147,6 +148,7 @@ class MapContext(models.Model):
 
     change_log = HistoricalRecords(
         related_name="change_logs",
+        bases=[RetentionEligibleHistoricalModel],
     )
     objects = MapContextManager()
 
@@ -405,6 +407,7 @@ class MapContextLayer(RenderingOffering, SelectionOffering, Node):
 
     change_log = HistoricalRecords(
         related_name="change_logs",
+        bases=[RetentionEligibleHistoricalModel],
     )
     objects = MapContextLayerManager()
 
@@ -654,6 +657,7 @@ class MapContextEntry(Node):
 
     change_log = HistoricalRecords(
         related_name="change_logs",
+        bases=[RetentionEligibleHistoricalModel],
     )
     objects = MapContextEntryManager()
 
@@ -730,6 +734,7 @@ class MapContextOffering(models.Model):
 
     change_log = HistoricalRecords(
         related_name="change_logs",
+        bases=[RetentionEligibleHistoricalModel],
     )
     objects = MapContextOfferingManager()
 
@@ -846,6 +851,7 @@ class MapContextOperation(models.Model):
 
     change_log = HistoricalRecords(
         related_name="change_logs",
+        bases=[RetentionEligibleHistoricalModel],
     )
     objects = MapContextOperationManager()
 

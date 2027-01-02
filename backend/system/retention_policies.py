@@ -34,6 +34,7 @@ this module may become:
 """
 
 import inspect
+import re
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, timezone as dt_timezone
 from typing import Optional
@@ -464,6 +465,118 @@ def assert_enablable(policy):
             "it would take nothing back")
 
 
+#: the provisional bounds #1497 gives an audit trail, until an operator decides
+#: otherwise: 365 days of versions, the newest 100 of a record always kept, and
+#: the newest 2 of them protected by the floor as well as by the cap.
+HISTORY_MAX_AGE_DAYS = 365
+HISTORY_MAX_PER_SCOPE = 100
+HISTORY_PROTECTED_MIN = 2
+
+_SNAKE = re.compile(r"(?<!^)(?=[A-Z])")
+
+
+def _history_policy(model_name, notes):
+    """One audit trail entry of #1502, in the one reviewed shape they share.
+
+    The fourteen generated ``Historical*`` tables of the tracked domain models
+    (services and elements, map contexts, metadata records, harvesting jobs)
+    are the same dataset decided as a whole: one selection method,
+    ``for_retention`` of
+    :class:`extras.models.RetentionEligibleHistoricalModel`, holds what the
+    bounds may not reach — the oldest rows of a record's chain (its creation,
+    from which the creator attribution and the first state are read) and the
+    newest ones (the floor; for a deleted record the tombstone row). What
+    differs per table is only the name and the ``notes``, so the shared shape
+    is written exactly once here rather than fourteen times.
+
+    Every entry ships **disabled**: preview-only until the operator opts in
+    (#1497), which needs both ``RETENTION_CLEANUP_ENABLED`` and the entry's
+    own ``enabled``. The governance histories of ``accounts`` (#741 — roles
+    and their permissions) are deliberately absent: an answer to "who decided
+    this?" is not thinning material, and #741 owns any policy over them.
+
+    Args:
+        model_name (str): the generated history model, e.g.
+            ``HistoricalWebMapService``.
+        notes (str): what an operator must know about this table beyond the
+            shared semantics.
+
+    Returns:
+        RetentionPolicy: the entry, ready for the registry tuple.
+    """
+    snake = "_".join(_SNAKE.split(model_name)).lower()
+    # the key an operator types names the record, not the generated class
+    # twice: ``history_web_map_service`` for the audit trail of a WMS
+    key = snake.removeprefix("historical_")
+    return RetentionPolicy(
+        id=f"history_{key}",
+        dataset_id=snake,
+        app_label="registry", model_name=model_name,
+        time_field="history_date",
+        # the copy of the owner's primary key which every row of a chain
+        # carries — NOT history_id, which is the primary key of the audit row
+        # itself and would make every row its own scope
+        scope_field="id",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=HISTORY_MAX_AGE_DAYS,
+        max_per_scope=HISTORY_MAX_PER_SCOPE,
+        protected_min=HISTORY_PROTECTED_MIN,
+        protected_dependencies=(
+            "registry.HistoricalRecordMixin.history_type '+': the creation "
+            "row carries the creator attribution and the first state readers "
+            "name — the baseline hold of for_retention keeps the oldest rows "
+            "of every chain whatever the bounds decide (#1502)",
+            "the newest rows of a chain: the floor keeps them, and for a "
+            "deleted record the tombstone row is the newest one — its last "
+            "state and the moment it went",
+        ),
+        ordering_notes="ordered by history_date, written once when the audit "
+                       "row was inserted and never rewritten, and by "
+                       "history_id for the stable tie-break the changelog "
+                       "itself uses",
+        decision_gate=None,
+        notes=notes,
+    )
+
+
+_HISTORY_NOTES = (
+    "preview-only until the operator opts in (#1497): RETENTION_CLEANUP_ENABLED "
+    "plus this entry's own enabled; the baseline hold of for_retention keeps "
+    "the creation row and the floor keeps the newest rows, so a chain can only "
+    "be thinned in the middle"
+)
+
+
+def _history_notes(extra):
+    """The shared history note plus what one table adds to it."""
+    return f"{_HISTORY_NOTES}; {extra}"
+
+
+#: the note shared by every service trail, whose oldest rows carry the
+#: creator attribution and the first published state
+_SERVICE_FIRST_STATE_NOTE = (
+    "the creator attribution and the first published state of a service "
+    "are read from the oldest rows of its chain, which the baseline hold "
+    "of for_retention keeps whatever the bounds decide"
+)
+
+#: the note shared by every element trail of a map context
+_ELEMENT_CREATION_NOTE = (
+    "the creation row of an element chain is its first state, held by "
+    "the baseline of for_retention"
+)
+
+#: the note shared by every metadata record trail, whose rows reference
+#: the backed-up xml documents of #1501
+_XML_BACKUP_INTENT_NOTE = (
+    "a row which names a stored xml document registers its deletion "
+    "intent with the row in the same transaction (#1501); the rows of a "
+    "record which still stands keep referencing the file there, so the "
+    "bytes only go once no row claims them"
+)
+
+
 #: every retention policy of the deployment, in registry order.
 #:
 #: An entry is reviewed content: the pull request which adds or changes one IS
@@ -477,9 +590,10 @@ def assert_enablable(policy):
 #: Every shipped entry is **preview-only**: #1499 establishes the machinery,
 #: the domain issues (#1502 – #1506) own the policies of their own datasets, and
 #: #1508 migrates the housekeeping which already exists. What is registered here
-#: is one dataset of this app's own telemetry plus one whose decision #1498
-#: leaves open, so the registry proves it is not a single-use abstraction
-#: without reaching into a domain whose safety gates are unresolved.
+#: is one dataset of this app's own telemetry, one whose decision #1498 leaves
+#: open, and the fourteen audit trails of #1502 — the services and elements, map
+#: contexts, metadata records and harvesting jobs whose version rows the bounds
+#: may thin in the middle while the selection method holds first and last.
 RETENTION_POLICIES = (
     RetentionPolicy(
         id="celery_task_attempts",
@@ -550,6 +664,58 @@ RETENTION_POLICIES = (
               "run's log, which a chatty catalogue can make longer than the "
               "retention window is worth",
     ),
+    # the audit trails of #1502 — the fourteen tracked domain models, one
+    # entry each, all sharing the reviewed shape of :func:`_history_policy`
+    _history_policy(
+        "HistoricalWebMapService",
+        _SERVICE_FIRST_STATE_NOTE),
+    _history_policy(
+        "HistoricalWebFeatureService",
+        _SERVICE_FIRST_STATE_NOTE),
+    _history_policy(
+        "HistoricalCatalogueService",
+        _SERVICE_FIRST_STATE_NOTE),
+    _history_policy(
+        "HistoricalLayer",
+        "the changelog of an update job counts the added layers on this "
+        "trail's creation rows, and the creation row of a layer is its "
+        "first state — both under the baseline hold"),
+    _history_policy(
+        "HistoricalFeatureType",
+        "the creator attribution and the first state of a feature type are "
+        "read from the oldest rows of its chain, which the baseline hold of "
+        "for_retention keeps whatever the bounds decide"),
+    _history_policy(
+        "HistoricalMapContext",
+        "a context is a versioned document; the creation row of a chain is "
+        "the only record of who published it first, held by the baseline"),
+    _history_policy(
+        "HistoricalMapContextLayer",
+        _ELEMENT_CREATION_NOTE),
+    _history_policy(
+        "HistoricalMapContextEntry",
+        _ELEMENT_CREATION_NOTE),
+    _history_policy(
+        "HistoricalMapContextOffering",
+        _ELEMENT_CREATION_NOTE),
+    _history_policy(
+        "HistoricalMapContextOperation",
+        _ELEMENT_CREATION_NOTE),
+    _history_policy(
+        "HistoricalDatasetMetadataRecord",
+        _XML_BACKUP_INTENT_NOTE),
+    _history_policy(
+        "HistoricalServiceMetadataRecord",
+        _XML_BACKUP_INTENT_NOTE),
+    _history_policy(
+        "HistoricalApplicationMetadataRecord",
+        _XML_BACKUP_INTENT_NOTE),
+    _history_policy(
+        "HistoricalHarvestingJob",
+        "the job reads its run start from the oldest row of its own trail "
+        "where the live row no longer carries one, which the baseline hold "
+        "covers; the log lines of a run are the harvesting_logs dataset "
+        "above, not this trail"),
     # the security proxy log trio of #1506: one policy family per level of
     # the chain analysis -> response -> request, one concrete model per
     # service type. The registry order is the deletion order — an analysis

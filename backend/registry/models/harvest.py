@@ -26,7 +26,8 @@ from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_celery_beat.models import PeriodicTask
 from extras.locks import SingleFlight
-from extras.models import AdditionalTimeFieldsHistoricalModel
+from extras.models import (AdditionalTimeFieldsHistoricalModel,
+                           RetentionEligibleHistoricalModel)
 from lxml import etree
 from MrMap import celery_queues
 from MrMap.celery import app
@@ -425,7 +426,8 @@ class HarvestingJob(ProcessingData):
             "log"))
     change_log = HistoricalRecords(
         related_name="change_logs",
-        bases=[AdditionalTimeFieldsHistoricalModel,],
+        bases=[AdditionalTimeFieldsHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
 
     objects = HarvestingJobManager()

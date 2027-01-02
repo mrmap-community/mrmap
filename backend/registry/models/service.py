@@ -14,7 +14,8 @@ from django.utils.translation import gettext_lazy as _
 from extras.decorators import warn_on_queries
 from extras.managers import DefaultHistoryManager
 from extras.models import (AdditionalTimeFieldsHistoricalModel,
-                           DeltaSizeHistoricalModel, HistoricalRecordMixin)
+                           DeltaSizeHistoricalModel, HistoricalRecordMixin,
+                           RetentionEligibleHistoricalModel)
 from extras.ssrf import GuardedSession
 from extras.utils import update_url_base, update_url_query_params
 from lxml import etree
@@ -390,7 +391,8 @@ class WebMapService(HistoricalRecordMixin, OgcService):
     change_log = ServiceHistoricalRecords(
         related_name="change_logs",
         excluded_fields="search_vector",
-        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
+        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
 
     objects = WebMapServiceQuerySet.as_manager()
@@ -507,7 +509,8 @@ class WebFeatureService(HistoricalRecordMixin, OgcService):
     change_log = ServiceHistoricalRecords(
         related_name="change_logs",
         excluded_fields="search_vector",
-        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
+        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
 
     objects = WebFeatureServiceQuerySet.as_manager()
@@ -556,7 +559,8 @@ class CatalogueService(HistoricalRecordMixin, OgcService):
     change_log = HistoricalRecords(
         related_name="change_logs",
         excluded_fields="search_vector",
-        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
+        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
     objects = CatalogueServiceManager()
     change_stats = DefaultHistoryManager()
@@ -889,7 +893,8 @@ class Layer(HistoricalRecordMixin, LayerMetadata, ServiceElement, Node):
     change_log = ServiceHistoricalRecords(
         related_name="change_logs",
         excluded_fields="search_vector",
-        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
+        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
 
     objects = LayerManager()
@@ -1128,7 +1133,8 @@ class FeatureType(HistoricalRecordMixin, FeatureTypeMetadata, ServiceElement):
     change_log = ServiceHistoricalRecords(
         related_name="change_logs",
         excluded_fields="search_vector",
-        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel],
+        bases=[AdditionalTimeFieldsHistoricalModel, DeltaSizeHistoricalModel,
+               RetentionEligibleHistoricalModel],
     )
     objects = DefaultHistoryManager()
     change_stats = DefaultHistoryManager()

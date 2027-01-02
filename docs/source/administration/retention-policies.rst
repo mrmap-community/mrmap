@@ -168,6 +168,10 @@ them are committed migrations:
   without it both seq-scan the capped table (#1394).
 * ``registry.HarvestingLog`` — the existing index on ``harvesting_job``, since
   the scope of the cap and the floor is one run.
+* the three monitoring run tables — the index on ``(setting, date_created
+  DESC)`` which the top-N of #1030 already committed; it is the same ordered
+  range the fire selects from, so a fire over a large deployment reads that
+  index rather than sorting the table (#1504).
 * the proxy log trio of #1506 — ``db_index`` on the ``timestamp`` of the two
   concrete request tables, which is the one column all three levels read: the
   request selection reads it directly, the response and the analysis reach it
@@ -193,16 +197,19 @@ explicit in code:
    and floor, the stable order, the bounded paging over scopes, the re-check of
    a locked id set. It reads no settings, imports no model, knows no policy,
    dispatches no task and deletes nothing. The proof it is allowed to exist is
-   the two datasets which select on the same shape — ``CeleryTaskAttempt`` and
-   ``HarvestingLog`` — and where writing that resolution twice would give the
-   deployment two definitions of "over the cap" that can drift apart.
+   the datasets which select on the same shape — ``CeleryTaskAttempt``,
+   ``HarvestingLog`` and the monitoring runs of #1504 — and where writing that
+   resolution twice would give the deployment two definitions of "over the cap"
+   that can drift apart.
 ``<Model>.for_retention`` of the owning model
    the guards. Which rows may ever go is domain knowledge, so it lives beside the
    fields it reads and beside those rows' tests: an attempt without an end
    belongs to the abandon sweep of #1330, an ``ERROR`` line to the harvest alert
    of ``registry/querys/alerts.py``, a short-page line to the removal detection
    of #690, a row which still names a stored file to the file lifecycle of
-   #1501. A policy can only ever *narrow* that selection — there is no field on
+   #1501, and a monitoring run which has not closed or whose results still name
+   a stored body to the probe lifecycle and the artifact sweep of #682.
+   A policy can only ever *narrow* that selection — there is no field on
    a policy which reaches a queryset, and the executor's only door to the rows is
    the method the entry names.
 
@@ -217,7 +224,9 @@ What is registered today
 
 Every entry ships ``enabled=False``, and every one of them is here to prove the
 contract works on a table with no foreign keys and on one with them — the
-datasets of the epic are the domain issues' own to declare.
+datasets of the epic are the domain issues' own to declare. The three
+monitoring entries of #1504 are preview-only until an operator reads their
+preview and opts in.
 
 ``celery_task_attempts``
    the attempt samples of #1330, scoped by ``queue``. Preview-only also because
@@ -232,6 +241,41 @@ datasets of the epic are the domain issues' own to declare.
    exclude every line which names a problem, which is what letting the routine
    ``INFO`` lines of a closed run age out would rest on — and that reading is
    #1503's to make.
+
+``monitoring_runs_wms`` / ``monitoring_runs_wfs`` / ``monitoring_runs_csw``
+   the finished monitoring runs of one kind of service, scoped by ``setting``,
+   with #1497's provisional bounds 30 d / 10000 per setting / floor 10 until
+   operators confirm (#1504). One entry per concrete run model, because the cap
+   and the floor are counted per table. What stays is decided by the named
+   holds of ``MonitoringRun.for_retention``: a run which has not closed — its
+   probes are still dispatched or delayed, its process still reports, a failed
+   probe still sits in its retry window; the newest run of a setting, which the
+   run list and the top-N read, and the newest *closed* one, which the schedule
+   warnings read even while a newer run is open; the newest failing run of a
+   service, the very rule of ``registry/querys/alerts.py`` which keeps the
+   monitoring alert of a long-inactive service alive; and a run whose results
+   still name a stored response body, which waits for the artifact sweep below
+   so a taken row never orphans a file.
+
+   Two contracts an operator must know before enabling them:
+
+   *   ``MRMAP_MONITORING_PROBE_RESPONSE_RETENTION_DAYS`` must stay **below**
+       ``max_age_days`` (7 d against 30 d is the proposal; the shipped default
+       stays the legacy 30 until an operator opts into the shorter window). A
+       run still holding a body is held indefinitely, so with the artifact
+       retention at ``0`` — keep bodies forever — its run is never taken. This
+       is also why the fire deletes no files of its own: the bytes go with the
+       sweep of :ref:`media-lifecycle` first, the row goes after it, and there
+       is no second sweeper (#1501).
+   *   probe rows themselves are never retention material — they are the
+       configured checks of a setting, not run history — and the result rows of
+       a run are never selected apart from it: the health of a run is derived
+       from them, so they leave by CASCADE with the run and never dangle behind
+       a kept run, where they would fabricate health and statistics (#1484).
+
+   V1 bounds the *rows*: chart ranges beyond the kept horizon stay empty until
+   the rollups of V2 summarize them, and nothing in here pretends a thinned
+   history is a healthy one.
 
 ``security_proxy_*`` — the six proxy tables of #1506
    ``security_proxy_wms_analyzed_responses``, ``security_proxy_wfs_analyzed_responses``,

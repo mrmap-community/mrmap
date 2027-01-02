@@ -1,6 +1,7 @@
 [
     {
         "model": "auth.group",
+        "pk": 960,
         "fields": {
             "name": "Group1",
             "permissions": []
@@ -8,6 +9,7 @@
     },
     {
         "model": "auth.group",
+        "pk": 961,
         "fields": {
             "name": "Group2",
             "permissions": []
@@ -15,6 +17,7 @@
     },
     {
         "model": "auth.group",
+        "pk": 962,
         "fields": {
             "name": "Default-Permissions",
             "permissions": [

@@ -27,9 +27,14 @@ Feature: Related AllowedWebMapServiceOperation for wms List Endpoint
         Then I expect that response json has an attribute "meta.pagination.count" with value "3"
         Then I expect that response json has an attribute "included.[0].attributes.stringRepresentation"
 
+    # The hand written `access_group` filter of AllowedWebMapServiceOperationFilterSet
+    # reads a primary key of `auth_group` and answers the rules granted to that group
+    # together with the rules granted to nobody at all. `Group1` of `test_users.json`
+    # is written with the key 960 there, and the rules fixture names that group by
+    # name, so the two rows granted to it and the one row without a group make three.
     Scenario: Filter access rules for a group
         Given I am logged in as User1 with password User1
-        Given I set a queryparam "filter[access_group]" with value "1"
+        Given I set a queryparam "filter[access_group]" with value "960"
         When I send the request with GET method
         Then I expect the response status is 200
         Then I expect that response json has an attribute "meta.pagination.count" with value "3"

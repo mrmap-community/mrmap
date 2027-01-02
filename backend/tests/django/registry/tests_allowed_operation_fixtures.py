@@ -11,6 +11,12 @@ refuses with ``Forbidden`` - or, since ``loaddata`` writes a row with an explici
 key over the row which already holds it, would rename the seeded group of a
 role. Both are answered here: the group references of these fixtures are natural
 keys, which ``loaddata`` resolves by name.
+
+A group which a fixture *creates* is the other side of the same collision: a row
+without a key is appended to the first free one, which lies above the catalogue
+and is therefore unknowable to a scenario - yet the API does filter groups by
+key. So a fixture writes an explicit key of its own for a group it creates,
+outside the band of the catalogue.
 """
 
 import json
@@ -43,6 +49,26 @@ GRANTING_FIXTURES = (
 GRANTED_GROUP_NAMES = ("Group1", "Group2")
 
 FIXTURES_DIR = Path(apps.get_app_config("registry").path) / "fixtures"
+
+#: the apps whose fixtures write groups or grant an operation to one; the
+#: fixtures of these apps are the ones which meet the seeded role catalogue
+GROUP_FIXTURE_APPS = ("accounts", "registry")
+
+
+def group_rows(fixture):
+    """The ``auth.group`` rows of a fixture, as declared key to group name."""
+    return {
+        entry.get("pk"): entry["fields"]["name"]
+        for entry in json.loads(fixture.read_text())
+        if entry["model"] == "auth.group"
+    }
+
+
+def seeded_group_pks():
+    """The primary keys of ``auth_group`` which the seeded catalogue owns."""
+    return list(Group.objects.filter(
+        name__startswith=f"{PLATFORM_GROUP_PREFIX}{ROLE_GROUP_SEPARATOR}")
+        .values_list("pk", flat=True))
 
 
 def allowed_group_references(fixture):
@@ -87,6 +113,45 @@ class AllowedOperationFixturesNameTheirGroupsTestCase(TestCase):
         self.assertFalse(unknown, f"unknown group names: {sorted(unknown)}")
 
 
+class FixtureGroupsCarryTheirOwnKeyTestCase(TestCase):
+    """A fixture which writes a group declares a primary key of its own."""
+
+    def test_every_fixture_group_declares_a_primary_key(self):
+        """The low keys of ``auth_group`` belong to the seeded catalogue (#1849).
+
+        ``loaddata`` appends a row which has no key, so such a group takes the
+        first free key above the seeded catalogue - a key no test can know. The
+        key of a group is a filter value of the API, since
+        ``AllowedWebMapServiceOperationFilterSet.filter_access_group`` reads one,
+        so the scenario which filters by it has to name the key the fixture of
+        the group writes down.
+        """
+        declared = {}
+        for app_label in GROUP_FIXTURE_APPS:
+            fixtures_dir = Path(apps.get_app_config(app_label).path) / "fixtures"
+            for fixture in sorted(fixtures_dir.glob("*.json")):
+                for pk, name in group_rows(fixture).items():
+                    with self.subTest(fixture=fixture.name, group=name):
+                        self.assertIsNotNone(
+                            pk,
+                            f"{fixture.name} writes the group {name} without a "
+                            "primary key, so it would take the first free one "
+                            "after the seeded role catalogue")
+                    if pk is not None:
+                        declared.setdefault(pk, []).append(
+                            f"{name} of {fixture.name}")
+        seeded = seeded_group_pks()
+        self.assertTrue(
+            seeded,
+            "the groups of the seeded role catalogue are missing")
+        taken = set(seeded) & set(declared)
+        self.assertFalse(
+            taken,
+            "a fixture would write a group over a group of the catalogue: "
+            + ", ".join(f"{pk} holds {' and '.join(declared[pk])}"
+                        for pk in sorted(taken)))
+
+
 class AllowedOperationFixturesBindNamedGroupsTestCase(TestCase):
     """Loading the fixtures grants the operations to the named groups."""
 
@@ -125,10 +190,9 @@ class AllowedOperationFixturesBindNamedGroupsTestCase(TestCase):
 
     def test_no_operation_is_granted_to_a_group_of_the_catalogue(self):
         """A seeded group of the role catalogue is never a grantee of a fixture."""
-        seeded = Group.objects.filter(
-            name__startswith=f"{PLATFORM_GROUP_PREFIX}{ROLE_GROUP_SEPARATOR}")
+        seeded = seeded_group_pks()
         self.assertTrue(
-            seeded.exists(),
+            seeded,
             "the groups of the seeded role catalogue are missing")
         self.assertFalse(
             AllowedWebFeatureServiceOperation.objects.filter(
@@ -169,10 +233,9 @@ class AllowedWmsOperationFixtureBindsNamedGroupTestCase(TestCase):
             "groups may use it")
 
     def test_no_operation_is_granted_to_a_group_of_the_catalogue(self):
-        seeded = Group.objects.filter(
-            name__startswith=f"{PLATFORM_GROUP_PREFIX}{ROLE_GROUP_SEPARATOR}")
+        seeded = seeded_group_pks()
         self.assertTrue(
-            seeded.exists(),
+            seeded,
             "the groups of the seeded role catalogue are missing")
         self.assertFalse(
             AllowedWebMapServiceOperation.objects.filter(

@@ -1,0 +1,376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mrmap.geodialog.org/schemas/ogcapi-records-schema.json",
+  "title": "The machine-readable contract of the MrMap OGC API Records surface (#1907)",
+  "description": "What the surface promises and what the tests of the issue therefore check: the path shapes below /ogcapi/records, the parameter names and types of the items query, the status codes of every operation, the link relations each document type must carry and the conformance classes which may be declared. Validated offline against the built OpenAPI document and the answered documents by backend/tests/django/registry/tests_ogcapi_docs.py and tests/django/registry/tests_ogcapi_links.py - no running server involved.",
+  "type": "object",
+  "required": ["base", "operations", "link-relations", "conformance-classes"],
+  "properties": {
+    "base": {
+      "description": "The stable prefix of the surface. No deployment name, host or internal spelling may appear in a path.",
+      "const": "/ogcapi/records"
+    },
+    "operations": {
+      "description": "One entry per operation of the surface, keyed by its path below the base. `params` names the parameters of the operation — the query parameters of the items query and the path parameters of the collection paths — with their location and OpenAPI schema type; a parameter which is not listed must not be answered by the surface.",
+      "type": "object",
+      "required": [
+        "/",
+        "/api",
+        "/conformance",
+        "/collections",
+        "/collections/{collectionId}",
+        "/collections/{collectionId}/items",
+        "/collections/{collectionId}/items/{itemId}"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "/": {
+          "type": "object",
+          "required": ["get"],
+          "properties": {
+            "get": {
+              "type": "object",
+              "required": ["statuses", "document"],
+              "properties": {
+                "statuses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
+                  }
+                },
+                "document": { "const": "landing" },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            }
+          }
+        },
+        "/api": {
+          "type": "object",
+          "required": ["get"],
+          "properties": {
+            "get": {
+              "type": "object",
+              "required": ["statuses", "document"],
+              "properties": {
+                "statuses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
+                  }
+                },
+                "document": { "const": "openapi-definition" },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            }
+          }
+        },
+        "/conformance": {
+          "type": "object",
+          "required": ["get"],
+          "properties": {
+            "get": {
+              "type": "object",
+              "required": ["statuses", "document"],
+              "properties": {
+                "statuses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
+                  }
+                },
+                "document": { "const": "conformance" },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            }
+          }
+        },
+        "/collections": {
+          "type": "object",
+          "required": ["get"],
+          "properties": {
+            "get": {
+              "type": "object",
+              "required": ["statuses", "document"],
+              "properties": {
+                "statuses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
+                  }
+                },
+                "document": { "const": "collections" },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            }
+          }
+        },
+        "/collections/{collectionId}": {
+          "type": "object",
+          "required": ["get"],
+          "properties": {
+            "get": {
+              "type": "object",
+              "required": ["statuses", "document"],
+              "properties": {
+                "statuses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
+                  }
+                },
+                "document": { "const": "collection" },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            }
+          }
+        },
+        "/collections/{collectionId}/items": {
+          "type": "object",
+          "required": ["get"],
+          "properties": {
+            "get": {
+              "type": "object",
+              "required": ["statuses", "document", "params"],
+              "properties": {
+                "statuses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
+                  }
+                },
+                "document": { "const": "items" },
+                "params": {
+                  "type": "object",
+                  "required": ["q", "bbox", "datetime", "limit", "offset", "sortby"],
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": ["in", "schema"],
+                    "properties": {
+                      "in": { "const": "query" },
+                      "schema": {
+                        "type": "object",
+                        "required": ["type"],
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": ["string", "integer", "number", "array"]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "properties": {
+                    "collectionId": {
+                      "type": "object",
+                      "properties": {
+                        "in": { "const": "path" },
+                        "required": { "const": true },
+                        "schema": {
+                          "type": "object",
+                          "properties": { "type": { "const": "string" } }
+                        }
+                      }
+                    },
+                    "q": {
+                      "type": "object",
+                      "properties": {
+                        "in": { "const": "query" },
+                        "schema": {
+                          "type": "object",
+                          "properties": { "type": { "const": "string" } }
+                        }
+                      }
+                    },
+                    "bbox": {
+                      "type": "object",
+                      "properties": {
+                        "in": { "const": "query" },
+                        "schema": {
+                          "type": "object",
+                          "properties": { "type": { "const": "array" } }
+                        }
+                      }
+                    },
+                    "datetime": {
+                      "type": "object",
+                      "properties": {
+                        "in": { "const": "query" },
+                        "schema": {
+                          "type": "object",
+                          "properties": { "type": { "const": "string" } }
+                        }
+                      }
+                    },
+                    "limit": {
+                      "type": "object",
+                      "properties": {
+                        "in": { "const": "query" },
+                        "schema": {
+                          "type": "object",
+                          "properties": { "type": { "const": "integer" } }
+                        }
+                      }
+                    },
+                    "offset": {
+                      "type": "object",
+                      "properties": {
+                        "in": { "const": "query" },
+                        "schema": {
+                          "type": "object",
+                          "properties": { "type": { "const": "integer" } }
+                        }
+                      }
+                    },
+                    "sortby": {
+                      "type": "object",
+                      "properties": {
+                        "in": { "const": "query" },
+                        "schema": {
+                          "type": "object",
+                          "properties": { "type": { "const": "string" } }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "/collections/{collectionId}/items/{itemId}": {
+          "type": "object",
+          "required": ["get"],
+          "properties": {
+            "get": {
+              "type": "object",
+              "required": ["statuses", "document"],
+              "properties": {
+                "statuses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["200", "400", "404", "500"]
+                  }
+                },
+                "document": { "const": "record" },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "link-relations": {
+      "description": "The link relations each document type must carry in its `links` array, by their `rel` value. `self` means the document's own address; `collection` and `root` walk the document tree of this surface. No link reaches into the JSON:API under /api: the two contracts stay separate documents over the same records. hrefs below the base are absolute and contain no internal host.",
+      "type": "object",
+      "required": [
+        "landing",
+        "conformance",
+        "collections",
+        "collection",
+        "items",
+        "record"
+      ],
+      "properties": {
+        "landing": {
+          "type": "array",
+          "items": { "type": "string" },
+          "allOf": [
+            { "contains": { "const": "self" } },
+            { "contains": { "const": "service-desc" } },
+            { "contains": { "const": "conformance" } },
+            { "contains": { "const": "data" } }
+          ]
+        },
+        "conformance": {
+          "type": "array",
+          "items": { "type": "string" },
+          "allOf": [
+            { "contains": { "const": "self" } }
+          ]
+        },
+        "collections": {
+          "type": "array",
+          "items": { "type": "string" },
+          "allOf": [
+            { "contains": { "const": "self" } },
+            { "contains": { "const": "root" } }
+          ]
+        },
+        "collection": {
+          "type": "array",
+          "items": { "type": "string" },
+          "allOf": [
+            { "contains": { "const": "self" } },
+            { "contains": { "const": "items" } },
+            { "contains": { "const": "root" } }
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": { "type": "string" },
+          "allOf": [
+            { "contains": { "const": "self" } },
+            { "contains": { "const": "collection" } },
+            { "contains": { "const": "root" } }
+          ]
+        },
+        "record": {
+          "type": "array",
+          "items": { "type": "string" },
+          "allOf": [
+            { "contains": { "const": "self" } },
+            { "contains": { "const": "collection" } },
+            { "contains": { "const": "root" } }
+          ]
+        }
+      }
+    },
+    "conformance-classes": {
+      "description": "The classes the surface may declare, and which the CI therefore tests. A class which is not tested must not be declared.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string" },
+      "allOf": [
+        { "contains": { "const": "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/core" } },
+        { "contains": { "const": "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/json" } },
+        { "contains": { "const": "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/oas30" } },
+        { "contains": { "const": "http://www.opengis.net/spec/ogcapi-common-2/1.0/conf/collections" } },
+        { "contains": { "const": "http://www.opengis.net/spec/ogcapi-records-1/1.0/conf/core" } },
+        { "contains": { "const": "http://www.opengis.net/spec/ogcapi-records-1/1.0/conf/json" } },
+        { "contains": { "const": "http://www.opengis.net/spec/ogcapi-records-1/1.0/conf/record-core" } }
+      ]
+    }
+  }
+}

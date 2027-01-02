@@ -163,6 +163,10 @@ CASES = [
     # The way a client actually calls the CSW endpoint. The query string is not
     # part of a location match, and the upstream is asked for the path alone.
     (BACKEND, "/csw?service=CSW&request=GetRecords"),
+    # The OGC API Records mount (#1907). Its routes answer only when the
+    # deployment enables the surface, but the edge proxies the prefix either
+    # way - the same posture the /api mount has towards disabled resources.
+    (BACKEND, "/ogcapi/records/collections"),
     # The websockets are the one mount the conf forwards to a second port of the
     # same name (#1032); both of its rows ask that the answer comes from 8002.
     (BACKEND_WS, "/ws/default/"),
@@ -189,6 +193,7 @@ CASES = [
     # to that mount and not to the asset rule.
     (BACKEND, "/api/x.js"),
     (BACKEND, "/csw/x.png"),
+    (BACKEND, "/ogcapi/records/x.json"),
     (BACKEND_WS, "/ws/x.js"),
     (BACKEND, "/django-admin/x.css"),
     (BACKEND, "/mrmap-proxy/x.map"),

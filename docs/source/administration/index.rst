@@ -54,6 +54,7 @@ never names the ``backup`` profile keeps exactly the stack it had.
    media-lifecycle
    authentication
    permissions
+   ogcapi-records-deployment
    fetch-host-policy
    low-memory-operator-runbook
    storage-baseline-operator-runbook

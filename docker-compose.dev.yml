@@ -169,12 +169,21 @@ services:
         source: ./docker/grafana/provisioning
         target: /opt/mrmap-deployment/grafana/provisioning
         read_only: true
+      # the machine-readable contract of the OGC API Records surface (#1907)
+      # is a documentation artifact under test: tests.django.registry.tests_ogcapi_docs
+      # and tests_ogcapi_links check the answered documents against it, and it
+      # lives in docs/ of the checkout, outside the backend mount above
+      - type: bind
+        source: ./docs/ogcapi-records-schema.json
+        target: /opt/mrmap-deployment/docs/ogcapi-records-schema.json
+        read_only: true
     networks:
       - mrmap-internal
     env_file:
       - ./docker/backend/.mrmap.env
     environment:
       MRMAP_GRAFANA_PROVISIONING_DIR: /opt/mrmap-deployment/grafana/provisioning
+      MRMAP_OGCAPI_RECORDS_SCHEMA: /opt/mrmap-deployment/docs/ogcapi-records-schema.json
       DJANGO_DEBUG: 1
       MRMAP_PRODUCTION: False
       EXTERNAL_BASE_URL: "${EXTERNAL_BASE_URL:?Please configure EXTERNAL_BASE_URL in the .env file}"

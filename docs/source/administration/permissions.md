@@ -533,3 +533,25 @@ Every name above, with the file it comes from.
 | `SecureableWMSOperationEnum`, `SecureableWFSOperationEnum` | `backend/registry/enums/service.py` |
 | `SECURE_ABLE_OPERATIONS_LOWER` | `backend/registry/settings.py` |
 | proxy URLs | `backend/MrMap/urls.py` |
+
+## The read-only catalogue surfaces (CSW and OGC API Records)
+
+Neither catalogue surface asks the registry axis. `/csw` has always answered
+the record tables anonymously — the catalogue is public by its OGC role — and
+the OGC API Records surface of epic
+[#1904](https://github.com/mrmap-community/mrmap/issues/1904) was approved
+with the same posture: it reads through the very same components
+(`csw/queryables.py`, `csw/elementsets.py`), is strictly read-only (no write
+route exists), and introduces no permission of its own.
+
+That posture is why the surface ships dark: `MRMAP_OGC_API_RECORDS_ENABLED`
+defaults to `False` and the epic keeps it unset until RECORDS-4 has decided
+and implemented the surface's visibility question and RECORDS-5 publishes it.
+An operator who enables it early makes the same kind of statement as one who
+exposes `/csw` — it is a deployment decision, not a default, and it is
+documented in [OGC API Records deployment](ogcapi-records-deployment.md).
+
+Whether a future RECORDS-4 binds the surface to guardian grants (the
+`registry.view_*metadatarecord` codenames, the `anonymous_viewer` posture of
+`extras/permissions.py`) is that issue's decision; nothing on this page
+pre-decides it, and no `/ogcapi` route may widen what `/csw` already answers.

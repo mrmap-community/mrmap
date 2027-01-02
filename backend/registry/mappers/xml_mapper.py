@@ -383,17 +383,32 @@ class XmlMapper:
         the whole document carries it without a second traversal (#981).
         """
         for value_name, value_spec in self._get_value_fields(spec).items():
-            base_xpath = value_spec.get("_base_xpath", ".")
-            fields = value_spec.get("fields", {})
-            elements = xml_element.xpath(base_xpath, namespaces=namespaces)
-            values = [
-                {
-                    name: self.parse_field(el, xpath_or_spec, namespaces)
-                    for name, xpath_or_spec in fields.items()
-                }
-                for el in elements
-            ]
-            setattr(instance, f"_{value_name}_values", values)
+            setattr(instance, f"_{value_name}_values",
+                    self._extract_value_rows(xml_element, value_spec,
+                                             namespaces))
+
+    def _extract_value_rows(self, base_el, spec, namespaces):
+        """The plain dicts one value spec answers below *base_el*.
+
+        A field which is itself a value spec is a repeated child collection
+        which travels with its row - the atom:link elements of an ATOM entry
+        (#1887) - and answers the list of its own rows, read by the same
+        traversal one level down. The read side and the write side of a value
+        spec walk one and the same declarative shape.
+        """
+        base_xpath = spec.get("_base_xpath", ".")
+        fields = spec.get("fields", {})
+        rows = []
+        for el in base_el.xpath(base_xpath, namespaces=namespaces):
+            row = {}
+            for name, field_spec in fields.items():
+                if is_value_spec(field_spec):
+                    row[name] = self._extract_value_rows(
+                        el, field_spec, namespaces)
+                else:
+                    row[name] = self.parse_field(el, field_spec, namespaces)
+            rows.append(row)
+        return rows
 
     def _get_flat_fields(self, spec):
         model_cls = self._get_model_class(spec)
@@ -537,7 +552,15 @@ class XmlMapper:
         for key, value in self.mapping.items():
             if key.startswith("_"):
                 continue
-            instance = self.traverse_spec(value, namespaces)
+            if is_value_spec(value):
+                # a top-level value spec is a document of plain rows instead
+                # of model instances - the ATOM feed with its entries (#1887);
+                # the rows are the answer, no instance is built and nothing
+                # of such a mapping can ever reach the persistence path
+                instance = self._extract_value_rows(
+                    self.current_element, value, namespaces)
+            else:
+                instance = self.traverse_spec(value, namespaces)
             self._spec_results[key] = instance
             if instance:
                 self.data.append(instance)
@@ -570,6 +593,10 @@ class XmlMapper:
                 continue
             produced = self._spec_results.get(key)
             if not produced:
+                continue
+            if is_value_spec(spec):
+                # the rows the traversal extracted are plain values already
+                result[key] = produced
                 continue
             instances = produced if isinstance(produced, list) else [produced]
             result[key] = [
@@ -868,6 +895,10 @@ class XmlMapper:
         * a field missing from ``values``, a value of None and an empty list
           are all "not written" - removing mapped content is an explicit act
           of a later issue, never a side effect of a partial dict;
+        * a top-level ``_values`` spec is written like a nested one, where the
+          config declares a ``_reverse`` for it - the shape of a generated
+          document like an ATOM feed (#1887); its ``_base_xpath`` may name the
+          base element itself, making the spec the single-row document element;
         * a value the document already carries is left alone, compared both
           as serialized text and through the spec's ``_parser`` - so writing
           back freshly extracted values does not change the document, not
@@ -888,8 +919,17 @@ class XmlMapper:
         nsmap = self.mapping.get("_namespaces", {})
         element_order = self.mapping.get("_element_order") or {}
         for key, spec in self.mapping.items():
-            if key.startswith("_") or not isinstance(spec, dict) \
-                    or "_model" not in spec:
+            if key.startswith("_") or not isinstance(spec, dict):
+                continue
+            if is_value_spec(spec):
+                # a top-level value spec writes where it declares a
+                # `_reverse`, exactly like a nested one (#1887: the ATOM
+                # feed config maps its entries this way)
+                if key in values and spec.get("_reverse"):
+                    self._write_value_field(
+                        key, spec, values[key], nsmap, element_order)
+                continue
+            if "_model" not in spec:
                 continue
             self._write_spec_values(spec, values, nsmap, element_order)
 
@@ -916,7 +956,8 @@ class XmlMapper:
                     name, field, value, self.current_element, nsmap,
                     element_order)
 
-    def _write_value_field(self, name, spec, value, nsmap, element_order):
+    def _write_value_field(self, name, spec, value, nsmap, element_order,
+                           base_el=None):
         """Write the rows of one writable ``_values`` field.
 
         An addition creates only what the document does not already carry -
@@ -931,6 +972,10 @@ class XmlMapper:
         ``{"add": [...], "remove": [...]}``: removals first, then additions,
         so one request which unlinks a reference and declares another never
         answers the removed row as "already carried".
+
+        ``base_el`` is the element the ``_base_xpath`` is relative to; it
+        defaults to the mapped element and is a row element when a nested
+        value spec is written below its own row (#1887).
         """
         if value is None:
             return
@@ -949,23 +994,30 @@ class XmlMapper:
             self.warnings.append(
                 f"'{name}' is not writable: its _base_xpath names no row")
             return
+        if base_el is None:
+            base_el = self.current_element
 
         for item in removals:
-            for row in self._value_row_matches(spec, item, steps, nsmap):
-                remove_mapped_element(row, self.current_element)
+            for row in self._value_row_matches(spec, item, steps, nsmap,
+                                               base_el):
+                remove_mapped_element(row, base_el)
         if not additions:
             return
 
         row_steps = [step for step in steps[-1:] if step.name != "."]
         for item in additions:
-            if self._value_row_matches(spec, item, steps, nsmap):
+            if self._value_row_matches(spec, item, steps, nsmap, base_el):
                 continue
-            leaf = self._ensure_value_row(
-                row_steps, steps, nsmap, element_order)
+            # a base path which names the base element itself is a
+            # single-row value spec - the one ATOM feed of a feed document -
+            # and the row to write into is the base element (#1887)
+            leaf = (base_el if not row_steps else self._ensure_value_row(
+                row_steps, steps, nsmap, element_order, base_el))
             self._write_row_values(
                 name, spec, item, leaf, None, nsmap, element_order)
 
-    def _ensure_value_row(self, row_steps, steps, nsmap, element_order):
+    def _ensure_value_row(self, row_steps, steps, nsmap, element_order,
+                          base_el=None):
         """The leaf row a new addition travels into.
 
         Rows already stand where the base path looks, so the new one joins
@@ -974,19 +1026,22 @@ class XmlMapper:
         there yet, so the container path is built first, down to the last
         step which names a row (#985).
         """
-        existing = find_mapped_elements(
-            self.current_element, steps, nsmap)
+        if base_el is None:
+            base_el = self.current_element
+        existing = find_mapped_elements(base_el, steps, nsmap)
         if existing:
             return create_mapped_row(
                 None, row_steps, nsmap, element_order, after=existing[-1])
         container = ensure_mapped_element(
-            self.current_element, steps[:-1], nsmap, element_order)
+            base_el, steps[:-1], nsmap, element_order)
         return create_mapped_row(container, row_steps, nsmap, element_order)
 
-    def _value_row_matches(self, spec, item, steps, nsmap):
+    def _value_row_matches(self, spec, item, steps, nsmap, base_el=None):
         """The rows the base path answers which carry every field of *item*."""
+        if base_el is None:
+            base_el = self.current_element
         return [
-            row for row in find_mapped_elements(self.current_element, steps, nsmap)
+            row for row in find_mapped_elements(base_el, steps, nsmap)
             if self._value_row_equals(spec, item, row, nsmap)
         ]
 
@@ -999,6 +1054,11 @@ class XmlMapper:
         reference, the row's other attributes are its own representation.
         """
         for field_name, field_spec in (spec.get("fields") or {}).items():
+            if is_value_spec(field_spec):
+                # a nested row collection travels with its row but does not
+                # identify it - the flat fields name the row, the children
+                # come along with it
+                continue
             if not isinstance(field_spec, str):
                 return False  # pragma: no cover - configs are hand checked
             value = (item or {}).get(field_name)
@@ -1181,7 +1241,10 @@ class XmlMapper:
         A spec with fields writes each field path relative to the row
         element; a spec without fields is one serialized value - the shape of
         reference_systems and categories, whose _reverse_parser answers the
-        external text of the row.
+        external text of the row. A field which is itself a value spec is a
+        repeated child collection of the row (the atom:link elements of an
+        entry) and is written as its own value field below the row element
+        (#1887).
         """
         fields = spec.get("fields")
         if not fields:
@@ -1193,6 +1256,12 @@ class XmlMapper:
                 field_value = getattr(item, field_name, None)
             else:
                 field_value = (item or {}).get(field_name)
+            if is_value_spec(field_spec):
+                if field_spec.get("_reverse"):
+                    self._write_value_field(
+                        f"{name}.{field_name}", field_spec, field_value,
+                        nsmap, element_order, base_el=leaf)
+                continue
             self._write_flat_field(
                 f"{name}.{field_name}", field_spec, field_value, leaf, nsmap,
                 element_order)

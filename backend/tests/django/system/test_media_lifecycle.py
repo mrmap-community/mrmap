@@ -122,6 +122,43 @@ def history_row_naming(record, name):
     return historical.objects.create(**row)
 
 
+def sweep_seeded_stranger_rows():
+    """Drop the rows a re-run data migration leaves on this database.
+
+    The migration test classes sharing this shard's parallel database drive
+    ``migrate`` backwards and forwards, which re-runs ``0002_data`` and
+    commits a fresh Mr. Map CSW whose backup file was named against the
+    persistent media root (see the note in
+    ``registry/migrations/0002_data.py`` about the seeded catalogue). Discovery reads the audit rows too, whose owner
+    check passes for a deleted stranger, so one committed stranger becomes
+    one history-sourced candidate no assertion of this module accounts for.
+    The inventory reports residue for every deletable namespace, not just
+    the seeded catalogue's, so the sweep purges on the inventory's own
+    terms: every audit row naming a document whose owner row no longer
+    stands, as ``history_orphan_names`` decides it. The audit rows go after
+    the row delete, since that delete is what appends the owner's final
+    record. Committed rows survive a ``TestCase`` rollback, so every
+    count-based class has to ask for the sweep itself; a sweep at the start
+    of a test leaves the rows the test itself lays down afterwards alone.
+    """
+    CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
+    PendingMediaDeletion.objects.all().delete()
+    for namespace in inventory.namespaces():
+        if not namespace.deletable:
+            continue
+        for model in inventory.storage_models(namespace):
+            historical = inventory._history_model_of(model)
+            if historical is None:
+                continue
+            pk_attr = model._meta.pk.attname
+            alive = list(model._default_manager.values_list(
+                pk_attr, flat=True))
+            historical.objects.exclude(
+                **{namespace.field_name: ""}).exclude(
+                **{namespace.field_name: None}).exclude(
+                **{f"{pk_attr}__in": alive}).delete()
+
+
 class FakeStorage:
     """A storage which can be asked to refuse, forget, or stop answering.
 
@@ -628,42 +665,6 @@ class ReadOnlyPreviewTests(TransactionTestCase):
 # ---------------------------------------------------------------------------
 
 
-def _drop_seeded_orphan_residue():
-    """Remove owner-less history rows the seeded CSW leaves behind.
-
-    ``registry/migrations/0002_data.py`` seeds the Mr. Map CSW and names its
-    ``xml_backup_file``. When the row is gone — the shard's migration test
-    classes drive ``migrate`` over this seed, and committed sweeps remove it
-    — simple_history keeps a historical row naming the file. Discovery
-    counts such rows as history-source candidates, which bypass the age
-    hold and survive a refused storage walk, so one stray row skews the
-    exact counts asserted below; this sweeps the same seeded stranger
-    ``CommandTests._drop_rows_seeded_elsewhere`` removes for the same data.
-    """
-    namespace = next(ns for ns in inventory.namespaces()
-                     if ns.id == "xml_documents")
-    models = inventory.storage_models(namespace)
-    current = set()
-    for model in models:
-        current.update(
-            name for name in model._default_manager.values_list(
-                namespace.field_name, flat=True) if name)
-    try:
-        orphans = inventory.history_orphan_names(
-            namespace, current, max_reference_names=5000)
-    except inventory.MediaInventoryError:  # pragma: no cover
-        return
-    names = {n for n in orphans if n.startswith(namespace.prefix)}
-    if not names:
-        return
-    for model in models:
-        historical = inventory._history_model_of(model)
-        if historical is None:
-            continue
-        historical.objects.filter(
-            **{f"{namespace.field_name}__in": names}).delete()
-
-
 class DiscoveryTests(StorageTestCase):
     """Ledger arithmetic against a fake storage — no deployment bytes.
 
@@ -677,10 +678,10 @@ class DiscoveryTests(StorageTestCase):
 
     def setUp(self):
         super().setUp()
-        # the migrate-built database carries owner-less history rows from
-        # the seed data; the history source bypasses the age hold, so one
-        # stray row breaks the exact counts of several tests here
-        _drop_seeded_orphan_residue()
+        # the ledger tallies below are exact counts, so the committed
+        # stranger of a re-run data migration goes first — its audit row
+        # alone would register as one unaccounted history candidate
+        sweep_seeded_stranger_rows()
         self.now = timezone.now()
         self.storage = FakeStorage({
             "xml_documents/1/old.xml": self.now - timedelta(days=40),
@@ -1191,13 +1192,12 @@ class CommandTests(StorageTestCase):
     def setUp(self):
         super().setUp()
         # every tally this class reads is a full-table tally, so the strangers
-        # a re-run data migration leaves on the shard go before the test
-        self._drop_rows_seeded_elsewhere()
-        # the base-row sweeps above cannot see the owner-less history rows
-        # those sweeps leave behind, and discovery counts exactly those as
-        # history-source candidates — the same sweep DiscoveryTests performs
-        # to keep its own exact counts true
-        _drop_seeded_orphan_residue()
+        # a re-run data migration leaves on the shard go before the test; the
+        # same sweep purges the owner-less audit rows those deletes leave
+        # behind, which discovery counts exactly as history-source candidates
+        # — the one implementation DiscoveryTests performs to keep its own
+        # exact counts true
+        sweep_seeded_stranger_rows()
 
     def _patched_config(self, **overrides):
         """Let the command build its bounds from the test's config."""
@@ -1220,62 +1220,16 @@ class CommandTests(StorageTestCase):
         call_command(COMMAND, *args, "--json", stdout=out)
         return json.loads(out.getvalue())
 
-    def _drop_rows_seeded_elsewhere(self):
-        """Take the rows a re-run data migration leaves on this database.
+    def _seeded_stranger_rows(self):
+        """Drop the committed stranger of a re-run ``0002_data`` — see
+        :func:`sweep_seeded_stranger_rows`, the one implementation shared
+        with the discovery tallies.
 
-        The migration test classes sharing this shard's parallel database
-        drive ``migrate`` backwards and forwards, which re-runs ``0002_data``
-        and commits a fresh Mr. Map CSW whose backup file was named against
-        the persistent media root (see the note in
-        ``registry/migrations/0002_data.py`` about the seeded catalogue). Those committed
-        rows are the only ones this class can see — its own rows never
-        outlive the test — while every tally the command reports reads the
-        whole table. A reversal after the re-run drops the base row and keeps
-        the historical one, and a historical row without its owner is exactly
-        what discovery reports as a history orphan, so both go here; the
-        history goes last, as deleting a base row appends one final historical
-        row for it. The test's own rollback gives the rows back afterwards.
+        The sweep is also what takes the owner-less audit rows a re-run
+        leaves on any inventoried storage model, so the registered tally of
+        a discovery test here is this test's orphan only.
         """
-        CatalogueService.objects.filter(pk=MRMAP_CSW_PK).delete()
-        historical = inventory._history_model_of(CatalogueService)
-        # 0002_data names the backup after the row itself; no document this
-        # suite creates is named that way, so such a name is always a stranger
-        replayed = set()
-        # the owner's own id column, which on the history model sits beside
-        # its separate history_id primary key — as the inventory reads it
-        pk_attr = CatalogueService._meta.pk.attname
-        strangers = [CatalogueService.objects.all()]
-        if historical is not None:
-            strangers.append(historical.objects.exclude(xml_backup_file=""))
-        for rows in strangers:
-            for pk, name in rows.values_list(pk_attr, "xml_backup_file"):
-                if name == f"xml_documents/{pk}/{pk}_capabilities.xml":
-                    replayed.add(name)
-        if replayed:
-            # the history goes last: deleting a base row appends one final
-            # historical row for it, which the same names catch
-            CatalogueService.objects.filter(
-                xml_backup_file__in=replayed).delete()
-        # the deletion leaves the history rows the migration wrote behind,
-        # and the discovery rule of history_orphan_names reads exactly those
-        # as orphan evidence — without this the seeded backup file would
-        # register as a second candidate alongside this test's orphan. The
-        # seeded row goes by its pk rather than by its name: a re-run which
-        # found the backup already on the storage was handed a suffixed name
-        # the rule above misses, while the orphan rule still reads the row
-        if historical is not None:
-            if replayed:
-                historical.objects.filter(
-                    xml_backup_file__in=replayed).delete()
-            historical.objects.filter(
-                **{pk_attr: MRMAP_CSW_PK}).delete()
-        # the shard's migration classes can leave such owner-less history
-        # rows on any inventoried storage model, not only the catalogue;
-        # sweep them the same way the discovery tests' setUp does, so the
-        # registered tally is this test's orphan only
-        _drop_seeded_orphan_residue()
-
-        PendingMediaDeletion.objects.all().delete()
+        sweep_seeded_stranger_rows()
 
     def test_default_preview_is_read_only(self):
         # no patched bounds here: the preview must be safe on the reviewed
@@ -1302,6 +1256,7 @@ class CommandTests(StorageTestCase):
         # findings are rows, so the text has to name the file the storage
         # lacks — a counter alone would hide which document is broken
         self._patched_config()
+        self._seeded_stranger_rows()
         contact = MetadataContact.objects.create(name="command text")
         gone = "xml_documents/1/never-stored.xml"
         create_record(contact, "gone", gone)
@@ -1325,13 +1280,12 @@ class CommandTests(StorageTestCase):
         self.assertEqual(intent.state, PendingMediaDeletion.DONE)
 
     def test_execute_discover_registers_the_orphan(self):
+        # a committed stranger from a re-run data migration would register
+        # as a second history-sourced candidate (its owner is gone, so no
+        # reference can protect it) and inflate the tally
+        self._seeded_stranger_rows()
         # the file was written this second: only the minimum age is relaxed,
         # the same bound the library's own discovery tests relax.
-        # Migration-driven TransactionTestCases sharing this shard's parallel
-        # database can leave committed seeded rows whose history points at
-        # storage files; drop them first so discovery sees only this test's
-        # orphan, as the text-output command test above already does.
-        self._drop_rows_seeded_elsewhere()
         self._patched_config(min_age=timedelta(0))
         save("xml_documents/9/loose.xml")
         payload = self._json("discover", "--execute")
@@ -1344,6 +1298,7 @@ class CommandTests(StorageTestCase):
         # file is discovered, then the fire takes it. No grace, no minimum
         # age: the files are created this second, and the two bounds are
         # what the command is asked to relax, not what this pins.
+        self._seeded_stranger_rows()
         self._patched_config(grace=timedelta(0), min_age=timedelta(0))
         discovered = save("xml_documents/7/new.xml")
         adopted = save("xml_documents/8/taken.xml")

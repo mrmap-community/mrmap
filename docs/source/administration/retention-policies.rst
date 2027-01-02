@@ -139,6 +139,40 @@ commits. So:
   ``failures`` — the rows of a failed batch are all still there, and the answer
   is nothing taken rather than a partial number.
 
+A baseline-friendly CLI
+-----------------------
+
+``manage.py retention`` is the thin reporting surface over the same executor —
+two sub-commands, no second deletion path, no new settings (#1500). Its one
+JSON document on stdout (plain ``json.dumps``, no stringified extras) is made
+to be redirected into a baseline file and diffed; technical inspection of the
+database itself stays with the read-only runbook of #1498,
+:ref:`storage-baseline-operator-runbook`.
+
+::
+
+   docker compose exec backend python manage.py retention policies
+   docker compose exec backend python manage.py retention cleanup \
+       --policy celery_task_attempts --cutoff 2026-01-01T00:00:00+00:00
+   docker compose exec backend python manage.py retention cleanup --all
+
+``policies`` lists every declared entry with ``enabled`` (what the entry says),
+``effective`` (what the whole deployment says — the two differ exactly while
+``MRMAP_RETENTION_CLEANUP_ENABLED`` is off) and the registry's own ``reason``
+for taking nothing. ``cleanup`` previews by default: zero writes, zero locks,
+zero task dispatch, and ``--all`` selects every declared policy for the
+preview explicitly. The ``bytes`` field answers ``null`` with its reason on
+purpose — the executor counts rows, and a row count never promises reclaimed
+space.
+
+Deleting is the narrow path: exactly one named policy, ``--confirm``, and the
+policy the registry itself deems enabled and validated; ``--confirm``
+alongside ``--dry-run`` or ``--all`` is refused, and a disabled or gated
+policy is refused with the registry's sentence naming why. The exit status
+answers the question that was asked: ``0`` a completed walk, ``1`` invalid
+usage or a refusal, ``2`` a walk that started but whose report carries nested
+``failures`` — printed before the status either way.
+
 Scheduling
 ----------
 
@@ -268,10 +302,12 @@ See also
 --------
 
 * :ref:`background-operations` — the sweeps which already exist.
+* :ref:`storage-baseline-operator-runbook` — the read-only baseline of #1498
+  for the storage itself; the CLI above reports the policies, not the disk.
 * :ref:`media-lifecycle` — the file side: the durable deletion intents the row
   sweep of this executor registers for the files its deleted rows name (#1501).
 * ``docs/source/development/environment.rst`` — the settings named above.
 * The tests of this feature are the specification:
   ``tests/django/system/test_retention_policies.py``,
-  ``test_retention_selection.py``, ``test_retention_cleanup.py`` and
-  ``test_retention_operator_surface.py``.
+  ``test_retention_selection.py``, ``test_retention_cleanup.py``,
+  ``test_retention_operator_surface.py`` and ``test_retention_cli.py``.

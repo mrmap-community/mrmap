@@ -1,0 +1,885 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#start-of-content"
+    - banner [ref=e9]:
+      - heading "Navigation Menu" [level=2] [ref=e10]
+      - generic [ref=e11]:
+        - link "Homepage" [ref=e14] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e17]:
+          - navigation "Global" [ref=e18]:
+            - list [ref=e19]:
+              - listitem [ref=e20]:
+                - button "Products" [ref=e22] [cursor=pointer]
+              - listitem [ref=e25]:
+                - button "Developers" [ref=e27] [cursor=pointer]
+              - listitem [ref=e30]:
+                - button "Businesses" [ref=e32] [cursor=pointer]
+              - listitem [ref=e35]:
+                - button "Resources" [ref=e37] [cursor=pointer]
+              - listitem [ref=e40]:
+                - link "Pricing" [ref=e41] [cursor=pointer]:
+                  - /url: https://github.com/pricing
+          - generic [ref=e42]:
+            - button "Search or jump to, type / to search" [ref=e44] [cursor=pointer]:
+              - generic [ref=e47]:
+                - generic [ref=e48]: Search
+                - generic [aria-hidden] [ref=e49]: /
+            - generic [ref=e50]:
+              - link "Sign in" [ref=e52] [cursor=pointer]:
+                - /url: /login?return_to=https%3A%2F%2Fgithub.com%2Fmrmap-community%2Fmrmap
+              - link "Sign up" [ref=e55] [cursor=pointer]:
+                - /url: /signup?ref_cta=Sign+up&ref_loc=header+logged+out&ref_page=%2F%3Cuser-name%3E%2F%3Crepo-name%3E&source=header-repo&source_repo=mrmap-community%2Fmrmap
+              - button "Appearance settings" [ref=e58] [cursor=pointer]
+  - main [ref=e65]:
+    - generic "Global navigation menu" [ref=e68]:
+      - navigation "Breadcrumbs" [ref=e71]:
+        - list [ref=e72]:
+          - listitem [ref=e73]:
+            - link "mrmap-community" [ref=e74] [cursor=pointer]:
+              - /url: /mrmap-community
+          - listitem [ref=e76]:
+            - link "mrmap" [ref=e77] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap
+      - heading "Repository navigation" [level=2] [ref=e80]
+      - navigation "Repository" [ref=e81]:
+        - list [ref=e82]:
+          - listitem [ref=e83]:
+            - link "Code" [ref=e84] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap
+          - listitem [ref=e89]:
+            - link "Issues (265)" [ref=e90] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/issues
+              - generic [ref=e95]: Issues
+              - generic [ref=e96]:
+                - generic [aria-hidden] [ref=e97]: "265"
+                - generic [ref=e98]: (265)
+          - listitem [ref=e99]:
+            - link "Pull requests (30)" [ref=e100] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/pulls
+              - generic [ref=e104]: Pull requests
+              - generic [ref=e105]:
+                - generic [aria-hidden] [ref=e106]: "30"
+                - generic [ref=e107]: (30)
+          - listitem [ref=e108]:
+            - link "Discussions" [ref=e109] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/discussions
+          - listitem [ref=e114]:
+            - link "Actions" [ref=e115] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/actions
+          - listitem [ref=e120]:
+            - link "Projects" [ref=e121] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/projects
+          - listitem [ref=e126]:
+            - link "Wiki" [ref=e127] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/wiki
+          - listitem [ref=e132]:
+            - link "Security and quality" [ref=e133] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/security
+          - listitem [ref=e138]:
+            - link "Insights" [ref=e139] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/insights
+    - generic [ref=e156]:
+      - generic [ref=e160]:
+        - generic [ref=e163]:
+          - img "mrmap-community" [ref=e164]
+          - generic "mrmap" [ref=e165]:
+            - strong [ref=e166]:
+              - link "mrmap" [ref=e167] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap
+          - generic [ref=e168]: Public
+        - list [ref=e170]:
+          - listitem [ref=e171]:
+            - link "You must be signed in to change notification settings" [ref=e172] [cursor=pointer]:
+              - /url: /login?return_to=%2Fmrmap-community%2Fmrmap
+              - generic [ref=e173]: Notifications
+          - listitem [ref=e175]:
+            - link "You must be signed in to fork a repository" [ref=e176] [cursor=pointer]:
+              - /url: /login?return_to=%2Fmrmap-community%2Fmrmap
+              - generic [ref=e178]:
+                - text: Fork
+                - generic [aria-hidden] [ref=e179]: "7"
+                - generic [ref=e180]: (7)
+          - listitem [ref=e181]:
+            - link "Star (11)" [ref=e182] [cursor=pointer]:
+              - /url: /login?return_to=%2Fmrmap-community%2Fmrmap
+              - generic [ref=e184]:
+                - text: Star
+                - generic [aria-hidden] [ref=e185]: "11"
+                - generic [ref=e186]: (11)
+      - generic [ref=e187]:
+        - generic [ref=e190]:
+          - generic [ref=e191]:
+            - generic [ref=e192]:
+              - button "develop branch" [ref=e194] [cursor=pointer]:
+                - generic [ref=e195]: develop
+              - generic [ref=e199]:
+                - link [ref=e200] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/branches
+                  - generic [ref=e203]:
+                    - strong [ref=e204]: "85"
+                    - text: Branches
+                - link [ref=e205] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/tags
+                  - generic [ref=e208]:
+                    - strong [ref=e209]: "3"
+                    - text: Tags
+            - generic [ref=e210]:
+              - combobox "Go to file" [ref=e218]
+              - button "Code" [ref=e219] [cursor=pointer]
+          - generic [ref=e222]:
+            - generic [ref=e223]:
+              - generic [ref=e225]:
+                - heading "Latest commit" [level=2] [ref=e226]
+                - generic [ref=e227]:
+                  - generic [ref=e229]:
+                    - link [ref=e230] [cursor=pointer]:
+                      - /url: /jokiefer
+                      - img "jokiefer" [ref=e231]
+                    - link "commits by jokiefer" [ref=e232] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/commits?author=jokiefer
+                      - text: jokiefer
+                  - generic [ref=e233]:
+                    - generic [ref=e235]:
+                      - link "Merge pull request" [ref=e236] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/7689e834f7e608d31766edf25eaa8d8c1b3d61b8
+                      - link "#2336" [ref=e237] [cursor=pointer]:
+                        - /url: https://github.com/mrmap-community/mrmap/pull/2336
+                      - link "from mrmap-community/agent/issue-1975" [ref=e238] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/7689e834f7e608d31766edf25eaa8d8c1b3d61b8
+                    - button "failure" [ref=e239] [cursor=pointer]
+                - generic [ref=e242]:
+                  - generic [ref=e244]:
+                    - link "Commit 7689e83" [ref=e245] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/commit/7689e834f7e608d31766edf25eaa8d8c1b3d61b8
+                      - text: "7689e83"
+                    - text: ·
+                    - generic "Dec 26, 2026, 4:05 PM UTC" [ref=e246]: 2 days ago
+                  - generic [ref=e247]:
+                    - heading "History" [level=2] [ref=e248]
+                    - link "8,511 Commits" [ref=e249] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/commits/develop/
+              - heading "Folders and files" [level=2] [ref=e252]
+              - table "Folders and files" [ref=e254]:
+                - rowgroup:
+                  - row "Name Last commit message Last commit date":
+                    - columnheader "Name"
+                    - columnheader "Last commit message"
+                    - columnheader "Last commit date"
+                - rowgroup [ref=e255]:
+                  - row [ref=e256]:
+                    - cell [ref=e257]:
+                      - link ".agents/skills/react-admin, (Directory)" [ref=e264] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/.agents/skills/react-admin
+                        - text: .agents/skills/react-admin
+                    - cell [ref=e265]:
+                      - 'link "chore: vendor official react-admin skill" [ref=e268] [cursor=pointer]':
+                        - /url: /mrmap-community/mrmap/commit/0a9dd0cfdee28631c90b006503ca33e9f50b2c5c
+                    - cell "3 weeks ago" [ref=e269]
+                  - row [ref=e271]:
+                    - cell [ref=e272]:
+                      - link ".githooks, (Directory)" [ref=e279] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/.githooks
+                        - text: .githooks
+                    - cell [ref=e280]:
+                      - link "allows older branches to use installed hooks" [ref=e283] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/6b457ad591abc2437ecd3e4570c002185106eea8
+                    - cell "last month" [ref=e284]
+                  - row [ref=e286]:
+                    - cell [ref=e287]:
+                      - link ".github, (Directory)" [ref=e294] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/.github
+                        - text: .github
+                    - cell [ref=e295]:
+                      - generic [ref=e297]:
+                        - link "Merge pull request" [ref=e298] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7e01615ff3c71992aadeb08e5a324dbff451dae5
+                        - link "#2284" [ref=e299] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/pull/2284
+                        - link "from mrmap-community/renovate/github-actions…" [ref=e300] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7e01615ff3c71992aadeb08e5a324dbff451dae5
+                    - cell "last week" [ref=e301]
+                  - row [ref=e303]:
+                    - cell [ref=e304]:
+                      - link ".opencode/skills, (Directory)" [ref=e311] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/.opencode/skills
+                        - text: .opencode/skills
+                    - cell [ref=e312]:
+                      - link "remove codeql workflow and current guidance" [ref=e315] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/3d76b647ac78f1321fb0ecb3e9300dfe30637fae
+                    - cell "last month" [ref=e316]
+                  - row [ref=e318]:
+                    - cell [ref=e319]:
+                      - link ".vscode, (Directory)" [ref=e326] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/.vscode
+                        - text: .vscode
+                    - cell [ref=e327]:
+                      - link "remove the retired etf validator service, image and dev tooling" [ref=e330] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/e8b7757ef4b6ef35b30309a33c3aad1dd5893fc6
+                    - cell "last month" [ref=e331]
+                  - row [ref=e333]:
+                    - cell [ref=e334]:
+                      - link "backend, (Directory)" [ref=e341] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/backend
+                        - text: backend
+                    - cell [ref=e342]:
+                      - generic [ref=e344]:
+                        - link "Merge pull request" [ref=e345] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/be5e7de7e07df8bfc6c5a0b6a274f5b758d03b62
+                        - link "#2317" [ref=e346] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/pull/2317
+                        - link "from mrmap-community/agent/issue-1501" [ref=e347] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/be5e7de7e07df8bfc6c5a0b6a274f5b758d03b62
+                    - cell "2 days ago" [ref=e348]
+                  - row [ref=e350]:
+                    - cell [ref=e351]:
+                      - link "docker, (Directory)" [ref=e358] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/docker
+                        - text: docker
+                    - cell [ref=e359]:
+                      - generic [ref=e361]:
+                        - link "merge:" [ref=e362] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7901c039e86d03d864aea621214a059c66e2cf94
+                        - 'generic "This commit closes issue #2240." [ref=e363]':
+                          - link "resolve" [ref=e364] [cursor=pointer]:
+                            - /url: /mrmap-community/mrmap/commit/7901c039e86d03d864aea621214a059c66e2cf94
+                        - link "#2240" [ref=e365] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/issues/2240
+                        - link "against develop" [ref=e366] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7901c039e86d03d864aea621214a059c66e2cf94
+                    - cell "2 days ago" [ref=e367]
+                  - row [ref=e369]:
+                    - cell [ref=e370]:
+                      - link "docs, (Directory)" [ref=e377] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/docs
+                        - text: docs
+                    - cell [ref=e378]:
+                      - generic [ref=e380]:
+                        - link "Merge pull request" [ref=e381] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7689e834f7e608d31766edf25eaa8d8c1b3d61b8
+                        - link "#2336" [ref=e382] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/pull/2336
+                        - link "from mrmap-community/agent/issue-1975" [ref=e383] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7689e834f7e608d31766edf25eaa8d8c1b3d61b8
+                    - cell "2 days ago" [ref=e384]
+                  - row [ref=e386]:
+                    - cell [ref=e387]:
+                      - link "frontend, (Directory)" [ref=e394] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/frontend
+                        - text: frontend
+                    - cell [ref=e395]:
+                      - generic [ref=e397]:
+                        - link "Merge pull request" [ref=e398] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/83bff9b0318b4dae1604467c78374e6dfb1a7cc1
+                        - link "#2339" [ref=e399] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/pull/2339
+                        - link "from mrmap-community/agent/issue-1695" [ref=e400] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/83bff9b0318b4dae1604467c78374e6dfb1a7cc1
+                    - cell "2 days ago" [ref=e401]
+                  - row [ref=e403]:
+                    - cell [ref=e404]:
+                      - link "install, (Directory)" [ref=e411] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/install
+                        - text: install
+                    - cell [ref=e412]:
+                      - link "moves mrmap to backend folder" [ref=e415] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/46b2f1d9d347e326d426bb84679e79db1ae78cef
+                    - cell "2 years ago" [ref=e416]
+                  - row [ref=e418]:
+                    - cell [ref=e419]:
+                      - link "scripts, (Directory)" [ref=e426] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/scripts
+                        - text: scripts
+                    - cell [ref=e427]:
+                      - generic [ref=e429]:
+                        - link "Merge pull request" [ref=e430] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7689e834f7e608d31766edf25eaa8d8c1b3d61b8
+                        - link "#2336" [ref=e431] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/pull/2336
+                        - link "from mrmap-community/agent/issue-1975" [ref=e432] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7689e834f7e608d31766edf25eaa8d8c1b3d61b8
+                    - cell "2 days ago" [ref=e433]
+                  - row [ref=e435]:
+                    - cell [ref=e436]:
+                      - link "tests/performance, (Directory)" [ref=e443] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/tree/develop/tests/performance
+                        - text: tests/performance
+                    - cell [ref=e444]:
+                      - generic [ref=e446]:
+                        - 'link "fix: address" [ref=e447] [cursor=pointer]':
+                          - /url: /mrmap-community/mrmap/commit/656022fefd1d494ed092d7c10837fd1c2d38c9ba
+                        - link "#1881" [ref=e448] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/issues/1881
+                        - link "(review)" [ref=e449] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/656022fefd1d494ed092d7c10837fd1c2d38c9ba
+                    - cell "last week" [ref=e450]
+                  - row [ref=e452]:
+                    - cell [ref=e453]:
+                      - link ".dockerignore, (File)" [ref=e460] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/.dockerignore
+                        - text: .dockerignore
+                    - cell [ref=e461]:
+                      - link "adds vscode setup for frontend" [ref=e464] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/5612145b7a448cef25418140406f40f5cc0495d0
+                    - cell "2 years ago" [ref=e465]
+                  - row [ref=e467]:
+                    - cell [ref=e468]:
+                      - link ".gitignore, (File)" [ref=e475] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/.gitignore
+                        - text: .gitignore
+                    - cell [ref=e476]:
+                      - link "add scripted postgres major upgrade with evidence" [ref=e479] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/bd38b46ebdaafd13aadec6099525616f4f1ea5dd
+                    - cell "last week" [ref=e480]
+                  - row [ref=e482]:
+                    - cell [ref=e483]:
+                      - link ".readthedocs.yaml, (File)" [ref=e490] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/.readthedocs.yaml
+                        - text: .readthedocs.yaml
+                    - cell [ref=e491]:
+                      - generic [ref=e493]:
+                        - 'link "fix: address" [ref=e494] [cursor=pointer]':
+                          - /url: /mrmap-community/mrmap/commit/4883b24e0be9eaada9964e89177f26e243e74037
+                        - link "#1800" [ref=e495] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/issues/1800
+                        - link "(review)" [ref=e496] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/4883b24e0be9eaada9964e89177f26e243e74037
+                    - cell "3 weeks ago" [ref=e497]
+                  - row [ref=e499]:
+                    - cell [ref=e500]:
+                      - link ".release-please-manifest.json, (File)" [ref=e507] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/.release-please-manifest.json
+                        - text: .release-please-manifest.json
+                    - cell [ref=e508]:
+                      - 'link "chore(develop): release 0.4.0" [ref=e511] [cursor=pointer]':
+                        - /url: /mrmap-community/mrmap/commit/68766e138272f81739a0e10e441f57d98a4851e0
+                    - cell "5 days ago" [ref=e512]
+                  - row [ref=e514]:
+                    - cell [ref=e515]:
+                      - link "AGENTS.md, (File)" [ref=e522] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/AGENTS.md
+                        - text: AGENTS.md
+                    - cell [ref=e523]:
+                      - 'link "chore(mcp): retire external documentation servers" [ref=e526] [cursor=pointer]':
+                        - /url: /mrmap-community/mrmap/commit/3c2fffcc7dd77629495802bb453374f6209371a5
+                    - cell "2 weeks ago" [ref=e527]
+                  - row [ref=e529]:
+                    - cell [ref=e530]:
+                      - link "CHANGELOG.md, (File)" [ref=e537] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/CHANGELOG.md
+                        - text: CHANGELOG.md
+                    - cell [ref=e538]:
+                      - generic [ref=e540]:
+                        - link "Merge pull request" [ref=e541] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/be5e7de7e07df8bfc6c5a0b6a274f5b758d03b62
+                        - link "#2317" [ref=e542] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/pull/2317
+                        - link "from mrmap-community/agent/issue-1501" [ref=e543] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/be5e7de7e07df8bfc6c5a0b6a274f5b758d03b62
+                    - cell "2 days ago" [ref=e544]
+                  - row [ref=e546]:
+                    - cell [ref=e547]:
+                      - link "CONTRIBUTING.md, (File)" [ref=e554] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/CONTRIBUTING.md
+                        - text: CONTRIBUTING.md
+                    - cell [ref=e555]:
+                      - link "remove codeql workflow and current guidance" [ref=e558] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/3d76b647ac78f1321fb0ecb3e9300dfe30637fae
+                    - cell "last month" [ref=e559]
+                  - row [ref=e561]:
+                    - cell [ref=e562]:
+                      - link "LICENSE, (File)" [ref=e569] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/LICENSE
+                        - text: LICENSE
+                    - cell [ref=e570]:
+                      - link "Initial commit" [ref=e573] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/2eef08f5180bbcd127bdf4b82eb60dbd3b447049
+                    - cell "7 years ago" [ref=e574]
+                  - row [ref=e576]:
+                    - cell [ref=e577]:
+                      - link "README.md, (File)" [ref=e584] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/README.md
+                        - text: README.md
+                    - cell [ref=e585]:
+                      - link "remove codeql workflow and current guidance" [ref=e588] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/3d76b647ac78f1321fb0ecb3e9300dfe30637fae
+                    - cell "last month" [ref=e589]
+                  - row [ref=e591]:
+                    - cell [ref=e592]:
+                      - link "VERSION, (File)" [ref=e599] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/VERSION
+                        - text: VERSION
+                    - cell [ref=e600]:
+                      - 'link "chore(develop): release 0.4.0" [ref=e603] [cursor=pointer]':
+                        - /url: /mrmap-community/mrmap/commit/68766e138272f81739a0e10e441f57d98a4851e0
+                    - cell "5 days ago" [ref=e604]
+                  - row [ref=e606]:
+                    - cell [ref=e607]:
+                      - link "create_random_data_example.sql, (File)" [ref=e614] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/create_random_data_example.sql
+                        - text: create_random_data_example.sql
+                    - cell [ref=e615]:
+                      - link "fixes some sql performance issues" [ref=e618] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/ad444ecaa2db4052a8ce75ec20fdf7943018246d
+                    - cell "last year" [ref=e619]
+                  - row [ref=e621]:
+                    - cell [ref=e622]:
+                      - link "cte_partition_example.sql, (File)" [ref=e629] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/cte_partition_example.sql
+                        - text: cte_partition_example.sql
+                    - cell [ref=e630]:
+                      - link "fixes some sql performance issues" [ref=e633] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/ad444ecaa2db4052a8ce75ec20fdf7943018246d
+                    - cell "last year" [ref=e634]
+                  - row [ref=e636]:
+                    - cell [ref=e637]:
+                      - link "docker-compose.dev.yml, (File)" [ref=e644] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/docker-compose.dev.yml
+                        - text: docker-compose.dev.yml
+                    - cell [ref=e645]:
+                      - 'link "fix(frontend): ask the loaded origin for the api, not the baked hostname" [ref=e648] [cursor=pointer]':
+                        - /url: /mrmap-community/mrmap/commit/21073986e9edf1f43cae374c272ea3e5f90f09cb
+                    - cell "last month" [ref=e649]
+                  - row [ref=e651]:
+                    - cell [ref=e652]:
+                      - link "docker-compose.lightweight.yml, (File)" [ref=e659] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/docker-compose.lightweight.yml
+                        - text: docker-compose.lightweight.yml
+                    - cell [ref=e660]:
+                      - generic [ref=e662]:
+                        - link "Add optional VictoriaMetrics and VictoriaTraces stores to Grafana (" [ref=e663] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/dc6e3c777a646b0f765278b0bd0dee59a9a652f9
+                        - link "#1778" [ref=e664] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/issues/1778
+                    - cell "last month" [ref=e665]
+                  - row [ref=e667]:
+                    - cell [ref=e668]:
+                      - link "docker-compose.prebuilt-frontend.yml, (File)" [ref=e675] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/docker-compose.prebuilt-frontend.yml
+                        - text: docker-compose.prebuilt-frontend.yml
+                    - cell [ref=e676]:
+                      - link "bootstrap frontend dependencies before explicit commands" [ref=e679] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/f237e0da3786552b63ab873e1a313aad7d0e44a1
+                    - cell "last month" [ref=e680]
+                  - row [ref=e682]:
+                    - cell [ref=e683]:
+                      - link "docker-compose.prebuilt.yml, (File)" [ref=e690] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/docker-compose.prebuilt.yml
+                        - text: docker-compose.prebuilt.yml
+                    - cell [ref=e691]:
+                      - link "remove the retired etf validator service, image and dev tooling" [ref=e694] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/e8b7757ef4b6ef35b30309a33c3aad1dd5893fc6
+                    - cell "last month" [ref=e695]
+                  - row [ref=e697]:
+                    - cell [ref=e698]:
+                      - link "docker-compose.test-low-memory.yml, (File)" [ref=e705] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/docker-compose.test-low-memory.yml
+                        - text: docker-compose.test-low-memory.yml
+                    - cell [ref=e706]:
+                      - link "add optional test worker limits" [ref=e709] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/5cb425edf0b796dc6f2d2dc82c9901923e598eab
+                    - cell "last month" [ref=e710]
+                  - row [ref=e712]:
+                    - cell [ref=e713]:
+                      - link "docker-compose.vscode.yml, (File)" [ref=e720] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/docker-compose.vscode.yml
+                        - text: docker-compose.vscode.yml
+                    - cell [ref=e721]:
+                      - link "names in the development compose which frontend flow reaches the webs…" [ref=e724] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/ff646f97b841b89194d4eabf3e119bf50a3a3575
+                    - cell "last month" [ref=e725]
+                  - row [ref=e727]:
+                    - cell [ref=e728]:
+                      - link "docker-compose.yml, (File)" [ref=e735] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/docker-compose.yml
+                        - text: docker-compose.yml
+                    - cell [ref=e736]:
+                      - generic [ref=e738]:
+                        - link "merge:" [ref=e739] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7901c039e86d03d864aea621214a059c66e2cf94
+                        - 'generic "This commit closes issue #2240." [ref=e740]':
+                          - link "resolve" [ref=e741] [cursor=pointer]:
+                            - /url: /mrmap-community/mrmap/commit/7901c039e86d03d864aea621214a059c66e2cf94
+                        - link "#2240" [ref=e742] [cursor=pointer]:
+                          - /url: https://github.com/mrmap-community/mrmap/issues/2240
+                        - link "against develop" [ref=e743] [cursor=pointer]:
+                          - /url: /mrmap-community/mrmap/commit/7901c039e86d03d864aea621214a059c66e2cf94
+                    - cell "2 days ago" [ref=e744]
+                  - row [ref=e746]:
+                    - cell [ref=e747]:
+                      - link "opencode.json, (File)" [ref=e754] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/opencode.json
+                        - text: opencode.json
+                    - cell [ref=e755]:
+                      - 'link "chore(mcp): retire external documentation servers" [ref=e758] [cursor=pointer]':
+                        - /url: /mrmap-community/mrmap/commit/51be06df8f1ce3463942566d4600964cc9a85557
+                    - cell "2 weeks ago" [ref=e759]
+                  - row [ref=e761]:
+                    - cell [ref=e762]:
+                      - link "proxy-switcher.sh, (File)" [ref=e769] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/proxy-switcher.sh
+                        - text: proxy-switcher.sh
+                    - cell [ref=e770]:
+                      - link "add proxy switcher script" [ref=e773] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/74c58077a1e9126e90a4d4ba9d89123d9b803b79
+                    - cell "2 years ago" [ref=e774]
+                  - row [ref=e776]:
+                    - cell [ref=e777]:
+                      - link "release-please-config.json, (File)" [ref=e784] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/release-please-config.json
+                        - text: release-please-config.json
+                    - cell [ref=e785]:
+                      - link "wires the release planner of develop" [ref=e788] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/c3f973a0c5ec8221a6e23ae7ee50cb227597013f
+                    - cell "last month" [ref=e789]
+                  - row [ref=e791]:
+                    - cell [ref=e792]:
+                      - link "sonar-project.properties, (File)" [ref=e799] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/blob/develop/sonar-project.properties
+                        - text: sonar-project.properties
+                    - cell [ref=e800]:
+                      - link "remove the retired etf validator service, image and dev tooling" [ref=e803] [cursor=pointer]:
+                        - /url: /mrmap-community/mrmap/commit/e8b7757ef4b6ef35b30309a33c3aad1dd5893fc6
+                    - cell "last month" [ref=e804]
+            - generic [ref=e807]:
+              - generic [ref=e808]:
+                - heading "Repository files navigation" [level=2] [ref=e809]
+                - navigation "Repository files" [ref=e810]:
+                  - list [ref=e811]:
+                    - listitem [ref=e812]:
+                      - link "README" [ref=e813] [cursor=pointer]:
+                        - /url: "#"
+                    - listitem [ref=e818]:
+                      - link "Contributing" [ref=e819] [cursor=pointer]:
+                        - /url: "#"
+                    - listitem [ref=e824]:
+                      - link "MIT license" [ref=e825] [cursor=pointer]:
+                        - /url: "#"
+                - button "Outline" [ref=e830] [cursor=pointer]
+              - article [ref=e834]:
+                - generic [ref=e835]:
+                  - heading "MrMap" [level=1] [ref=e836]
+                  - 'link "Permalink: MrMap" [ref=e837] [cursor=pointer]':
+                    - /url: "#mrmap"
+                - paragraph [ref=e840]:
+                  - link [ref=e841] [cursor=pointer]:
+                    - /url: /mrmap-community/mrmap/blob/develop/docs/source/images/mr_map.png
+                    - img "MrMap logo" [ref=e842]
+                - paragraph [ref=e843]:
+                  - link [ref=e844] [cursor=pointer]:
+                    - /url: https://github.com/mrmap-community/mrmap/actions/workflows/quality-assurance.yml?query=branch%3Amaster
+                    - img "Quality assurance" [ref=e845]
+                  - link [ref=e846] [cursor=pointer]:
+                    - /url: https://sonarcloud.io/dashboard?id=mrmap-community_mrmap&branch=master
+                    - img "SonarCloud quality gate" [ref=e847]
+                  - link [ref=e848] [cursor=pointer]:
+                    - /url: https://mrmap.readthedocs.io/en/master/
+                    - img "Documentation" [ref=e849]
+                - paragraph [ref=e850]: MrMap is an open source registry for geospatial data, metadata and OGC services, including Web Map Services (WMS), Web Feature Services (WFS) and Catalogue Services for the Web (CSW). It supports service discovery, metadata harvesting, scheduled updates and availability monitoring.
+                - paragraph [ref=e851]: The application combines a Django backend, a React/TypeScript frontend and a PostgreSQL/PostGIS database. Docker Compose provides the application and its supporting services.
+                - generic [ref=e852]:
+                  - heading "Code quality and coverage" [level=2] [ref=e853]
+                  - 'link "Permalink: Code quality and coverage" [ref=e854] [cursor=pointer]':
+                    - /url: "#code-quality-and-coverage"
+                - paragraph [ref=e857]:
+                  - text: The QA badge shows the latest workflow status on
+                  - code [ref=e858]: master
+                  - text: . The SonarCloud badge shows its quality-gate status for
+                  - code [ref=e859]: master
+                  - text: and links to the project dashboard once SonarCloud is configured. Quality assurance runs lint, strict TypeScript checks, backend unit and acceptance tests, frontend tests, and coverage checks.
+                - table [ref=e861]:
+                  - rowgroup [ref=e862]:
+                    - row [ref=e863]:
+                      - columnheader "Check" [ref=e864]
+                      - columnheader "CI requirement" [ref=e865]
+                      - columnheader "Results" [ref=e866]
+                  - rowgroup [ref=e867]:
+                    - row [ref=e868]:
+                      - cell "Backend coverage" [ref=e869]
+                      - cell "At least 75% combined statement and branch coverage across unit and acceptance tests (Coverage.py total)" [ref=e870]
+                      - cell [ref=e871]:
+                        - text: QA run summary and
+                        - code [ref=e872]: backend-coverage
+                        - text: artifact
+                    - row [ref=e873]:
+                      - cell "Frontend coverage" [ref=e874]
+                      - cell "Lines ≥52%, statements ≥51%, branches ≥49%, functions ≥48%" [ref=e875]
+                      - cell [ref=e876]:
+                        - text: QA run summary and
+                        - code [ref=e877]: frontend-coverage
+                        - text: artifact
+                    - row [ref=e878]:
+                      - cell "Static checks" [ref=e879]
+                      - cell "Flake8, ESLint, strict TypeScript, migration and translation checks must pass" [ref=e880]
+                      - cell "QA job logs" [ref=e881]
+                - paragraph [ref=e882]:
+                  - text: To see
+                  - strong [ref=e883]: measured coverage
+                  - text: ", open the latest completed"
+                  - link "Quality Assurance run for master" [ref=e884] [cursor=pointer]:
+                    - /url: https://github.com/mrmap-community/mrmap/actions/workflows/quality-assurance.yml?query=branch%3Amaster
+                  - text: and read its summary. Download the coverage artifacts from that run for HTML reports with per-file results. The percentages above are enforced minimums; measured results are published per run.
+                - paragraph [ref=e885]:
+                  - text: See the
+                  - link "code quality guide" [ref=e886] [cursor=pointer]:
+                    - /url: /mrmap-community/mrmap/blob/develop/docs/source/development/code-quality.rst
+                  - text: for local commands, coverage configuration and merge enforcement details.
+                - generic [ref=e887]:
+                  - heading "Getting started" [level=2] [ref=e888]
+                  - 'link "Permalink: Getting started" [ref=e889] [cursor=pointer]':
+                    - /url: "#getting-started"
+                - list [ref=e892]:
+                  - listitem [ref=e893]:
+                    - link "Documentation" [ref=e894] [cursor=pointer]:
+                      - /url: https://mrmap.readthedocs.io/en/master/
+                    - text: — usage and administration.
+                  - listitem [ref=e895]:
+                    - link "Installation guide" [ref=e896] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/blob/develop/docs/source/installation/index.rst
+                    - text: — Docker Compose setup and required configuration.
+                  - listitem [ref=e897]:
+                    - link "Development setup" [ref=e898] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/blob/develop/docs/source/development/getting-started.rst
+                    - text: — environment setup and development workflow.
+                  - listitem [ref=e899]:
+                    - link "Architecture" [ref=e900] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/blob/develop/docs/architecture.md
+                    - text: — services, update jobs, monitoring and the security proxy.
+                - generic [ref=e901]:
+                  - heading "Community and contributions" [level=2] [ref=e902]
+                  - 'link "Permalink: Community and contributions" [ref=e903] [cursor=pointer]':
+                    - /url: "#community-and-contributions"
+                - paragraph [ref=e906]:
+                  - text: Use
+                  - link "GitHub Discussions" [ref=e907] [cursor=pointer]:
+                    - /url: https://github.com/mrmap-community/mrmap/discussions
+                  - text: for questions, help and general feedback. Report bugs and request features through the
+                  - link "issue templates" [ref=e908] [cursor=pointer]:
+                    - /url: https://github.com/mrmap-community/mrmap/issues/new/choose
+                  - text: .
+                - paragraph [ref=e909]:
+                  - text: Read the
+                  - link "contributing guide" [ref=e910] [cursor=pointer]:
+                    - /url: /mrmap-community/mrmap/blob/develop/CONTRIBUTING.md
+                  - text: before starting work and the
+                  - link "definition of done" [ref=e911] [cursor=pointer]:
+                    - /url: /mrmap-community/mrmap/blob/develop/docs/source/development/definition_of_done.rst
+                  - text: before opening a pull request.
+                - generic [ref=e912]:
+                  - heading "License" [level=2] [ref=e913]
+                  - 'link "Permalink: License" [ref=e914] [cursor=pointer]':
+                    - /url: "#license"
+                - paragraph [ref=e917]:
+                  - text: See
+                  - link "LICENSE" [ref=e918] [cursor=pointer]:
+                    - /url: /mrmap-community/mrmap/blob/develop/LICENSE
+                  - text: .
+        - generic [ref=e921]:
+          - generic [ref=e922]:
+            - heading "About" [level=2] [ref=e923]
+            - paragraph [ref=e924]: Spatial Service Registry
+            - generic "https://mrmap.rtfd.io/en/master/" [ref=e928]:
+              - link "mrmap.rtfd.io/en/master/" [ref=e929] [cursor=pointer]:
+                - /url: https://mrmap.rtfd.io/en/master/
+            - heading "Topics" [level=3] [ref=e930]
+            - generic [ref=e931]:
+              - link "geopython" [ref=e932] [cursor=pointer]:
+                - /url: /topics/geopython
+              - link "spatial" [ref=e933] [cursor=pointer]:
+                - /url: /topics/spatial
+              - link "spatial-service-registry" [ref=e934] [cursor=pointer]:
+                - /url: /topics/spatial-service-registry
+            - heading "Resources" [level=3] [ref=e935]
+            - link "Readme" [ref=e937] [cursor=pointer]:
+              - /url: "#readme-ov-file"
+            - link "MIT license" [ref=e941] [cursor=pointer]:
+              - /url: "#MIT-1-ov-file"
+            - heading "Contributing" [level=3] [ref=e944]
+            - link "Contributing" [ref=e946] [cursor=pointer]:
+              - /url: "#contributing-ov-file"
+            - generic [ref=e949]:
+              - generic [ref=e950]:
+                - link "Activity" [ref=e952] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/activity
+                - link "Custom properties" [ref=e956] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/custom-properties
+              - generic [ref=e959]:
+                - heading "Stars" [level=3] [ref=e960]
+                - generic [ref=e962]:
+                  - strong [ref=e965]: "11"
+                  - text: stars
+                - heading "Watchers" [level=3] [ref=e966]
+                - generic [ref=e968]:
+                  - strong [ref=e971]: "3"
+                  - text: watching
+                - heading "Forks" [level=3] [ref=e972]
+                - link [ref=e974] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/forks
+                  - strong [ref=e978]: "7"
+                  - text: forks
+            - link "Report repository" [ref=e980] [cursor=pointer]:
+              - /url: /contact/report-content?content_url=https%3A%2F%2Fgithub.com%2Fmrmap-community%2Fmrmap&report=mrmap-community+%28user%29
+          - generic [ref=e981]:
+            - heading "Releases (3)" [level=2] [ref=e982]:
+              - generic [ref=e983]:
+                - link "Releases" [ref=e984] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/releases
+                - generic [aria-hidden] [ref=e985]: "3"
+                - generic [ref=e986]: (3)
+            - link "v0.4.0 Latest 5 days ago" [ref=e987] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/releases/tag/v0.4.0
+              - generic [ref=e991]:
+                - generic [ref=e992]:
+                  - generic "v0.4.0" [ref=e993]
+                  - generic [ref=e994]: Latest
+                - generic [ref=e995]: 5 days ago
+            - link "+ 2 releases" [ref=e997] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/releases
+          - generic [ref=e998]:
+            - heading "Contributors (24)" [level=2] [ref=e999]:
+              - generic [ref=e1000]:
+                - link "Contributors" [ref=e1001] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/graphs/contributors
+                - generic [aria-hidden] [ref=e1002]: "24"
+                - generic [ref=e1003]: (24)
+            - list [ref=e1004]:
+              - listitem [ref=e1005]:
+                - link [ref=e1006] [cursor=pointer]:
+                  - /url: /jokiefer
+                  - img "@jokiefer" [ref=e1007]
+              - listitem [ref=e1008]:
+                - link [ref=e1009] [cursor=pointer]:
+                  - /url: /MrSnyder
+                  - img "@MrSnyder" [ref=e1010]
+              - listitem [ref=e1011]:
+                - link [ref=e1012] [cursor=pointer]:
+                  - /url: /Rastopapola
+                  - img "@Rastopapola" [ref=e1013]
+              - listitem [ref=e1014]:
+                - link [ref=e1015] [cursor=pointer]:
+                  - /url: /openhands-agent
+                  - img "@openhands-agent" [ref=e1016]
+              - listitem [ref=e1017]:
+                - link [ref=e1018] [cursor=pointer]:
+                  - /url: /Snake230
+                  - img "@Snake230" [ref=e1019]
+              - listitem [ref=e1020]:
+                - link [ref=e1021] [cursor=pointer]:
+                  - /url: /mrmap-agent-bot
+                  - img "@mrmap-agent-bot" [ref=e1022]
+              - listitem [ref=e1023]:
+                - link [ref=e1024] [cursor=pointer]:
+                  - /url: /holsandre
+                  - img "@holsandre" [ref=e1025]
+              - listitem [ref=e1026]:
+                - link [ref=e1027] [cursor=pointer]:
+                  - /url: /Unraveler
+                  - img "@Unraveler" [ref=e1028]
+              - listitem [ref=e1029]:
+                - link [ref=e1030] [cursor=pointer]:
+                  - /url: /apps/renovate
+                  - img "@renovate[bot]" [ref=e1031]
+              - listitem [ref=e1032]:
+                - link [ref=e1033] [cursor=pointer]:
+                  - /url: /actions-user
+                  - img "@actions-user" [ref=e1034]
+              - listitem [ref=e1035]:
+                - link [ref=e1036] [cursor=pointer]:
+                  - /url: /jansule
+                  - img "@jansule" [ref=e1037]
+              - listitem [ref=e1038]:
+                - link [ref=e1039] [cursor=pointer]:
+                  - /url: /lvgl-oh
+                  - img "@lvgl-oh" [ref=e1040]
+              - listitem [ref=e1041]:
+                - link [ref=e1042] [cursor=pointer]:
+                  - /url: /apps/github-copilot-cli
+                  - img "@Copilot" [ref=e1043]
+              - listitem [ref=e1044]:
+                - link [ref=e1045] [cursor=pointer]:
+                  - /url: /armin11
+                  - img "@armin11" [ref=e1046]
+            - link "+ 10 contributors" [ref=e1048] [cursor=pointer]:
+              - /url: /mrmap-community/mrmap/graphs/contributors
+          - generic [ref=e1049]:
+            - heading "Languages" [level=2] [ref=e1050]
+            - generic [ref=e1052]:
+              - 'progressbar "Python: 72.4%" [ref=e1053]'
+              - 'progressbar "TypeScript: 23.9%" [ref=e1054]'
+              - 'progressbar "Gherkin: 2.5%" [ref=e1055]'
+              - 'progressbar "Shell: 0.5%" [ref=e1056]'
+              - 'progressbar "JavaScript: 0.3%" [ref=e1057]'
+              - 'progressbar "HTML: 0.3%" [ref=e1058]'
+              - 'progressbar "Dockerfile: 0.1%" [ref=e1059]'
+            - list [ref=e1060]:
+              - listitem [ref=e1061]:
+                - link "Python 72.4%" [ref=e1062] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/search?l=python
+                  - generic [ref=e1064]: Python
+                  - generic [ref=e1065]: 72.4%
+              - listitem [ref=e1066]:
+                - link "TypeScript 23.9%" [ref=e1067] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/search?l=typescript
+                  - generic [ref=e1069]: TypeScript
+                  - generic [ref=e1070]: 23.9%
+              - listitem [ref=e1071]:
+                - link "Gherkin 2.5%" [ref=e1072] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/search?l=gherkin
+                  - generic [ref=e1074]: Gherkin
+                  - generic [ref=e1075]: 2.5%
+              - listitem [ref=e1076]:
+                - link "Shell 0.5%" [ref=e1077] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/search?l=shell
+                  - generic [ref=e1079]: Shell
+                  - generic [ref=e1080]: 0.5%
+              - listitem [ref=e1081]:
+                - link "JavaScript 0.3%" [ref=e1082] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/search?l=javascript
+                  - generic [ref=e1084]: JavaScript
+                  - generic [ref=e1085]: 0.3%
+              - listitem [ref=e1086]:
+                - link "HTML 0.3%" [ref=e1087] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/search?l=html
+                  - generic [ref=e1089]: HTML
+                  - generic [ref=e1090]: 0.3%
+              - listitem [ref=e1091]:
+                - link "Dockerfile 0.1%" [ref=e1092] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/search?l=dockerfile
+                  - generic [ref=e1094]: Dockerfile
+                  - generic [ref=e1095]: 0.1%
+  - contentinfo [ref=e1097]:
+    - heading "Footer" [level=2] [ref=e1098]
+    - generic [ref=e1099]:
+      - generic [ref=e1100]:
+        - link "GitHub Homepage" [ref=e1101] [cursor=pointer]:
+          - /url: https://github.com
+        - generic [ref=e1104]: © 2026 GitHub, Inc.
+      - navigation "Footer" [ref=e1105]:
+        - heading "Footer navigation" [level=3] [ref=e1106]
+        - list "Footer navigation" [ref=e1107]:
+          - listitem [ref=e1108]:
+            - link "Terms" [ref=e1109] [cursor=pointer]:
+              - /url: https://docs.github.com/site-policy/github-terms/github-terms-of-service
+          - listitem [ref=e1110]:
+            - link "Privacy" [ref=e1111] [cursor=pointer]:
+              - /url: https://docs.github.com/site-policy/privacy-policies/github-privacy-statement
+          - listitem [ref=e1112]:
+            - link "Security" [ref=e1113] [cursor=pointer]:
+              - /url: https://github.com/security
+          - listitem [ref=e1114]:
+            - link "Status" [ref=e1115] [cursor=pointer]:
+              - /url: https://www.githubstatus.com/
+          - listitem [ref=e1116]:
+            - link "Community" [ref=e1117] [cursor=pointer]:
+              - /url: https://github.community/
+          - listitem [ref=e1118]:
+            - link "Docs" [ref=e1119] [cursor=pointer]:
+              - /url: https://docs.github.com/
+          - listitem [ref=e1120]:
+            - link "Contact" [ref=e1121] [cursor=pointer]:
+              - /url: https://support.github.com?tags=dotcom-footer
+          - listitem [ref=e1122]:
+            - button "Manage cookies" [ref=e1124] [cursor=pointer]
+          - listitem [ref=e1125]:
+            - button "Do not share my personal information" [ref=e1127] [cursor=pointer]

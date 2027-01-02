@@ -1,0 +1,180 @@
+- generic [ref=f1e2]:
+  - generic [ref=f1e3]:
+    - link "Skip to content" [ref=f1e4] [cursor=pointer]:
+      - /url: "#start-of-content"
+    - banner [ref=f1e9]:
+      - heading "Navigation Menu" [level=2] [ref=f1e10]
+      - generic [ref=f1e11]:
+        - link "Homepage" [ref=f1e14] [cursor=pointer]:
+          - /url: /
+        - generic [ref=f1e17]:
+          - navigation "Global" [ref=f1e18]:
+            - list [ref=f1e19]:
+              - listitem [ref=f1e20]:
+                - button "Products" [ref=f1e22] [cursor=pointer]
+              - listitem [ref=f1e25]:
+                - button "Developers" [ref=f1e27] [cursor=pointer]
+              - listitem [ref=f1e30]:
+                - button "Businesses" [ref=f1e32] [cursor=pointer]
+              - listitem [ref=f1e35]:
+                - button "Resources" [ref=f1e37] [cursor=pointer]
+              - listitem [ref=f1e40]:
+                - link "Pricing" [ref=f1e41] [cursor=pointer]:
+                  - /url: https://github.com/pricing
+          - generic [ref=f1e42]:
+            - button "Search or jump to, type / to search" [ref=f1e44] [cursor=pointer]:
+              - generic [ref=f1e47]:
+                - generic [ref=f1e48]: Search
+                - generic [aria-hidden] [ref=f1e49]: /
+            - generic [ref=f1e50]:
+              - link "Sign in" [ref=f1e52] [cursor=pointer]:
+                - /url: /login?return_to=https%3A%2F%2Fgithub.com%2Fmrmap-community%2Fmrmap%2Factions%2Fruns%2F52177005394%2Fjob%2F161345309126
+              - link "Sign up" [ref=f1e55] [cursor=pointer]:
+                - /url: /signup?ref_cta=Sign+up&ref_loc=header+logged+out&ref_page=%2F%3Cuser-name%3E%2F%3Crepo-name%3E%2Factions%2Fjob%2Findex&source=header-repo&source_repo=mrmap-community%2Fmrmap
+              - button "Appearance settings" [ref=f1e58] [cursor=pointer]
+  - main [ref=f1e65]:
+    - generic [ref=f1e66]:
+      - generic "Global navigation menu" [ref=f1e69]:
+        - navigation "Breadcrumbs" [ref=f1e72]:
+          - list [ref=f1e73]:
+            - listitem [ref=f1e74]:
+              - link "mrmap-community" [ref=f1e75] [cursor=pointer]:
+                - /url: /mrmap-community
+            - listitem [ref=f1e77]:
+              - link "mrmap" [ref=f1e78] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap
+        - heading "Repository navigation" [level=2] [ref=f1e81]
+        - navigation "Repository" [ref=f1e82]:
+          - list [ref=f1e83]:
+            - listitem [ref=f1e84]:
+              - link "Code" [ref=f1e85] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap
+            - listitem [ref=f1e90]:
+              - link "Issues (265)" [ref=f1e91] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap/issues
+                - generic [ref=f1e96]: Issues
+                - generic [ref=f1e97]:
+                  - generic [aria-hidden] [ref=f1e98]: "265"
+                  - generic [ref=f1e99]: (265)
+            - listitem [ref=f1e100]:
+              - link "Pull requests (30)" [ref=f1e101] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap/pulls
+                - generic [ref=f1e105]: Pull requests
+                - generic [ref=f1e106]:
+                  - generic [aria-hidden] [ref=f1e107]: "30"
+                  - generic [ref=f1e108]: (30)
+            - listitem [ref=f1e109]:
+              - link "Discussions" [ref=f1e110] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap/discussions
+            - listitem [ref=f1e115]:
+              - link "Actions" [ref=f1e116] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap/actions
+            - listitem [ref=f1e121]:
+              - link "Projects" [ref=f1e122] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap/projects
+            - listitem [ref=f1e127]:
+              - link "Wiki" [ref=f1e128] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap/wiki
+            - listitem [ref=f1e133]:
+              - link "Security and quality" [ref=f1e134] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap/security
+            - listitem [ref=f1e139]:
+              - link "Insights" [ref=f1e140] [cursor=pointer]:
+                - /url: /mrmap-community/mrmap/insights
+      - generic [ref=f1e149]:
+        - generic [ref=f1e152]:
+          - link "Quality Assurance" [ref=f1e155] [cursor=pointer]:
+            - /url: /mrmap-community/mrmap/actions/workflows/quality-assurance.yml
+          - generic [ref=f1e159]:
+            - generic [ref=f1e160]:
+              - img "failed:" [ref=f1e164]
+              - 'heading "feat: V1 retention: Thin management CLI over the existing policy executor #5022" [level=1] [ref=f1e166]'
+            - link "Sign in to view logs" [ref=f1e170] [cursor=pointer]:
+              - /url: /login?return_to=https%3A%2F%2Fgithub.com%2Fmrmap-community%2Fmrmap%2Factions%2Fruns%2F52177005394%2Fjob%2F161345309126
+        - generic [ref=f1e171]:
+          - navigation "Workflow run" [ref=f1e215]:
+            - list [ref=f1e216]:
+              - listitem [ref=f1e217]:
+                - link "Summary" [ref=f1e218] [cursor=pointer]:
+                  - /url: /mrmap-community/mrmap/actions/runs/52177005394
+              - generic [ref=f1e221]:
+                - heading "All jobs" [level=4] [ref=f1e222]
+                - button "Filter by job status" [ref=f1e223] [cursor=pointer]
+              - listitem [aria-hidden] [ref=f1e226]
+              - listitem [ref=f1e227]:
+                - list [ref=f1e228]:
+                  - listitem [ref=f1e229]:
+                    - link "pre-commit-checks" [ref=f1e230] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161345309124
+                  - listitem [ref=f1e233]:
+                    - link "acceptance-tests" [ref=f1e234] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161345309190
+                  - listitem [ref=f1e237]:
+                    - link "unit-tests (0/3)" [ref=f1e238] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161345309200
+                  - listitem [ref=f1e241]:
+                    - link "unit-tests (1/3)" [ref=f1e242] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161345308839
+                  - listitem [ref=f1e245]:
+                    - link "unit-tests (2/3)" [ref=f1e246] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161345309126
+                  - listitem [ref=f1e249]:
+                    - link "frontend-tests" [ref=f1e250] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161345309055
+                  - listitem [ref=f1e253]:
+                    - link "orm-static-analysis" [ref=f1e254] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161345309240
+                  - listitem [ref=f1e257]:
+                    - link "backend-coverage" [ref=f1e258] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161352009504
+                  - listitem [ref=f1e261]:
+                    - link "sonarcloud" [ref=f1e262] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/job/161352010829
+              - listitem [aria-hidden] [ref=f1e265]
+              - listitem [ref=f1e266]:
+                - heading "Run details" [level=3] [ref=f1e268]
+                - list "Run details" [ref=f1e269]:
+                  - listitem [ref=f1e270]:
+                    - link "Usage" [ref=f1e271] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/usage
+                  - listitem [ref=f1e274]:
+                    - link "Workflow file" [ref=f1e275] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/workflow
+                  - listitem [ref=f1e278]:
+                    - link "Lockfile" [ref=f1e279] [cursor=pointer]:
+                      - /url: /mrmap-community/mrmap/actions/runs/52177005394/lockfile
+          - region "Check run summary" [ref=f1e174]:
+            - generic [ref=f1e175]:
+              - region "Annotations" [ref=f1e177]:
+                - generic [ref=f1e181]:
+                  - button "Open job annotations" [ref=f1e183] [cursor=pointer]
+                  - generic [ref=f1e188]:
+                    - heading "Annotations" [level=2] [ref=f1e189]
+                    - generic [ref=f1e190]: 1 error
+              - generic [ref=f1e192]:
+                - generic [ref=f1e194]:
+                  - link "unit-tests (2/3)" [ref=f1e197] [cursor=pointer]:
+                    - /url: "#logs"
+                  - generic [ref=f1e199]: failed 5 hours ago in 11m 19s
+                - generic [ref=f1e201]:
+                  - generic [ref=f1e202]:
+                    - group:
+                      - generic "Set up job"
+                  - generic [ref=f1e203]:
+                    - group:
+                      - generic "checkout repo"
+                  - generic [ref=f1e204]:
+                    - group:
+                      - generic "Assert the run is of the reviewed revision"
+                  - generic [ref=f1e205]:
+                    - group:
+                      - generic "Run unit tests"
+                  - generic [ref=f1e206]:
+                    - group:
+                      - generic "upload coverage reports"
+                  - generic [ref=f1e207]:
+                    - group:
+                      - generic "Post checkout repo"
+                  - generic [ref=f1e208]:
+                    - group:
+                      - generic "Complete job"

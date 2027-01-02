@@ -783,6 +783,36 @@ class OgcApiRecordsDocumentPartsTests(SimpleTestCase):
 
         self.assertIsNone(_record_bbox(HalfBound()))
 
+    def test_a_complete_extent_without_a_geometry_is_no_bbox(self):
+        # the geometry is what makes an extent answerable as a bbox; a record
+        # that stores an extent without one is answered without a bbox, as
+        # ``_record_geometry`` answers it without a geometry
+        class ExtentWithoutGeometry:
+            bounding_geometry = None
+
+        self.assertIsNone(_record_bbox(ExtentWithoutGeometry()))
+
+    def test_an_extent_that_cannot_be_read_refuses_only_the_bbox(self):
+        # the extent is read from the stored document, so any way of failing to
+        # read it must be answered like an unreadable one, not as a 500
+        class Unreadable:
+            def __init__(self, error):
+                self._error = error
+
+            class Geometry:
+                def __init__(self, error):
+                    self._error = error
+
+                @property
+                def extent(self):
+                    raise self._error
+
+            bounding_geometry = Geometry(error)
+
+        for error in (TypeError('no extent'), ValueError('no extent')):
+            with self.subTest(error=type(error).__name__):
+                self.assertIsNone(_record_bbox(Unreadable(error)))
+
     def test_a_naive_moment_is_answered_as_the_utc_of_its_own_clock(self):
         # the CSW's posture: naive values are read in the current time zone
         self.assertEqual('1970-01-01T00:00:00Z',
@@ -849,6 +879,20 @@ class OgcApiRecordsQueryParsingTests(SimpleTestCase):
         with self.assertRaises(BadRequest) as caught:
             self.parse(bbox='5,48,100,8,51,0')
         self.assertIn('increasing', caught.exception.message)
+
+    def test_a_bbox_of_seven_numbers_is_the_count_refusal(self):
+        # only the two- and three-dimensional shapes are numbers at all; a
+        # longer list is not a bbox whose surplus could be dropped silently
+        with self.assertRaises(BadRequest) as caught:
+            self.parse(bbox='5,48,6,49,7,50,0')
+        self.assertIn('four or six', caught.exception.message)
+
+    def test_a_datetime_of_three_parts_is_the_interval_refusal(self):
+        # two bounds is the whole grammar; a third part is a malformed value,
+        # not a bound which could be ignored
+        with self.assertRaises(BadRequest) as caught:
+            self.parse(datetime='2020-01-01/2021-01-01/2022-01-01')
+        self.assertIn('interval', caught.exception.message)
 
     def test_an_empty_datetime_is_no_interval_at_all(self):
         # the empty bound is no date and no refusal: it is an open interval

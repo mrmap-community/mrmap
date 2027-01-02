@@ -20,8 +20,10 @@ answer depends only on the tree and on *i* and *n* - no timing, no machine.
 
 Discovery, not a checked-in list: a list that nobody regenerates is a list that
 quietly stops covering new files, and a shard that runs nothing is green. The
-command therefore refuses to answer when it found no tests at all, and when the
-modules it is about to name hold fewer tests than discovery counted.
+command therefore refuses to answer when it found no tests at all, when the
+modules it is about to name hold fewer tests than discovery counted, and when a
+module failed to import - a ``_FailedTest`` leaf counts as a test, runs and
+passes, so a suite goes green while the file behind it never reached a shard.
 
 The labels are handed over through ``--output`` in CI, and that is a lesson rather
 than a style choice: the first run captured stdout in a shell substitution and the
@@ -121,8 +123,14 @@ class Command(BaseCommand):
 
         counts = {}
         counted = 0
+        broken = []
         for test in iter_tests(suite):
             module = module_of(test)
+            if module.startswith("unittest.loader"):
+                # the leaf stands for a module whose import raised; its id still
+                # names the module it was supposed to run
+                test_id = getattr(test, "id", None)
+                broken.append(test_id() if callable(test_id) else repr(test))
             counts[module] = counts.get(module, 0) + 1
             counted += 1
 
@@ -132,6 +140,15 @@ class Command(BaseCommand):
             raise CommandError(
                 f"discovery counted {counted} tests but the suite reports "
                 f"{suite.countTestCases()}; the shard would run an unknown share")
+        # a failed import is counted and counted the same way, so the checks above
+        # let it through: the placeholder runs, passes, and the module it stands
+        # for enters no shard at all - a green suite which never ran the file
+        if broken:
+            raise CommandError(
+                f"discovery below {top!r} failed to import "
+                f"{len(broken)} test module(s): {'; '.join(sorted(broken))}; "
+                "the runner reports the traceback, the shard refuses to pack a "
+                "suite it cannot fully name")
 
         labels = shard_labels(counts, shard, of)
         for label in labels:

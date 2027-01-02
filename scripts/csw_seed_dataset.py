@@ -272,15 +272,18 @@ def record_models():
 def ensure_contact():
     """The one contact every seeded record points at (RESTRICT FKs of the models).
 
-    UniqueConstraint of MetadataContact is (name, contact_point, address_type),
-    which is why the identity of the bench contact is fixed.
+    The UniqueConstraint of MetadataContact identifies a row by ALL of its
+    fields, so every value which distinguishes the bench contact goes into
+    the lookup, not into defaults: a re-run finds the row it wrote before.
     """
     from registry.models import MetadataContact
     contact, _ = MetadataContact.objects.get_or_create(
         name="csw-bench-1906",
-        contact_point="bench@example.invalid",
+        email="bench@example.invalid",
         address_type="bench",
-        defaults={"phone": "+490000000", "city": "Bonn", "country": "DE"},
+        phone="+490000000",
+        city="Bonn",
+        country="DE",
     )
     return contact
 

@@ -16,6 +16,7 @@ tiers inside the container of a stack.
 """
 
 import importlib.util
+import os
 from pathlib import Path
 
 from django.contrib.gis.geos import MultiPolygon
@@ -27,8 +28,33 @@ from lxml import etree
 from registry.models.metadata import DatasetMetadataRecord
 from registry.ows_lib.xml.consts import NAMESPACE_LOOKUP
 
-SEEDER = (Path(__file__).resolve().parents[3]
-          / 'scripts' / 'csw_seed_dataset.py')
+
+def _seeder_path():
+    """The seeder script, wherever this run can see it.
+
+    Two answers, because the tests run from two roots. Inside the image the
+    test container of the stack mounts ``backend`` as its root and knows the
+    scripts of the checkout through the read-only bind above it, named by
+    ``MRMAP_SCRIPTS_DIR`` (docker-compose.dev.yml); outside a container the
+    checkout is searched upward from this file, since a developer runs the
+    suite from ``backend``, one level below the root.
+    """
+    candidates = []
+    named = os.environ.get("MRMAP_SCRIPTS_DIR")
+    if named:
+        candidates.append(Path(named) / "csw_seed_dataset.py")
+    for base in Path(__file__).resolve().parents:
+        candidates.append(base / "scripts" / "csw_seed_dataset.py")
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    raise AssertionError(
+        "the seeder is neither at %s nor above %s - inside the test container"
+        " it is mounted by docker-compose.dev.yml"
+        % (candidates[0], Path(__file__).resolve()))
+
+
+SEEDER = _seeder_path()
 _spec = importlib.util.spec_from_file_location(
     'csw_seed_dataset_under_test', SEEDER)
 SEED = importlib.util.module_from_spec(_spec)
@@ -101,14 +127,22 @@ class SeededRecordsAnswerTheCswFilters(TestCase):
 
         Without the Keyword rows and the links, the subject scenarios of
         k6 would time an empty result set behind 200 responses.
+
+        A keyword belongs to many records: the generator draws from the one
+        pool of ``KEYWORDS``, which is why the manifest deduplicates it. The
+        count a keyword answers is therefore the number of records of this
+        dataset which name it, as ``setUp`` recorded it independently of the
+        database.
         """
         for record, names in zip(
                 DatasetMetadataRecord.objects.filter(
                     code_space=SEED.code_space(self.dataset)),
                 self.names):
+            keyword = names[0]
+            expected = sum(1 for other in self.names if keyword in other)
             self.assertEqual(
-                1, self.matched(f"subject = '{names[0]}'"),
-                f'{record.code} is not found by its first keyword')
+                expected, self.matched(f"subject = '{keyword}'"),
+                f'{record.code} does not answer its first keyword')
         self.assertEqual(
             0, self.matched("subject = 'no such keyword of the bench'"))
 

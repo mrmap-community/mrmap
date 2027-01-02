@@ -8,6 +8,7 @@ a shard that would run nothing raises (a green job that executed no test is the
 worst failure this file can produce).
 """
 
+import sys
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -152,3 +153,56 @@ class CommandTest(SimpleTestCase):
             with self.assertRaises(CommandError) as caught:
                 call_command("list_test_shards", of=1, shard=0, top=self.TOP)
         self.assertIn("whitespace", str(caught.exception))
+
+
+class FailedImportTest(SimpleTestCase):
+    """A module which cannot be imported must not be packable as a shard.
+
+    This is the failure the shard jobs actually produced: a test module whose
+    import raised became a ``_FailedTest`` leaf, which discovery counts, which
+    then runs and passes. The shard job went green, the module reached no shard,
+    and the code it was written for stayed uncovered - the worst kind of green,
+    because nothing downstream can tell it apart from a module that passed.
+    """
+
+    TOP = "tests.django.accounts"
+
+    def test_a_module_that_fails_to_import_refuses(self):
+        # Real discovery of a real broken module, not a stand-in: what has to be
+        # caught is what unittest.loader does on its own, not what this test
+        # chooses to hand the command. A directory label is the documented form
+        # for pointing discovery below a directory.
+        with TemporaryDirectory(prefix="mrmap-shard-") as tmp:
+            package = Path(tmp) / "shard_probe_import_failure"
+            package.mkdir()
+            (package / "__init__.py").write_text("")
+            (package / "test_broken.py").write_text(
+                "import a_module_which_does_not_exist\n")
+            with patch.object(sys, "path", [tmp, *sys.path]):
+                with self.assertRaises(CommandError) as caught:
+                    call_command("list_test_shards", of=1, shard=0,
+                                 top=str(package))
+
+        self.assertIn("failed to import", str(caught.exception))
+
+    def test_the_refusal_names_the_module_behind_the_placeholder(self):
+        # The leaf is owned by unittest.loader, so the only thing which still says
+        # which file died is its id; an operator reading the shard log has to be
+        # told that name, otherwise the refusal is a riddle.
+        with patch("MrMap.management.commands.list_test_shards.module_of",
+                   return_value="unittest.loader"):
+            with self.assertRaises(CommandError) as caught:
+                call_command("list_test_shards", of=1, shard=0, top=self.TOP)
+
+        message = str(caught.exception)
+        self.assertIn("failed to import", message)
+        self.assertIn(self.TOP, message,
+                      "the refusal has to name the module which failed")
+
+    def test_a_healthy_package_is_not_called_a_failure(self):
+        # The guard reads every leaf, so it must not mistake an ordinary suite for
+        # a broken one; a false positive here stops the whole matrix.
+        out = StringIO()
+        call_command("list_test_shards", of=1, shard=0, top=self.TOP, stdout=out)
+
+        self.assertTrue([line for line in out.getvalue().splitlines() if line.strip()])

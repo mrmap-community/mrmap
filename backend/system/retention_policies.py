@@ -64,6 +64,24 @@ SECURITY_PROXY_DECISION_GATE = (
     "the trio preview-only until the operator's audit decides it"
 )
 
+#: the one dependency note all three service update job policies of #1505
+#: carry: the alert summary reads the newest reported outcome of a service,
+#: so the selection keeps it whatever the cap says
+ALERT_SUMMARY_KEEPS_NEWEST = (
+    "registry/querys/alerts.py:the alert summary reads the newest "
+    "reported outcome of a service, so the selection keeps it "
+    "whatever the cap says"
+)
+
+#: the one ordering all three service update job policies of #1505 share: a
+#: row is material only once its run reported an end, whatever its status
+#: column says
+UPDATE_JOB_ORDERING_NOTES = (
+    "ordered by done_at, the moment the run reported its "
+    "end, and by pk; a job without a reported end is no "
+    "material at all, whatever its status column says"
+)
+
 
 class RetentionPolicyError(Exception):
     """A policy which cannot be answered with, as an error to report."""
@@ -477,9 +495,10 @@ def assert_enablable(policy):
 #: Every shipped entry is **preview-only**: #1499 establishes the machinery,
 #: the domain issues (#1502 – #1506) own the policies of their own datasets, and
 #: #1508 migrates the housekeeping which already exists. What is registered here
-#: is one dataset of this app's own telemetry plus one whose decision #1498
-#: leaves open, so the registry proves it is not a single-use abstraction
-#: without reaching into a domain whose safety gates are unresolved.
+#: is one dataset of this app's own telemetry, one whose decision #1498 leaves
+#: open, and the completed update jobs of #1505, so the registry proves it is not
+#: a single-use abstraction without reaching into a domain whose safety gates are
+#: unresolved.
 RETENTION_POLICIES = (
     RetentionPolicy(
         id="celery_task_attempts",
@@ -762,6 +781,83 @@ RETENTION_POLICIES = (
               "two promises: the raw body TTL (7 d by default) is kept by "
               "the body purge and enforced by the guards even when an "
               "operator narrows this age below it",
+    ),
+    # the completed update jobs of #1505: one policy per concrete job model,
+    # because the three service types are three tables and every guard is
+    # read per service — the review decision, the open run of the service
+    # and the newest reported outcome the alert summary reads. All three
+    # ship disabled: #1497 keeps a new destructive policy preview-only until
+    # an operator opts in. The abandoned candidate of a crashed run is not a
+    # policy — the selection answers the *job*, and the reconciliation
+    # command of registry owns the candidate itself.
+    RetentionPolicy(
+        id="wms_update_jobs",
+        dataset_id="webmapservice_update_job",
+        app_label="registry", model_name="WebMapServiceUpdateJob",
+        time_field="done_at",
+        scope_field="service",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=180,
+        max_per_scope=100,
+        protected_min=5,
+        protected_dependencies=(
+            "registry.LayerMapping.job:the element mappings of a WMS update "
+            "cascade from the job, so the selection holds every job with an "
+            "unconfirmed mapping — a pending review must never lose its "
+            "copies to an age or a cap",
+            ALERT_SUMMARY_KEEPS_NEWEST,
+        ),
+        ordering_notes=UPDATE_JOB_ORDERING_NOTES,
+        decision_gate=None,
+        notes="the job's own xml_backup_file leaves with the row through the "
+              "ledger of #1501; the backup of the service is a different "
+              "row's file and stays",
+    ),
+    RetentionPolicy(
+        id="wfs_update_jobs",
+        dataset_id="webfeatureservice_update_job",
+        app_label="registry", model_name="WebFeatureServiceUpdateJob",
+        time_field="done_at",
+        scope_field="service",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=180,
+        max_per_scope=100,
+        protected_min=5,
+        protected_dependencies=(
+            "registry.FeatureTypeMapping.job:the element mappings of a WFS "
+            "update cascade from the job, so the selection holds every job "
+            "with an unconfirmed mapping — a pending review must never lose "
+            "its copies to an age or a cap",
+            ALERT_SUMMARY_KEEPS_NEWEST,
+        ),
+        ordering_notes=UPDATE_JOB_ORDERING_NOTES,
+        decision_gate=None,
+        notes="the job's own xml_backup_file leaves with the row through the "
+              "ledger of #1501; the backup of the service is a different "
+              "row's file and stays",
+    ),
+    RetentionPolicy(
+        id="csw_update_jobs",
+        dataset_id="catalogueservice_update_job",
+        app_label="registry", model_name="CatalogueServiceUpdateJob",
+        time_field="done_at",
+        scope_field="service",
+        selection_method="for_retention",
+        enabled=False,
+        max_age_days=180,
+        max_per_scope=100,
+        protected_min=5,
+        protected_dependencies=(
+            ALERT_SUMMARY_KEEPS_NEWEST,
+        ),
+        ordering_notes=UPDATE_JOB_ORDERING_NOTES,
+        decision_gate=None,
+        notes="a CSW update compares records without owning element mapping "
+              "copies, so the WMS and WFS mapping dependency does not apply "
+              "here; the job's own xml_backup_file leaves with the row "
+              "through the ledger of #1501",
     ),
 )
 

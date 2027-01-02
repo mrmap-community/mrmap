@@ -1083,3 +1083,25 @@ class OgcApiRecordsHelperTests(SimpleTestCase):
                                     None, None)
         self.assertFalse(queryset.query.is_sliced)
         self.assertIn('_ogc_matching_extent', queryset.query.annotations)
+
+
+@ENABLED
+class OgcApiRecordsUnknownCollectionTests(RecordsFixtureMixin,
+                                          ExceptionReportMixin, TestCase):
+    """The item paths of a collection which is not one of the three.
+
+    The collection name is the first thing every path answers: a record id
+    below a collection the surface does not know is not a record of it, and
+    the answer says so before the id is looked at (#1907).
+    """
+
+    def test_the_items_of_an_unknown_collection_do_not_exist(self):
+        self.assert_exception(
+            self.client.get(f'{BASE}/collections/harvested/items'),
+            404, 'NotFound')
+
+    def test_a_record_of_an_unknown_collection_does_not_exist(self):
+        record = self.dataset('A dataset of a known collection')
+        self.assert_exception(
+            self.client.get(f'{BASE}/collections/harvested/items/{record.pk}'),
+            404, 'NotFound')

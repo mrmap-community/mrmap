@@ -23,7 +23,7 @@
 # Dockerfile and the `build:` section in docker-compose.yml. See "Derivative
 # images of third-party bases" in docs/source/development/code-quality.rst.
 
-FROM grafana/grafana:13.4.0-slim AS runtime-image
+FROM grafana/grafana:13.4.1-slim AS runtime-image
 
 # The base image drops to the non-root "grafana" user, so the package
 # manager needs its own root section; the runtime user is restored to the

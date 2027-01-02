@@ -51,7 +51,7 @@ services:
     # the live probes that read the bundled restic version); the #1746 matrix
     # validated the pair restic 0.19.0 on resticprofile 0.34.0.
     # backup_service_smoke.py fails if this line and the inventory drift apart
-    image: creativeprojects/resticprofile:0.34.0@sha256:f5495831c9ebed368c4241a58752475a90cbbabd1db6c81931933881e6d231d6
+    image: creativeprojects/resticprofile:0.35.0@sha256:760084b909483dd02597c65b4aa6a6ea75a20b2361845f8b8b78db07f5029917
     profiles: ["backup"]
     # inspection is the default: `up` of the profile must never take a backup
     # on its own, and #1748's unverified lifecycle hooks must not be reachable

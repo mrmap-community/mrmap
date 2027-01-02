@@ -24,7 +24,7 @@
 #   Dockerfile and the `build:` section in docker-compose.yml. See "Derivative
 #   images of third-party bases" in docs/source/development/code-quality.rst.
 
-FROM victoriametrics/victoria-metrics:v1.158.0
+FROM victoriametrics/victoria-metrics:v1.159.0
 
 # No USER instruction, unlike the flower and grafana wrappers: the upstream
 # release Dockerfile ships none, so the image runs as root (upstream treats

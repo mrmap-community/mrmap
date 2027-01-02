@@ -170,6 +170,58 @@ _OWNER_PATHS = (
 )
 
 
+def publisher_organizations(records):
+    """The publishing organization of every record, decided in one pass.
+
+    The batched form of :func:`publisher_organization` and its one
+    authoritative implementation: the two evidence sets of the policy are
+    asked once for all records and grouped by ``dataset_metadata``, so a
+    catalogue build reads the publisher evidence in a constant number of
+    statements instead of ten per record. The verdict per record is the
+    single-record verdict, in the same order: curated evidence first,
+    delivered evidence second, lowest organization primary key on several
+    owners. The answer maps every given record primary key to its
+    organization or ``None``.
+    """
+    from accounts.models import Organization
+    from registry.models.metadata import MetadataRelation
+
+    pks = list(dict.fromkeys(record.pk for record in records))
+    #: dataset pk -> the owner ids of the first evidence set which named
+    #: any, mirroring the short circuit of the single-record decision
+    evidence = {}
+    for rows in (
+            MetadataRelation.objects.publishable().filter(
+                _ALL_NAMED_SERVICES_LIVE),
+            MetadataRelation.objects.imported_evidence().filter(
+                _ALL_NAMED_SERVICES_LIVE, _DELIVERING_ELEMENT)):
+        pending = [pk for pk in pks if pk not in evidence]
+        if not pending:
+            break
+        owners = {}
+        for path, is_owner in _OWNER_PATHS:
+            for dataset_pk, owner_pk in rows.filter(
+                    dataset_metadata__in=pending).filter(
+                        is_owner).values_list("dataset_metadata", path):
+                if owner_pk is not None:
+                    owners.setdefault(dataset_pk, set()).add(owner_pk)
+        evidence.update({pk: owner_ids for pk, owner_ids in owners.items()
+                         if owner_ids})
+    known = {
+        organization.pk: organization
+        for organization in Organization.objects.filter(pk__in={
+            owner_pk for owner_ids in evidence.values()
+            for owner_pk in owner_ids})
+    }
+    return {
+        pk: min((known[owner_pk] for owner_pk in evidence.get(pk, ())
+                 if owner_pk in known),
+                key=lambda organization: organization.pk,
+                default=None)
+        for pk in pks
+    }
+
+
 def publisher_organization(record):
     """The organization which publishes one record, decided by evidence.
 
@@ -181,25 +233,11 @@ def publisher_organization(record):
     response stable across runs. ``None`` when no evidence names an owner
     -- a serialiser reports that as a missing publisher and never invents
     one.
-    """
-    from accounts.models import Organization
-    from registry.models.metadata import MetadataRelation
 
-    for rows in (
-            MetadataRelation.objects.publishable().filter(
-                _ALL_NAMED_SERVICES_LIVE, dataset_metadata=record),
-            MetadataRelation.objects.imported_evidence().filter(
-                _ALL_NAMED_SERVICES_LIVE, _DELIVERING_ELEMENT,
-                dataset_metadata=record)):
-        owners = set()
-        for path, is_owner in _OWNER_PATHS:
-            owners.update(rows.filter(is_owner).values_list(
-                path, flat=True))
-        owners.discard(None)
-        if owners:
-            return Organization.objects.filter(
-                pk__in=owners).order_by("pk").first()
-    return None
+    One record is the one-record case of :func:`publisher_organizations`;
+    a caller which maps many records passes them there in one batch.
+    """
+    return publisher_organizations([record]).get(record.pk)
 
 
 class DcatRecordQuerySet(QuerySet):
@@ -429,6 +467,13 @@ class DcatRecordQuerySet(QuerySet):
         open copy. The answer is the same as composing the filters onto an
         un-deduplicated selection, which is why the order of a correctly
         composed call does not matter while filtering a finished page does.
+
+        The M2M rows of the DCAT nodes -- languages, categories, keywords,
+        time extents -- travel with the answered rows so a graph build
+        reads them from the prefetch cache, in ``DcatGraphBuilder``'s own
+        deterministic python order, instead of asking the M2M table once
+        per record. A build therefore takes this queryset, not a
+        re-dissected list of its rows.
         """
         queryset = self._with_diagnostics().filter(
             dcat_publication_evidenced=True,
@@ -444,7 +489,9 @@ class DcatRecordQuerySet(QuerySet):
         return queryset.canonical().order_by(
             "dcat_identity", "pk").select_related(
                 "licence", "profile", "dataset_contact",
-                "metadata_contact").defer("search_vector")
+                "metadata_contact").prefetch_related(
+                    "languages", "categories", "keywords",
+                    "time_extents").defer("search_vector")
 
     def excluded(self, user=None):
         """The records :meth:`exportable` answers not, with their reasons.

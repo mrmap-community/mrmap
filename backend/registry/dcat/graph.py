@@ -23,20 +23,28 @@ Design rules the builder does not negotiate on:
 * **No invented facts**: no language tag on an untagged literal (the
   model keeps no language for title and abstract), no world bbox for a
   missing extent, no distribution from the parse-only ``online_links``
-  (a ``_values`` spec of the mapper which is never persisted). What a
-  profile mandates and the registry cannot answer is reported as a
-  :class:`DcatTermDiagnostic` -- the mapping-internal counterpart of the
-  defect classes of :mod:`registry.querys.dcat`.
+  (a ``_values`` spec of the mapper which is never persisted), no HVD
+  category without keyword evidence of one of the six Annex I categories
+  of the HVD regulation. What a profile mandates and the registry cannot
+  answer is reported as a :class:`DcatTermDiagnostic` -- the
+  mapping-internal counterpart of the defect classes of
+  :mod:`registry.querys.dcat`.
+* **Pinned vocabularies**: the DCAT-AP.de licence list, the six HVD
+  categories and the theme, frequency and language crosswalks are
+  versioned constants of this module -- :data:`DCAT_VOCABULARIES` names
+  the pinned release of each. A build never asks a vocabulary host for
+  anything; export and CI are offline by design.
 * **Deterministic content**: the same records in any order produce one
   and the same graph (rdflib graph isomorphism, verified in tests);
   duplicated records collapse to the same triples.
 """
-from datetime import date, datetime
+import re
+from datetime import date, datetime, timezone as datetime_timezone
 from urllib.parse import quote as iri_quote
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db.models import F
+from django.urls import reverse
 from django.utils import timezone
 from rdflib import BNode, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import DCAT, DCTERMS, FOAF, RDF, RDFS, SKOS, XSD
@@ -59,8 +67,6 @@ GEOSPARQL = Namespace("http://www.opengis.net/ont/geosparql#")  # NOSONAR normat
 CRS84 = URIRef("http://www.opengis.net/def/crs/OGC/1.3/CRS84")  # NOSONAR normative OGC CRS84 identifier of the linked data platform - not a network endpoint
 GML = Namespace("http://www.opengis.net/ont/gml#")  # NOSONAR normative GML RDF vocabulary identifier of the linked data platform - not a network endpoint
 LOCN = Namespace("http://www.w3.org/ns/locn#")  # NOSONAR normative LOCN RDF vocabulary identifier of the linked data platform - not a network endpoint
-DCATAP = Namespace(
-    "http://data.europa.eu/aod/namespace#")  # NOSONAR normative DCAT-AP RDF vocabulary identifier of the linked data platform - not a network endpoint
 #: the EU Vocabularies data-theme authority GeoDCAT-AP 3.1.0 mandates for
 #: ``dcat:theme``. Every data-theme concept of the graph is this URI plus
 #: the bare NAL code of the crosswalk below -- the authority is named once.
@@ -70,6 +76,54 @@ MDR_DATA_THEME = Namespace(
 #: for the same reason
 INSPIRE_THEME = Namespace(
     "http://inspire.ec.europa.eu/theme/")  # NOSONAR normative INSPIRE Data Specification theme identifier - not a network endpoint
+#: the property vocabulary of the DCAT-AP High Value Datasets profile,
+#: source of ``r5r:applicableLegislation`` and ``r5r:hvdCategory``
+R5R = Namespace("http://data.europa.eu/r5r/")  # NOSONAR normative DCAT-AP HVD RDF vocabulary identifier of the linked data platform - not a network endpoint
+#: the DCAT-AP.de licence authority -- the only scheme a
+#: ``dcterms:license`` node of a mapped licence may use
+DCAT_AP_LICENSES = "http://dcat-ap.de/def/licenses/"  # NOSONAR normative DCAT-AP.de licence vocabulary identifier of the linked data platform - not a network endpoint
+
+#: the pinned release of every vocabulary this module crosswalks; the
+#: version manifest of the one-graph rule -- an export never asks a
+#: vocabulary host, it uses these constants (issue #1899)
+DCAT_VOCABULARIES = {
+    "dcat-ap-de-licenses": "20210721",
+    "hvd-categories": "2.2 (20240612-0)",
+    "dcat-ap-hvd": "3.0.0-hvd",
+}
+#: the ELI URI of Commission Implementing Regulation (EU) 2023/138, the
+#: High Value Datasets regulation whose Annex I defines the categories
+HVD_APPLICABLE_LEGISLATION = URIRef(
+    "http://data.europa.eu/eli/reg_impl/2023/138/oj")  # NOSONAR normative ELI identifier of the linked data platform - not a network endpoint
+#: the versioned scheme URI the DCAT-AP HVD 3.0.0-hvd SHACL shapes demand
+#: for the range of ``r5r:hvdCategory``
+HVD_CATEGORY_SCHEME = URIRef(
+    "http://data.europa.eu/bna/asd487ae75")  # NOSONAR normative EU Vocabularies scheme identifier of the linked data platform - not a network endpoint
+#: the six Annex I categories of Regulation (EU) 2023/138 as concepts of
+#: the EU Vocabularies high-value-dataset-category NAL; each entry is the
+#: bare NAL code plus the preferred labels -- the English ones of the
+#: pinned DCAT-AP HVD release, the German ones the Annex I wording of the
+#: regulation itself (verified against EUR-Lex CELEX 32023R0138)
+HVD_CONCEPTS = {
+    "geospatial": ("c_ac64a52d", "Geospatial", "Georaum"),
+    "earth_observation_environment": (
+        "c_dd313021", "Earth observation and environment",
+        "Erdbeobachtung und Umwelt"),
+    "meteorological": ("c_164e0bf5", "Meteorological", "Meteorologie"),
+    "statistics": ("c_e1da4e07", "Statistics", "Statistik"),
+    "companies_company_ownership": (
+        "c_a9135398", "Companies and company ownership",
+        "Unternehmen und Eigentümerschaft von Unternehmen"),
+    "mobility": ("c_b79e35eb", "Mobility", "Mobilität"),
+}
+#: the concept URI of each category: the base of the scheme above --
+#: the one 'bna' segment the NAL's concepts live under -- plus the bare
+#: NAL code, e.g. http://data.europa.eu/bna/c_ac64a52d
+HVD_CONCEPT_URIS = {
+    category: URIRef(
+        f"{str(HVD_CATEGORY_SCHEME).rsplit('/', 1)[0]}/{suffix}")
+    for category, (suffix, _, _) in HVD_CONCEPTS.items()
+}
 
 #: the crosswalk of the ISO 19115 topic categories -- kept in the labels
 #: of ``registry.enums.iso.CategoryChoices`` -- onto the EU Vocabularies
@@ -145,6 +199,130 @@ FREQUENCY_MDR = {
     "unknown": "UNKNOWN",
 }
 
+#: The ISO 639-2/T codes which are aliases of an ISO 639-2/B code (the 20
+#: entries of the ISO 639-2 change note: the T codes were added as aliases
+#: and the EU MDR language authority is based on the B code list). A choice
+#: row stores whichever form its harvested ``codelist`` document named --
+#: ``language_to_enum`` persists the codeListValue verbatim -- so a harvested
+#: record can name ``ger`` where the authority's concept is ``DEU``. Both
+#: forms of a pair share the B code as the label-based enum name, so
+#: normalizing to B and uppercasing names exactly one MDR concept per
+#: language; every other code already equals its own concept.
+ISO_639_2_T_TO_B = {
+    "alb": "sqi", "arm": "hye", "baq": "eus", "bur": "mya", "chi": "zho",
+    "cze": "ces", "dut": "nld", "fre": "fra", "geo": "kat", "ger": "deu",
+    "gre": "ell", "ice": "isl", "mac": "mkd", "mao": "mri", "may": "msa",
+    "per": "fas", "rum": "ron", "slo": "slk", "tib": "bod", "wel": "cym",
+}
+
+#: the authority suffixes of the licences which the spelling table below
+#: also names: one definition per licence, the value of
+#: ``_LICENSE_NAME_SPELLINGS``, so a suffix is never spelled differently
+#: in the two tables; every one of them is a concept of the pinned
+#: release of the manifest
+_LICENSE_DL_BY_DE = "dl-by-de/2.0"
+_LICENSE_DL_ZERO_DE = "dl-zero-de/2.0"
+_LICENSE_CC_BY = "cc-by/4.0"
+_LICENSE_CC_BY_SA = "cc-by-sa/4.0"
+_LICENSE_CC_BY_ND = "cc-by-nd/4.0"
+_LICENSE_CC_BY_NC = "cc-by-nc/4.0"
+_LICENSE_CC_ZERO = "cc-zero"
+
+#: the licence list of the release pinned as
+#: ``DCAT_VOCABULARIES["dcat-ap-de-licenses"]`` (``20210721``), transcribed
+#: from the authority document ``http://dcat-ap.de/def/licenses/20210721.ttl``
+#: in its own order: every ``skos:Concept`` of the scheme with the source
+#: URL of its own ``foaf:homepage``. This manifest is the sole authority of
+#: what a licence of the vocabulary is -- no entry is ever added or
+#: reworded by hand, and updating the release means transcribing the new
+#: document whole. The five ``other-*`` concepts state a category and
+#: answer no homepage of their own; the graph's use of a source URL is
+#: recognition input only, the emitted licence URI is always the authority
+#: ``DCAT_AP_LICENSES`` URI of the suffix.
+DCAT_AP_DE_LICENSES_MANIFEST = (
+    ("dl-zero-de/2.0", "https://www.govdata.de/dl-de/zero-2-0"),
+    ("dl-by-de/2.0", "https://www.govdata.de/dl-de/by-2-0"),
+    ("cc-by/4.0", "http://creativecommons.org/licenses/by/4.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("apache", "http://www.apache.org/licenses"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("bsd", "http://www.opensource.org/licenses/bsd-license.php"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by", "http://www.opendefinition.org/licenses/cc-by"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by-de/3.0", "https://creativecommons.org/licenses/by/3.0/de/"),
+    ("cc-by-sa", "http://www.opendefinition.org/licenses/cc-by-sa"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by-sa-de/3.0",
+     "https://creativecommons.org/licenses/by-sa/3.0/de/"),
+    ("cc-by-sa/4.0", "http://creativecommons.org/licenses/by-sa/4.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("ccpdm/1.0", "http://creativecommons.org/publicdomain/mark/1.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-zero", "http://www.opendefinition.org/licenses/cc-zero"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("dl-by-de/1.0", "https://www.govdata.de/dl-de/by-1-0"),
+    ("geonutz/20130319",
+     "https://sg.geodatenzentrum.de/web_public/gdz/lizenz/geonutzv.pdf"),
+    ("geoNutz/20131001", "http://www.stadtentwicklung.berlin.de/geoinformation/download/nutzIII.pdf"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("gfdl", "http://www.opendefinition.org/licenses/gfdl"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("gpl/3.0", "http://www.opensource.org/licenses/gpl-3.0.html"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("mozilla", "http://www.mozilla.org/MPL"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("odbl", "http://www.opendefinition.org/licenses/odc-odbl"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("odby", "http://www.opendefinition.org/licenses/odc-by"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("odcpddl", "http://www.opendefinition.org/licenses/odc-pddl"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("officialWork", "http://www.gesetze-im-internet.de/urhg/__5.html"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("other-open", None),
+    ("other-opensource", None),
+    ("cc-by-nc", "http://creativecommons.org/licenses/by-nc/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by-nc-de/3.0", "https://creativecommons.org/licenses/by-nc/3.0/de/"),
+    ("cc-by-nc/4.0", "http://creativecommons.org/licenses/by-nc/4.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by-nd", "http://creativecommons.org/licenses/by-nd/3.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by-nd/3.0", "http://creativecommons.org/licenses/by-nd/3.0/"),  # NOSONAR normative DCAT-AP.de licence manifest URI of the linked data platform - recognition input only, never fetched
+    ("cc-by-nd/4.0", "https://creativecommons.org/licenses/by-nd/4.0/"),
+    ("dl-by-nc-de/1.0", "https://www.govdata.de/dl-de/by-nc-1-0"),
+    ("other-closed", None),
+    ("other-commercial", None),
+    ("other-freeware", None),
+)
+
+#: the RDF property of the licence node of a distribution; the same term the
+#: recognition diagnostics of :meth:`DcatGraphBuilder._license` name
+_LICENSE_TERM = "dcterms:license"
+
+#: the crosswalk of the persisted ``registry.models.Licence`` identity onto
+#: the official URI, derived from the manifest above and nothing else: the
+#: authority suffix onto the source URL of its authority document where the
+#: document knows one -- that URL is one of the three recognition inputs of
+#: a persisted licence. A licence which none of the recognition inputs
+#: answers stays a local node or the authority's own "other" statement and
+#: is reported, never guessed into an open or closed bucket by this module:
+#: ``Licence.is_open_data`` stays the sole statement of openness, which
+#: this mapping never derives from a URI.
+DCAT_AP_DE_LICENSES = dict(DCAT_AP_DE_LICENSES_MANIFEST)
+
+
+#: the canonical spellings of the recognised licences as the authority and
+#: their publishers write them, onto the authority suffix above. The
+#: spelling is not significant: every key and every persisted identity is
+#: judged through :func:`_vocab_key`, so case, punctuation, spacing and the
+#: German umlauts never decide a match. An "unknown"-like statement has no
+#: entry here at all -- it names no licence, so it maps nothing.
+_LICENSE_NAME_SPELLINGS = {
+    "Datenlizenz Deutschland - Namensnennung - Version 2.0": _LICENSE_DL_BY_DE,
+    "DL-By-DE": _LICENSE_DL_BY_DE,
+    "DL-By-DE Version 2.0": _LICENSE_DL_BY_DE,
+    "Datenlizenz Deutschland - Zero - Version 2.0": _LICENSE_DL_ZERO_DE,
+    "DL-Zero-DE": _LICENSE_DL_ZERO_DE,
+    "CC-BY 4.0": _LICENSE_CC_BY,
+    "Creative Commons Namensnennung 4.0 International": _LICENSE_CC_BY,
+    "CC-BY-SA 4.0": _LICENSE_CC_BY_SA,
+    "Creative Commons Namensnennung - Weitergabe unter gleichen "
+    "Bedingungen 4.0 International": _LICENSE_CC_BY_SA,
+    "CC-BY-ND 4.0": _LICENSE_CC_BY_ND,
+    "Creative Commons Namensnennung - Keine Bearbeitungen "
+    "4.0 International": _LICENSE_CC_BY_ND,
+    "CC-BY-NC 4.0": _LICENSE_CC_BY_NC,
+    "Creative Commons Namensnennung - Nicht kommerziell "
+    "4.0 International": _LICENSE_CC_BY_NC,
+    "CC0 1.0 Universell": _LICENSE_CC_ZERO,
+    "Creative Commons CC0 1.0 Universell": _LICENSE_CC_ZERO,
+    "Public Domain Mark 1.0": "ccpdm/1.0",
+    "Gesetz ueber die Lizenzierung geographischer Daten": "geonutz/20130319",
+}
+
 #: every persisted attribute the term mapping reads; each must exist as a
 #: field of the dataset model or as a value the ISO dataset mapper writes
 #: (``registry.mappers.configs.dataset``) -- checked by
@@ -191,6 +369,8 @@ class DcatTermDiagnostic:
     THEME_UNMAPPED = "theme_unmapped_category"
     THEME_MISSING = "theme_missing_category"
     CATALOG_MISSING_PUBLISHER = "catalog_missing_publisher"
+    LICENSE_UNMAPPED = "license_unmapped"
+    LICENSE_UNKNOWN_CLOSED = "license_unknown_closed"
 
     def __init__(self, record_id, subject_iri, term, defect):
         self.record_id = str(record_id)
@@ -243,7 +423,12 @@ class DcatGraphBuilder:
     # identities ----------------------------------------------------------
 
     def catalog_uri(self):
-        """The stable IRI of the platform catalogue node."""
+        """The stable IRI of the platform catalogue node.
+
+        A minted IRI of the semantic layer, deliberately not an API route:
+        the catalogue is the graph's own aggregate, not a persisted row
+        with a resource of its own.
+        """
         identifier = (MRMAP_DCAT_CATALOG_IDENTIFIER
                       or urlsplit(self.base_url).netloc)
         return self._uri("backend/api/registry/dcat/catalog", identifier)
@@ -251,7 +436,8 @@ class DcatGraphBuilder:
     def dataset_uri(self, record):
         """The stable IRI identifying one dataset.
 
-        The identity is the persisted ``resource_identifier`` -- the
+        A minted IRI of the semantic layer, deliberately not an API route:
+        the identity is the persisted ``resource_identifier`` -- the
         concatenation of ``code_space`` and ``code``, the primary key of
         the selection policy -- falling back to the persisted
         ``file_identifier``, else the primary key. The record's own
@@ -267,20 +453,46 @@ class DcatGraphBuilder:
     def catalog_record_uri(self, record):
         """The stable IRI of the catalogue record of one dataset.
 
-        Derived from the API detail route of the persisted metadata
-        record (the ``datasetmetadata`` route of ``registry.urls``) --
-        the platform's own representation of the record.
+        The platform's own API detail route of the persisted metadata
+        record, reverse-derived from the URLconf
+        (``registry:datasetmetadata-detail``): the route table is the
+        sole authority of the path, so the IRI can never drift from the
+        URL the API actually answers on.
         """
-        return self._uri("backend/api/registry/dataset-metadata",
-                         str(record.pk))
+        return self._route_uri("registry:datasetmetadata-detail", record.pk)
 
     def organization_uri(self, organization):
-        """The stable IRI of an organization node (publisher, operator)."""
-        return self._uri("backend/api/registry/organization",
-                         str(organization.pk))
+        """The stable IRI of an organization node (publisher, operator).
+
+        The identity policy is the platform's own API detail route of the
+        row (``accounts:organization-detail``), which is the persisted
+        primary key -- reverse-derived from the URLconf, so the IRI is
+        the URL the API actually answers on. A migrated CKAN UUID is
+        deliberately *not* the identity: the model holds no such field,
+        so an external UUID would be an invented fact, and two
+        organizations can never collide on one URI because the primary
+        key is unique. An unsaved organization has no identity to mint an
+        IRI from and raises rather than emitting a URI of ``None``.
+        """
+        if organization.pk is None:
+            raise DcatMappingError(
+                f"the organization {organization!r} is unsaved and has no "
+                f"stable URI to mint")
+        return self._route_uri("accounts:organization-detail",
+                               organization.pk)
 
     def _uri(self, route, identifier):
+        """A minted IRI of the semantic layer: base URL, path, quoted id."""
         return URIRef(f"{self.base_url}/{route}/{iri_quote(str(identifier))}")
+
+    def _route_uri(self, route_name, identifier):
+        """The IRI of one of the platform's own API detail routes.
+
+        The URLconf is the sole authority of the path; ``base_url`` only
+        supplies the origin of this deployment.
+        """
+        return URIRef(
+            f"{self.base_url}{reverse(route_name, args=(str(identifier),))}")
 
     # the graph -----------------------------------------------------------
 
@@ -291,7 +503,13 @@ class DcatGraphBuilder:
             records (Iterable[DatasetMetadataRecord]): the record set,
                 typically ``DatasetMetadataRecord.objects.dcat_records
                 .exportable(...)`` -- the selection policy decides which
-                records are exportable, this builder does not
+                records are exportable, this builder does not. Pass the
+                prefetching queryset of :meth:`exportable` (or
+                :meth:`canonical`): the node builders read every M2M from
+                its prefetch cache, ordering in python, never with
+                ``order_by()`` or ``values_list()``, which would drop the
+                cache and re-query the M2M table per record. A bare list
+                answers correct triples at linear-in-records query cost
             catalog_label (str, optional): human readable catalogue name;
                 defaults to ``SITE_NAME``, else the host of the base URL
 
@@ -308,6 +526,13 @@ class DcatGraphBuilder:
         catalog = self.catalog_uri()
         self._catalog_node(graph, catalog, catalog_label, diagnostics)
 
+        # the publisher evidence of the whole selection is answered once --
+        # the relations of the policy are queried per batch, not ten times
+        # per record (D2)
+        records = list(records)
+        from registry.querys.dcat import publisher_organizations
+        publishers = publisher_organizations(records)
+
         # one record is mapped exactly once: the selection queryset can
         # deliver the same record through more than one joined service, and
         # a second pass would mint fresh blank nodes for its extent, temporal
@@ -317,7 +542,8 @@ class DcatGraphBuilder:
             if record.pk in mapped:
                 continue
             mapped.add(record.pk)
-            self._record_node(graph, record, catalog, diagnostics)
+            self._record_node(graph, record, catalog, diagnostics,
+                              publishers)
 
         diagnostics.sort(key=lambda diagnostic: diagnostic.key())
         return graph, tuple(diagnostics)
@@ -343,9 +569,9 @@ class DcatGraphBuilder:
     def _bind(self, graph):
         """Bind the conventional prefixes of the profile vocabularies."""
         for prefix, namespace in (
-                ("dcat", DCAT), ("dcatap", DCATAP), ("dcterms", DCTERMS),
+                ("dcat", DCAT), ("dcterms", DCTERMS),
                 ("foaf", FOAF), ("geosparql", GEOSPARQL), ("gml", GML),
-                ("locn", LOCN), ("rdfs", RDFS), ("skos", SKOS),
+                ("locn", LOCN), ("r5r", R5R), ("rdfs", RDFS), ("skos", SKOS),
                 ("vcard", VCARD), ("xsd", XSD)):
             graph.bind(prefix, namespace, override=False)
 
@@ -387,7 +613,8 @@ class DcatGraphBuilder:
                 f"{name!r} which the registry does not hold")
         return self._organization_node(graph, organization)
 
-    def _record_node(self, graph, record, catalog, diagnostics):
+    def _record_node(self, graph, record, catalog, diagnostics,
+                     publishers=None):
         dataset = self.dataset_uri(record)
         catalog_record = self.catalog_record_uri(record)
         stamp = _xsd_datetime(record.date_stamp)
@@ -407,10 +634,10 @@ class DcatGraphBuilder:
                 DcatTermDiagnostic.MISSING_DATE_STAMP))
 
         self._dataset_node(graph, record, dataset, catalog, stamp,
-                           diagnostics)
+                           diagnostics, publishers)
 
     def _dataset_node(self, graph, record, dataset, catalog, stamp,
-                      diagnostics):
+                      diagnostics, publishers=None):
         graph.add((dataset, RDF.type, DCAT.Dataset))
         graph.add((dataset, DCTERMS.isPartOf, catalog))
 
@@ -451,7 +678,10 @@ class DcatGraphBuilder:
                 record.pk, dataset, "dcterms:issued",
                 DcatTermDiagnostic.MISSING_DATE_STAMP))
 
-        keywords = self._keywords(graph, record, dataset)
+        # the persisted keywords are read once; the HVD evidence below is a
+        # judgement over the very same rows, not a second query
+        keyword_rows = list(record.keywords.all())
+        keywords = self._keywords(graph, record, dataset, keyword_rows)
         themes = self._themes(graph, record, dataset, diagnostics)
         if not keywords and not themes:
             diagnostics.append(DcatTermDiagnostic(
@@ -470,39 +700,55 @@ class DcatGraphBuilder:
         self._spatial(graph, record, dataset, diagnostics)
         self._temporal(graph, record, dataset)
         self._contacts(graph, record, dataset, diagnostics)
-        self._publisher(graph, record, dataset, diagnostics)
+        self._publisher(graph, record, dataset, diagnostics, publishers)
         self._license(graph, record, dataset, diagnostics)
+        self._hvd(graph, dataset, keyword_rows)
 
     def _languages(self, graph, record, dataset, diagnostics):
         """``dcterms:language`` from the persisted languages of the model.
 
         ``value`` is the numeric primary key of the choice model; the MDR
-        authority is named by the uppercase ISO 639-2/B code, which is the
-        choice label -- never the number.
+        authority is named by the uppercase ISO 639-2 code, which is the
+        choice label -- never the number. A harvested row can carry an
+        ISO 639-2/T alias of its B code (the parser persists the
+        codeListValue verbatim), so the label is normalized through
+        :data:`ISO_639_2_T_TO_B` before uppercasing: the two forms name the
+        one concept the authority holds and collapse into a single term.
+        The concept URI is self-describing, so the graph states no
+        ``rdfs:label`` for it -- row literals belong on the record's own
+        nodes, not on an authority term.
         """
-        languages = list(record.languages.order_by("value"))
+        languages = sorted(record.languages.all(),
+                           key=lambda row: (row.value, row.pk))
+        codes = set()
         for language in languages:
             code = _text(language.get_label())
             if code is None:
                 continue
-            uri = URIRef(f"{MRMAP_DCAT_LANGUAGE_AUTHORITY}{code.upper()}")
-            graph.add((dataset, DCTERMS.language, uri))
-            graph.add((uri, RDFS.label, Literal(code)))
+            codes.add(
+                ISO_639_2_T_TO_B.get(code.lower(), code.lower()).upper())
+        for code in sorted(codes):
+            graph.add((dataset, DCTERMS.language,
+                       URIRef(f"{MRMAP_DCAT_LANGUAGE_AUTHORITY}{code}")))
         if not languages:
             diagnostics.append(DcatTermDiagnostic(
                 record.pk, dataset, "dcterms:language",
                 DcatTermDiagnostic.MISSING_LANGUAGE))
 
-    def _keywords(self, graph, record, dataset):
-        """``dcat:keyword`` from the persisted keywords of the model."""
-        keywords = sorted(
-            (keyword for keyword
-             in record.keywords.values_list("keyword", flat=True)
-             if _text(keyword)),
-            key=lambda keyword: keyword.casefold())
-        for keyword in keywords:
-            graph.add((dataset, DCAT.keyword, Literal(_text(keyword))))
-        return keywords
+    def _keywords(self, graph, record, dataset, keywords):
+        """``dcat:keyword`` from the persisted keywords of the model.
+
+        ``keywords`` are the record's ``Keyword`` rows, materialized once by
+        the caller: :meth:`_hvd` judges the high-value claim on the very
+        same rows.
+        """
+        texts = sorted(
+            (text for text in (_text(keyword.keyword)
+                               for keyword in keywords) if text),
+            key=lambda text: text.casefold())
+        for text in texts:
+            graph.add((dataset, DCAT.keyword, Literal(text)))
+        return texts
 
     def _themes(self, graph, record, dataset, diagnostics):
         """``dcat:theme`` from the persisted ISO topic categories.
@@ -511,10 +757,13 @@ class DcatGraphBuilder:
         the term; the categories of the model are ISO 19115 ones, so the
         concepts come from the pinned SEMIC alignment crosswalk (plus the
         equal-named INSPIRE theme of the same alignment). A category the
-        alignments do not cover is reported, never guessed.
+        alignments do not cover is reported, never guessed. As for the
+        language concepts, the graph states no ``skos:prefLabel`` on the
+        authority URIs: they are self-describing.
         """
         themes = []
-        for category in record.categories.order_by("value"):
+        for category in sorted(record.categories.all(),
+                               key=lambda row: (row.value, row.pk)):
             label = _text(category.get_label())
             concepts = _theme_concepts(label)
             if not concepts:
@@ -522,10 +771,9 @@ class DcatGraphBuilder:
                     record.pk, dataset, "dcat:theme",
                     DcatTermDiagnostic.THEME_UNMAPPED))
                 continue
-            for theme, code in concepts:
+            for theme, _code in concepts:
                 themes.append(theme)
                 graph.add((dataset, DCAT.theme, theme))
-                graph.add((theme, SKOS.prefLabel, Literal(code)))
         if not themes:
             # GeoDCAT-AP demands at least one theme; a record without any
             # usable category cannot answer it and says so
@@ -559,10 +807,15 @@ class DcatGraphBuilder:
                                datatype=GEOSPARQL.wktLiteral)))
 
     def _temporal(self, graph, record, dataset):
-        """dcat:TemporalPolicy from the persisted time extents."""
-        for extent in record.time_extents.order_by(
-                F("begin").asc(nulls_last=True),
-                F("end").asc(nulls_last=True), "pk"):
+        """dcat:TemporalPolicy from the persisted time extents.
+
+        The rows come from the prefetch cache; the persisted order --
+        earliest ``begin``, then ``end``, nulls last, pk as tiebreak -- is
+        reproduced in python rather than with ``order_by()``, which would
+        drop the cache and re-query the M2M table for every record.
+        """
+        for extent in sorted(record.time_extents.all(),
+                             key=_time_extent_order):
             begin = _xsd_date(extent.begin)
             end = _xsd_date(extent.end)
             if begin is None and end is None:
@@ -606,10 +859,12 @@ class DcatGraphBuilder:
             graph.add((node, VCARD.hasTelephone, URIRef(f"tel:{phone}")))
         return node
 
-    def _publisher(self, graph, record, dataset, diagnostics):
+    def _publisher(self, graph, record, dataset, diagnostics,
+                   publishers=None):
         """dcterms:publisher from the evidence of the selection policy."""
         from registry.querys.dcat import publisher_organization
-        organization = publisher_organization(record)
+        organization = (publisher_organization(record) if publishers is None
+                        else publishers.get(record.pk))
         if organization is None:
             diagnostics.append(DcatTermDiagnostic(
                 record.pk, dataset, "dcterms:publisher",
@@ -625,6 +880,9 @@ class DcatGraphBuilder:
         name = _text(getattr(organization, "name", None))
         if name:
             graph.add((node, FOAF.name, Literal(name)))
+            # the DCAT-AP human readable name of the agent, alongside the
+            # foaf:name of the platform's own vocabulary
+            graph.add((node, RDFS.label, Literal(name)))
         person = _text(getattr(organization, "person_name", None))
         if person:
             graph.add((node, VCARD.fn, Literal(person)))
@@ -640,16 +898,62 @@ class DcatGraphBuilder:
         return node
 
     def _license(self, graph, record, dataset, diagnostics):
-        """dcterms:license from the persisted licence of the record."""
+        """dcterms:license from the persisted licence of the record.
+
+        A licence recognised by any of its three persisted identity
+        inputs -- identifier, name or official description URL -- is the
+        DCAT-AP.de authority URI of the pinned release. An unrecognised
+        one is judged by the model's own openness statement and nothing
+        else: closed answers with the authority's own "closed, other"
+        term plus the ``license_unknown_closed`` report -- the vocabulary
+        states the answer, the report names the row no curator has
+        identified --, open keeps its local node and is reported as
+        ``license_unmapped``. This module never brands an unknown licence
+        as CC0 or "other-open", and openness stays the statement of
+        ``Licence.is_open_data``, never of a URI. The row's own literals
+        travel on its local node only: the graph never asserts statements
+        onto the authority's URIs.
+        """
         licence = getattr(record, "licence", None)
         if licence is None:
             diagnostics.append(DcatTermDiagnostic(
-                record.pk, dataset, "dcterms:license",
+                record.pk, dataset, _LICENSE_TERM,
                 DcatTermDiagnostic.MISSING_LICENSE))
             return
-        node = URIRef(self._uri("backend/license", str(licence.pk)))
+        mapped = self._licence_uri(licence)
+        if mapped is not None:
+            node = URIRef(f"{DCAT_AP_LICENSES}{mapped}")
+        elif getattr(licence, "is_open_data", False):
+            # open by the model's statement yet unknown to the authority
+            # list: the local node stands and carries the row's own
+            # literals, a curator decides, no URI of the authority is
+            # ever guessed towards openness
+            node = self._uri("backend/license", str(licence.pk))
+            self._licence_literals(graph, node, licence)
+            diagnostics.append(DcatTermDiagnostic(
+                record.pk, dataset, _LICENSE_TERM,
+                DcatTermDiagnostic.LICENSE_UNMAPPED))
+        else:
+            # closed and unnamed: "other-closed" is the authority's own
+            # statement of exactly that, not a guess of one licence; the
+            # diagnostic still names the row a curator has not identified
+            node = URIRef(f"{DCAT_AP_LICENSES}other-closed")
+            diagnostics.append(DcatTermDiagnostic(
+                record.pk, dataset, _LICENSE_TERM,
+                DcatTermDiagnostic.LICENSE_UNKNOWN_CLOSED))
         graph.add((dataset, DCTERMS.license, node))
         graph.add((node, RDF.type, DCTERMS.LicenseDocument))
+
+    @staticmethod
+    def _licence_literals(graph, node, licence):
+        """The persisted statements of one licence row, on its local node.
+
+        Attribution and per-distribution conditions: ``rdfs:label``,
+        ``dcterms:identifier`` and ``foaf:page`` are statements the
+        platform makes *about its own row*, so they are never asserted on
+        a URI of the licence authority, which answers for the vocabulary
+        alone.
+        """
         name = _text(licence.name)
         if name:
             graph.add((node, RDFS.label, Literal(name)))
@@ -659,6 +963,51 @@ class DcatGraphBuilder:
         url = _text(getattr(licence, "description_url", None))
         if url:
             graph.add((node, FOAF.page, URIRef(url)))
+
+    @staticmethod
+    def _licence_uri(licence):
+        """The DCAT-AP.de suffix of one persisted licence, or ``None``.
+
+        Recognition reads only the persisted identity of the row -- its
+        identifier, its name, the official source URL of the authority --
+        each judged by :func:`_vocab_key` and :func:`_url_key`, so no
+        spelling, case, slash or scheme decides a match. A licence none of
+        them answers is not a licence of the authority; the caller decides
+        what that means and this module never maps a name it does not know.
+        """
+        for value in (getattr(licence, "identifier", None),
+                      getattr(licence, "name", None)):
+            key = _vocab_key(value)
+            if key in _LICENSED_KEYS:
+                return _LICENSED_KEYS[key]
+        return _LICENSED_URLS.get(
+            _url_key(getattr(licence, "description_url", None)))
+
+    def _hvd(self, graph, dataset, keywords):
+        """The High Value Datasets terms of the persisted keywords.
+
+        A dataset is high-value only on evidence: a persisted keyword
+        which names one of the six Annex I categories of Regulation
+        (EU) 2023/138. The service type, an INSPIRE lineage or any other
+        "geodata" heuristic never sets the flag -- without matched
+        evidence the dataset stays silent, which is the unknown answer,
+        not a denial. Where evidence matched, both mandatory terms of
+        the DCAT-AP HVD 3.0.0-hvd shape travel together: the ELI URI of
+        the regulation and the NAL concept of the category. The
+        ``keywords`` rows are the ones the caller materialized for
+        ``dcat:keyword``: one read, judged twice, never a second query.
+        """
+        for category in _hvd_categories(keyword.keyword
+                                        for keyword in keywords):
+            _, english, german = HVD_CONCEPTS[category]
+            concept = HVD_CONCEPT_URIS[category]
+            graph.add((dataset, R5R.applicableLegislation,
+                       HVD_APPLICABLE_LEGISLATION))
+            graph.add((dataset, R5R.hvdCategory, concept))
+            graph.add((concept, RDF.type, SKOS.Concept))
+            graph.add((concept, SKOS.inScheme, HVD_CATEGORY_SCHEME))
+            graph.add((concept, SKOS.prefLabel, Literal(english, lang="en")))
+            graph.add((concept, SKOS.prefLabel, Literal(german, lang="de")))
 
     # geometry ------------------------------------------------------------
 
@@ -773,6 +1122,26 @@ def _xsd_datetime(value):
     return None
 
 
+def _instant_order(value):
+    """Sortable key of a persisted datetime which may be naive; nulls last.
+
+    The python counterpart of the database's nulls-last timestamp order:
+    both forms are compared as their UTC instant, so naive and aware rows
+    of one record order as the database ordered them.
+    """
+    if value is None:
+        return (1, "")
+    aware = (value if timezone.is_aware(value)
+             else timezone.make_aware(value, timezone.get_current_timezone()))
+    return (0, aware.astimezone(datetime_timezone.utc).isoformat())
+
+
+def _time_extent_order(extent):
+    """The persisted order of a time extent, judged without a query."""
+    return (_instant_order(extent.begin), _instant_order(extent.end),
+            extent.pk)
+
+
 def _xsd_date(value):
     """An ``xsd:date`` literal from a persisted datetime or date."""
     if isinstance(value, datetime):
@@ -802,15 +1171,79 @@ def _theme_concepts(label):
     """The theme concepts of one persisted ISO topic category label.
 
     Both crosswalks hold the bare concept codes; a concept is the one
-    authority constant of its vocabulary plus the code, so the pair of
-    URI and code is what the graph adds as ``dcat:theme`` and
-    ``skos:prefLabel`` of it.
+    authority constant of its vocabulary plus the code. The code travels
+    as the crosswalk identity: the graph adds only the URI as
+    ``dcat:theme`` and never a ``skos:prefLabel`` on the authority term.
     """
     mdr = [(URIRef(f"{MDR_DATA_THEME}{code}"), code)
            for code in MDR_THEME_CROSSWALK.get(label, ())]
     inspire = [(URIRef(f"{INSPIRE_THEME}{code}"), code)
                for code in INSPIRE_THEME_CROSSWALK.get(label, ())]
     return mdr + inspire
+
+
+def _vocab_key(text):
+    """The matching key of a vocabulary label: case, whitespace,
+    punctuation and the German umlauts normalised, nothing else."""
+    text = _text(text)
+    if text is None:
+        return ""
+    text = text.casefold()
+    for umlaut, digraph in (("ä", "ae"), ("ö", "oe"), ("ü", "ue")):
+        text = text.replace(umlaut, digraph)
+    return re.sub(r"[\W_]+", "", text, flags=re.UNICODE)
+
+
+def _url_key(url):
+    """The matching key of a source URL: like :func:`_vocab_key`, but the
+    scheme never decides -- the authority hosts answer on http and https
+    alike, and a persisted ``description_url`` is the same statement then."""
+    url = _text(url)
+    if url is None:
+        return ""
+    return _vocab_key(re.sub(r"^https?://", "", url, flags=re.I))
+
+
+#: every identity which names one licence of the authority -- the authority
+#: suffix itself plus each canonical spelling of the table above -- keyed by
+#: the matching key of the identity
+_LICENSED_KEYS = {_vocab_key(suffix): suffix
+                  for suffix in DCAT_AP_DE_LICENSES}
+_LICENSED_KEYS.update({
+    _vocab_key(spelling): suffix
+    for spelling, suffix in _LICENSE_NAME_SPELLINGS.items()
+})
+
+#: the source URLs of the authority, keyed by the matching key of the URL:
+#: the persisted ``description_url`` of a licence is the unambiguous
+#: statement of exactly one licence of the authority
+_LICENSED_URLS = {_url_key(url): suffix
+                  for suffix, url in DCAT_AP_DE_LICENSES.items() if url}
+
+
+#: the six category names keyed by the matching key of every pinned
+#: preferred label (English and German alike)
+_HVD_LABEL_KEYS = {
+    _vocab_key(label): category
+    for category, (_, *labels) in HVD_CONCEPTS.items()
+    for label in labels
+}
+
+
+def _hvd_categories(keywords):
+    """The HVD categories evidenced by a set of persisted keywords.
+
+    Evidence is an exact match -- after :func:`_vocab_key` normalisation
+    -- of a persisted keyword label against one of the twelve pinned
+    preferred labels. A keyword which merely mentions geodata, an
+    INSPIRE theme or a service type is not evidence; nothing is inferred
+    beyond the six categories.
+    """
+    matched = {
+        _HVD_LABEL_KEYS[key] for key in map(_vocab_key, keywords)
+        if key in _HVD_LABEL_KEYS
+    }
+    return tuple(category for category in HVD_CONCEPTS if category in matched)
 
 
 def _bbox_wkt(wkt):

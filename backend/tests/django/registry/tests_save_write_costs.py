@@ -137,7 +137,10 @@ class FeatureTypeActivationWriteTests(TestCase):
             title='Save cost wfs', version=200, origin=1,
             service_url='https://example.com/wfs/costs',
             metadata_contact=contact, service_contact=contact)
-        cls.reference = ReferenceSystem.objects.create()
+        # the blank reference system is committed by the coupling dedupe migration's
+        # TransactionTestCase into the shared parallel database - reuse it
+        cls.reference = ReferenceSystem.objects.get_or_create(
+            code='', prefix='')[0]
         cls.feature_type = FeatureType.objects.create(
             service=cls.wfs, title='Active from the start',
             identifier='save-cost-ft',

@@ -132,6 +132,27 @@ MRMAP_DCAT_CATALOG_IDENTIFIER = environ.get("MRMAP_DCAT_CATALOG_IDENTIFIER",
 MRMAP_DCAT_PUBLISHER_ORGANIZATION = environ.get(
     "MRMAP_DCAT_PUBLISHER_ORGANIZATION", "")
 
+# Whether exportable datasets are published with their ``dcat:distribution``
+# access points and the ``dcat:DataService`` nodes behind them (#1900). The
+# access points derive from the live couplings of the coupling policy and
+# name only security proxy routes of this deployment; turning the gate off
+# returns the graph to the description-only answer of #1898.
+MRMAP_DCAT_DISTRIBUTION_PUBLISHED = environ.get(
+    "MRMAP_DCAT_DISTRIBUTION_PUBLISHED", "on").strip().lower() in (
+    "on", "1", "true")
+
+# Reserved gates for access points this base cannot derive yet: ATOM feed
+# distributions need the published ATOM services of #1889 on the resolver of
+# #1887 (migration #1893), OGC API Features distributions need a real
+# authorized endpoint. Neither model exists here, so the gates default to
+# off and the derivation of registry.dcat.distribution raises with one on --
+# an access point is never emitted for a service the registry does not hold.
+MRMAP_DCAT_ATOM_PUBLISHED = environ.get(
+    "MRMAP_DCAT_ATOM_PUBLISHED", "").strip().lower() in ("on", "1", "true")
+MRMAP_DCAT_OGC_API_FEATURES_PUBLISHED = environ.get(
+    "MRMAP_DCAT_OGC_API_FEATURES_PUBLISHED", "").strip().lower() in (
+    "on", "1", "true")
+
 # The EU Vocabularies Named Authority Lists the code lists of the
 # registry crosswalk to (GeoDCAT-AP 3.1.0); the codes of a record are
 # appended to these URIs.

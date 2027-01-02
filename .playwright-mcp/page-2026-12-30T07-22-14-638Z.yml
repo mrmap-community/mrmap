@@ -1,0 +1,38 @@
+- generic [active] [ref=f6e1]:
+  - generic [ref=f6e2]:
+    - generic [ref=f6e5]:
+      - navigation "Main navigation":
+        - generic:
+          - generic:
+            - link "SonarQube Cloud home" [ref=f6e7] [cursor=pointer]:
+              - /url: /
+              - img "SonarQube Cloud" [ref=f6e10]
+            - navigation "Main" [ref=f6e28]:
+              - list [ref=f6e30]:
+                - listitem [ref=f6e31]:
+                  - link "Explore" [ref=f6e32] [cursor=pointer]:
+                    - /url: /explore/projects
+        - generic [ref=f6e33]:
+          - button "Search" [ref=f6e34] [cursor=pointer]:
+            - generic [aria-hidden] [ref=f6e35]: 
+          - button "Help" [ref=f6e36] [cursor=pointer]:
+            - generic [aria-hidden] [ref=f6e37]: 
+          - button "Start Free" [ref=f6e38] [cursor=pointer]
+          - button "Log in" [ref=f6e41] [cursor=pointer]
+      - status [ref=f6e46]:
+        - generic [ref=f6e48]: Loading...
+    - region "Focus toasts messages with alt+T"
+  - generic:
+    - generic "Privacy" [ref=f6e49]:
+      - dialog "Privacy" [ref=f6e50]:
+        - generic [ref=f6e52]:
+          - generic [ref=f6e55]:
+            - text: By clicking “Accept All Cookies”, you agree to the storing of cookies on your device to enhance site navigation, analyze site usage, and assist in our marketing efforts.
+            - link "More information about your privacy, opens in a new tab" [ref=f6e56] [cursor=pointer]:
+              - /url: https://sonarcloud.io/cookie-policy
+              - text: Cookie Policy
+          - generic [ref=f6e58]:
+            - button "No, let me choose, Opens the preference center dialog" [ref=f6e59] [cursor=pointer]: No, let me choose
+            - button "Reject All" [ref=f6e60] [cursor=pointer]
+            - button "Accept All Cookies" [ref=f6e61] [cursor=pointer]
+    - text: Cookie Preferences

@@ -1,0 +1,23 @@
+- generic [ref=e2]:
+  - generic [ref=e5]:
+    - navigation "Main navigation":
+      - generic:
+        - generic:
+          - link "SonarQube Cloud home" [ref=e7] [cursor=pointer]:
+            - /url: /
+            - img "SonarQube Cloud" [ref=e10]
+          - navigation "Main" [ref=e28]:
+            - list [ref=e30]:
+              - listitem [ref=e31]:
+                - link "Explore" [ref=e32] [cursor=pointer]:
+                  - /url: /explore/projects
+      - generic [ref=e33]:
+        - button "Search" [ref=e34] [cursor=pointer]:
+          - generic [aria-hidden] [ref=e35]: 
+        - button "Help" [ref=e36] [cursor=pointer]:
+          - generic [aria-hidden] [ref=e37]: 
+        - button "Start Free" [ref=e38] [cursor=pointer]
+        - button "Log in" [ref=e41] [cursor=pointer]
+    - status [ref=e46]:
+      - generic [ref=e48]: Loading...
+  - region "Focus toasts messages with alt+T"

@@ -70,7 +70,10 @@ class DcatFixtures:
         cls.closed_licence = Licence.objects.create(
             identifier="dcat-closed", name="Closed", description="",
             is_open_data=False)
-        cls.reference = ReferenceSystem.objects.create()
+        # the blank reference system is committed by the coupling dedupe migration's
+        # TransactionTestCase into the shared parallel database - reuse it
+        cls.reference = ReferenceSystem.objects.get_or_create(
+            code='', prefix='')[0]
         user_model = get_user_model()
         cls.user = user_model.objects.create(username="dcat-user")
         cls.superuser = user_model.objects.create(

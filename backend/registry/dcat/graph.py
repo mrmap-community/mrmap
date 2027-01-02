@@ -27,6 +27,12 @@ Design rules the builder does not negotiate on:
   profile mandates and the registry cannot answer is reported as a
   :class:`DcatTermDiagnostic` -- the mapping-internal counterpart of the
   defect classes of :mod:`registry.querys.dcat`.
+* **Access points, not assertions** (#1900): a dataset gets its
+  ``dcat:distribution`` nodes and the shared ``dcat:DataService`` behind
+  them from the derivation of :mod:`registry.dcat.distribution` -- which
+  reads the live couplings of the coupling policy and names only proxy
+  routes of this deployment. The graph maps that answer; it derives no
+  URL of an upstream service and requests nothing itself.
 * **Deterministic content**: the same records in any order produce one
   and the same graph (rdflib graph isomorphism, verified in tests);
   duplicated records collapse to the same triples.
@@ -41,12 +47,16 @@ from django.utils import timezone
 from rdflib import BNode, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import DCAT, DCTERMS, FOAF, RDF, RDFS, SKOS, XSD
 
+from registry.dcat.distribution import DcatDistributionBuilder
 from registry.settings import (
+    MRMAP_DCAT_ATOM_PUBLISHED,
     MRMAP_DCAT_BASE_URL,
     MRMAP_DCAT_DEFAULT_SCHEME,
     MRMAP_DCAT_CATALOG_IDENTIFIER,
+    MRMAP_DCAT_DISTRIBUTION_PUBLISHED,
     MRMAP_DCAT_FREQUENCY_AUTHORITY,
     MRMAP_DCAT_LANGUAGE_AUTHORITY,
+    MRMAP_DCAT_OGC_API_FEATURES_PUBLISHED,
     MRMAP_DCAT_PUBLISHER_ORGANIZATION,
 )
 
@@ -191,6 +201,8 @@ class DcatTermDiagnostic:
     THEME_UNMAPPED = "theme_unmapped_category"
     THEME_MISSING = "theme_missing_category"
     CATALOG_MISSING_PUBLISHER = "catalog_missing_publisher"
+    MISSING_DISTRIBUTION = "missing_distribution"
+    DISTRIBUTION_NO_FORMAT = "distribution_missing_format"
 
     def __init__(self, record_id, subject_iri, term, defect):
         self.record_id = str(record_id)
@@ -239,6 +251,24 @@ class DcatGraphBuilder:
                 "MRMAP_DCAT_BASE_URL (or pass base_url) - the builder "
                 "derives every resource IRI from it and never invents one")
         self.base_url = base
+        self._derivation = None
+
+    def _distribution_derivation(self):
+        """The access point derivation of this deployment, minted once.
+
+        The gates are read at first use, so a deployment which turns on
+        the ATOM or OGC API Features gate without the services behind them
+        (#1889 on #1887, migration #1893, a real OGC API endpoint) hears
+        about it from the first export instead of publishing an empty
+        promise.
+        """
+        if self._derivation is None:
+            self._derivation = DcatDistributionBuilder(
+                self.base_url,
+                atom_published=MRMAP_DCAT_ATOM_PUBLISHED,
+                ogc_api_features_published=(
+                    MRMAP_DCAT_OGC_API_FEATURES_PUBLISHED))
+        return self._derivation
 
     # identities ----------------------------------------------------------
 
@@ -259,10 +289,31 @@ class DcatGraphBuilder:
         records of one dataset must resolve to one dataset node, which
         is exactly the identity policy of :mod:`registry.querys.dcat`.
         """
-        identifier = (getattr(record, "resource_identifier", None)
-                      or getattr(record, "file_identifier", None)
-                      or str(record.pk))
-        return self._uri("backend/dataset", identifier)
+        return self._uri("backend/dataset", self._dataset_identifier(record))
+
+    def _dataset_identifier(self, record):
+        """The stable identity text of one dataset (see :meth:`dataset_uri`)."""
+        return (getattr(record, "resource_identifier", None)
+                or getattr(record, "file_identifier", None)
+                or str(record.pk))
+
+    def distribution_uri(self, record, identifier):
+        """The stable IRI of one distribution of one dataset (#1900).
+
+        The identity of the access point is prefixed with the identity of
+        its dataset, so the same element delivering two datasets answers
+        two stable distributions and the node never collides.
+        """
+        return self._uri("backend/distribution",
+                         f"{self._dataset_identifier(record)}::{identifier}")
+
+    def data_service_uri(self, identifier):
+        """The stable IRI of one ``dcat:DataService`` (#1900).
+
+        Keyed by the service identity alone, not by any dataset: one
+        service serving many datasets is one shared node.
+        """
+        return self._uri("backend/data-service", identifier)
 
     def catalog_record_uri(self, record):
         """The stable IRI of the catalogue record of one dataset.
@@ -313,11 +364,20 @@ class DcatGraphBuilder:
         # a second pass would mint fresh blank nodes for its extent, temporal
         # policy and contacts instead of collapsing into the same graph
         mapped = set()
+        # the dcat:DataService nodes are collected across the whole build:
+        # a service serves the datasets of every record which reaches it, so
+        # its dcat:servesDataset can only be completed once all of them are
+        # known -- emitting it per record would let earlier datasets slip
+        # out of a service node discovered later
+        service_nodes = {}
         for record in records:
             if record.pk in mapped:
                 continue
             mapped.add(record.pk)
-            self._record_node(graph, record, catalog, diagnostics)
+            self._record_node(graph, record, catalog, diagnostics,
+                              service_nodes)
+
+        self._data_service_nodes(graph, service_nodes)
 
         diagnostics.sort(key=lambda diagnostic: diagnostic.key())
         return graph, tuple(diagnostics)
@@ -387,7 +447,8 @@ class DcatGraphBuilder:
                 f"{name!r} which the registry does not hold")
         return self._organization_node(graph, organization)
 
-    def _record_node(self, graph, record, catalog, diagnostics):
+    def _record_node(self, graph, record, catalog, diagnostics,
+                     service_nodes):
         dataset = self.dataset_uri(record)
         catalog_record = self.catalog_record_uri(record)
         stamp = _xsd_datetime(record.date_stamp)
@@ -407,10 +468,10 @@ class DcatGraphBuilder:
                 DcatTermDiagnostic.MISSING_DATE_STAMP))
 
         self._dataset_node(graph, record, dataset, catalog, stamp,
-                           diagnostics)
+                           diagnostics, service_nodes)
 
     def _dataset_node(self, graph, record, dataset, catalog, stamp,
-                      diagnostics):
+                      diagnostics, service_nodes):
         graph.add((dataset, RDF.type, DCAT.Dataset))
         graph.add((dataset, DCTERMS.isPartOf, catalog))
 
@@ -472,6 +533,8 @@ class DcatGraphBuilder:
         self._contacts(graph, record, dataset, diagnostics)
         self._publisher(graph, record, dataset, diagnostics)
         self._license(graph, record, dataset, diagnostics)
+        self._distributions(graph, record, dataset, diagnostics,
+                            service_nodes)
 
     def _languages(self, graph, record, dataset, diagnostics):
         """``dcterms:language`` from the persisted languages of the model.
@@ -647,7 +710,7 @@ class DcatGraphBuilder:
                 record.pk, dataset, "dcterms:license",
                 DcatTermDiagnostic.MISSING_LICENSE))
             return
-        node = URIRef(self._uri("backend/license", str(licence.pk)))
+        node = self._license_uri(licence)
         graph.add((dataset, DCTERMS.license, node))
         graph.add((node, RDF.type, DCTERMS.LicenseDocument))
         name = _text(licence.name)
@@ -660,6 +723,116 @@ class DcatGraphBuilder:
         if url:
             graph.add((node, FOAF.page, URIRef(url)))
 
+    def _license_uri(self, licence):
+        """The stable IRI of one persisted licence.
+
+        The dataset node and its distributions share this one node: the
+        licence of a record is the single authoritative licence of the
+        model, never a per-node decision.
+        """
+        return URIRef(self._uri("backend/license", str(licence.pk)))
+
+    # access points ---------------------------------------------------------
+
+    def _distributions(self, graph, record, dataset, diagnostics,
+                       service_nodes):
+        """``dcat:distribution`` and the ``dcat:DataService`` behind them.
+
+        The derivation of :mod:`registry.dcat.distribution` decides which
+        access points the live couplings of the record answer; this method
+        maps them and registers the datasets of their services into
+        ``service_nodes`` for the shared completion in :meth:`build`.
+        """
+        if not MRMAP_DCAT_DISTRIBUTION_PUBLISHED:
+            return
+        distributions, services = \
+            self._distribution_derivation().for_record(record)
+        if not distributions:
+            # exportable means evidenced by the coupling policy; a record
+            # whose evidence names no OGC access point is published as a
+            # description without access and says so
+            diagnostics.append(DcatTermDiagnostic(
+                record.pk, dataset, "dcat:distribution",
+                DcatTermDiagnostic.MISSING_DISTRIBUTION))
+            return
+        service_uris = {}
+        for service in services:
+            service_uri = URIRef(self.data_service_uri(service.key()))
+            service_uris[service.key()] = service_uri
+            entry = service_nodes.get(service.key())
+            if entry is None:
+                service_nodes[service.key()] = [service_uri, service,
+                                                {dataset}]
+            else:
+                entry[2].add(dataset)
+        for distribution in distributions:
+            self._distribution_node(graph, record, dataset, distribution,
+                                    service_uris, diagnostics)
+
+    def _distribution_node(self, graph, record, dataset, distribution,
+                           service_uris, diagnostics):
+        """One ``dcat:Distribution`` of one dataset, as the derivation answered.
+
+        ``dcat:downloadURL`` appears only when the derivation holds a
+        genuine file; an access point of a service is an access URL, never
+        a download. Format and media type are emitted as the model holds
+        them; both unknown is reported, never completed by a guess.
+        """
+        node = URIRef(self.distribution_uri(record, distribution.key()))
+        graph.add((dataset, DCAT.distribution, node))
+        graph.add((node, RDF.type, DCAT.Distribution))
+        if distribution.title:
+            graph.add((node, DCTERMS.title, Literal(distribution.title)))
+        if distribution.description:
+            graph.add((node, DCTERMS.description,
+                       Literal(distribution.description)))
+        graph.add((node, DCAT.accessURL, URIRef(distribution.access_url)))
+        if distribution.download_url:
+            graph.add((node, DCAT.downloadURL,
+                       URIRef(distribution.download_url)))
+        media_type = _text(distribution.media_type)
+        if media_type:
+            graph.add((node, DCAT.mediaType, Literal(media_type)))
+        fmt = " ".join(
+            part for part in (distribution.protocol, distribution.version)
+            if part)
+        if fmt:
+            graph.add((node, DCTERMS.format, Literal(fmt)))
+        elif not media_type:
+            diagnostics.append(DcatTermDiagnostic(
+                record.pk, node, "dcterms:format/dcat:mediaType",
+                DcatTermDiagnostic.DISTRIBUTION_NO_FORMAT))
+        if distribution.licence is not None:
+            graph.add((node, DCTERMS.license,
+                       self._license_uri(distribution.licence)))
+        if distribution.rights:
+            graph.add((node, DCTERMS.rights, Literal(distribution.rights)))
+        service = distribution.data_service
+        if service is not None:
+            graph.add((node, DCAT.accessService,
+                       service_uris[service.key()]))
+
+    def _data_service_nodes(self, graph, service_nodes):
+        """The shared ``dcat:DataService`` nodes, complete with their datasets.
+
+        Emitted after every record has been mapped: a service serves the
+        datasets of the whole catalogue, which is only knowable once all
+        of them entered the graph. Ordered by the stable identifier, every
+        dataset of one node by its IRI, so the answer is deterministic.
+        """
+        for identifier in sorted(service_nodes):
+            service_uri, service, datasets = service_nodes[identifier]
+            graph.add((service_uri, RDF.type, DCAT.DataService))
+            graph.add((service_uri, DCAT.endpointURL,
+                       URIRef(service.endpoint_url)))
+            if service.title:
+                graph.add((service_uri, DCTERMS.title,
+                           Literal(service.title)))
+            graph.add((service_uri, DCTERMS.identifier,
+                       Literal(service.identifier)))
+            for dataset in sorted(datasets, key=str):
+                graph.add((service_uri, DCAT.servesDataset, dataset))
+
     # geometry ------------------------------------------------------------
 
     def _geometry_wkt(self, record):
@@ -670,10 +843,15 @@ class DcatGraphBuilder:
         longitude/latitude order in OGC:CRS84, so the geometry is
         transformed before its WKT is read. A missing or empty geometry
         answers ``None`` and the caller omits the term rather than
-        fabricating a world bbox.
+        fabricating a world bbox. A geometry without an srid answers
+        ``None`` too: its coordinates belong to no known CRS and GDAL
+        would silently assume lon/lat on transform -- a guess the
+        profile forbids as much as a world bbox.
         """
         geometry = getattr(record, "bounding_geometry", None)
         if geometry is None or geometry.empty:
+            return None
+        if not geometry.srid:
             return None
         try:
             if geometry.srid != 4326:

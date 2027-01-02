@@ -39,6 +39,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    metadata-transform-inventory
    dcat-consumer-standards-decision
    atom-download-mapping-decision
+   dcat-ap-de-mapping
    orm-static-analysis
    capacity-snapshot
    background-notifications
@@ -49,6 +50,7 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    agent-capacity
    runtime-memory-baselines
    runtime-memory-regression
+   csw-bench
    test-memory
    celery-healthcheck-overhead
    http-process-profiles
@@ -71,7 +73,9 @@ MrMap is maintained as a `GitHub project <https://github.com/mrmap-community/mrm
    release-lifecycle-dry-run
    schedule-optimization-v3
    code-quality
+   release-sbom
    security-scanner-benchmark
+   untrusted-script-assets
    keyword-triggers
    systemtest-bdd-architecture
    definition_of_done

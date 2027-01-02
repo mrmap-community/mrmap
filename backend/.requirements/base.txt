@@ -7,7 +7,7 @@ django-simple-history==3.13.0
 # adds filtersets for use in views
 django-filter==26.2
 # adds object permissions
-django-guardian==3.5.3
+django-guardian==3.5.4
 # adds mptt tree model
 django-mptt2==0.3.0
 # adds redis cache backend for django
@@ -17,13 +17,15 @@ argon2-cffi==25.1.0
 # adds cors header middleware for django to configure wildcard cors
 django-cors-headers==4.9.0
 # postgres sql adapter
-psycopg==3.3.10
-psycopg[binary]==3.3.10
-psycopg[pool]==3.3.10
+psycopg==3.3.11
+psycopg[binary]==3.3.11
+psycopg[pool]==3.3.11
 # library to process xml
 lxml==6.2.1
 # ISO 8601 date/time parser
 isodate==0.7.2
+# RDF graph model for the DCAT-AP.de serialisation of dataset records (#1898)
+rdflib==7.6.0
 # Python Imaging Library to create security images for example
 Pillow==13.0.0
 # http client lib
@@ -37,7 +39,7 @@ djangorestframework==3.18.3
 # adds geojson filters
 djangorestframework-gis==1.3.0
 # adds jsonapi implementation on top of django rest framework
-djangorestframework-jsonapi==9.0.0
+djangorestframework-jsonapi==9.0.1
 # adds redis cache backed
 # BLOCKING: websockets (channels) are timedout
 redis==8.2.1

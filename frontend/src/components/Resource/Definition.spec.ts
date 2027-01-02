@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import RESOURCES from "./Definition";
 
 interface ListOptions {
-  aside?: unknown;
+  filter?: Record<string, unknown>;
   sparseFieldsets?: { type: string; fields: string[] }[];
 }
 
@@ -17,11 +17,12 @@ const listOptionsOf = (name: string): ListOptions | undefined =>
  * it the button beside the selection has no service to open.
  */
 describe("the resource definitions of the screens which offer their selection in the map viewer", () => {
-  it.each(["Layer", "FeatureType"])("%s asks for the viewer button of its aside", (name) => {
+  it.each(["Layer", "FeatureType"])("%s declares its filter and list fields once", (name) => {
     const list = listOptionsOf(name);
-    expect(list?.aside).toBeDefined();
+    expect(list?.filter).toEqual({ is_update_candidate: false });
+    expect(list).not.toHaveProperty("aside");
     const fieldset = list?.sparseFieldsets?.find((fields) => fields.type === name);
-    expect(fieldset?.fields).toContain("service");
+    expect(fieldset?.fields).toEqual(expect.arrayContaining(["service", "capabilities_url", "is_active", "is_broken"]));
   });
 
   it("names the columns of its rows in that fieldset too", () => {

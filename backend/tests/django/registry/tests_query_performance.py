@@ -1318,6 +1318,70 @@ class HarvestingRunCountersQueryPerformance(QueryMeasurementMixin, TestCase):
                 f'the counter {name} is aggregated although the run names it and '
                 f'has its own range: {aggregation}')
 
+    def test_the_aggregation_of_the_list_reads_the_records_of_the_page_only(self):
+        """A page of runs aggregates the records of its own runs, not the table.
+
+        The overview showed a page of runs while its ``sums`` aggregation read
+        every relation of every run which ever harvested: the statement grew with
+        the harvest and took minutes for the dozen runs the client sees. The runs
+        of the page are the complete set the answer carries statistics of, so the
+        aggregation names exactly them and reads their records out of the index
+        over the rows of a job (#2287).
+        """
+        # the overview is ordered by -date_created, so the runs of the page are
+        # the most recent ones; every other run is pushed behind them by hand,
+        # because a run without a date at all sorts before the dated ones under
+        # PostgreSQL and would take a place of the page
+        recent = now()
+        page_size = 10
+        page_jobs = HarvestingJob.objects.bulk_create([
+            HarvestingJob(service=self.job.service, phase=Phase.COMPLETED,
+                          done_at=recent,
+                          date_created=recent + timedelta(minutes=rank))
+            for rank in range(page_size)
+        ])
+        HarvestingJob.objects.exclude(
+            pk__in=[job.pk for job in page_jobs]
+        ).update(date_created=recent - timedelta(days=1))
+        # one run of the page has records of its own, which its counters must
+        # still answer; the run with the bulk of the relations of the class is
+        # none of the runs of the page
+        page_job = page_jobs[0]
+        HarvestedMetadataRelation.objects.bulk_create([
+            HarvestedMetadataRelation(
+                harvesting_job=page_job, collecting_state=State.NEW,
+                dataset_metadata_record=record)
+            for record in DatasetMetadataRecord.objects.filter(
+                title__startswith='Counter dataset').order_by('pk')[:3]
+        ])
+
+        status, body, queries = self.request(
+            '/api/registry/harvesting/harvesting-jobs',
+            **{'page[size]': page_size})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(
+            {resource['id'] for resource in body['data']},
+            {str(job.pk) for job in page_jobs},
+            'the answer does not carry the page the aggregation is to bound itself to')
+        self.assertEqual(
+            next(resource['attributes']['newDatasetMetadataCount']
+                 for resource in body['data']
+                 if resource['id'] == str(page_job.pk)),
+            3, 'the bounded aggregation does not answer the counters of its runs')
+
+        aggregated = [query['sql'] for query in queries if '"sums"' in query['sql']]
+        self.assertEqual(len(aggregated), 1, aggregated)
+        bounded = re.search(r'"harvesting_job_id"\s+IN \(([^)]*)\)', aggregated[0])
+        self.assertTrue(
+            bounded, 'the aggregation of the overview reads the relations of every '
+                     f'run, not those of the page: {aggregated[0]}')
+        self.assertEqual(
+            {value.strip() for value in bounded.group(1).split(',')},
+            {str(job.pk) for job in page_jobs},
+            f'the aggregation does not name exactly the runs of the page; the run '
+            f'of {self.OTHER_RUN_RELATIONS} relations ({self.other.pk}) has no '
+            f'place in it: {aggregated[0]}')
+
 
 class HarvestedMetadataQueryPerformance(QueryMeasurementMixin, TestCase):
     """Harvest history loads relationships once for the whole page (#869)."""

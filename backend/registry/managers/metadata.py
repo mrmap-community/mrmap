@@ -1,6 +1,7 @@
 from logging import Logger
 from django.conf import settings
 from django.db import models
+from registry.querys.dcat import DcatRecordQuerySet
 from registry.querys.metadata import (MetadataContactQuerySet,
                                       MetadataRelationQuerySet,
                                       TimeExtentQuerySet)
@@ -30,6 +31,20 @@ class DatasetMetadataRecordManager(UniqueConstraintDefaultValueManager):
 class ServiceMetadataRecordManager(UniqueConstraintDefaultValueManager):
     # see DatasetMetadataRecordManager
     pass
+
+
+class DcatRecordManager(UniqueConstraintDefaultValueManager.from_queryset(
+        DcatRecordQuerySet, class_name="DcatRecordManager")):
+    """Manager which exposes the selection policy of the DCAT catalogue, see
+        :class:`registry.querys.dcat.DcatRecordQuerySet`.
+
+    It is the second, named manager of ``DatasetMetadataRecord`` (``dcat_records``):
+    the default manager stays untouched, every DCAT serialisation reaches the
+    policy through this one. The policy methods are generated over the
+    queryset by ``from_queryset``, so the manager never lags behind a method
+    the policy queryset gains; the default filling of the base stays in
+    charge of what POST writes.
+    """
 
 
 class ApplicationMetadataRecordManager(UniqueConstraintDefaultValueManager):

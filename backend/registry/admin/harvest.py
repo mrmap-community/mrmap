@@ -25,7 +25,7 @@ UNKNOWN_HIERARCHY_LEVEL = Q(
 EMPTY_DATASET_CONTACT = Q(
     import_error__contains='null value in column "dataset_contact_id"')
 WRONG_DATESTAMP_FORMAT = Q(
-    import_error__contains='File "/usr/local/lib/python3.11/_strptime.py", line 352, in _strptime')
+    import_error__contains='does not match format')
 UNKNOWN = UNKNOWN_HIERARCHY_LEVEL | EMPTY_DATASET_CONTACT | WRONG_DATESTAMP_FORMAT
 
 
@@ -77,5 +77,5 @@ class TemporaryMdMetadataFileAdmin(admin.ModelAdmin):
                 return "unknown HierachyLevel"
             if 'null value in column "dataset_contact_id"' in obj.import_error:
                 return "empty dataset contact"
-            if 'File "/usr/local/lib/python3.11/_strptime.py", line 352, in _strptime' in obj.import_error:
+            if 'does not match format' in obj.import_error:
                 return "wrong datestamp format"

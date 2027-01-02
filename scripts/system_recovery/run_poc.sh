@@ -317,7 +317,7 @@ restic_image="$MRMAP_SR_RESTIC_IMAGE"
 # unique per project AND run: concurrent PoC runs can never collide on a volume
 RESTORE_PREFIX="$PROJECT-sr1746-$SR_RUN_ID"
 RESTORE_VOLUMES=("$RESTORE_PREFIX-full")
-for v in db-data-18 backend-media backend-import; do
+for v in db-data-19 backend-media backend-import; do
     RESTORE_VOLUMES+=("$RESTORE_PREFIX-$v")
 done
 for v in "${RESTORE_VOLUMES[@]}"; do
@@ -333,7 +333,7 @@ docker run --rm \
 T["restore.restore.seconds"]=$(( (t1=$(date +%s)) - t0 ))
 
 # lift each restored volume tree from the staging layout to its volume root
-for v in db-data-18 backend-media backend-import; do
+for v in db-data-19 backend-media backend-import; do
     docker run --rm \
         -v "$RESTORE_PREFIX-full:/src:ro" \
         -v "$RESTORE_PREFIX-$v:/dst" \
@@ -362,12 +362,12 @@ services:
   postgis:
     volumes:
       - type: volume
-        source: db-data-18
+        source: db-data-19
         target: /var/lib/postgresql
 volumes:
-  db-data-18:
+  db-data-19:
     external: true
-    name: $RESTORE_PREFIX-db-data-18
+    name: $RESTORE_PREFIX-db-data-19
 YAML
 docker compose -p "$PROJECT" -f "${COMPOSE_FILES[0]}" stop postgis >/dev/null
 # --wait again: the RTO figure only counts until the restored postgis passes

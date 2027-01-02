@@ -39,6 +39,14 @@ Run from the repository root:
     python3 scripts/test_security_scan_benchmark.py --plan           # the commands
     python3 scripts/test_security_scan_benchmark.py --plan --work DIR
     python3 scripts/test_security_scan_benchmark.py --score DIR      # grade reports
+    python3 scripts/test_security_scan_benchmark.py --regression DIR # repeatable run
+The ``--regression`` run is the #1975 layer: it grades a directory of reports the
+way ``--score`` does but also reports expected against observed, the true/false
+positive/negative and unsupported tally, the run's provenance (tool versions and
+the vulnerability-database timestamp) and the fixture identity; it refuses to
+call a run clean unless a deliberately broken detection inside it is caught and
+every graded report is the file the answer key names, and it warns when the
+provenance dates the directory to an earlier run.
 Exit 0 when every check passes, 1 with the failed ones listed.
 """
 
@@ -46,11 +54,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import re
 import sys
-from datetime import date, datetime
+import time
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -511,7 +521,36 @@ def plan(work: Path | None) -> int:
             print(command)
         else:
             print(f"#   manual: {case['manual_check']}")
+    if work is not None:
+        for line in provenance_plan(work / LAYOUT["REPORTS_DIR"]):
+            print(line)
     return 0
+
+
+def provenance_plan(reports: Path) -> list[str]:
+    """The lines that close the plan's loop: record provenance, then grade it.
+
+    A run whose reports cannot be dated or attributed is not clean, so the plan
+    has to show how the provenance gets recorded and end in the mode that grades
+    it - otherwise the printed commands and the regression run describe two
+    different workflows and following one strands the other.
+    """
+    graded = sorted({case["tool"] for case in load_fixture()["cases"]
+                     if case["report_file"]})
+    versions = ", ".join(f'"{tool}": {{"version": "..."}}' for tool in graded)
+    return [
+        "\n# Provenance: the regression run refuses to call a scan clean that",
+        "# it cannot date or attribute, so record the versions that scanned and",
+        "# the scan's vulnerability-database timestamp beside the reports:",
+        f"# cat > \"{reports}/run-meta.json\" <<'EOF'",
+        f'# {{"tool": "trivy", "tools": {{{versions}}},',
+        '#  "database_timestamp": "YYYY-MM-DDTHH:MM:SS+00:00"}}',
+        "# EOF",
+        "\n# Grade the run: expected against observed, the tally, the fixture",
+        "# digest and the broken-detection canary. Writes regression-report.json",
+        "# and regression-summary.md next to the reports; exits 1 on any gap.",
+        f'python3 scripts/test_security_scan_benchmark.py --regression "{reports}"',
+    ]
 
 
 #: what a report must contain before its silence can be read as "the tool
@@ -624,6 +663,58 @@ def inspect_report(case: dict, raw: str) -> tuple[str, dict]:
     return observed(case, report), evidence if isinstance(evidence, dict) else {}
 
 
+def grade_case(case: dict, reports: Path) -> dict:
+    """Grade one case against the reports directory and return the verdict.
+
+    This is the single place a report file becomes an expected/observed pair, so
+    ``--score`` and the ``--regression`` run can never disagree about what a case
+    showed. The returned ``problems`` list holds every reason this case cannot be
+    accepted as it stands - a missing report, evidence that is not the file the
+    matrix names, more than one file claiming the case id, the required evidence
+    missing, or the observed label disagreeing with the answer key - and
+    ``matched`` says whether the observation landed on the expected label.
+    """
+    base = {"id": case["id"], "tool": case["tool"], "class": case["class"]}
+    if case["report_file"]:
+        declared = reports / case["report_file"]
+        matches = [declared] if declared.is_file() else sorted(
+            reports.glob(f"{case['id']}-*"))
+        if not matches:
+            return {**base, "observation": "-", "derived": "unscored",
+                    "wanted": case["expected_classification"], "report": "missing",
+                    "matched": False, "problems": [f"{case['id']}: no report file"]}
+        problems = []
+        if len(matches) > 1:
+            problems.append(f"{case['id']}: {len(matches)} files match the case id, "
+                            f"the matrix names {case['report_file']}")
+        elif not declared.is_file():
+            # the prefix fallback reads a mislabeled report for the report's
+            # sake; it never vouches for it, so the row stays a problem
+            problems.append(f"{case['id']}: the matrix names {case['report_file']}, "
+                            f"graded {matches[0].name}")
+        source = matches[0]
+        label = source.name
+        observation, evidence = inspect_report(
+            case, source.read_text(encoding="utf-8"))
+    else:
+        problems, label, observation, evidence = [], "manual", "manual", {}
+    derived = classify(case, observation, evidence)
+    wanted = (case.get("expected_classification_with_evidence")
+              if case["report_file"] and evidence and case["evidence_required"]
+              else case["expected_classification"])
+    if case["evidence_required"] and derived == "unknown" \
+            and case.get("expected_classification_with_evidence"):
+        problems.append(f"{case['id']}: not gradeable yet - the required evidence "
+                        f"{', '.join(case['evidence_required'])} is absent or "
+                        f"older than the case allows")
+    elif derived != wanted:
+        problems.append(f"{case['id']}: observed {observation} graded {derived}, "
+                        f"the answer key says {wanted}")
+    return {**base, "observation": observation, "derived": derived,
+            "wanted": wanted, "report": label, "matched": derived == wanted,
+            "problems": problems}
+
+
 def score(reports: Path) -> int:
     """Grade the JSON reports in ``reports`` against the matrix. Offline only.
 
@@ -637,39 +728,14 @@ def score(reports: Path) -> int:
     print("case  tool            observation  classification  expected            report")
     problems = []
     for case in matrix["cases"]:
-        evidence, label = {}, "manual"
-        if case["report_file"]:
-            declared = reports / case["report_file"]
-            matches = [declared] if declared.is_file() else sorted(
-                reports.glob(f"{case['id']}-*"))
-            if not matches:
-                problems.append(f"{case['id']}: no report file")
-                print(f"{case['id']:<5}  {case['tool']:<14}  {'-':<12}  "
-                      f"{'unscored':<15}  {case['expected_classification']:<19}  missing")
-                continue
-            if len(matches) > 1:
-                problems.append(f"{case['id']}: {len(matches)} files match the case id, "
-                                f"the matrix names {case['report_file']}")
-            source = matches[0]
-            label = source.name
-            observation, evidence = inspect_report(
-                case, source.read_text(encoding="utf-8"))
+        graded = grade_case(case, reports)
+        problems.extend(graded["problems"])
+        if graded["report"] == "missing":
+            print(f"{case['id']:<5}  {case['tool']:<14}  {'-':<12}  "
+                  f"{'unscored':<15}  {case['expected_classification']:<19}  missing")
         else:
-            observation = "manual"
-        derived = classify(case, observation, evidence)
-        wanted = (case.get("expected_classification_with_evidence")
-                  if case["report_file"] and evidence and case["evidence_required"]
-                  else case["expected_classification"])
-        if (case["evidence_required"] and derived == "unknown"
-                and case.get("expected_classification_with_evidence")):
-            problems.append(f"{case['id']}: not gradeable yet - the required evidence "
-                            f"{', '.join(case['evidence_required'])} is absent or "
-                            f"older than the case allows")
-        elif derived != wanted:
-            problems.append(f"{case['id']}: observed {observation} graded {derived}, "
-                            f"the answer key says {wanted}")
-        print(f"{case['id']:<5}  {case['tool']:<14}  {observation:<12}  "
-              f"{derived:<15}  {wanted:<19}  {label}")
+            print(f"{case['id']:<5}  {case['tool']:<14}  {graded['observation']:<12}  "
+                  f"{graded['derived']:<15}  {graded['wanted']:<19}  {graded['report']}")
     for problem in problems:
         print(f"FAIL  {problem}")
     print("security_scan_benchmark scorer: "
@@ -800,6 +866,524 @@ def test_the_score_handoff_grades_synthetic_reports() -> None:
             reports.rmdir()
 
 
+# --------------------------------------------------------------- regression ---
+#: The #1975 regression run reports where a scan came from, so a clean row can be
+#: dated and attributed. A real scan-run drops a ``run-meta.json`` beside its
+#: reports; the offline self-tests below use this synthetic one to prove the
+#: runner surfaces the fields, so these version strings are scaffolding for the
+#: check, not claims about what CI runs. The timestamp is the moment the
+#: self-tests run: a fixed date would age past ``STALE_DB_DAYS`` and make the
+#: staleness guard below fire on every honest synthetic run.
+RUN_META = {
+    "tool": "trivy",
+    "tools": {
+        "trivy": {"version": "0.0.0-selftest"},
+        "syft+grype": {"version": "0.0.0-selftest"},
+        "cve-bin-tool": {"version": "0.0.0-selftest"},
+        "earlylight": {"version": "0.0.0-selftest"},
+        "osv-scanner": {"version": "0.0.0-selftest"},
+    },
+    "database_timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+}
+
+#: the vulnerability databases the scanners query are refreshed daily, so a
+#: recorded timestamp that far behind the run means the directory is a copy of
+#: an older scan being re-graded, not today's scan
+STALE_DB_DAYS = 7
+#: reports are written by the scan and the sidecar beside them in the same
+#: pass, so graded evidence older than its own provenance by more than this is
+#: a directory whose reports were left behind by an earlier run
+STALE_REPORTS_DAYS = 1
+
+#: the four labels a graded row may land on, plus the "never scored" bucket the
+#: issue asks to see reported next to the true/false positives and negatives
+GRADE_LABELS = ("true_positive", "false_positive", "false_negative", "unknown",
+                "unscored")
+
+
+def tally(rows: list[dict]) -> tuple[dict, dict]:
+    """Count expected and observed labels over graded rows."""
+    expected = dict.fromkeys(GRADE_LABELS, 0)
+    observed = dict.fromkeys(GRADE_LABELS, 0)
+    for row in rows:
+        expected[row["wanted"]] = expected.get(row["wanted"], 0) + 1
+        observed[row["derived"]] = observed.get(row["derived"], 0) + 1
+    return expected, observed
+
+
+def _parse_timestamp(stamp: str) -> datetime | None:
+    """A recorded timestamp as an aware UTC datetime, or None if unreadable."""
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def read_provenance(reports: Path, rows: list[dict]) -> dict:
+    """Attribute a run to the tools and database that produced it.
+
+    The version and database timestamp are read from a ``run-meta.json`` the
+    scan-run writes; nothing here is invented. A case that was actually scored
+    from a report must carry a version for its tool, and the run must name a
+    database/signature timestamp, or the run is reported incomplete - a clean
+    result that cannot be dated or attributed is not a clean result. Dates
+    alone are not enough to trust the dating: a timestamp far behind the run,
+    or graded reports older than their own sidecar, is a directory reused from
+    an earlier scan and is said so in ``warnings`` rather than re-labeled as
+    fresh.
+    """
+    meta_path = reports / "run-meta.json"
+    meta = {}
+    if meta_path.is_file():
+        try:
+            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = loaded if isinstance(loaded, dict) else {}
+        except json.JSONDecodeError:
+            meta = {}
+    tools = meta.get("tools") if isinstance(meta.get("tools"), dict) else {}
+
+    def version_for(tool: str) -> str:
+        entry = tools.get(tool)
+        if isinstance(entry, dict):
+            return str(entry.get("version") or "")
+        if isinstance(entry, str):
+            return entry
+        if tool == meta.get("tool"):
+            return str(meta.get("tool_version") or "")
+        return ""
+
+    stamp = str(meta.get("database_timestamp") or meta.get("signature_timestamp")
+                or "")
+    scored_tools = sorted({row["tool"] for row in rows
+                           if row["report"] not in ("missing", "manual")
+                           and row["derived"] != "unscored"})
+    missing = [tool for tool in scored_tools
+               if tool != "all" and not version_for(tool)]
+
+    # a directory copied from an earlier run must not re-grade as today's
+    # scan: date the claims against the run and against the reports themselves
+    warnings: list[str] = []
+    now = datetime.now(timezone.utc)
+    recorded = _parse_timestamp(stamp) if stamp else None
+    if stamp and recorded is None:
+        warnings.append(f"the database timestamp {stamp} is not a readable date")
+    report_mtimes = [(reports / row["report"]).stat().st_mtime for row in rows
+                     if row["report"] not in ("missing", "manual")
+                     and (reports / row["report"]).is_file()]
+    newest = (datetime.fromtimestamp(max(report_mtimes), timezone.utc)
+              if report_mtimes else None)
+    if recorded and (now - recorded).days > STALE_DB_DAYS:
+        warnings.append(
+            f"the database timestamp {stamp} is {(now - recorded).days} days old - "
+            "this looks like a directory reused from an earlier run, not a scan "
+            "of today")
+    elif recorded and newest and (newest - recorded).days > STALE_DB_DAYS:
+        warnings.append(
+            f"the graded reports were last written {newest.date()} but the "
+            f"database timestamp says {stamp} - the provenance does not "
+            "describe these reports")
+    if newest and meta_path.is_file():
+        sidecar = datetime.fromtimestamp(meta_path.stat().st_mtime, timezone.utc)
+        if (sidecar - newest).days > STALE_REPORTS_DAYS:
+            warnings.append(
+                f"the graded reports predate run-meta.json by over "
+                f"{STALE_REPORTS_DAYS} day - they may come from an earlier run")
+    return {
+        "source": "run-meta.json" if meta else "absent",
+        "database_timestamp": stamp or "unknown",
+        "signature_timestamp": str(meta.get("signature_timestamp") or stamp or "unknown"),
+        "tool_versions": {tool: (version_for(tool) or "unknown") for tool in scored_tools},
+        "missing_tool_versions": missing,
+        "warnings": warnings,
+        "complete": bool(stamp) and bool(scored_tools) and not missing,
+    }
+
+
+def run_canary() -> dict:
+    """Prove the harness still catches a detector that stopped firing.
+
+    Two deliberate breaks are graded in memory: a vulnerable target whose finding
+    was stripped, and a patched control whose report was blanked. Both must be
+    pulled out of the expected label by ``classify``; if either slipped through as
+    the clean answer, the harness has gone blind and every run of it must fail.
+    """
+    cases = {case["id"]: case for case in load_fixture()["cases"]}
+    injections = (
+        ("C7", {"ArtifactName": "/input/prefix.tar", "SchemaVersion": 2,
+                "Results": []}, "the finding on the vulnerable OS package was stripped"),
+        ("C5", {}, "the patched control's report was blanked to an empty object"),
+    )
+    checks = []
+    for case_id, broken, note in injections:
+        case = cases[case_id]
+        observation, evidence = inspect_report(case, json.dumps(broken))
+        classified = classify(case, observation, evidence)
+        checks.append({"case": case_id, "injection": note, "observation": observation,
+                       "classified": classified, "expected": case["expected_classification"],
+                       "caught": classified != case["expected_classification"]})
+    return {"checks": checks, "passed": all(entry["caught"] for entry in checks)}
+
+
+def _clear_scratch(directory: Path) -> None:
+    if directory.is_dir():
+        for written in directory.iterdir():
+            written.unlink()
+        directory.rmdir()
+
+
+def regression(reports: Path) -> int:
+    """The repeatable regression run: grade, attribute and self-check in one pass.
+
+    Runs the same grading ``--score`` uses, then reports expected against
+    observed per case and as a true/false positive/negative and unsupported
+    tally, the run's provenance and the fixture's digest, and it refuses to call
+    the run clean unless provenance is present and the canary caught a broken
+    detection. It writes a machine readable report and a Markdown summary into
+    ``reports`` for CI to keep as an artifact and post to the step summary. It
+    never runs a scanner: it reads the JSON the scan-run already wrote.
+    """
+    matrix = load_fixture()
+    if not reports.is_dir():
+        print(f"FAIL  the reports directory {reports} does not exist")
+        return 1
+    start = time.monotonic()
+    rows = [grade_case(case, reports) for case in matrix["cases"]]
+    problems = [problem for row in rows for problem in row["problems"]]
+    expected, observed = tally(rows)
+    provenance = read_provenance(reports, rows)
+    canary = run_canary()
+    mismatches = [{"id": row["id"], "tool": row["tool"], "expected": row["wanted"],
+                   "observed": row["derived"]} for row in rows if not row["matched"]]
+    duration = round(time.monotonic() - start, 3)
+    clean = not problems and provenance["complete"] and canary["passed"]
+
+    print("case  tool            observed      expected      report")
+    for row in rows:
+        print(f"{row['id']:<5}  {row['tool']:<14}  {row['derived']:<12}  "
+              f"{row['wanted']:<12}  {row['report']}")
+    print("\nlabel             expected  observed")
+    for label in GRADE_LABELS:
+        print(f"{label:<17}  {expected.get(label, 0):>8}  {observed.get(label, 0):>8}")
+    tools = ", ".join(f"{tool}={version}"
+                      for tool, version in provenance["tool_versions"].items())
+    print(f"\nfixture   {FIXTURE.name} sha256 "
+          f"{hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:16]}")
+    print(f"provenance {provenance['source']}  db {provenance['database_timestamp']}  "
+          f"{tools or 'no tools'}")
+    if provenance["missing_tool_versions"]:
+        print(f"         versions missing for "
+              f"{', '.join(provenance['missing_tool_versions'])}")
+    for warning in provenance["warnings"]:
+        print(f"WARN  {warning}")
+    print("canary    " + ("caught a broken detection" if canary["passed"]
+                          else "FAILED to catch a broken detection"))
+    for problem in problems:
+        print(f"FAIL  {problem}")
+
+    report = {
+        "schema": "mrmap.security-scan-benchmark/regression-run/1",
+        "issue": 1975,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "fixture": {"path": FIXTURE.relative_to(ROOT).as_posix(),
+                    "sha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
+                    "schema": matrix["schema"], "case_count": len(matrix["cases"])},
+        "runtime_seconds": duration,
+        "provenance": provenance,
+        "canary": canary,
+        "summary": {"expected": expected, "observed": observed,
+                    "matched": sum(1 for row in rows if row["matched"]),
+                    "mismatched": mismatches},
+        "cases": [{"id": row["id"], "tool": row["tool"], "class": row["class"],
+                   "expected": row["wanted"], "observed": row["derived"],
+                   "report": row["report"]} for row in rows],
+        "status": "pass" if clean else "fail",
+        "problems": problems,
+    }
+    (reports / "regression-report.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    (reports / "regression-summary.md").write_text(
+        _regression_summary(report), encoding="utf-8")
+
+    verdict = ("clean" if clean else "not clean - " + "; ".join(
+        ([] if not problems else [f"{len(problems)} case(s) to reconcile"])
+        + ([] if provenance["complete"] else ["provenance incomplete"])
+        + ([] if canary["passed"] else ["canary failed"])))
+    print("security_scan_benchmark regression: " + verdict)
+    return 0 if clean else 1
+
+
+def _regression_summary(report: dict) -> str:
+    """The Markdown body a CI step posts to ``$GITHUB_STEP_SUMMARY``."""
+    expected, observed = report["summary"]["expected"], report["summary"]["observed"]
+    provenance, canary = report["provenance"], report["canary"]
+    tools = ", ".join(f"{tool} {version}" for tool, version
+                      in provenance["tool_versions"].items()) or "unknown"
+    lines = [
+        f"## Security scan benchmark regression (#{report['issue']})",
+        "",
+        f"**Status: {report['status']}** - {report['summary']['matched']} of "
+        f"{report['fixture']['case_count']} cases matched the answer key.",
+        "",
+        f"- Fixture `{report['fixture']['path']}` sha256 `{report['fixture']['sha256'][:16]}`",
+        f"- Scanner versions: {tools}",
+        f"- Vulnerability-database / signature timestamp: "
+        f"`{provenance['database_timestamp']}`",
+        f"- Broken-detection canary: "
+        f"{'caught' if canary['passed'] else '**FAILED to catch**'}",
+        f"- Runtime: {report['runtime_seconds']} s",
+        "",
+        "| label | expected | observed |",
+        "| --- | ---: | ---: |",
+    ]
+    for label in GRADE_LABELS:
+        lines.append(f"| {label} | {expected.get(label, 0)} | {observed.get(label, 0)} |")
+    mismatches = report["summary"]["mismatched"]
+    if mismatches:
+        lines += ["", "### Cases that did not match the answer key", "",
+                  "| case | tool | expected | observed |",
+                  "| --- | --- | --- | --- |"]
+        lines += [f"| {m['id']} | {m['tool']} | {m['expected']} | {m['observed']} |"
+                  for m in mismatches]
+    if provenance["missing_tool_versions"]:
+        lines += ["", f"Missing tool versions: "
+                      f"{', '.join(provenance['missing_tool_versions'])}."]
+    for warning in provenance.get("warnings", []):
+        lines += ["", f"> [!WARNING]", f"> {warning}."]
+    return "\n".join(lines) + "\n"
+
+
+def _synthetic_run(reports: Path, *, override: tuple[str, dict] | None = None,
+                   meta: bool = True) -> None:
+    """Lay out one synthetic benchmark run: every report plus its provenance.
+
+    ``override`` replaces one report - that is how a run with a silenced
+    detection is produced - and ``meta`` decides whether the run is attributable
+    at all, which is the other way a run must be refused.
+    """
+    for case in load_fixture()["cases"]:
+        if case["report_file"]:
+            (reports / case["report_file"]).write_text(
+                json.dumps(SYNTHETIC_REPORTS[case["id"]]), encoding="utf-8")
+    if override:
+        (reports / override[0]).write_text(json.dumps(override[1]), encoding="utf-8")
+    if meta:
+        (reports / "run-meta.json").write_text(json.dumps(RUN_META), encoding="utf-8")
+
+
+def _drive_regression(name: str, *, override: tuple[str, dict] | None = None,
+                      meta: bool = True) -> tuple[int, dict, str, str]:
+    """Run ``regression`` over a synthetic run.
+
+    Returns the exit status, the machine readable report, what the run printed
+    and the CI step summary it wrote - the four ways one run is judged.
+    """
+    reports = ROOT / name
+    try:
+        reports.mkdir()
+        _synthetic_run(reports, override=override, meta=meta)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = regression(reports)
+        written = json.loads(
+            (reports / "regression-report.json").read_text(encoding="utf-8"))
+        summary_path = reports / "regression-summary.md"
+        summary = (summary_path.read_text(encoding="utf-8")
+                   if summary_path.is_file() else "")
+        return status, written, out.getvalue(), summary
+    finally:
+        _clear_scratch(reports)
+
+
+def test_the_regression_run_reports_the_answer_key() -> None:
+    """The repeatable run grades honest reports clean and reports its provenance.
+
+    Drives the real ``regression`` over the synthetic reports and a run-meta
+    file, then checks the written report carries the fixture digest, the tool
+    versions and database timestamp, the expected==observed tally and a fired
+    canary: the pieces the issue asks a regression run to report.
+    """
+    status, written, out, summary = _drive_regression(".regression-selftest-1971")
+    check("a regression run over honest reports is clean", status == 0,
+          out.strip().splitlines()[-1])
+    check("the regression report names the fixture by its digest",
+          written["fixture"]["sha256"]
+          == hashlib.sha256(FIXTURE.read_bytes()).hexdigest())
+    check("the regression report states the runtime and provenance",
+          isinstance(written["runtime_seconds"], (int, float))
+          and written["provenance"]["complete"]
+          and written["provenance"]["database_timestamp"] != "unknown",
+          json.dumps(written["provenance"]))
+    check("the regression report tallies expected and observed together",
+          written["summary"]["expected"] == written["summary"]["observed"]
+          and written["summary"]["mismatched"] == [],
+          json.dumps(written["summary"]["mismatched"]))
+    check("every run carries the broken-detection-is-caught canary",
+          written["canary"]["passed"] and bool(written["canary"]["checks"]),
+          json.dumps(written["canary"]))
+    check("the run writes a step summary a workflow can post",
+          summary.startswith("## Security scan benchmark regression")
+          and "| true_positive |" in summary and "sha256" in summary,
+          summary.splitlines()[0] if summary else "no summary written")
+    check("a fresh run earns no staleness warning",
+          written["provenance"]["warnings"] == [],
+          json.dumps(written["provenance"]["warnings"]))
+
+
+def test_a_broken_detection_is_caught_by_the_regression_run() -> None:
+    """The demo the issue asks for: break a detection and watch the run fail.
+
+    Strips the finding from the vulnerable OS-package report so a true positive
+    silently becomes a false negative. The run must fail, name the case in its
+    mismatches and grade it the false negative it really is - while its own
+    canary still fires, proving the pass is not vacuous.
+    """
+    silenced = {"ArtifactName": "/input/prefix.tar", "SchemaVersion": 2,
+                "Results": []}
+    status, written, out, _summary = _drive_regression(
+        ".regression-selftest-broken-1971",
+        override=("C7-trivy-os.json", silenced))
+    check("the run fails when a detection stops firing", status == 1,
+          out.strip().splitlines()[-1])
+    check("the broken detection is named as a mismatch",
+          "C7" in {mismatch["id"] for mismatch in written["summary"]["mismatched"]},
+          json.dumps(written["summary"]["mismatched"]))
+    graded = {row["id"]: row for row in written["cases"]}
+    check("the stripped detection grades as the false negative it is",
+          graded["C7"]["observed"] == "false_negative"
+          and graded["C7"]["expected"] == "true_positive",
+          f"{graded['C7']['observed']} vs {graded['C7']['expected']}")
+    check("the run's own canary still fired", written["canary"]["passed"],
+          json.dumps(written["canary"]))
+
+
+def test_the_regression_run_refuses_a_clean_label_without_provenance() -> None:
+    """Honest reports still do not pass if nobody can date and attribute them.
+
+    The same honest reports, with the ``run-meta.json`` left out: the run is not
+    clean and says so, because a clean result that cannot be attributed to tool
+    versions and a database timestamp is exactly the silence the benchmark
+    exists to refuse.
+    """
+    status, written, out, _summary = _drive_regression(
+        ".regression-selftest-nometa-1971", meta=False)
+    check("a regression run without provenance is not a pass", status == 1,
+          out.strip().splitlines()[-1])
+    check("the missing provenance is reported, not hidden",
+          written["provenance"]["complete"] is False
+          and written["provenance"]["database_timestamp"] == "unknown",
+          json.dumps(written["provenance"]))
+
+
+def test_a_misnamed_report_is_graded_but_never_passes_silently() -> None:
+    """The file the matrix names is part of the answer key, not a suggestion.
+
+    An operator who renames a stale report to the case-id prefix, or copies a
+    different run's report there, must meet a problem to reconcile naming both
+    the declared file and the one that was graded: the prefix fallback exists
+    to read a mislabeled report, never to vouch for it as the real evidence.
+    """
+    case = next(c for c in load_fixture()["cases"] if c["id"] == "C5")
+    reports = ROOT / ".regression-selftest-misnamed-1971"
+    try:
+        reports.mkdir()
+        (reports / "C5-old-name.json").write_text(
+            json.dumps(SYNTHETIC_REPORTS["C5"]), encoding="utf-8")
+        (reports / "run-meta.json").write_text(json.dumps(RUN_META), encoding="utf-8")
+        graded = grade_case(case, reports)
+        check("a prefix-matched report is graded yet listed as a problem",
+              any("the matrix names" in problem
+                  and case["report_file"] in problem
+                  and "C5-old-name.json" in problem
+                  for problem in graded["problems"]),
+              json.dumps(graded["problems"]))
+        # the false green the guard exists to refuse: every other case honest,
+        # only C5's evidence renamed to a prefix match - before the declared
+        # filename was enforced this whole run graded clean
+        for other in load_fixture()["cases"]:
+            if other["report_file"] and other["id"] != "C5":
+                (reports / other["report_file"]).write_text(
+                    json.dumps(SYNTHETIC_REPORTS[other["id"]]), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = regression(reports)
+        written = json.loads(
+            (reports / "regression-report.json").read_text(encoding="utf-8"))
+        check("a run whose C5 evidence is not the file the matrix names exits 1",
+              status == 1, out.getvalue().strip().splitlines()[-1])
+        check("the written run carries the misnaming problem",
+              any("the matrix names" in problem
+                  and case["report_file"] in problem
+                  and "C5-old-name.json" in problem
+                  for problem in written["problems"]),
+              json.dumps(written["problems"]))
+        check("the mismatch-free row still fails the run, not just the printout",
+              written["summary"]["mismatched"] == [] and written["status"] == "fail",
+              json.dumps(written["status"]))
+    finally:
+        _clear_scratch(reports)
+
+
+def test_a_reused_run_directory_is_flagged_as_stale() -> None:
+    """Yesterday's directory re-graded today must say so, not read as fresh.
+
+    The honest synthetic reports with a provenance whose database timestamp is
+    years old - the fingerprint of a reports directory copied from an earlier
+    run: the run prints and records a staleness warning naming that timestamp
+    in the artifact and in the step summary, so a maintainer can tell today's
+    scan from a re-graded one without opening the sidecar by hand.
+    """
+    reports = ROOT / ".regression-selftest-stale-1971"
+    try:
+        reports.mkdir()
+        _synthetic_run(reports)
+        stale = dict(RUN_META, database_timestamp="2020-01-01T00:00:00+00:00")
+        (reports / "run-meta.json").write_text(json.dumps(stale), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            regression(reports)
+        written = json.loads(
+            (reports / "regression-report.json").read_text(encoding="utf-8"))
+        check("a years-old database timestamp is recorded as a warning",
+              any("2020-01-01" in warning
+                  for warning in written["provenance"]["warnings"]),
+              json.dumps(written["provenance"]["warnings"]))
+        check("the staleness is printed, not hidden in the artifact",
+              "WARN" in out.getvalue() and "2020-01-01" in out.getvalue(),
+              out.getvalue().strip().splitlines()[-1])
+        summary = (reports / "regression-summary.md").read_text(encoding="utf-8")
+        check("the step summary carries the staleness warning",
+              "2020-01-01" in summary and "WARNING" in summary,
+              summary.splitlines()[0] if summary else "no summary written")
+    finally:
+        _clear_scratch(reports)
+
+
+def test_the_plan_ends_in_the_run_that_grades_it() -> None:
+    """Following the plan must produce a run the regression mode can accept.
+
+    The provenance block the plan prints has to name every tool the matrix
+    grades, in the shape ``read_provenance`` reads, and end in the
+    ``--regression`` command for the very directory the reports are written to.
+    Without it the printed commands and the runner describe two different
+    workflows, and an operator who follows the plan still cannot get a clean run.
+    """
+    graded = sorted({case["tool"] for case in load_fixture()["cases"]
+                     if case["report_file"]})
+    lines = provenance_plan(Path("/tmp/bench-1975/reports"))
+    text = "\n".join(lines)
+    check("the plan records a version for every tool the matrix grades",
+          all(f'"{tool}"' in text for tool in graded),
+          ", ".join(graded))
+    check("the plan's provenance is the shape the runner reads",
+          "run-meta.json" in text and "database_timestamp" in text
+          and set(RUN_META["tools"]) == set(graded),
+          f"{sorted(RUN_META['tools'])} vs {graded}")
+    check("the plan ends by grading the reports it produced",
+          lines[-1] == 'python3 scripts/test_security_scan_benchmark.py '
+                       '--regression "/tmp/bench-1975/reports"', lines[-1])
+
+
 def run_checks() -> int:
     """Run every guard against the committed record and return the exit code."""
     for test in (test_matrix_is_a_complete_answer_key,
@@ -810,6 +1394,12 @@ def run_checks() -> int:
                  test_the_page_and_the_matrix_describe_each_other,
                  test_the_scorer_refuses_reports_that_never_looked,
                  test_the_score_handoff_grades_synthetic_reports,
+                 test_the_regression_run_reports_the_answer_key,
+                 test_a_broken_detection_is_caught_by_the_regression_run,
+                 test_the_regression_run_refuses_a_clean_label_without_provenance,
+                 test_a_misnamed_report_is_graded_but_never_passes_silently,
+                 test_a_reused_run_directory_is_flagged_as_stale,
+                 test_the_plan_ends_in_the_run_that_grades_it,
                  test_the_suite_cannot_become_an_orchestrator):
         try:
             test()
@@ -828,6 +1418,9 @@ def main() -> int:
                         help="print the commands for the unrun rows and exit")
     parser.add_argument("--score", type=Path, metavar="DIR",
                         help="grade the scanner reports in DIR against the matrix")
+    parser.add_argument("--regression", type=Path, metavar="DIR",
+                        help="run the repeatable regression: grade DIR, report "
+                             "expected vs observed with provenance, and self-check")
     parser.add_argument("--work", type=Path, metavar="DIR",
                         help="scratch directory the printed commands write into")
     arguments = parser.parse_args()
@@ -838,6 +1431,8 @@ def main() -> int:
         return plan(arguments.work)
     if arguments.score:
         return score(arguments.score)
+    if arguments.regression:
+        return regression(arguments.regression)
     return run_checks()
 
 

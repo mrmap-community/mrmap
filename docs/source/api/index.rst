@@ -4,7 +4,7 @@
 API reference
 =============
 
-The interface an integrator codes against. Two kinds of page live under this
+The interface an integrator codes against. Three kinds of page live under this
 heading and they differ in how they come to exist, which is worth knowing before
 trusting one:
 
@@ -19,6 +19,11 @@ trusting one:
   ``MRMAP_DOCS_AUTODOC=on`` mode makes an unavailable module fail the build; the
   docs image and Read the Docs currently use the default ``auto`` mode. See
   :ref:`api-generated-vs-authored`.
+- The OpenAPI document on :ref:`api-openapi-reference` is a **generated
+  artifact**: drf-spectacular's own command runs in the backend environment,
+  the result is validated offline and committed here. It is optional - a build
+  without it says so - and the instance's own ``GET /api/schema`` stays the
+  authority for a running deployment.
 
 .. _api-generated-vs-authored:
 
@@ -44,6 +49,10 @@ What is derived, what is extracted
    * - Python reference of ``registry``, ``system``, ``notify``, ``accounts``
      - autodoc over the importable application
      - explicit placeholder naming the module (#1597)
+   * - The generated OpenAPI document (:ref:`api-openapi-reference`)
+     - drf-spectacular's command in the backend environment, validated offline
+       and committed (#1600)
+     - explicit placeholder naming the generator and the refresh command
    * - Screenshots and behavioural claims about a running instance
      - the demo stack and its browser evidence (#1601, #1602)
      - not built here; the epic publishes those as declared stubs
@@ -68,6 +77,8 @@ Where to look for an interface
        VS Code REST Client
    * - The exact field names and enum values of a resource
      - the OpenAPI document of your instance, :ref:`api-openapi`
+   * - The same document as a committed, version-pinned artifact
+     - :ref:`api-openapi-reference`
    * - The Python objects behind a resource
      - :ref:`models`, :ref:`managers`, :ref:`modules`
    * - Which caller may do what
@@ -101,6 +112,11 @@ for field names; this page documents the *shape* of the exchange, so that it
 stays readable when no instance is at hand. Its hooks - including the JSON:API
 ones and the operation-id class - are configured under ``SPECTACULAR_SETTINGS``
 and ``REST_FRAMEWORK["DEFAULT_SCHEMA_CLASS"]`` in ``backend/MrMap/settings.py``.
+
+.. toctree::
+   :maxdepth: 2
+
+   openapi-reference
 
 .. _api-authentication:
 

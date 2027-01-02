@@ -69,7 +69,7 @@ const SelectedElementViewerCard = (): ReactNode => {
     let requestState: ReactNode = null;
     if (isPending) {
       requestState = <LinearProgress sx={{ mt: 1 }} />;
-    } else if (error !== undefined) {
+    } else if (error) {
       requestState = (
         <Typography variant="body2" color="text.error" sx={{ mt: 1 }}>
           {translate("ra.notification.http_error")}

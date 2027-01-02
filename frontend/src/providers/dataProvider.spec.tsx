@@ -447,6 +447,55 @@ describe('a refused create names the server answer', () => {
   });
 });
 
+describe('parent service counts', () => {
+  it('uses the element filters and returns the distinct-service count', async () => {
+    const request = vi.fn().mockResolvedValue({ data: { count: 3 } });
+    const getAxiosConfigForOperation = vi.fn(() => ({}));
+    const operationId = 'count_parent_services_FeatureType';
+    const httpClient = {
+      getOperation: vi.fn(() => ({})),
+      getAxiosConfigForOperation,
+      axiosConfigDefaults: {},
+      client: { request, api: { getAxiosConfigForOperation } },
+    } as unknown as OpenAPIClientAxios;
+    const provider = dataProvider({ httpClient });
+
+    await expect(
+      provider.countParentServices('FeatureType', {
+        search: 'water',
+        is_active: false,
+        optional_filter: null,
+      }),
+    ).resolves.toBe(3);
+
+    expect(getAxiosConfigForOperation).toHaveBeenCalledWith(operationId, [
+      [
+        { name: 'filter[search]', value: 'water' },
+        { name: 'filter[is_active]', value: false },
+        { name: 'filter[optional_filter]', value: 'null' },
+      ],
+      undefined,
+      {},
+    ]);
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a malformed count instead of showing it as a valid number', async () => {
+    const request = vi.fn().mockResolvedValue({ data: { count: '3' } });
+    const getAxiosConfigForOperation = vi.fn(() => ({}));
+    const httpClient = {
+      getOperation: vi.fn(() => ({})),
+      getAxiosConfigForOperation,
+      axiosConfigDefaults: {},
+      client: { request, api: { getAxiosConfigForOperation } },
+    } as unknown as OpenAPIClientAxios;
+
+    await expect(
+      dataProvider({ httpClient }).countParentServices('Layer', {}),
+    ).rejects.toThrow("Invalid parent service count returned for 'Layer'.");
+  });
+});
+
 /**
  * A resource the schema gives no `retrieve_` operation for has no record to
  * answer; the call used to swallow that and return `{ data: [] }` - an array

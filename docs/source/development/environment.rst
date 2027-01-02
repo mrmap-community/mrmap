@@ -71,6 +71,30 @@ CIDR ranges which the backend may connect to when it fetches a URL somebody else
 
 CIDR ranges which are refused even though the default or ``MRMAP_FETCH_ALLOW_NETWORKS`` would allow them, separated by ``;`` and/or ``,`` and passed to the same services. A deny entry always wins, which is how a single host inside a granted network stays unreachable -- on a cloud host the link-local instance metadata address ``169.254.169.254/32`` is worth denying this way. See the same document.
 
+DCAT-AP.de publication (#1898)
+------------------------------
+
+The variables below configure the DCAT-AP.de graph the registry publishes over
+the DCAT endpoints (see ``docs/source/development/dcat-ap-de-mapping.rst`` for
+the term mapping they govern). They are read from ``registry/settings.py``.
+
+``MRMAP_DCAT_BASE_URL``
+***********************
+
+The public origin of this deployment which every resource IRI of the DCAT graph -- the catalogue, the datasets, the catalogue records, the licenses and the organization nodes -- derives from. It defaults to ``EXTERNAL_BASE_URL``, which already names the origin the platform is served under; set it when the DCAT identifiers should survive a change of that name. Like ``EXTERNAL_BASE_URL`` it may be given with or without a scheme; without one the deployment's ``EXTERNAL_SCHEME`` completes it. A deployment which sets neither refuses to build the graph with a configuration error: stable semantic identifiers are never invented. Leave it unset only when the deployment publishes no DCAT at all.
+
+``MRMAP_DCAT_CATALOG_IDENTIFIER``
+*********************************
+
+The ``dcterms:identifier`` of the ``dcat:Catalog`` node. Defaults to the host of the base URL, which is the stable name the deployment is served under; set it when the catalogue needs an identifier of its own, for example the one assigned by a harvesting catalogue.
+
+``MRMAP_DCAT_PUBLISHER_ORGANIZATION``
+*************************************
+
+The name of the ``Organization`` which operates the catalogue and answers as ``dcterms:publisher`` of the ``dcat:Catalog``. The registry holds no platform owner of its own, so the deployment names one: without this variable the catalogue is published with a missing-publisher diagnostic instead of a guessed publisher, and a name the registry does not hold stops the build with a configuration error.
+
+The EU Vocabularies authority URIs the language and frequency code lists crosswalk to are constants of ``registry/settings.py`` (``MRMAP_DCAT_LANGUAGE_AUTHORITY``, ``MRMAP_DCAT_FREQUENCY_AUTHORITY``) and deliberately not environment variables: they are fixed by the profile and a deployment which redirected them would leave the profile rather than configure itself.
+
 HTTP hardening of a deployment (#1473)
 --------------------------------------
 
@@ -457,12 +481,6 @@ Used to configure the url of the mapservice instance.
 Used to configure the map file for security proxy. This file needed to be installed on the used mapserver which is configured by ``MAPSERVER_URL``.
 
 
-``MRMAP_SLOW_REQUEST_THRESHOLD_MS``
-***********************************
-
-Used to configure the duration of a request in milliseconds which is worth a ``Slow Request Detected`` record and the JSON dump of its details. The default is 400.
-
-
 ``MRMAP_SLOW_REQUEST_DUMP_RETENTION_DAYS``
 ******************************************
 
@@ -473,6 +491,59 @@ Used to configure how many days the per request JSON dumps below the media root 
 *************************************
 
 Used to configure how many of those dumps may lie around at most; the oldest beyond that number are taken back by the same sweep. 0 answers no limit, which leaves the age bound alone.
+
+
+``MRMAP_RETENTION_CLEANUP_ENABLED``
+***********************************
+
+The deployment-wide opt-in of the retention executor of #1499 (epic #1497). Off by default and staying off on upgrade: a new destructive policy is preview-only until an operator says so, and this switch is what makes "the registry has no enabled policy today" hold for a deployment as a whole, independently of what any single policy entry says. With it off the beat row ``run retention policies`` is not created, the beat task answers ``disabled`` without a single query, and nothing is deleted. ``manage.py run_retention_policies`` (the dry run) ignores it, because a preview mutates nothing; the executor, the beat task and the ``--execute`` path all require it. Anything but ``on``, ``1`` or ``true`` is off. See :ref:`retention-policies`.
+
+
+``MRMAP_RETENTION_CLEANUP_INTERVAL_MINUTES``
+********************************************
+
+The interval of the beat row which fires the enabled retention policies (``system.tasks.run_retention_policies``), in minutes; the default is 60. The row is only created while ``MRMAP_RETENTION_CLEANUP_ENABLED`` is on, like the performance exporter of #1391. The cadence decides how fast a backlog drains, not how much one fire may take - that is the budget of the policy itself - and a cadence an operator chose over the API survives the next migrate. See :ref:`retention-policies`.
+
+
+``MRMAP_MEDIA_LIFECYCLE_ENABLED``
+*********************************
+
+The deployment-wide opt-in of the media lifecycle of #1501 (epic #1497), the file side of the row retention above. Off by default and staying off on upgrade. With it off, ``manage.py reconcile_media_lifecycle --execute`` refuses before touching the database or the storage; every subcommand without ``--execute`` is read-only whatever this says. There is deliberately no beat row: automatic media deletion is not shipped even when this is on. Anything but ``on``, ``1`` or ``true`` is off. See :ref:`media-lifecycle`.
+
+
+``MRMAP_MEDIA_ORPHAN_GRACE_SECONDS`` and ``MRMAP_MEDIA_ORPHAN_MIN_AGE_SECONDS``
+*******************************************************************************
+
+The two holds an orphan candidate must pass before it is eligible (defaults 7 days and 30 days). The grace is how long a discovered candidate waits between its discovery and its deletion being allowed; the minimum age is the youngest modification time a storage-sourced candidate may have - and a name whose modification time the storage cannot report is held back too, because an unknown timestamp is never read as "old". Neither is a verdict: the flush revalidation against the live rows is what decides. See :ref:`media-lifecycle`.
+
+
+``MRMAP_MEDIA_LIFECYCLE_BATCH_SIZE`` and ``MRMAP_MEDIA_LIFECYCLE_MAX_CANDIDATES_PER_RUN``
+******************************************************************************************
+
+The budgets of one fire (defaults 200 and 2000): how many due intents one flush batch claims under ``SKIP LOCKED``, and how many candidates one discover fire may register. Running out leaves the rest to the next fire.
+
+
+``MRMAP_MEDIA_LIFECYCLE_MAX_LIST_ENTRIES`` and ``MRMAP_MEDIA_LIFECYCLE_MAX_REFERENCE_NAMES``
+********************************************************************************************
+
+The ceilings of one look (defaults 5 000 and 50 000): entries per namespace storage walk, and names per reference set. Hitting either raises instead of truncating - deleting on a truncated reference set is the failure this feature exists to prevent, so a deployment with more media raises the ceiling rather than getting a partial answer.
+
+
+``MRMAP_MEDIA_LIFECYCLE_CLAIM_LEASE_SECONDS`` and ``MRMAP_MEDIA_LIFECYCLE_RETRY_BACKOFF_SECONDS``
+**************************************************************************************************
+
+The timing of the ledger (defaults 600 and 300 seconds). A ``processing`` claim older than the lease belongs to a fire which died, and is re-queued; a refused delete is retried no sooner than the backoff after its last attempt, so a broken storage is not hammered. See :ref:`media-lifecycle`.
+
+
+``MRMAP_SECURITY_PROXY_WMS_BODY_RETENTION_DAYS`` and ``MRMAP_SECURITY_PROXY_WFS_BODY_RETENTION_DAYS``
+*****************************************************************************************************
+
+How many days the logged raw request body or response content of the security proxy may stand before the hourly purge ``registry.tasks.security.delete_expired_proxy_log_bodies`` takes the file back while the log row stays with its expired stamp (#1506). The two service types are configured apart because a WFS response is XML of a GetFeature and a WMS response is the image an analysis counts, so the two piles grow on different scales. The raw payload TTL is the *shorter* of the two promises of the issue: the age at which the retention policies may take the rows out lives on past it, and the guards of those selections keep that ordering true whatever is set here, so a row whose file is still inside this window is never taken by a row policy. A row which an operator put under ``retention_hold`` keeps its file for as long as the hold stands.
+
+``MRMAP_SECURITY_PROXY_ANALYSIS_HOLD_SECONDS``
+**********************************************
+
+The window in which a logged proxy response may still be waited an analysis for (default 3600). ``async_analyze_log`` is one plain message per response with no attempt ledger of its own, so "the analysis still runs" can only be answered as "young enough to still run": a response which has no analysis row yet and whose request is younger than this is held back by the response selection, and a response past the window is judged by what its analysis left rather than waited on for another day.
 
 
 ``MRMAP_HARVEST_IMPORT_BATCH_SIZE``

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The refusal of a GetDomain on a catalogue which does not implement the
+     optional operation - which includes MrMap's own /csw endpoint. The report
+     is the OWS Common shape the deployment builds itself
+     (registry.ows_lib.response.exceptions): version names the OWS Common
+     specification, exceptionCode names the refusal and locator names the
+     operation it is about, so a viewer can say which feature is missing
+     instead of showing a dead panel. -->
+<ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows" version="1.2.0">
+    <ows:Exception exceptionCode="OperationNotSupported" locator="GetDomain">
+        <ows:ExceptionText>Operation GetDomain is not supported</ows:ExceptionText>
+    </ows:Exception>
+</ows:ExceptionReport>

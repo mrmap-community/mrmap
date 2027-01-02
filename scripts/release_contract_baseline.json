@@ -1,21 +1,21 @@
 {
   "note": "The reviewed contract baseline of the OpenAPI/JSON:API public surface (#1583, epic #1577). The PR that changes this file IS the review: scripts/release_gates.py reads the answer, never re-asks it. 'document' is the OpenAPI snapshot of the released version named by 'version'/'source', committed under scripts/release-baselines/ so a candidate is diffed against bytes a human reviewed and not against a document regenerated from the working tree.",
   "mode": "released",
-  "version": "0.3.0",
-  "source": "v0.3.0",
-  "document": "scripts/release-baselines/v0.3.0-openapi.json",
+  "version": "0.4.0",
+  "source": "v0.4.0",
+  "document": "scripts/release-baselines/v0.4.0-openapi.json",
   "provenance": {
-    "note": "The stable v0.3.0 release published by the successful promotion run below (#1980).",
-    "released_at": "2026-12-10T10:09:38Z",
-    "tag": "v0.3.0",
-    "tag_commit": "f4e0c41438fb82554181d737f6afd42ef48eaa06",
-    "promotion_run": "48518439728",
+    "note": "The stable v0.4.0 release published by the successful promotion run below.",
+    "released_at": "2026-12-23T21:51:55Z",
+    "tag": "v0.4.0",
+    "tag_commit": "f0308981f887f00dfd6439284e27e25e6af426fd",
+    "promotion_run": "51443159191",
     "artifact": "release-contract-report",
-    "artifact_id": "16389513632",
-    "artifact_archive_sha256": "3ddf0da41cf04708d9bcb951532dfdebe75e44eeb3e9273c0a75324cedf99563",
+    "artifact_id": "17708674940",
+    "artifact_archive_sha256": "275f24fddab14228dd713c4f62659e634ac41940f1fdbcc6ebe796b2c8cfbce4",
     "generated_by": "the api-contract job of .github/workflows/release-gates.yml at the promotion's reviewed SHA: 'docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --build --user \"$(id -u):$(id -g)\" pre-commit-check python manage.py spectacular --file /opt/mrmap/openapi-candidate.json --format openapi-json', i.e. the application's own generator inside the backend image, uploaded as backend/openapi-candidate.json of that artifact",
-    "how_to_reproduce": "gh run download 48518439728 --repo mrmap-community/mrmap --name release-contract-report --dir <dir>. Compare backend/openapi-candidate.json byte for byte with the committed document.",
-    "verified_by": "The GitHub release publication and annotated tag identify the commit used by the successful promotion run. The downloaded artifact archive matched its GitHub SHA-256 digest, and the schema info.version was 0.3.0."
+    "how_to_reproduce": "gh run download 51443159191 --repo mrmap-community/mrmap --name release-contract-report --dir <dir>. Compare backend/openapi-candidate.json byte for byte with the committed document.",
+    "verified_by": "The GitHub release publication and annotated tag identify the commit used by the successful promotion run. The downloaded artifact archive matched its GitHub SHA-256 digest, and the schema info.version was 0.4.0. The published stable images of that same run - mrmap-backend@sha256:994b2e29c3e951c833591d1b24ebace566e8a833492d27a2e55c034c10b425a1 and mrmap-frontend@sha256:4c9bac4e13f26a43a96a3187ca44f400becbad733a98873e64a2ded4acbcebc4 - are the digests that run's smoke tests consumed before publish tagged them."
   },
   "policy": {
     "reviewed_0_x": true,

@@ -70,6 +70,10 @@ const ROW_ACTIONS = ["show", "edit", "select"] as const;
 /** The dialog actions a step may name; anything else is a typo. */
 const DIALOG_ACTIONS = ["create", "edit", "delete"] as const;
 
+/** The record-action notifications of the grammar (#1692) — the words of the
+ * created / deleted messages of the pinned `ra-language-english`. */
+export const NOTIFICATION_WORDS = ["created", "deleted"] as const;
+
 export class UiAdapter {
   constructor(private readonly page: Page) {}
 
@@ -321,6 +325,63 @@ export class UiAdapter {
     });
   }
 
+  /**
+   * The input of `label` inside the dialog of a record (#1692), or of the
+   * create dialog when no record is named.
+   *
+   * Scoped to the dialog on purpose: the list behind a `ListWithDialogs`
+   * dialog renders a filter form whose fields carry the same labels, and a
+   * page-wide lookup would answer two controls at once. The label is the
+   * react-admin input label — the humanized source of the field, observed in
+   * the browser rather than copied — so a step names the field the app shows
+   * and a label the app never renders fails as a strict-mode violation naming
+   * the control, not as a field silently left empty.
+   */
+  dialogField(action: string, identity: string, label: string): Locator {
+    return this.dialogFor(action, identity).getByLabel(label);
+  }
+
+  /**
+   * The dialog input which the form itself has marked invalid (#1692). A
+   * react-hook-form required field renders `aria-invalid="true"` on its input
+   * after a rejected submit, which is the browser-side fact a "the form marks
+   * the field invalid" step asserts — asserted *first*, before the step looks
+   * at the response log, because the mark is what keeps the submit from
+   * firing a request at all.
+   */
+  invalidDialogField(action: string, identity: string, label: string): Locator {
+    return this.dialogField(action, identity, label).and(this.page.locator('[aria-invalid="true"]'));
+  }
+
+  /**
+   * A button of the dialog — its save or its delete (`ListWithDialogs.tsx`
+   * renders `SaveButton` and, on edit, `DeleteButton` in the dialog actions).
+   * Matched by role inside the dialog only, so a same-named control of the
+   * list below can never be clicked instead of the dialog's own.
+   */
+  dialogButton(action: string, identity: string, name: string): Locator {
+    return this.dialogFor(action, identity).getByRole("button", { name: new RegExp(escapeRegExp(name), "i") });
+  }
+
+  /**
+   * The success notification of a record action (#1692) — react-admin's
+   * Snackbar renders its notifications as `MuiAlert`, and the created /
+   * deleted messages of the pinned `ra-language-english` say exactly those
+   * words. Word-matched rather than whole-sentence: the sentence around the
+   * word belongs to upstream, and the harness must not break when upstream
+   * rephrases it.
+   */
+  successNotification(word: string): Locator {
+    if (!(NOTIFICATION_WORDS as readonly string[]).includes(word))
+      throw new Error(`unknown notification word "${word}" — known: ${NOTIFICATION_WORDS.join(", ")}`);
+    return this.page.locator(".MuiAlert-root").filter({ hasText: new RegExp(word, "i") });
+  }
+
+  /** Wait until the dialog of a record is the thing the scenario is looking at. */
+  async awaitDialog(action: string, identity: string) {
+    await expect(this.dialogFor(action, identity)).toBeVisible({ timeout: 30_000 });
+  }
+
   /** The name the app bar shows for a locale, e.g. `de` → "deutsch". */
   languageName(locale: string): string {
     const name = LANGUAGES[locale as keyof typeof LANGUAGES];
@@ -498,5 +559,52 @@ export class UiAdapter {
   async logout() {
     await this.page.request.delete("/api/auth/session");
     await this.page.goto("/login");
+  }
+
+  /**
+   * The Leaflet surfaces of #947, migrated to the Gherkin layer in #1695.
+   *
+   * Documented exception (map): Leaflet renders no roles and no accessible
+   * names for its container and its zoom controls, so the library's class
+   * names are the only locale-independent rendered facts of a map. They live
+   * here, inside the adapter — no feature file and no step names them, the
+   * same policy that admits the `MuiAlert-root` class of the notifications.
+   */
+  async seesMap() {
+    await expect(
+      this.page.locator(".leaflet-container").first(),
+      "no map was rendered",
+    ).toBeVisible({ timeout: 30_000 });
+  }
+
+  /** The zoom control of the map, pressed `times` in one direction. */
+  async zoomMap(direction: "in" | "out", times: number) {
+    const control = this.page
+      .locator(direction === "in" ? ".leaflet-control-zoom-in" : ".leaflet-control-zoom-out")
+      .first();
+    for (let press = 0; press < times; press += 1) await control.click();
+  }
+
+  /** The coverage legend the map of the mixed geometries answers with. */
+  async seesCoverageLegend() {
+    await expect(
+      this.page.getByText(/datasets on this page/i).first(),
+      "the map shows no coverage legend",
+    ).toBeVisible();
+  }
+
+  /** The list/split/map toggle of the explorer header (#1695). */
+  toggleMapView() {
+    return this.clickButton("MAP");
+  }
+
+  /** The area query of the service explorer's map. */
+  searchThisArea() {
+    return this.clickButton("SEARCH THIS AREA");
+  }
+
+  /** The rendered text of the page — what the order of the record cards reads. */
+  bodyText(): Promise<string> {
+    return this.page.evaluate(() => document.body.innerText);
   }
 }

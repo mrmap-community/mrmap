@@ -21,12 +21,13 @@ Nothing is computed per request
 ===============================
 
 Walking up to 43 000 schedules costs seconds, so no HTTP request ever does
-it. The build runs where it is cheap — the periodic beat row ``refresh
-capacity snapshot`` (every quarter-hour, minutes 13/28/43/58, so it never
-lands on the top-of-hour dispatch pile) and a stale read served stale-while-
-revalidate — and the view only reads the cached answer.
+it. The build runs where it is cheap: the periodic beat row ``refresh
+capacity snapshot`` rebuilds the snapshot unconditionally every quarter-hour
+(minutes 13/28/43/58, so it never lands on the top-of-hour dispatch pile)
+and the view only ever reads the cached answer (#2288).
 
-A rebuild is triggered by two things:
+Whether the cached answer still speaks about the current schedules is
+decided by two things:
 
 * the snapshot's TTL (``CAPACITY_SNAPSHOT_TTL_SECONDS``, default 900 s)
   having passed, and
@@ -39,10 +40,13 @@ A rebuild is triggered by two things:
   constantly. A fingerprint that is only 30 s old is reused, so a burst of
   reads never re-counts the table.
 
-``CAPACITY_SNAPSHOT_MIN_REBUILD_SECONDS`` keeps two rebuilds a minimum
-distance apart and ``CAPACITY_SNAPSHOT_BUILD_LOCK_SECONDS`` is the lock that
-lets exactly one reader pay for a build while every other reader gets the
-still-cached answer (``stale: true`` says so).
+Past either of them the endpoint serves the snapshot as it is with
+``stale: true``: refreshing is beat's work, and no reader pays for the walk
+of the schedules it serves. Only the first reader of a deployment whose
+cache holds nothing builds inline, and ``CAPACITY_SNAPSHOT_BUILD_LOCK_SECONDS``
+is the lock that lets exactly that one build happen while every other reader
+is answered the fail-closed verdict instead of a half-built number
+(``available: false`` with its reason).
 
 The response
 ============
@@ -244,9 +248,9 @@ Settings
                                                                                                      ``..._MAX_HORIZON_DAYS``
                                                                                                      counted horizon
                                                                                                      (7 / 31)
-``CAPACITY_SNAPSHOT_BUILD_LOCK_SECONDS`` / ``..._MIN_REBUILD_SECONDS``                               one builder at a
-                                                                                                     time, minimum
-                                                                                                     rebuild distance
+``CAPACITY_SNAPSHOT_BUILD_LOCK_SECONDS``                                                             the lock that lets
+                                                                                                     exactly one build
+                                                                                                     run at a time
                                                                                                      ``CAPACITY_FINGERPRINT_CACHE_SECONDS``
                                                                                                      the digest's own
                                                                                                      cache interval

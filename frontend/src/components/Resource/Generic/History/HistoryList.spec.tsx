@@ -102,6 +102,7 @@ describe('HistoryList compact variant', () => {
   it('covers empty and error states', async () => {
     const { unmount } = renderHistory(vi.fn().mockResolvedValue({ data: [], total: 0 }))
     expect(await screen.findByText('No changes recorded.')).toBeInTheDocument()
+    expect(screen.queryByText(/^No .+ found/i)).not.toBeInTheDocument()
     unmount()
     renderHistory(vi.fn().mockRejectedValue(new Error('Offline')))
     expect(await screen.findByText('Unable to load history.')).toBeInTheDocument()

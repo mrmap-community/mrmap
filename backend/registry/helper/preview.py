@@ -1,23 +1,19 @@
 """Bounded, transient service previews. No mapper persistence or background jobs."""
-import base64
 import json
 import math
 import time
 from functools import cached_property
-from io import BytesIO
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from django.contrib.gis.geos import GeometryCollection, Polygon
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
-from django.urls import reverse
 from django.utils.timezone import now
 from epsg_cache.utils import adjust_axis_order
 from guardian.core import ObjectPermissionChecker
 from lxml import etree
 from extras.ssrf import GuardedSession
 from registry.helper.xml import parse_untrusted
-from PIL import Image
 from registry.enums.service import HttpMethodEnum, OGCOperationEnum, OGCServiceVersionEnum
 from registry.mappers.factory import MDMetadataXmlMapper
 from registry.managers.security import GEOMETRY_DATA_TYPES
@@ -25,6 +21,7 @@ from registry.models.harvest import HarvestedMetadataRelation
 from registry.models.metadata import MetadataRelation
 from registry.models.service import FeatureType, FeatureTypeProperty, Layer
 from registry.ows_lib.client.core import OgcClient
+from registry.ows_lib.client.exceptions import InitialError
 from registry.ows_lib.request.ogc_request import OGCRequest
 from registry.ows_lib.request.utils import update_queryparams
 from registry.ows_lib.wfs import gml
@@ -33,7 +30,6 @@ from registry.ows_lib.wfs.wfs import WebFeatureServiceClient
 from registry.helper.preview_image import render_feature_collection
 from registry.proxy.mixins import Http423, OgcServiceProxyView
 from registry.proxy.wfs_proxy import WebFeatureServiceProxy
-from registry.proxy.wms_proxy import WebMapServiceProxy
 from requests import Request
 from requests.exceptions import RequestException
 
@@ -41,19 +37,28 @@ FEATURE_LIMIT = 500
 PAGE_SIZE = 25
 RESPONSE_LIMIT = 8 * 1024 * 1024
 TIME_LIMIT = 15
+# The largest value list a GetDomain answer may carry. The request is bounded by
+# the same session limits as a search; an answer beyond this is refused rather
+# than rendered (#1539).
+DOMAIN_VALUE_LIMIT = 1000
 GMD = "http://www.isotc211.org/2005/gmd"  # NOSONAR normative ISO 19139 gmd XML namespace identifier, matched literally by lxml, never requested over the network
-INFO_FEATURE_COUNT = 10
-# Identify results are rendered by the browser, so only self contained machine readable
-# formats are negotiated for them. An upstream `text/html` body would be answered by the
-# security proxy on the MrMap origin and could read the credentials stored there.
-INFO_FORMATS = ("application/json", "application/geo+json", "application/gml+xml",
-                "application/vnd.ogc.gml", "application/xml", "text/xml", "text/plain")
+
+# The GML 3.2 answer of a WFS 2.0 service, as it is spelled in a capabilities document. The exact
+# advertised token is what gets requested, so only these spellings are treated as GML 3.2; GML 3.1
+# and the WFS 1.x answers stay outside the supported subset.
+GML_32 = ("application/gml+xml;version=3.2", "gml32")
+# A document outside the supported GML subset keeps the states the caller already knows: an
+# unsupported encoding, geometry type or reference is a format state, a foreign CRS a CRS state.
+GML_STATES = {"format": "format", "malformed": "malformed", "crs": "crs", "limit": "limit"}
 
 
 class PreviewError(Exception):
-    def __init__(self, code, status=422):
+    def __init__(self, code, status=422, message=None):
         self.code = code
         self.status = status
+        # The action body answers the code alone; a message names what was refused
+        # for logs and for states whose cause the caller cannot infer (#1539).
+        self.message = message
 
 
 class PreviewSession(GuardedSession):
@@ -132,19 +137,6 @@ def parse_xml(content):
     return root
 
 
-def validate_image(content):
-    if content.lstrip().startswith(b"<"):
-        parse_xml(content)
-        raise PreviewError("format")
-    try:
-        with Image.open(BytesIO(content)) as image:
-            if image.width > 2048 or image.height > 2048:
-                raise PreviewError("limit", 502)
-            image.verify()
-    except (OSError, SyntaxError, EOFError, Image.DecompressionBombError):
-        raise PreviewError("malformed")
-
-
 def checked_bbox(value):
     try:
         bounds = [float(number) for number in value.split(",")]
@@ -167,26 +159,6 @@ def integer(value, default, maximum):
     return number
 
 
-def negotiate_info_format(formats):
-    """Return the most structured advertised identify format, never a markup format.
-
-    Formats may carry parameters (``text/plain; charset=utf-8``), so only the media type
-    before the first ``;`` decides. Returns ``None`` if nothing renderable by the browser
-    is advertised.
-    """
-    advertised = {item.split(";")[0].strip().lower() for item in formats}
-    return next((name for name in INFO_FORMATS if name in advertised), None)
-
-
-# The GML 3.2 answer of a WFS 2.0 service, as it is spelled in a capabilities document. The exact
-# advertised token is what gets requested, so only these spellings are treated as GML 3.2; GML 3.1
-# and the WFS 1.x answers stay outside the supported subset.
-GML_32 = ("application/gml+xml;version=3.2", "gml32")
-# A document outside the supported GML subset keeps the states the caller already knows: an
-# unsupported encoding, geometry type or reference is a format state, a foreign CRS a CRS state.
-GML_STATES = {"format": "format", "malformed": "malformed", "crs": "crs", "limit": "limit"}
-
-
 def is_gml32(output_format):
     """Match an advertised GML 3.2 output token, ignoring the whitespace variants of its version."""
     return output_format.lower().replace(" ", "") in GML_32
@@ -195,54 +167,13 @@ def is_gml32(output_format):
 EPSG_4326 = "EPSG:4326"
 
 
-def identify_request(service, selection, version, info_format):
-    """Build the same-origin security proxy URL for an identify done in the browser.
-
-    Only the parameters the registry may decide from the stored capabilities are prefilled;
-    the caller adds the viewport (``BBOX``, ``WIDTH``, ``HEIGHT``) and the pixel. The proxy
-    resolves the registered operation url, applies the stored service credentials and the
-    spatial security of the caller itself, therefore no upstream address or credential
-    leaves the backend.
-    """
-    params = {"SERVICE": "WMS", "VERSION": version, "REQUEST": "GetFeatureInfo",
-              "LAYERS": selection, "QUERY_LAYERS": selection, "STYLES": "",
-              "FEATURE_COUNT": INFO_FEATURE_COUNT, "INFO_FORMAT": info_format}
-    params["CRS" if version == "1.3.0" else "SRS"] = EPSG_4326
-    return f"{reverse('wms-operation', kwargs={'pk': service.pk})}?{urlencode(params)}"
-
-
 def selected_configuration(service, selection, client):
-    """Negotiate only advertised formats/CRS using the stored capabilities."""
+    """The negotiated GetFeature configuration of one advertised feature type.
+
+    Only formats, CRS and feature types advertised in the stored capabilities are
+    eligible; nothing outside them is ever requested.
+    """
     root = client._capabilities_etree
-    if service.service_type == "WMS":
-        return _wms_selected_configuration(service, selection, root)
-    return _wfs_selected_configuration(service, selection, client, root)
-
-
-def _wms_selected_configuration(service, selection, root):
-    """The negotiated GetMap configuration of one advertised layer."""
-    element = service.layers.with_inherited_attributes_cte().filter(identifier=selection).first()
-    nodes = root.xpath("//*[local-name()='Layer']/*[local-name()='Name' and text()=$name]/..", name=selection)
-    if not element or not nodes:
-        raise PreviewError("stale")
-    node = nodes[0]
-    crs = node.xpath("ancestor-or-self::*[local-name()='Layer']/*[local-name()='CRS' or local-name()='SRS']/text()")
-    crs = {part.upper() for item in crs for part in item.split()}
-    formats = root.xpath("//*[local-name()='Request']/*[local-name()='GetMap']/*[local-name()='Format']/text()")
-    image_format = next((fmt for fmt in ("image/png", "image/jpeg") if fmt in formats), None)
-    if not image_format:
-        raise PreviewError("format")
-    if EPSG_4326 not in crs:
-        raise PreviewError("crs")
-    info_formats = root.xpath("//*[local-name()='Request']/*[local-name()='GetFeatureInfo']/*[local-name()='Format']/text()")
-    info_format = negotiate_info_format(info_formats)
-    queryable = bool(element.is_queryable_inherited and info_format)
-    return element, image_format, queryable, info_format
-
-
-def _wfs_selected_configuration(service, selection, client, root):
-    """The negotiated GetFeature configuration of one advertised feature
-    type."""
     element = service.featuretypes.filter(identifier=selection).first()
     nodes = root.xpath("//*[local-name()='FeatureType']/*[local-name()='Name' and text()=$name]/..", name=selection)
     if not element or not nodes:
@@ -261,7 +192,7 @@ def _wfs_selected_configuration(service, selection, client, root):
     crs = node.xpath("./*[local-name()='DefaultCRS' or local-name()='OtherCRS' or local-name()='DefaultSRS' or local-name()='OtherSRS' or local-name()='SRS']/text()")
     if not any(item.strip().upper().endswith((":4326", "::4326", "/4326")) for item in crs):  # NOSONAR "::4326" is the suffix of the CRS URN urn:ogc:def:crs:EPSG::4326, an OGC identifier, not an IP address
         raise PreviewError("crs")
-    return element, output_format, False, None
+    return element, output_format
 
 
 class PreviewProxyMixin:
@@ -274,18 +205,7 @@ class PreviewProxyMixin:
         return self.preview_client
 
     def get_remote_response(self, request=None):
-        response = self.remote_service.send_request(request or operation_request(self.service, self.ogc_request.ogc_query_params))
-        if self.ogc_request.is_get_map_request:
-            # Check dimensions before the spatial mask decodes the raster.
-            validate_image(response.content)
-        return response
-
-
-class WmsPreviewProxy(PreviewProxyMixin, WebMapServiceProxy):
-    def secure_request(self):
-        if any(permission.allowed_area is None for permission in self.service.relevant_allowed_operations):
-            return self.return_http_response(self.get_remote_response())
-        return super().secure_request()
+        return self.remote_service.send_request(request or operation_request(self.service, self.ogc_request.ogc_query_params))
 
 
 class WfsPreviewProxy(PreviewProxyMixin, WebFeatureServiceProxy):
@@ -361,59 +281,34 @@ def gml_features(root, element):
 
 
 def data_preview(service, caller, query, client=None, request_params=None):
+    """The validated feature collection of the WFS feature preview image engine.
+
+    Only `feature_preview_image` calls this with the canonical parameters it generated
+    itself; the selection is therefore never a caller supplied query surface.
+    """
     client = client or stored_client(service)
-    selection = query.get("selection", "")
-    element, output_format, queryable, info_format = selected_configuration(service, selection, client)
+    element, output_format = selected_configuration(service, query.get("selection", ""), client)
     if not element.is_active:
         raise PreviewError("disabled", 423)
-    geometry = element.bbox_lat_lon_inherited if service.service_type == "WMS" else element.bbox_lat_lon
-    configuration = {"queryable": queryable, "extent": list(geometry.extent)
-                     if geometry and not geometry.empty else None}
-    protocol = service.service_type
-    version = client.service_version
-    # Identify is fetched and rendered by the browser through the security proxy, so only
-    # the negotiation and the prefilled url happen here. WFS has no GetFeatureInfo.
-    identify = ({"url": identify_request(service, selection, version, info_format),
-                 "infoFormat": info_format} if protocol == "WMS" and queryable else None)
-    if not query.get("bbox"):
-        return {"configuration": configuration, "identify": identify, "discovery": "stored"}
     bbox = checked_bbox(query["bbox"])
-    proxy = _preview_proxy(service, caller, client, element, protocol,
-                           version, selection, output_format, bbox, query,
-                           request_params)
+    proxy = _preview_proxy(service, caller, client, element, bbox, request_params)
     response = proxy.get_and_post(proxy.request)
-    return _preview_answer(protocol, configuration, identify, output_format,
-                           response, proxy, element)
+    return _preview_answer(output_format, response, proxy, element)
 
 
-def _preview_proxy(service, caller, client, element, protocol, version,
-                   selection, output_format, bbox, query, request_params):
+def _preview_proxy(service, caller, client, element, bbox, request_params):
     """The security proxy wired with the preview request it answers.
 
     The proxy fetches through the same path the browser would take, so the
     permission decision of the real proxy governs the preview too.
     """
-    ordered = [bbox[1], bbox[0], bbox[3], bbox[2]] if (protocol == "WMS" and version == "1.3.0") or (protocol == "WFS" and version != "1.0.0") else bbox
-    params = {"SERVICE": protocol, "VERSION": version, "BBOX": ",".join(map(str, ordered))}
-    if protocol == "WMS":
-        params.update(REQUEST="GetMap", LAYERS=selection, STYLES="", FORMAT=output_format,
-                      WIDTH=integer(query.get("width"), 800, 2048), HEIGHT=integer(query.get("height"), 400, 2048), TRANSPARENT="TRUE")
-        params["CRS" if version == "1.3.0" else "SRS"] = EPSG_4326
-        proxy = WmsPreviewProxy()
-    else:
-        params.update(REQUEST="GetFeature", SRSNAME=EPSG_4326, OUTPUTFORMAT=output_format)
-        params["TYPENAMES" if version.startswith("2.") else "TYPENAME"] = selection
-        params["COUNT" if version.startswith("2.") else "MAXFEATURES"] = FEATURE_LIMIT
-        params["BBOX"] += ",EPSG:4326" if version != "1.0.0" else ""
-        proxy = WfsPreviewProxy()
-    if request_params is not None:
-        params = request_params
-    raw = RequestFactory().get("/", data=params)
+    raw = RequestFactory().get("/", data=request_params)
     raw.user = caller.user
+    proxy = WfsPreviewProxy()
     proxy.request = raw
     proxy.kwargs = {"pk": service.pk}
     proxy.ogc_request = OGCRequest.from_django_request(raw)
-    proxy.ogc_request._ogc_query_params = params
+    proxy.ogc_request._ogc_query_params = request_params
     proxy.ogc_request._bbox = Polygon.from_bbox(bbox)
     proxy.ogc_request._bbox.srid = 4326
     proxy.preview_client = client
@@ -422,30 +317,23 @@ def _preview_proxy(service, caller, client, element, protocol, version,
     return proxy
 
 
-def _preview_answer(protocol, configuration, identify, output_format,
-                    response, proxy, element):
-    """The preview answer of an answered proxy request."""
+def _preview_answer(output_format, response, proxy, element):
+    """The validated feature answer of an answered proxy request."""
     content = b"".join(response.streaming_content) if response.streaming else response.content
     if response.status_code in (401, 403):
         raise PreviewError("denied", 403)
     if response.status_code >= 400:
         raise PreviewError("unavailable", 502)
-    # An XML body is only readable where an XML format was negotiated. A negotiated GML 3.2
-    # feature answer is converted into the same normalized collection the GeoJSON path fills, so
-    # the renderer, the coordinate check and the spatial check below never see a second format.
-    # An OGC exception report is already refused by the safe parse itself.
+    # An XML body is only readable when a GML 3.2 format was negotiated. The negotiated GML
+    # answer is converted into the same normalized collection the GeoJSON path fills, so the
+    # coordinate check and the spatial check below never see a second format. An OGC exception
+    # report is already refused by the safe parse itself.
     root = parse_xml(content) if content.lstrip().startswith(b"<") else None
-    if root is not None and (protocol == "WMS" or not is_gml32(output_format)):
+    if root is not None and not is_gml32(output_format):
         raise PreviewError("format")
-    result = {"configuration": configuration, "identify": identify, "fetchedAt": now().isoformat()}
-    if protocol == "WMS":
-        validate_image(content)
-        result["image"] = f"data:{output_format};base64,{base64.b64encode(content).decode()}"
-    else:
-        features = gml_features(root, element) if root is not None else json_features(content)
-        validate_features(features, getattr(proxy, "preview_allowed", None))
-        result.update(features=features, limit=FEATURE_LIMIT, limited=True)
-    return result
+    features = gml_features(root, element) if root is not None else json_features(content)
+    validate_features(features, getattr(proxy, "preview_allowed", None))
+    return {"features": features, "limit": FEATURE_LIMIT, "limited": True}
 
 
 def feature_preview_image(service, caller, query):
@@ -557,16 +445,42 @@ def registered_previews(service, identifier, scope, user):
 
 
 def catalogue_preview(service, caller, query):
-    client = stored_client(service)
+    """The bounded record preview of an active catalogue service.
+
+    Upstream failures are mapped to preview states here, so the API layer only
+    ever answers `PreviewError` codes.
+    """
+    if not service.is_active:
+        raise PreviewError("disabled", 423)
+    try:
+        return _catalogue_preview(service, caller, query)
+    except RequestException as error:
+        raise PreviewError("unavailable", 502) from error
+    except Http423 as error:
+        raise PreviewError("disabled", 423) from error
+    except InitialError as error:
+        # The stored capabilities do not name the operation or the binding; the
+        # request never left the deployment.
+        raise PreviewError("operation", 422, str(error)) from error
+    except (etree.XMLSyntaxError, ValueError, KeyError, TypeError) as error:
+        raise PreviewError("malformed") from error
+    except service.operation_urls.model.DoesNotExist as error:
+        raise PreviewError("operation") from error
+
+
+def _catalogue_preview(service, caller, query):
     from registry.ows_lib.csw.csw import CatalogueServiceClient
+    try:
+        start = int(query.get("start"))
+    except (TypeError, ValueError):
+        # A mistyped page cursor must not fail the preview; fall back to the first page.
+        start = 1
+    if start < 1 or start > 1_000_000:
+        raise PreviewError("limit", 400)
+    client = stored_client(service)
     client = CatalogueServiceClient(capabilities=client._capabilities, session=client.session)
-    start = integer(query.get("start"), 1, 1_000_000)
-    request = client.get_records_request(result_type="results", max_records=PAGE_SIZE, start_position=start)
-    # The registry operation URL, not a caller-supplied distribution URL.
-    request.url = update_queryparams(service.operation_urls.get(
-        operation=OGCOperationEnum.GET_RECORDS, method=HttpMethodEnum.GET).url,
-        dict(parse_qsl(urlsplit(request.url).query)))
-    root = parse_xml(client.send_request(request).content)
+    request = _catalogue_request(service, client, query, start)
+    root = _parse_catalogue_answer(client.send_request(request).content, "GetRecords")
     searches = root.xpath("/*[local-name()='GetRecordsResponse']/*[local-name()='SearchResults']")
     if len(searches) != 1:
         raise PreviewError("schema")
@@ -581,6 +495,77 @@ def catalogue_preview(service, caller, query):
         raise PreviewError("malformed")
     return {"records": records, "start": start, "next": next_record, "matched": matched,
             "pageSize": PAGE_SIZE, "fetchedAt": now().isoformat()}
+
+
+def _catalogue_constraint(query):
+    """The ``Constraint`` of a caller's search with its advertised language.
+
+    The language is required with a constraint: an ambiguous request is refused
+    before anything is sent. A structured constraint is validated once here, for
+    both bindings: the constraint of a FILTER search is an ``ogc:Filter``
+    document, whatever binding it then travels in.
+
+    :raises PreviewError: if the constraint comes with no usable language or is
+        no wellformed ``ogc:Filter``.
+    """
+    constraint = (query.get("Constraint") or "").strip()
+    language = (query.get("CONSTRAINTLANGUAGE") or "").strip().upper()
+    if constraint and language not in ("FILTER", "CQL_TEXT"):
+        raise PreviewError(
+            "malformed", 400,
+            "CONSTRAINTLANGUAGE must be FILTER or CQL_TEXT with a Constraint.")
+    if constraint and language == "FILTER":
+        from registry.ows_lib.csw.csw import parse_filter_constraint
+        try:
+            parse_filter_constraint(constraint)
+        except ValueError as err:
+            raise PreviewError("malformed", 400, str(err)) from err
+    return constraint, language
+
+
+def _catalogue_records_request(client, type_names, constraint, language, start):
+    """The GetRecords request of the search and whether it travels as ``Post``.
+
+    The XML binding is the one which carries the filter form structured, so it
+    is chosen for a FILTER constraint when the document advertises ``Post`` for
+    the operation; everything else, a CQL constraint above all, keeps the KVP
+    binding.
+    """
+    post = bool(constraint) and language == "FILTER"
+    if post:
+        try:
+            request = client.get_records_post_request(
+                type_names=type_names, xml_constraint=constraint,
+                max_records=PAGE_SIZE, start_position=start)
+            return request, True
+        except InitialError:
+            # Without an advertised Post the filter goes in the KVP binding.
+            post = False
+    request = client.get_records_request(
+        type_names=type_names, result_type="results", max_records=PAGE_SIZE,
+        start_position=start,
+        xml_constraint=constraint if language == "FILTER" else None,
+        cql_constraint=constraint if language == "CQL_TEXT" else None)
+    return request, post
+
+
+def _catalogue_request(service, client, query, start):
+    """The GetRecords request of the caller's search, on an advertised binding.
+
+    The stored capabilities decide whether the operation may be attempted at
+    all; the persisted operation rows are the only addresses a request goes to.
+    """
+    type_names = query.get("typeNames") or "gmd:MD_Metadata"
+    constraint, language = _catalogue_constraint(query)
+    request, post = _catalogue_records_request(
+        client, type_names, constraint, language, start)
+    method = HttpMethodEnum.POST if post else HttpMethodEnum.GET
+    # The registry operation URL, not a caller-supplied distribution URL. The
+    # binding of the row is the binding the capabilities advertised above.
+    request.url = update_queryparams(service.operation_urls.get(
+        operation=OGCOperationEnum.GET_RECORDS, method=method).url,
+        dict(parse_qsl(urlsplit(request.url).query)))
+    return request
 
 
 def _catalogue_preview_record(node, service, caller):
@@ -622,16 +607,75 @@ def _catalogue_preview_paging(search, records, start):
     return next_record, matched, returned
 
 
-def preview(service, caller, query):
+def _parse_catalogue_answer(content, operation):
+    """The safe parse of a catalogue answer naming the operation it refuses.
+
+    The states of the shared `parse_xml` are kept, with one refinement read
+    before them: a ``OperationNotSupported`` exception is the catalogue's
+    answer that it does not implement the operation, and the state says so
+    with the operation's name. Every other exception report keeps the `ogc`
+    state.
+    """
+    try:
+        root = parse_untrusted(content)
+    except etree.XMLSyntaxError:
+        raise PreviewError("malformed") from None
+    for exception in root.xpath("//*[local-name()='Exception']"):
+        if exception.get("exceptionCode") == "OperationNotSupported":
+            raise PreviewError(
+                "operation", 422, f'{operation} is not supported by the service.')
+    if root.xpath("//*[local-name()='ExceptionReport' or local-name()='ServiceExceptionReport']"):
+        raise PreviewError("ogc")
+    return root
+
+
+def catalogue_get_domain(service, parameter_name):
+    """The advertised values of one queryable property of an active catalogue.
+
+    The operation is optional in CSW 2.0.2: every refusal of this read is
+    terminal for the control which asked for it and never touches the search.
+    The request goes to the persisted operation row over the KVP binding only,
+    through the same bounded session as the search.
+    """
     if not service.is_active:
         raise PreviewError("disabled", 423)
+    from registry.ows_lib.csw.csw import CatalogueServiceClient
     try:
-        return catalogue_preview(service, caller, query) if service.service_type == "CSW" else data_preview(service, caller, query)
-    except RequestException:
-        raise PreviewError("unavailable", 502)
-    except Http423:
-        raise PreviewError("disabled", 423)
-    except (etree.XMLSyntaxError, ValueError, KeyError, TypeError):
-        raise PreviewError("malformed")
-    except service.operation_urls.model.DoesNotExist:
-        raise PreviewError("operation")
+        client = stored_client(service)
+        client = CatalogueServiceClient(capabilities=client._capabilities, session=client.session)
+        try:
+            request = client.get_domain_request(parameter_name)
+        except ValueError as error:
+            # Asking for a property the capabilities do not name is a caller fault.
+            raise PreviewError("operation", 400, str(error)) from error
+        # The registry operation URL, not a caller-supplied distribution URL.
+        request.url = update_queryparams(service.operation_urls.get(
+            operation=OGCOperationEnum.GET_DOMAIN, method=HttpMethodEnum.GET).url,
+            dict(parse_qsl(urlsplit(request.url).query)))
+        root = _parse_catalogue_answer(
+            client.send_request(request).content, "GetDomain")
+        responses = root.xpath("/*[local-name()='GetDomainResponse']")
+        if len(responses) != 1:
+            raise PreviewError("schema")
+        domains = responses[0].xpath("./*[local-name()='DomainValues']")
+        if not domains:
+            raise PreviewError(
+                "operation", 422, "GetDomain is not supported by the service.")
+        if len(domains) > 1:
+            raise PreviewError("schema")
+        values = [value.text for value in
+                  domains[0].xpath(".//*[local-name()='ListOfValues']/*[local-name()='Value']")
+                  if value.text]
+        if len(values) > DOMAIN_VALUE_LIMIT:
+            raise PreviewError("limit", 502)
+        return {"property": parameter_name, "values": values, "supported": True}
+    except RequestException as error:
+        raise PreviewError("unavailable", 502) from error
+    except Http423 as error:
+        raise PreviewError("disabled", 423) from error
+    except InitialError as error:
+        raise PreviewError("operation", 422, str(error)) from error
+    except (etree.XMLSyntaxError, KeyError, TypeError) as error:
+        raise PreviewError("malformed") from error
+    except service.operation_urls.model.DoesNotExist as error:
+        raise PreviewError("operation") from error

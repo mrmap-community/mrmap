@@ -27,6 +27,11 @@ import subprocess  # nosec B404 - probing for docker is a check of the environme
 import sys
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:  # only the paper merge of the backup overlay needs it
+    yaml = None
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 
@@ -69,9 +74,11 @@ COREISH = {"postgis": {"image": "postgis/postgis", "restart": "unless-stopped"},
            "flower": {"image": "example/flower"}}
 
 # What the full deployment of docker-compose.yml alone runs: the one-off check
-# containers belong to the development file, so they are not in this set.
+# containers belong to the development file and the backup runner of #1747 to
+# docker-compose.backup.yml, so neither is in this set.
 FULL_EXPECT = smoke.CORE | (smoke.TIER_SERVICES
-                            - frozenset(smoke.TIERS["testing"]))
+                            - frozenset(smoke.TIERS["testing"])
+                            - frozenset(smoke.OPT_IN["backup"]))
 
 
 def full_like():
@@ -149,8 +156,10 @@ def active_set_checks():
 
 def classification_checks():
     check("every tier of the matrix is a set of distinct services",
-          len(smoke.TIER_SERVICES) == sum(len(members) for members in smoke.TIERS.values()),
-          f"{smoke.TIERS}")
+          len(smoke.TIER_SERVICES) == sum(
+              len(members) for table in (smoke.TIERS, smoke.OPT_IN)
+              for members in table.values()),
+          f"{smoke.TIERS} + {smoke.OPT_IN}")
     check("the core tier is exactly the services which must come back after a reboot",
           smoke.CORE == frozenset(smoke.ALWAYS_ON), f"{smoke.CORE}")
     check("both OpenTelemetry stores of #1778 sit in the observability tier",
@@ -164,6 +173,29 @@ def classification_checks():
           & next(c["expect"] for c in smoke.COMBINATIONS
                  if c["files"] == (smoke.BASE,)),
           "docker-compose.yml does not define the one-off containers")
+    # #1747: the runner is only ever met by a deployment which layers the
+    # overlay and names the profile; both halves gate, in the matrix as well
+    # as in the compose file
+    check("the full deployment documents no backup runner",
+          not frozenset(smoke.OPT_IN["backup"])
+          & next(c["expect"] for c in smoke.COMBINATIONS
+                 if c["files"] == (smoke.BASE,)),
+          "docker-compose.yml does not define the backup service")
+    check("the backup overlay layered without its profile still runs no runner",
+          next(c["expect"] for c in smoke.COMBINATIONS
+               if c["files"] == (smoke.BASE, smoke.BACKUP)
+               and not c["profiles"])
+          == next(c["expect"] for c in smoke.COMBINATIONS
+                  if c["files"] == (smoke.BASE,)),
+          "layering the overlay must change nothing until the profile is named")
+    check("the backup profile brings exactly the runner",
+          next(c["expect"] for c in smoke.COMBINATIONS
+               if c["files"] == (smoke.BASE, smoke.BACKUP)
+               and c["profiles"] == ("backup",))
+          == next(c["expect"] for c in smoke.COMBINATIONS
+                  if c["files"] == (smoke.BASE,))
+          | frozenset(smoke.OPT_IN["backup"]),
+          "the profile must add the runner and nothing else")
     check("a service nobody classified is reported",
           smoke.unclassified(config(backend={}, jaeger={"image": "x"})) == ["jaeger"],
           f"got {smoke.unclassified(config(backend={}, jaeger={'image': 'x'}))}")
@@ -345,6 +377,58 @@ def seam_checks():
     check("the lightweight default as designed passes", ok == [], f"{ok}")
 
 
+def backup_overlay_seam_checks():
+    """Docker-free twin of the combinations which layer
+    docker-compose.backup.yml.
+
+    The runner of #1747 lives only in that overlay, so it is the one service
+    whose presence in the matrix the offline checks cannot see: without the
+    docker CLI the real-files checks skip, and a runner removed from the
+    overlay - or stripped of its profile, so a plain up meets it - leaves the
+    offline suite green while the docker-backed matrix goes red with
+    `missing: backup`. Only service names answer these combinations, and the
+    YAML gives them without docker: merging the files on paper replays each
+    layering combination exactly as `config` would resolve it."""
+    if yaml is None:
+        print("SKIP  the backup overlay seam (PyYAML not installed)")
+        return
+    if smoke.BACKUP not in {file for combo in smoke.COMBINATIONS
+                            for file in combo["files"]}:
+        print("SKIP  the backup overlay seam (no combination layers the overlay)")
+        return
+    docs = {}
+    for file in (smoke.BASE, smoke.BACKUP):
+        path = ROOT / file
+        if not path.is_file():
+            print(f"SKIP  the backup overlay seam ({file} is not in this checkout)")
+            return
+        try:
+            docs[file] = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as error:
+            check(f"the backup overlay seam parses {file}", False, str(error))
+            return
+    merged = {"services": {
+        **docs[smoke.BASE].get("services", {}),
+        **docs[smoke.BACKUP].get("services", {})}}
+    for combo in smoke.COMBINATIONS:
+        if smoke.BACKUP not in combo["files"]:
+            continue
+        expected = combo["expect"]
+        if expected == "all":
+            expected = set(merged["services"])
+        running = smoke.active_services(merged, combo["profiles"])
+        problems = []
+        if running != set(expected):
+            missing = ", ".join(sorted(set(expected) - running)) or "-"
+            extra = ", ".join(sorted(running - set(expected))) or "-"
+            problems.append(
+                f"runs {len(running)} service(s), not the {len(expected)} "
+                f"the combination documents (missing: {missing}; "
+                f"unexpected: {extra})")
+        check(f"the real {combo['name']} agrees with the matrix on paper",
+              not problems, "; ".join(problems))
+
+
 def real_files_checks():
     """The rules over this checkout's real compose files, where a docker CLI
     can resolve them."""
@@ -377,6 +461,7 @@ def main():
     policy_checks()
     ceiling_checks()
     seam_checks()
+    backup_overlay_seam_checks()
     if shutil.which("docker") and subprocess.run(  # nosec B603 - a fixed argv
             ["docker", "compose", "version"], capture_output=True,
             text=True).returncode == 0:

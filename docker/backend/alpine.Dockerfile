@@ -29,6 +29,15 @@ FROM python:3.15.3-alpine3.24 AS runtime-image
 ARG MRMAP_PRODUCTION
 COPY --from=compile-image /opt/venv /opt/venv
 
+# The bare upgrade below makes current package versions a matter of the build
+# day; the floors in the apk add make Alpine's fixed versions a property of the
+# image. #2349: the published digest shipped the base image's busybox at
+# 1.37.0-r31 — CVE-2026-124747 and CVE-2026-38755 are fixed in 1.37.0-r35, and
+# busybox-binsh and ssl_client pin busybox at its exact version, so all three
+# are floored together — and a sqlite-libs below the FTS5 fix 3.54.1-r0
+# (CVE-2026-119374). Same rule as the brotli-libs floor of #1971.
+# vuln-expires: drop the four floors once the python:3.15.3-alpine3.24 base
+# ships busybox >= 1.37.0-r35 and sqlite-libs >= 3.54.1-r0 on its own.
 # TODO: gettext are only needed for dev environment
 RUN addgroup -g 1000 mrmapgroup \
     && adduser -D -u 1000 -G mrmapgroup mrmapuser \
@@ -36,6 +45,7 @@ RUN addgroup -g 1000 mrmapgroup \
     && apk add --no-cache font-dejavu libpq netcat-openbsd yaml gettext gdal geos libressl py3-psycopg postgresql-client \
         'brotli-libs>=1.2.1' freetype lcms2 libavif libjpeg-turbo libwebp libwebpdemux libwebpmux \
         libxcb openjpeg tiff zlib \
+        'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35' 'sqlite-libs>=3.54.1-r0' \
     && rm -rf /var/cache/apk/* \
     && mkdir -p /var/mrmap/backend/media \
     && mkdir -p /var/log/mrmap/backend \

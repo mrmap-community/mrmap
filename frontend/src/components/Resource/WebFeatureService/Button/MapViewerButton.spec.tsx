@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
     isLoading: false,
   },
   context: { features: [] as object[] },
+  getOne: vi.fn(),
   refetch: vi.fn(),
   addWFSByUrl: vi.fn(),
   resetContext: vi.fn(),
@@ -35,8 +36,11 @@ vi.mock("react-admin", () => ({
       {label}
     </button>
   ),
-  useGetOne: () => ({ ...state.query, refetch: state.refetch }),
-  useRecordContext: () => state.record,
+  useGetOne: (resource: string, params: { id?: string }) => {
+    state.getOne(resource, params);
+    return { ...state.query, refetch: state.refetch };
+  },
+  useRecordContext: (props?: { record?: { id: string } }) => props?.record ?? state.record,
   useTranslate: () => (key: string) => key,
 }));
 vi.mock("react-router-dom", () => ({
@@ -92,6 +96,19 @@ const clickAndLoad = () => {
 };
 
 describe("wfs map viewer button", () => {
+  it("opens the selected type's document using its owning service from a list row", () => {
+    state.record = featuretypes[0];
+    state.query.data = service;
+    const url = "https://registry.example/types/ft1/capabilities";
+    render(<WfsMapViewerButton wfsRecord={service} element={featuretypes[0]} capabilititesUrl={url} />);
+    expect(state.getOne).toHaveBeenCalledWith("WebFeatureService", expect.objectContaining({ id: service.id }));
+    fireEvent.click(screen.getByRole("button", { name: "ra.action.mapviewer" }));
+    expect(new URL(state.addWFSByUrl.mock.calls[0][0]).pathname).toBe("/types/ft1/capabilities");
+    const features = wfsContext();
+    state.addWFSByUrl.mock.calls[0][2]({ features });
+    expect(features.map(feature => feature.operation.active)).toEqual([true, false]);
+  });
+
   it("keeps service fetching and the viewer idle until clicked", () => {
     render(<WfsMapViewerButton />);
 

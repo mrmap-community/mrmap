@@ -114,6 +114,39 @@ def _routing_of(workers, declared):
     return consumed_by, zero_consumer, unknown_routing
 
 
+def broadcast_command(target, timeout, command, expected=None):
+    """One ``inspect`` broadcast, collected until the fleet has answered.
+
+    celery drains replies until the collect's timeout, so a fleet which
+    answers in milliseconds still pays the full timeout for every silent
+    slot of the round (#2288). When the nodes to hear from are known -
+    the fleet a ``stats`` broadcast just named - kombu's ``limit`` ends
+    the collect with that many replies in.
+
+    The limit can only cut an answer short when the fleet moved while the
+    broadcast ran: replies from nodes outside ``expected`` can fill it
+    while an expected node stays silent. That answer is worth the honest
+    full timeout, so such a reply set is re-collected unbounded; a fleet
+    which simply did not answer has paid the timeout anyway, and a
+    re-run would buy the same silence twice.
+    """
+    # no expectation - or an empty one - means an unknown fleet, and an
+    # unknown fleet is drained to the timeout, never collected to zero
+    wanted = {str(node) for node in expected} if expected else None
+
+    def collect(limit):
+        inspect = target.control.inspect(timeout=timeout, limit=limit)
+        return getattr(inspect, command)()
+
+    reply = collect(None if wanted is None else len(wanted))
+    if wanted is None or reply is None:
+        return reply
+    answered = {str(node) for node in reply}
+    if answered - wanted and not wanted <= answered:
+        return collect(None)
+    return reply
+
+
 def observe_topology(force=False):
     """The live worker/queue topology, fail-closed, briefly cached.
 
@@ -148,10 +181,14 @@ def observe_topology(force=False):
     observed_at = timezone.now()
     timeout = float(getattr(
         settings, "CAPACITY_TOPOLOGY_TIMEOUT_SECONDS", 1.0))
-    inspect = app.control.inspect(timeout=timeout)
     try:
-        stats = inspect.stats() or {}
-        active = inspect.active_queues() or {}
+        # the fleet is discovered unbounded - nobody knows yet how many
+        # replies to wait for - and the dependent broadcast is then
+        # collected only until that very fleet has answered (#2288)
+        stats = broadcast_command(app, timeout, "stats") or {}
+        active = (broadcast_command(
+            app, timeout, "active_queues", expected=stats.keys())
+            if stats else {})
     except Exception as error:
         logger.debug("capacity topology: inspect failed: %s", error)
         stats = {}

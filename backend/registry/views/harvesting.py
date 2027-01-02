@@ -104,6 +104,9 @@ BACKGROUND_PROCESS_PREFETCHES = [
 
 
 class HarvestingJobViewSetMixin(SparseFieldMixin, SerializerClassesMixin,):
+    # the aggregates of a deferred ``sums`` CTE, as prepared by
+    # `with_harvesting_stats` for `HarvestingStatsPageQueryMixin` (#2287)
+    _stats_cte = None
     # the annotation carries the display string of the serializer, so the sort
     # the generic pickers send is answered like the list they render (#1035);
     # the display string names the catalogue of the run, so the service rides
@@ -229,11 +232,13 @@ class HarvestingJobViewSetMixin(SparseFieldMixin, SerializerClassesMixin,):
 
         The ``sums`` CTE aggregates the whole table of the harvested metadata
         relations and is joined ``LEFT OUTER``, which answers one row per job
-        anyway (#885). A request whose url names one run can only answer that run,
-        so the aggregation is bounded to the records of this very run: they are
-        read out of the index over the rows of a job instead of as the whole table
-        - which is the table the import of a big run is writing into while its
-        diagnostics are polled every few seconds (#1071, cf. #1037).
+        anyway (#885). A request whose url names one run can only answer that
+        run, so the aggregation is bounded to the records of this very run: they
+        are read out of the index over the rows of a job instead of as the whole
+        table - which is the table the import of a big run is writing into while
+        its diagnostics are polled every few seconds (#1071, cf. #1037). The
+        list names its runs itself, so its aggregation is bounded by the page
+        in `HarvestingStatsPageQueryMixin.page_run_selection` (#2287).
         """
         pk = getattr(self, "kwargs", {}).get("pk")
         return Q(harvesting_job_id=pk) if self._names_one_run() else Q()
@@ -274,24 +279,56 @@ class HarvestingJobViewSetMixin(SparseFieldMixin, SerializerClassesMixin,):
                 ),
             })
         cte_annotation.update(self._cte_count_annotation_kwargs(counts_asked))
-        sums = None
-        if cte_annotation:
-            sums = CTE(
-                queryset=HarvestedMetadataRelation.objects.filter(
-                    self._statistics_range()).values('harvesting_job_id').annotate(
-                    **cte_annotation),
-                name="sums"
-            )
+        if (cte_annotation and not self._names_one_run()
+                and getattr(self, "_stats_cte_deferred", False)):
+            # the list answers the rows of a page; which runs the page shows -
+            # and with them which runs the aggregation may read - is only known
+            # when the page is resolved, which is where the CTE is built (#2287)
+            self._stats_cte = (cte_annotation, counts_asked)
+            return qs
+        return self._with_sums_cte(qs, cte_annotation, counts_asked)
 
-            qs = with_cte(
-                sums,
-                select=sums.join(model_or_queryset=qs,
-                                 id=sums.col.harvesting_job_id,
-                                 _join_type=LOUTER)
-            )
-            qs = self._prepare_qs_for_harvesting_stats(qs, sums, counts_asked)
+    def _with_sums_cte(self, qs, cte_annotation, counts_asked,
+                       harvesting_job_ids=None):
+        """Join the aggregation of the harvested relations onto the runs.
 
-        return qs
+        Args:
+            qs (QuerySet): the runs to answer the statistics of
+            cte_annotation (dict): the aggregates the ``sums`` CTE answers, as
+                prepared by `with_harvesting_stats`
+            counts_asked (set): the counter answers the request asked for
+            harvesting_job_ids (list or QuerySet): the ids of the runs the
+                aggregation reads, when the request bounds them; without it
+                the range of `_statistics_range` decides, which for a request
+                naming no single run is the whole relation table (#2287)
+
+        Returns:
+            QuerySet: the runs, annotated by the aggregation of their records
+        """
+        if not cte_annotation:
+            # the statistics of the jobs are only added when at least one is
+            # requested
+            return qs
+        if harvesting_job_ids is not None:
+            # the runs of the page are resolved to a literal list, so the
+            # aggregation names them in the IN of its own statement and reads
+            # their records out of the index over the rows of a job (#2287)
+            runs = Q(harvesting_job_id__in=harvesting_job_ids)
+        else:
+            runs = self._statistics_range()
+        sums = CTE(
+            queryset=HarvestedMetadataRelation.objects.filter(
+                runs).values('harvesting_job_id').annotate(
+                **cte_annotation),
+            name="sums"
+        )
+        qs = with_cte(
+            sums,
+            select=sums.join(model_or_queryset=qs,
+                             id=sums.col.harvesting_job_id,
+                             _join_type=LOUTER)
+        )
+        return self._prepare_qs_for_harvesting_stats(qs, sums, counts_asked)
 
     def _progress_answers_asked(self):
         """The answers of ``RUN_PROGRESS_FIELDS`` which this request reads.
@@ -306,14 +343,18 @@ class HarvestingJobViewSetMixin(SparseFieldMixin, SerializerClassesMixin,):
         asked = {
             field for field in RUN_PROGRESS_FIELDS
             if self.check_sparse_fields_contains(field)}
-        terms = {term.strip().lstrip("-")
-                 for term in self.request.GET.get("sort", "").split(",")}
         # a client names an answer as the api names it, while the ordering is
         # answered as the database names it - a term may arrive either way
+        terms = self._sort_terms()
         asked |= {
             field for field in RUN_PROGRESS_FIELDS
             if field in terms or to_snake(field) in terms}
         return asked
+
+    def _sort_terms(self):
+        """The answers which the request orders the runs by, normalized."""
+        return {term.strip().lstrip("-")
+                for term in self.request.GET.get("sort", "").split(",")}
 
     def with_unhandled_records(self, qs):
         """Answer what a run reports about its own work.
@@ -382,15 +423,129 @@ class HarvestingJobViewSetMixin(SparseFieldMixin, SerializerClassesMixin,):
         carry it, so ordering it by the terms of the request would answer such a
         request with an error instead of with a number of rows.
         """
-        if getattr(queryset.query, '_with_ctes', None):
+        if (getattr(queryset.query, '_with_ctes', None)
+                and getattr(queryset, '_cached_count', None) is None):
             queryset = queryset.with_cached_count(
                 self.filter_queryset_without_ordering(
                     super().get_queryset()).count())
         return super().paginate_queryset(queryset, *args, **kwargs)
 
 
+class HarvestingStatsPageQueryMixin:
+    """Bound the aggregation of the harvested relations to the runs of the page.
+
+    The ``sums`` CTE of the list is deferred by `HarvestingJobViewSetMixin`
+    (`_stats_cte_deferred`): its rows only answer the statistics of the runs
+    which carry them, so aggregating the whole relation table to show a page of
+    runs reads millions of relations for the dozen the client never sees -
+    minutes, for a deployment which has harvested (#2287). The runs of the page
+    are the complete and only set the request answers statistics of; the
+    aggregation reads their rows out of the index over the rows of a job.
+    """
+
+    _stats_cte_deferred = True
+
+    def paginate_queryset(self, queryset, *args, **kwargs):
+        """Build the bounded aggregation of the page and hand it to the paginator.
+
+        The page is a cheap selection over the runs - the filters and the order
+        of the request, the ids only, with the limit of the page - and the
+        aggregation reads the relations of exactly those runs, named as the
+        ids the selection resolves to (see `page_run_selection`). Both
+        numbers the answer needs - the page and its total - are still
+        materialized once per request (#885): the total is read from the rows
+        before the statistics, and the annotated page carries it as the cached
+        count the paginator answers instead of counting again.
+        """
+        pending = getattr(self, "_stats_cte", None)
+        if pending is not None:
+            cte_annotation, counts_asked = pending
+            self._stats_cte = None
+            count = getattr(queryset, "_cached_count", None)
+            if count is None:
+                count = self.filter_queryset_without_ordering(
+                    super().get_queryset()).count()
+            if count:
+                # an empty page has no runs to aggregate at all
+                queryset = self._with_sums_cte(
+                    queryset, cte_annotation, counts_asked,
+                    harvesting_job_ids=self.page_run_selection(
+                        queryset, count))
+            queryset = queryset.with_cached_count(count)
+        return super().paginate_queryset(queryset, *args, **kwargs)
+
+    def _sort_reads_run_progress(self):
+        """Whether the order of the request is answered from the files of a run.
+
+        The progress is no column of the row: a sort which names it reads the
+        files the run left behind (#1130). Which statements pay for that read
+        is decided in `page_run_selection` (#870, #885).
+        """
+        terms = self._sort_terms()
+        return any(field in terms or to_snake(field) in terms
+                   for field in RUN_PROGRESS_FIELDS)
+
+    def page_run_selection(self, queryset, count):
+        """The runs the request shows, as a selection bound into the aggregation.
+
+        The slice mirrors what `rest_framework.pagination.
+        PageNumberPagination.paginate_queryset` will take from the very same
+        queryset, so the aggregation reads the records of exactly the rows the
+        answer carries; the paginator still decides the page it answers and
+        still answers the errors of an impossible page itself.
+
+        The selection is a statement of its own - the ids only, under the
+        order and the limit of the request, reading no relations - so the
+        aggregation can name its runs as literal ids and use the index over
+        the rows of each of them directly. An order which reads the files of
+        the runs is the exception: the answer pays for that read itself with
+        its own order, so the selection stays a subquery of the aggregation
+        rather than becoming a second statement which scans the files
+        (#870, #885, #1130).
+
+        Returns:
+            list or QuerySet: the ids of the runs of the page - a literal
+                list, or the lazy selection when its order reads the files of
+                the runs; None when the request is not paginated and shows
+                every run, which the aggregation must therefore read unbounded
+        """
+        paginator = self.paginator
+        if paginator is None:
+            # an endpoint without a paginator shows every run; the CTE is
+            # built by its range alone, as before
+            return None
+        page_size = paginator.get_page_size(self.request)
+        if not page_size:
+            # a request which is not paginated shows every run; the CTE is
+            # built by its range alone, as before
+            return None
+        try:
+            page_number = self.request.query_params[paginator.page_query_param]
+        except KeyError:
+            page_number = 1
+        if page_number in paginator.last_page_strings:
+            page_number = max(1, -(-count // page_size))
+        try:
+            page_number = int(page_number)
+        except (TypeError, ValueError):
+            # an impossible page is answered by the paginator itself
+            page_number = 1
+        start = max(0, (page_number - 1) * page_size)
+        selection = queryset.values_list('id', flat=True)[start:start + page_size]
+        if self._sort_reads_run_progress():
+            # the order of the answer reads the files of its runs itself; the
+            # selection under this order would scan them a second time as a
+            # statement of its own, so it stays the IN subquery of the one
+            # statement which pays for the read (#870, #885, #1130)
+            return selection
+        # resolved to a literal list: the aggregation names its runs in the
+        # IN of its own statement instead of embedding the page as a subquery
+        return list(selection)
+
+
 class HarvestingJobViewSet(
     HarvestingJobViewSetMixin,
+    HarvestingStatsPageQueryMixin,
     PreloadNotIncludesMixin,
     ModelViewSet
 ):
@@ -399,6 +554,7 @@ class HarvestingJobViewSet(
 
 class NestedHarvestingJobViewSet(
     HarvestingJobViewSetMixin,
+    HarvestingStatsPageQueryMixin,
     PreloadNotIncludesMixin,
     NestedModelViewSet
 ):

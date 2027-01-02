@@ -1,4 +1,40 @@
 {
-  "note": "The reviewed exceptions ledger of the release gates (#1583, epic #1577). Every breaking finding of 'api' and every destructive operation of a new migration must be named here, with the refs of the issue or pull request a human reviewed; an entry that matches no finding fails the gate as stale. Kinds: the finding kinds of scripts/release_gates.py (removed-operation, operation-id-change, removed-parameter, new-required-parameter, new-required-request-body, removed-response-status, removed-property, new-required-property, property-type-change, enum-narrowed) and destructive-migration. 'target' matches a finding target exactly or by an explicit trailing-* prefix. Empty is a verdict, not an absence of review: it says nothing of the kind has been approved for the range the gates judge, so the next destructive migration or breaking contract change needs its own entry naming the issue a human reviewed. The 18 destructive-migration entries of the conformity retirement and the redundant-index removal (registry/0059, registry/0062; #1481, #1639, #1528, #1530, #1651) left with the publication of v0.2.0 (#1940): 'upgrade' only inspects migrations the range ADDS, so a node that is part of the released baseline can never produce the finding these entries reviewed, and keeping them would have failed every pull request as stale. What those migrations did is recorded in '## [0.2.0]' of CHANGELOG.md and in the tag, which is where a released change is read.",
-  "exceptions": []
+  "note": "The reviewed exceptions ledger of the release gates (#1583, epic #1577). Every breaking finding of 'api' and every destructive operation of a new migration must be named here, with the refs of the issue or pull request a human reviewed; an entry that matches no finding fails the gate as stale. Kinds: the finding kinds of scripts/release_gates.py (removed-operation, operation-id-change, removed-parameter, new-required-parameter, new-required-request-body, removed-response-status, removed-property, new-required-property, property-type-change, enum-narrowed) and destructive-migration. 'target' matches a finding target exactly or by an explicit trailing-* prefix. Empty is a verdict, not an absence of review: it says nothing of the kind has been approved for the range the gates judge, so the next destructive migration or breaking contract change needs its own entry naming the issue a human reviewed. The 18 destructive-migration entries of the conformity retirement and the redundant-index removal (registry/0059, registry/0062; #1481, #1639, #1528, #1530, #1651) left with the publication of v0.2.0 (#1940), and the six #794 preview entries (the removed WMS/WFS preview operations and the removed CSW preview parameters of the retired server-side image engine; #794, PR #2281) left with the publication of v0.4.0 (#2333): the gates only inspect the range above the released baseline, so a finding whose change is part of the baseline can never produce its entry again, and keeping them would have failed every pull request as stale. What those changes did is recorded in the released sections of CHANGELOG.md and in the tags, which is where a released change is read.",
+  "exceptions": [
+    {
+      "id": "742-getmap-reference-system-request",
+      "kind": "property-type-change",
+      "target": "POST /api/registry/monitoring/wms-monitoring-get-map-probes [request]: property 'data.relationships.referenceSystem.data'",
+      "refs": ["#742", "#681", "#2277"],
+      "note": "reference_system is a ForeignKey, so the write side accepted a list while the model stored one system; the declared array was never supported"
+    },
+    {
+      "id": "742-getmap-reference-system-create-response",
+      "kind": "property-type-change",
+      "target": "POST /api/registry/monitoring/wms-monitoring-get-map-probes [response 201]: property 'data.relationships.referenceSystem.data'",
+      "refs": ["#742", "#681", "#2277"],
+      "note": "the created probe answers its one configured reference system, mirroring the read side of the same resource"
+    },
+    {
+      "id": "742-getmap-reference-system-retrieve",
+      "kind": "property-type-change",
+      "target": "GET /api/registry/monitoring/wms-monitoring-get-map-probes/{id} [response 200]: property 'data.relationships.referenceSystem.data'",
+      "refs": ["#742", "#681", "#2277"],
+      "note": "the serializer already answered this property as an object; the baseline declared the array the many=True bug produced"
+    },
+    {
+      "id": "742-getmap-reference-system-patch-request",
+      "kind": "property-type-change",
+      "target": "PATCH /api/registry/monitoring/wms-monitoring-get-map-probes/{id} [request]: property 'data.relationships.referenceSystem.data'",
+      "refs": ["#742", "#681", "#2277"],
+      "note": "partial writes name the single reference system the probe falls back on, as the model allows"
+    },
+    {
+      "id": "742-getmap-reference-system-patch-response",
+      "kind": "property-type-change",
+      "target": "PATCH /api/registry/monitoring/wms-monitoring-get-map-probes/{id} [response 200]: property 'data.relationships.referenceSystem.data'",
+      "refs": ["#742", "#681", "#2277"],
+      "note": "the patched probe answers one configured reference system, the same shape the create response and the read side use"
+    }
+  ]
 }

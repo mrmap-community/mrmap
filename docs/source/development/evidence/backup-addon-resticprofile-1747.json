@@ -1,0 +1,115 @@
+{
+  "_about": "Machine-readable evidence for the claims the backup add-on of #1747 makes about its engines: the configuration key sets resticprofile 0.34.0 actually parses, the retention semantics restic v0.19.0 actually implements, and the identity of the pinned image. scripts/backup_service_smoke.py holds docker/backup/resticprofile.yaml and docker-compose.backup.yml against these sets and fails on any key outside them, because resticprofile itself never refuses an unknown key (config/profile.go: Profile embeds OtherFlagsSection with mapstructure ',squash' and keeps the remainder in OtherSections with show ',remain') and by default strips unknown restic flags silently (config/global.go line 22: restic-arguments-filter defaults to true). A fabricated safeguard therefore reads as configured in the file and is never applied at runtime - this file plus the checker is the only gate. Follows the convention of system-recovery-1746-report.json: every claim carries a source citation, and anything only a live run can record stays status pending_live_run and is never read as measured.",
+  "schema_version": 1,
+  "issue": 1747,
+  "epic": 1745,
+  "sources": {
+    "resticprofile": {
+      "repository": "https://github.com/creativeprojects/resticprofile",
+      "tag": "v0.34.0",
+      "commit": "6d8f1e39e4971cfd11de1fe1cb94b82af4840c56",
+      "verified_files": {
+        "global": "config/global.go lines 11-38 (type Global struct)",
+        "profile": "config/profile.go lines 67-108 (type Profile struct) and lines 175-195 (type BackupSection)",
+        "retention": "config/profile.go lines 244-250 (type RetentionSection) and lines 315-330 (type ScheduleBaseSection)",
+        "run_hooks": "config/profile.go lines 521-526 (type RunShellCommandsSection, embedded into Profile with mapstructure ',squash')",
+        "send_hooks": "config/send.go lines 5-8 (send-before, send-after, send-after-fail, send-finally)",
+        "dockerfile": "build/Dockerfile (FROM alpine:latest; ENV TZ=Etc/UTC; apk add tzdata; COPY build/restic-${TARGETARCH} as the bundled restic binary)"
+      }
+    },
+    "restic": {
+      "repository": "https://github.com/restic/restic",
+      "tag": "v0.19.0",
+      "verified_files": {
+        "forget": "cmd/restic/cmd_forget.go lines 128-156 (flag registration) and lines 238-247 (empty policy refuses the run); cmd_backup.go lines 126-132 (exclude-if-present, exclude-caches, tag)",
+        "policy": "internal/data/snapshot_policy.go line 107 (ExpirePolicy.Empty) and lines 250-258 (ApplyPolicy keeps the oldest snapshot of a group while counts are left)"
+      }
+    },
+    "docker_hub": "https://hub.docker.com/v2/repositories/creativeprojects/resticprofile/tags/0.34.0 and the registry manifest list of creativeprojects/resticprofile:0.34.0, both re-read while this file was written"
+  },
+  "verified_global_keys": [
+    "ionice", "ionice-class", "ionice-level", "nice", "priority",
+    "default-command", "initialize", "prevent-auto-repository-file",
+    "restic-binary", "restic-version", "restic-arguments-filter",
+    "restic-lock-retry-after", "restic-stale-lock-age", "shell", "min-memory",
+    "scheduler", "schedule-defaults", "log", "command-output",
+    "legacy-arguments", "systemd-unit-template", "systemd-timer-template",
+    "send-timeout", "ca-certificates", "prevent-sleep", "group-continue-on-error"
+  ],
+  "global_notes": "The Global struct has no 'umask' key: a global umask in a 0.34.0 profile is parsed into nothing and changes nothing, so file permissions must come from the operator's bind mounts and the umask of the container runtime, never from a claimed key here. 'version' is likewise not a Global field: the top-level version in the profile YAML is resticprofile's configuration-format field, and backup_service_smoke.py additionally compares it against tools.resticprofile.pinned_version of scripts/system_recovery.json as a pin invariant.",
+  "verified_profile_keys": [
+    "description", "base-dir", "quiet", "verbose", "key-hint",
+    "repository", "repository-file", "password-file", "password-command",
+    "cache-dir", "cacert", "tls-client-cert", "initialize", "inherit",
+    "lock", "force-inactive-lock", "stream-error", "status-file",
+    "prometheus-save-to-file", "prometheus-push", "prometheus-push-job",
+    "prometheus-push-format", "prometheus-labels", "systemd-drop-in-files",
+    "env", "env-file", "init", "backup", "retention", "check", "prune",
+    "forget", "copy",
+    "run-before", "run-after", "run-after-fail", "run-finally",
+    "send-before", "send-after", "send-after-fail", "send-finally",
+    "paths", "source", "source-base", "source-relative", "tag",
+    "exclude", "iexclude", "exclude-file", "iexclude-file",
+    "exclude-caches", "exclude-if-present", "files-from", "files-from-raw",
+    "files-from-verbatim", "stdin", "stdin-command", "check-before",
+    "check-after", "extended-status", "no-error-on-warning"
+  ],
+  "profile_notes": "Keys 1-33 are the mapstructure keys of the Profile struct (config/profile.go lines 67-108). run-before/run-after/run-after-fail/run-finally are the RunShellCommandsSection keys it embeds with mapstructure ',squash'; send-before/send-after/send-after-fail/send-finally are the send hooks of config/send.go lines 5-8. The remaining keys are backup command flags accepted at profile level - config/profile.go lines 175-195 plus restic's own exclude-if-present, exclude-caches and tag (cmd_backup.go lines 126-132) - and 'paths', resticprofile's profile-level source list (config/profile.go, SetPath around line 731). A hook key outside the four run-* names (a renamed run-after-fail, a PoC-style 'hooks' list) parses into nothing: the failure trace it supposedly writes is never written.",
+  "verified_retention_keys": [
+    "before-backup", "after-backup",
+    "schedule", "schedule-permission", "schedule-run-level", "schedule-log",
+    "schedule-priority", "schedule-lock-mode", "schedule-lock-wait",
+    "schedule-capture-environment", "schedule-ignore-on-battery",
+    "schedule-ignore-on-battery-less-than", "schedule-after-network-online",
+    "schedule-hide-window", "schedule-start-when-available",
+    "keep-last", "keep-hourly", "keep-daily", "keep-weekly", "keep-monthly",
+    "keep-yearly", "keep-within", "keep-within-hourly", "keep-within-daily",
+    "keep-within-weekly", "keep-within-monthly", "keep-within-yearly",
+    "keep-tag", "group-by", "dry-run", "prune"
+  ],
+  "retention_notes": "RetentionSection (config/profile.go lines 244-250) is ScheduleBaseSection plus before-backup/after-backup; the keep-* set and group-by/prune/dry-run are the forget flags of restic v0.19.0 (cmd_forget.go lines 128-156) which the section forwards. There is NO 'keep-policy' key anywhere: not in RetentionSection, not in restic's forget flags. There is likewise no 'force' and no 'no-prune' forget flag; 'force' and 'unsafe-allow-remove-all' are banned by the checker as policy, unsafe-allow-remove-all because it is the one spelling (cmd_forget.go lines 238-247) under which an empty policy removes snapshots.",
+  "forget_semantics": "restic forget (cmd_forget.go long help lines 26-32): snapshots are grouped by --group-by and each --keep-* option applies per group; 'If there are not enough snapshots to keep one for each duration related --keep-{within-,}* option, the oldest snapshot in the group is kept additionally', and internal/data/snapshot_policy.go lines 250-258 keep the oldest snapshot while counts are left. An empty ExpirePolicy aborts the run: cmd_forget.go lines 238-247 return the fatal error 'no policy was specified, no snapshots will be removed' unless --unsafe-allow-remove-all is combined with a snapshot filter. The guard against forgetting the last recoverable snapshot is therefore a non-empty keep-* set - which backup_service_smoke.py enforces - not a key resticprofile does not have.",
+  "image": {
+    "pinned_image": "creativeprojects/resticprofile:0.34.0@sha256:f5495831c9ebed368c4241a58752475a90cbbabd1db6c81931933881e6d231d6",
+    "official_repository": "creativeprojects/resticprofile",
+    "tag": "0.34.0",
+    "index_media_type": "application/vnd.oci.image.index.v1+json",
+    "index_digest": "sha256:f5495831c9ebed368c4241a58752475a90cbbabd1db6c81931933881e6d231d6",
+    "architectures": {
+      "linux/amd64": "sha256:84c246603c9365302316336c0b0cd45e11d7fcdc8ad3bdf69aeced0546b7af71",
+      "linux/arm64": "sha256:04a02b7208c046e550437727b47a4b150cea03adc6ecb9290bf796babaddb296"
+    },
+    "digest_rationale": "resticprofile rebuilds its release tags when the bundled restic is refreshed, so a version tag is a mutable pointer; the manifest-list content digest is the only immutable handle, and the image is pinned to it (the tag in front of the @ is documentation of what the digest holds).",
+    "dead_reference": "'resticprofile/resticprofile' answers HTTP 404 on the Docker Hub API - that repository never existed; the add-on named it before this record. Recorded so the name is never restored."
+  },
+  "timezone": {
+    "claim": "resticprofile evaluates cron-style schedules in the container's local time, so the add-on sets TZ explicitly (MRMAP_BACKUP_TZ, default UTC) rather than trusting the image default",
+    "basis": "build/Dockerfile at the pinned commit: FROM alpine:latest, ENV TZ=Etc/UTC and apk add tzdata - the image carries a timezone database and defaults it to UTC; the overlay's TZ makes the instance's timezone an operator decision, the rule #1619 established for the schedulers"
+  },
+  "bundled_restic": {
+    "claim": "the image ships restic as a prebuilt binary (build/Dockerfile: COPY build/restic-${TARGETARCH}); the bundled restic version is not derivable from the Dockerfile or the tag alone",
+    "verified_pairing": "the #1746 validation matrix pins the pair restic 0.19.0 with resticprofile 0.34.0 as separate binaries (scripts/system_recovery.json tools: resticprofile 0.34.0 declares restic 0.19 as its tested pairing); the add-on is validated against that pair, and what the image actually bundles is recorded by a live run, never assumed",
+    "recorded_by": "the container probes of scripts/backup_service_smoke.py, which run 'restic version' from the pinned image"
+  },
+  "live_verification": {
+    "status": "pending_live_run",
+    "note": "the authoring host has no docker daemon; these probes are executed by scripts/backup_service_smoke.py wherever docker exists and report themselves as skipped elsewhere. None of them may be read as passed until a run says so.",
+    "probes": [
+      {
+        "name": "bundled restic version",
+        "command": "docker run --rm --entrypoint restic <pinned_image> version",
+        "records": "the restic version the 0.34.0 image actually bundles, against the 0.19.0 pairing of the #1746 matrix"
+      },
+      {
+        "name": "timezone database",
+        "command": "docker run --rm --entrypoint ls <pinned_image> /usr/share/zoneinfo/UTC",
+        "records": "tzdata really present in the digest-pinned image, not only in the Dockerfile"
+      },
+      {
+        "name": "profile parse",
+        "command": "docker run --rm -v <checkout>/docker/backup:/etc/resticprofile:ro <pinned_image> --config /etc/resticprofile/resticprofile.yaml profiles",
+        "records": "resticprofile itself parses the shipped profile - the offline key check and the upstream parser agreeing"
+      }
+    ]
+  }
+}

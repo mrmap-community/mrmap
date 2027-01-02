@@ -28,16 +28,25 @@ LOC_MEM = {
 
 
 class FakeInspector:
-    """The reply shape of ``app.control.inspect().stats()/active_queues()``."""
+    """The reply shape of ``app.control.inspect().stats()/active_queues()``.
+
+    ``limits`` records the collect bound of every broadcast in order, which
+    is the difference between "wait until this fleet answered" and "wait
+    until the timeout expired" (#2288). ``queues_replies`` answers
+    ``active_queues`` successively, for a round whose answer came back from
+    a fleet which is not the one ``stats`` named.
+    """
 
     def __init__(self, stats=None, queues=None, stats_error=None,
-                 queues_error=None):
+                 queues_error=None, queues_replies=None):
         self.stats_reply = stats
         self.queues_reply = queues
         self.stats_error = stats_error
         self.queues_error = queues_error
+        self.queues_replies = queues_replies
         self.stats_calls = 0
         self.queues_calls = 0
+        self.limits = []
 
     def stats(self):
         self.stats_calls += 1
@@ -49,6 +58,9 @@ class FakeInspector:
         self.queues_calls += 1
         if self.queues_error:
             raise self.queues_error
+        if self.queues_replies is not None:
+            index = min(self.queues_calls - 1, len(self.queues_replies) - 1)
+            return self.queues_replies[index]
         return self.queues_reply
 
 
@@ -59,15 +71,22 @@ class TopologyTestsMixin:
     the deployment are exactly what the verdict must read off the settings.
     """
 
-    def observe(self, stats=None, queues=None, stats_error=None,
-                queues_error=None, force=False):
-        inspector = FakeInspector(stats, queues, stats_error, queues_error)
-        fake_app = SimpleNamespace(
-            control=SimpleNamespace(inspect=lambda timeout: inspector),
+    def fake_app(self, inspector):
+        def inspect(timeout, limit=None):
+            inspector.limits.append(limit)
+            return inspector
+        return SimpleNamespace(
+            control=SimpleNamespace(inspect=inspect),
             tasks=real_app.tasks,
             conf=real_app.conf,
         )
-        with patch.object(capacity_topology, "app", fake_app):
+
+    def observe(self, stats=None, queues=None, stats_error=None,
+                queues_error=None, queues_replies=None, force=False):
+        inspector = FakeInspector(stats, queues, stats_error, queues_error,
+                                  queues_replies)
+        self.inspector = inspector
+        with patch.object(capacity_topology, "app", self.fake_app(inspector)):
             return capacity_topology.observe_topology(force=force)
 
 
@@ -195,10 +214,7 @@ class ObserveTopologyTests(TopologyTestsMixin, SimpleTestCase):
     def test_the_broker_round_trip_is_shared_by_the_cache(self):
         stats = {"celery@box": {"pool": {"max-concurrency": 1}}}
         inspector = FakeInspector(stats, {})
-        fake_app = SimpleNamespace(
-            control=SimpleNamespace(inspect=lambda timeout: inspector),
-            tasks=real_app.tasks, conf=real_app.conf)
-        with patch.object(capacity_topology, "app", fake_app):
+        with patch.object(capacity_topology, "app", self.fake_app(inspector)):
             first = capacity_topology.observe_topology()
             second = capacity_topology.observe_topology()
             self.assertEqual(first["observed_at"], second["observed_at"])
@@ -207,3 +223,72 @@ class ObserveTopologyTests(TopologyTestsMixin, SimpleTestCase):
             # force re-observes (an invalidation on a topology change)
             capacity_topology.observe_topology(force=True)
             self.assertEqual(inspector.stats_calls, 2)
+
+    def test_the_dependent_broadcast_waits_only_for_the_answered_fleet(self):
+        """#2288: a fleet which answers at once must not pay the timeout.
+
+        celery's collect drains until the timeout unless it was told how
+        many replies answer its question. ``stats`` cannot know that number
+        and waits the full second; ``active_queues`` is asked about exactly
+        the nodes ``stats`` named, so kombu stops the round with that many
+        replies in - measured 1.2 s to 0.01 s for a worker which answers
+        instantly.
+        """
+        stats = {
+            "celery@a": {"pool": {"max-concurrency": 2}},
+            "celery@b": {"pool": {"max-concurrency": 2}},
+        }
+        queues = {
+            "celery@a": [{"name": celery_queues.MONITORING}],
+            "celery@b": [{"name": celery_queues.MONITORING},
+                         {"name": celery_queues.UPDATE}],
+        }
+        verdict = self.observe(stats=stats, queues=queues)
+        self.assertTrue(verdict["available"])
+        # discovered unbounded (nobody knows the fleet yet), then bounded by
+        # the fleet the stats reply named
+        self.assertEqual(self.inspector.limits, [None, 2])
+
+    def test_silent_expected_workers_do_not_buy_the_timeout_twice(self):
+        """A fleet which simply did not answer already paid - no re-run.
+
+        The limit is a ceiling, not a promise: two workers of which one is
+        down answers one reply and ends the round. Re-running unbounded
+        would buy the very same silence for another full timeout.
+        """
+        stats = {
+            "celery@a": {"pool": {"max-concurrency": 2}},
+            "celery@b": {"pool": {"max-concurrency": 2}},
+        }
+        verdict = self.observe(
+            stats=stats, queues={"celery@a": [{"name": celery_queues.MONITORING}]})
+        self.assertTrue(verdict["available"])
+        self.assertEqual(self.inspector.limits, [None, 2])
+        self.assertIsNone(verdict["workers"]["celery@b"]["queues"])
+
+    def test_a_fleet_which_moved_mid_round_is_collected_unbounded(self):
+        """The one answer the limit cannot be trusted for gets the full wait.
+
+        Replies from nodes ``stats`` never named can fill the limit while an
+        expected worker is still on its way - a truncated answer about the
+        fleet is exactly what #1326 may not multiply slots from, so that
+        round is collected again with no bound.
+        """
+        stats = {
+            "celery@a": {"pool": {"max-concurrency": 2}},
+            "celery@b": {"pool": {"max-concurrency": 2}},
+        }
+        early = {
+            "celery@a": [{"name": celery_queues.MONITORING}],
+            "celery@late": [{"name": celery_queues.UPDATE}],
+        }
+        complete = {
+            "celery@a": [{"name": celery_queues.MONITORING}],
+            "celery@b": [{"name": celery_queues.UPDATE}],
+        }
+        verdict = self.observe(stats=stats, queues_replies=[early, complete])
+        self.assertEqual(self.inspector.limits, [None, 2, None])
+        self.assertEqual(self.inspector.queues_calls, 2)
+        # the trustworthy round is what the verdict is built from
+        self.assertEqual(
+            verdict["consumed_by"][celery_queues.UPDATE], ["celery@b"])

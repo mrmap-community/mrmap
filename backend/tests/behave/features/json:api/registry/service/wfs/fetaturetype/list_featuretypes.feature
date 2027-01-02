@@ -29,6 +29,14 @@ Feature: Featuretype List Endpoint
             | search by keywords | filter[search]             | meteorology | 1     |
             | filter by title    | filter[title.icontains]    | wfs1-node1  | 1     |
             | filter by abstract | filter[abstract.icontains] | wfs1-node1  | 1     |
+            | filter inactive    | filter[isActive]           | false       | 2     |
+            | filter broken      | filter[isBroken]           | true        | 0     |
+
+    Scenario: Reject an unknown status filter
+        Given I set a queryparam "filter[not_a_field]" with value "true"
+        When I send the request with GET method
+        Then I expect the response status is 400
+        And I expect that response json has an attribute "errors.[0].code" with value "invalid"
 
     # The filter value is a whole GeoJSON polygon; it stays on its own step instead of blowing the
     # examples table above up to 220 characters per row.

@@ -60,7 +60,7 @@ def problems_of(fn, inv, needs_compose=False):
 volumes = poc.compose_volumes(COMPOSE_TEXT)
 declared = {
     "backend-media", "backend-log", "backend-import", "celery-state",
-    "db-data", "db-data-17", "db-data-18", "mem-db-data",
+    "db-data", "db-data-17", "db-data-18", "db-data-19", "mem-db-data",
     "vlogs-data", "vm-data", "vt-data", "grafana-data",
 }
 check("parser finds every declared volume", set(volumes) >= declared,
@@ -113,10 +113,14 @@ planted("a legacy volume re-mounted as legacy-unmounted goes red",
         lambda inv: next(r for r in inv["inventory"] if r.get("id") == "db-data")
         .__setitem__("decision", "include"),
         poc.check_mounted_matches_decisions, True, "db-data")
-planted("un-marking the database volume cold goes red",
+planted("the retained PostgreSQL 18 volume cannot be treated as mounted",
         lambda inv: next(r for r in inv["inventory"] if r.get("id") == "db-data-18")
+        .__setitem__("decision", "include"),
+        poc.check_mounted_matches_decisions, True, "db-data-18")
+planted("un-marking the database volume cold goes red",
+        lambda inv: next(r for r in inv["inventory"] if r.get("id") == "db-data-19")
         .__setitem__("cold_backup", False),
-        poc.check_cold_policy, False, "db-data-18")
+        poc.check_cold_policy, False, "db-data-19")
 def _tampered_profile(drop_hook_containing):
     """The committed profile with one hook block removed (tmp copy, repo untouched)."""
     profile = (POC_DIR / "resticprofile.profile.yaml").read_text()
@@ -479,7 +483,7 @@ tampered_runner("restoring onto a volume of the live stack goes red",
 tampered_runner("deleting a volume of the live stack goes red",
                 lambda text: text.replace(
                     '        remove_owned_volume "$v" || true',
-                    '        remove_owned_volume "$PROJECT-db-data-18" || true'),
+                    '        remove_owned_volume "$PROJECT-db-data-19" || true'),
                 "the live data of the stack is never mutated")
 tampered_runner("staging a guessed volume name goes red (an empty backup would prove nothing)",
                 None,

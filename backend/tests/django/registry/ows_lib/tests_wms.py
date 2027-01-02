@@ -1,11 +1,40 @@
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
 
+from django.contrib.gis.gdal import GDALException
 from django.test import SimpleTestCase
 from lxml import etree
-from registry.ows_lib.wms.wms import WebMapServiceClient
+from registry.helper.xml import parse_untrusted
+from registry.ows_lib.wms.wms import (CRS_84, WebMapServiceClient,
+                                      build_preview_url,
+                                      clear_preview_url_cache)
 from requests import Request, Session
+
+PREVIEW_ENDPOINT = "https://example.test/wms?token=preview"
+
+
+def wms_capabilities(layers, version="1.3.0", formats=("image/png", "image/jpeg"),
+                     extra="", exception_formats=None, href=PREVIEW_ENDPOINT, request_extra=""):
+    """A capabilities document which advertises the given layers for a GetMap preview."""
+    namespace = 'xmlns="http://www.opengis.net/wms"' if version == "1.3.0" else ""
+    root = "WMS_Capabilities" if version == "1.3.0" else "WMT_MS_Capabilities"
+    if exception_formats is None:
+        exception_formats = ("XML",) if version == "1.3.0" else ("application/vnd.ogc.se_xml",)
+    formats_xml = "".join(f"<Format>{format}</Format>" for format in formats)
+    exceptions_xml = "".join(f"<Format>{format}</Format>" for format in exception_formats)
+    return f"""
+        <{root} version="{version}" {namespace} xmlns:xlink="http://www.w3.org/1999/xlink">
+            <Service><Name>WMS</Name>{extra}</Service>
+            <Capability>
+                <Request><GetMap>{formats_xml}{request_extra}<DCPType><HTTP><Get>
+                    <OnlineResource xlink:href="{href}"/>
+                </Get></HTTP></DCPType></GetMap></Request>
+                <Exception>{exceptions_xml}</Exception>
+                {layers}
+            </Capability>
+        </{root}>
+    """.encode()
 
 
 class WebMapServiceClientTest(SimpleTestCase):
@@ -15,26 +44,12 @@ class WebMapServiceClientTest(SimpleTestCase):
     def tearDown(self):
         self.session.send.assert_not_called()
 
-    def make_client(self, layers, version="1.3.0", formats=("image/png", "image/jpeg"), extra="", exception_formats=None):
-        namespace = 'xmlns="http://www.opengis.net/wms"' if version == "1.3.0" else ""
-        root = "WMS_Capabilities" if version == "1.3.0" else "WMT_MS_Capabilities"
-        if exception_formats is None:
-            exception_formats = ("XML",) if version == "1.3.0" else ("application/vnd.ogc.se_xml",)
-        formats_xml = "".join(f"<Format>{format}</Format>" for format in formats)
-        exceptions_xml = "".join(f"<Format>{format}</Format>" for format in exception_formats)
-        capabilities = f"""
-            <{root} version="{version}" {namespace} xmlns:xlink="http://www.w3.org/1999/xlink">
-                <Service><Name>WMS</Name>{extra}</Service>
-                <Capability>
-                    <Request><GetMap>{formats_xml}<DCPType><HTTP><Get>
-                        <OnlineResource xlink:href="https://example.test/wms?token=preview"/>
-                    </Get></HTTP></DCPType></GetMap></Request>
-                    <Exception>{exceptions_xml}</Exception>
-                    {layers}
-                </Capability>
-            </{root}>
-        """.encode()
-        return WebMapServiceClient(capabilities, session=self.session)
+    def make_client(self, layers, version="1.3.0", formats=("image/png", "image/jpeg"), extra="",
+                    exception_formats=None, request_extra=""):
+        return WebMapServiceClient(
+            wms_capabilities(layers, version, formats, extra, exception_formats,
+                             request_extra=request_extra),
+            session=self.session)
 
     def params(self, request):
         self.assertIsInstance(request, Request)
@@ -522,3 +537,181 @@ class WebMapServiceClientTest(SimpleTestCase):
                     self.assertNotIn("TRANSPARENT", params)
                 else:
                     self.assertEqual(params["TRANSPARENT"], expected)
+
+    def test_axis_order_follows_the_crs_only_in_wms_1_3_0(self):
+        """The axis order the service answers with, per protocol version.
+
+        1.3.0 requires the axis order of the requested CRS, 1.1.1 always
+        expects x/y; the ``CRS:`` codes are excluded because GDAL does not
+        resolve them as proj codes.
+        """
+        for version, crs, expected in (
+            ("1.3.0", "EPSG:4326", True),
+            ("1.3.0", "EPSG:3044", True),
+            ("1.3.0", "EPSG:3857", False),
+            ("1.3.0", CRS_84, False),
+            ("1.3.0", "CRS:83", False),
+            ("1.1.1", "EPSG:4326", False),
+        ):
+            with self.subTest(version=version, crs=crs):
+                client = self.make_client("<Layer><Name>all</Name></Layer>", version=version)
+
+                self.assertIs(client.is_yx_order(crs), expected)
+
+    def test_axis_order_of_an_unparsable_crs_is_an_error(self):
+        """A CRS no one can name must not be answered with a guessed order."""
+        client = self.make_client("<Layer><Name>all</Name></Layer>")
+
+        for crs in ("", "4326", "EPSG:abc", "not a crs"):
+            with self.subTest(crs=crs), self.assertRaises(ValueError):
+                client.is_yx_order(crs)
+
+    def test_axis_order_of_a_crs_gdal_cannot_construct_is_an_error(self):
+        """A CRS GDAL refuses to construct becomes an error, not a raw GDAL error.
+
+        The name lookup gives a usable authority and code; GDAL still rejects
+        building the system from them. As for any other CRS the client cannot
+        name, the caller gets a ValueError and never a guessed axis order.
+        """
+        client = self.make_client("<Layer><Name>all</Name></Layer>")
+
+        with patch("registry.ows_lib.wms.wms.get_epsg_srid",
+                   return_value=("EPSG", 4326)), \
+                patch("registry.ows_lib.wms.wms.SpatialReference",
+                      side_effect=GDALException):
+            with self.assertRaises(ValueError) as caught:
+                client.is_yx_order("EPSG:4326")
+
+        self.assertNotIsInstance(caught.exception, GDALException)
+
+    def test_advertised_get_map_formats_are_the_formats_of_the_request(self):
+        client = self.make_client(
+            "<Layer><Name>all</Name></Layer>",
+            formats=("image/png", "image/gif", "application/pdf", ""))
+
+        self.assertEqual(client.advertised_get_map_formats(),
+                         {"image/png", "image/gif", "application/pdf"})
+
+    def test_advertised_crs_names_come_from_the_request_and_the_layers(self):
+        """Both places a service names its systems are read (#742).
+
+        The systems of the GetMap request section and the systems the layers
+        carry, each spelled as the protocol version requires it.
+        """
+        client_130 = self.make_client(
+            """
+            <Layer><Name>all</Name><CRS>EPSG:3857</CRS>
+                <Layer><Name>child</Name><CRS>EPSG:25832</CRS></Layer>
+            </Layer>
+            """,
+            request_extra="<CRS>CRS:84</CRS><CRS> </CRS>")
+        self.assertEqual(client_130.advertised_crs_names(),
+                         {CRS_84, "EPSG:3857", "EPSG:25832"})
+
+        client_111 = self.make_client(
+            "<Layer><Name>all</Name><SRS>EPSG:4326</SRS></Layer>",
+            version="1.1.1", request_extra="<SRS>EPSG:3857</SRS>")
+        self.assertEqual(client_111.advertised_crs_names(),
+                         {"EPSG:4326", "EPSG:3857"})
+
+    def test_advertised_crs_names_are_empty_without_any_advertisement(self):
+        client = self.make_client("<Layer><Name>all</Name></Layer>")
+
+        self.assertEqual(client.advertised_crs_names(), set())
+
+
+LEAF = ('<Layer><Name>all</Name><CRS>CRS:84</CRS>'
+        '<BoundingBox CRS="CRS:84" minx="0" miny="0" maxx="20" maxy="10"/></Layer>')
+
+
+class WebMapServicePreviewUrlTest(SimpleTestCase):
+    """#2296: the preview url of one stored document is built once per process.
+
+    The url is a pure function of the document's bytes, so asking it twice must
+    not read, parse and walk the document twice - and a document which was
+    replaced must never answer the url of the document it was replaced by.
+    """
+
+    def setUp(self):
+        clear_preview_url_cache()
+        self.addCleanup(clear_preview_url_cache)
+
+    def params(self, url):
+        return {key: values[0] for key, values in parse_qs(
+            urlparse(url).query, keep_blank_values=True).items()}
+
+    def counting_parse(self):
+        """counts how often a document is actually parsed"""
+        return patch("registry.ows_lib.client.core.parse_untrusted", wraps=parse_untrusted)
+
+    def test_one_document_is_parsed_once_however_often_it_is_asked(self):
+        capabilities = wms_capabilities(LEAF)
+
+        with self.counting_parse() as parse:
+            urls = [build_preview_url(capabilities) for _ in range(3)]
+
+        self.assertEqual(urls, [urls[0]] * 3)
+        self.assertEqual(parse.call_count, 1)
+
+    def test_the_cached_answer_is_the_answer_of_a_client_of_the_document(self):
+        # the cache may never answer something else than building the request does
+        capabilities = wms_capabilities(LEAF)
+        uncached = WebMapServiceClient(capabilities).get_preview_request().url
+
+        self.assertEqual(build_preview_url(capabilities), uncached)
+        self.assertEqual(build_preview_url(capabilities), uncached)
+
+    def test_a_replaced_document_answers_the_url_of_its_own_content(self):
+        # the update path adopts a new document under the name of the old one, so an
+        # answer keyed by anything short of the content would keep the stale url
+        documents = [wms_capabilities(LEAF, href=f"https://{name}.example.test/wms")
+                     for name in ("old", "new")]
+
+        urls = [build_preview_url(document) for document in documents]
+        again = [build_preview_url(document) for document in documents]
+
+        self.assertEqual(urls, again)
+        self.assertEqual(
+            urls, [WebMapServiceClient(document).get_preview_request().url
+                   for document in documents])
+        self.assertEqual(self.params(urls[0])["LAYERS"], "all")
+
+    def test_the_pixel_limits_are_part_of_the_answer(self):
+        capabilities = wms_capabilities(LEAF)
+
+        small = build_preview_url(capabilities, width=400, height=200)
+        whole = build_preview_url(capabilities)
+
+        self.assertEqual((self.params(small)["WIDTH"], self.params(small)["HEIGHT"]), ("400", "200"))
+        self.assertEqual((self.params(whole)["WIDTH"], self.params(whole)["HEIGHT"]), ("512", "256"))
+        self.assertNotEqual(small, whole)
+        with self.counting_parse() as parse:
+            build_preview_url(capabilities, width=400, height=200)
+            build_preview_url(capabilities)
+        self.assertEqual(parse.call_count, 0)
+
+    def test_a_document_without_a_preview_is_answered_none_every_time(self):
+        useless = wms_capabilities("<Layer><Title>Unnamed root</Title></Layer>")
+
+        for capabilities in (b"<incomplete", b"", useless):
+            with self.subTest(capabilities=capabilities):
+                self.assertIsNone(build_preview_url(capabilities))
+                with self.counting_parse() as parse:
+                    self.assertIsNone(build_preview_url(capabilities))
+                self.assertEqual(parse.call_count, 0)
+
+    def test_the_oldest_document_is_dropped_when_the_cache_is_full(self):
+        documents = {name: wms_capabilities(LEAF, href=f"https://{name}.example.test/wms")
+                     for name in ("first", "second", "third")}
+        uncached = {name: WebMapServiceClient(document).get_preview_request().url
+                    for name, document in documents.items()}
+
+        with patch("registry.ows_lib.wms.wms.PREVIEW_CACHE_SIZE", 2), self.counting_parse() as parse:
+            urls = [build_preview_url(documents[name]) for name in ("first", "second")]
+            self.assertEqual([build_preview_url(documents[name]) for name in ("first", "second")], urls)
+            self.assertEqual(parse.call_count, 2)
+
+            # the third document leaves no room for the first one, which is built anew
+            build_preview_url(documents["third"])
+            self.assertEqual(build_preview_url(documents["first"]), uncached["first"])
+            self.assertEqual(parse.call_count, 4)

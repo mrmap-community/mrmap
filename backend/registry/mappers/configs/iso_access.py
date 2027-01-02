@@ -13,12 +13,18 @@ Sharing the specs between the record configs keeps one XPath interpretation of
 and application answering the identical spec.
 """
 
+from registry.ows_lib.xml.consts import NAMESPACE_LOOKUP
+
 # the CI_OnlineResource element of a distribution transfer option; a service
 # record keeps its advertised links in the same distributionInfo shape as a
 # dataset record does
 ONLINE_LINKS = {
     "_values": True,
     "_base_xpath": "./gmd:distributionInfo/gmd:MD_Distribution/gmd:transferOptions/gmd:MD_DigitalTransferOptions/gmd:onLine/gmd:CI_OnlineResource",
+    # the provenance of an access link has to identify its onLine among the
+    # transfer options' siblings; lxml names an only child without position,
+    # so the mapper states it alike (#670)
+    "_numbered": (f'{{{NAMESPACE_LOOKUP["gmd"]}}}onLine',),
     "fields": {
         # gmd:URL is the classic encoding of gmd:linkage, gco:CharacterString
         # the one the INSPIRE distribution rules allow - both carry the URL

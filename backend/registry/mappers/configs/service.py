@@ -1,4 +1,5 @@
 from registry.mappers.configs.iso_access import (COUPLED_RESOURCES,
+                                                 DISTRIBUTOR_ONLINE_LINKS,
                                                  ISO_19139_ELEMENT_ORDER,
                                                  ONLINE_LINKS, OPERATES_ON,
                                                  SERVICE_OPERATIONS)
@@ -121,6 +122,10 @@ XPATH_MAP = {
                     "_reverse_parser": "registry.mappers.parsers.iso.serialize_reference_system",
                 },
                 "online_links": ONLINE_LINKS,
+                # gmd:distributionInfo is a child of MD_Metadata itself: a
+                # service record may advertise its endpoint on a distributor
+                # just like a dataset does (#670 review)
+                "distributor_online_links": DISTRIBUTOR_ONLINE_LINKS,
                 "operations": SERVICE_OPERATIONS,
                 "operates_on": OPERATES_ON,
                 "coupled_resources": COUPLED_RESOURCES,
